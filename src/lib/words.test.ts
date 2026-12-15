@@ -1549,6 +1549,32 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
       expect(text).not.toMatch(/Ctrl|—/);
     }
   });
+
+  it("[A8.3, B5] provides the headphones tip, paused heading, fix buttons, and drops leading Paused.", async () => {
+    const { TALK } = await import("./words");
+    expect(TALK.headphonesTip).toBe("Headphones work best. With speakers, speak up to interrupt.");
+    expect(TALK.pausedTitle).toBe("Paused");
+    expect(TALK.loadModel).toBe("Load model");
+    expect(TALK.tryAgain).toBe("Try again");
+    for (const text of [
+      TALK.headphonesTip,
+      TALK.pausedTitle,
+      TALK.loadModel,
+      TALK.tryAgain,
+      TALK.paused,
+      TALK.pausedIdle,
+      TALK.turningTimeout,
+      TALK.busy,
+      TALK.sendFailed("No model."),
+      TALK.replyFailed("Stopped."),
+      TALK.heardFailed("Error."),
+      TALK.voiceFailed("Error."),
+      TALK.micFailed("No microphone."),
+    ]) {
+      plain(text);
+      expect(text).not.toMatch(/^Paused\./);
+    }
+  });
 });
 
 describe("Voice's words (0.3.0)", () => {
@@ -1992,33 +2018,31 @@ describe("the first-run screen's words", () => {
     plain(firstRunLead([], 5e9));
   });
 
-  it("put file type, licence and memory on a details line", async () => {
+  it("put licence and memory on a details line without quantization (0.5.0 B18.3)", async () => {
     const { firstRunDetails } = await import("./words");
     const s = { quant: "Q4_K_M", license: "apache-2.0", fits: true, memoryNeeded: 20e9, installed: false };
-    expect(firstRunDetails(s)).toBe("Q4_K_M · Apache 2.0 · fits this computer");
-    expect(firstRunDetails({ ...s, fits: false })).toBe("Q4_K_M · Apache 2.0 · needs about 20.0 GB of memory");
-    expect(firstRunDetails({ ...s, installed: true })).toBe("Q4_K_M · Apache 2.0 · fits this computer · already downloaded");
+    expect(firstRunDetails(s)).toBe("Apache 2.0 · fits this computer");
+    expect(firstRunDetails({ ...s, fits: false })).toBe("Apache 2.0 · needs about 20.0 GB of memory");
+    expect(firstRunDetails({ ...s, installed: true })).toBe("Apache 2.0 · fits this computer · already downloaded");
   });
 
-  it("pin the notices and the closing card", async () => {
+  it("pin the notices, file button, Details label and closing line (0.5.0 B18.3)", async () => {
     const { FIRST_RUN } = await import("./words");
     expect(FIRST_RUN.untestedRow).toBe("not yet tested on real hardware");
     expect(FIRST_RUN.untestedAll).toMatch(/none is preselected automatically/);
     expect(FIRST_RUN.publisherQuote).toBe("From the model's publisher");
-    expect(FIRST_RUN.afterTitle).toBe("After this");
-    expect(FIRST_RUN.afterChat).toBe("Chat is where you talk to a model and let it use tools.");
-    expect(FIRST_RUN.afterStudio).toBe("Studio makes pictures and video.");
-    expect(FIRST_RUN.afterVoice).toBe("Voice reads your text aloud and makes voices.");
-    expect(FIRST_RUN.afterModels).toContain("Models button");
+    expect(FIRST_RUN.fileButton).toBe("Use a model file from this computer");
+    expect(FIRST_RUN.details).toBe("Details");
+    expect(FIRST_RUN.afterLine).toBe(
+      "Next: chat in Chat, make pictures in Studio, make speech in Voice. Models are always under the Models button.",
+    );
     for (const words of [
       FIRST_RUN.untestedRow,
       FIRST_RUN.untestedAll,
       FIRST_RUN.publisherQuote,
-      FIRST_RUN.afterTitle,
-      FIRST_RUN.afterChat,
-      FIRST_RUN.afterStudio,
-      FIRST_RUN.afterVoice,
-      FIRST_RUN.afterModels,
+      FIRST_RUN.fileButton,
+      FIRST_RUN.details,
+      FIRST_RUN.afterLine,
     ])
       plain(words);
   });
@@ -2164,19 +2188,26 @@ describe("[0.4.0 A3] no dead ends in chat", () => {
     const { CHAT_WORDS } = await import("./words");
     const g = CHAT_WORDS.modelGate;
     const all = [
-      g.notLoaded("b.gguf"),
-      g.load("b.gguf"),
+      g.uses("b.gguf"),
+      g.useInstead("a.gguf"),
       g.loadHint("b.gguf"),
-      g.continueWith("a.gguf"),
+      g.loadHintFree("b.gguf"),
       g.continueHint("a.gguf"),
-      CHAT_WORDS.notLoadedBox("b.gguf"),
     ];
     for (const text of all) {
       expect(text).toMatch(/[ab]\.gguf/);
       expect(text).not.toMatch(/context|LLM|!/i);
     }
-    expect(g.load("b.gguf")).toBe("Load b.gguf");
-    expect(g.continueWith("a.gguf")).toBe("Continue with a.gguf");
+    expect(g.uses("b.gguf")).toBe("This chat uses b.gguf.");
+    expect(g.useInstead("a.gguf")).toBe("Use a.gguf instead");
+  });
+
+  it("B3: the card's button and the box's placeholder never point above or to the top", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.modelGate.loadIt).toBe("Load it");
+    expect(CHAT_WORDS.loadToContinue).toBe("Load a model to continue.");
+    expect(CHAT_WORDS.modelGate.loadIt).not.toMatch(/above|at the top/i);
+    expect(CHAT_WORDS.loadToContinue).not.toMatch(/above|at the top/i);
   });
 
   it("the too-long actions are the words the roadmap names", async () => {
@@ -2378,5 +2409,94 @@ describe("Models → Installed's words (0.5.0 B18)", () => {
       plain(text);
       expect(text).not.toMatch(/Ctrl\+|GGUF|token|context/i);
     }
+  });
+});
+
+describe("the message box's words (0.5.0 B4)", () => {
+  it("B4.1: the box's words are plain, and each name contains its word", async () => {
+    const { COMPOSER_WORDS, DICTATE, TALK } = await import("./words");
+    expect(DICTATE.button.word).toBe("Dictate");
+    expect(DICTATE.button.name.startsWith(`${DICTATE.button.word}: `)).toBe(true);
+    expect(DICTATE.button.nameStop.startsWith(`${DICTATE.button.word}: `)).toBe(true);
+    expect(DICTATE.button.nameWorking.startsWith(`${DICTATE.button.word}: `)).toBe(true);
+    expect("Attach files").toContain(COMPOSER_WORDS.attachWord);
+    expect(TALK.button).toContain(TALK.word);
+    for (const text of [
+      COMPOSER_WORDS.attachWord,
+      DICTATE.button.word,
+      DICTATE.button.name,
+      DICTATE.button.nameStop,
+      DICTATE.button.nameWorking,
+      TALK.word,
+    ]) {
+      plain(text);
+    }
+  });
+
+  it("B4.2: the tip's words are plain, and name both buttons", async () => {
+    const { COMPOSER_TIP } = await import("./words");
+    expect(COMPOSER_TIP.dictate).toContain("Dictate");
+    expect(COMPOSER_TIP.talk).toContain("Talk");
+    expect(COMPOSER_TIP.ok).toBe("Got it");
+    for (const text of Object.values(COMPOSER_TIP)) plain(text);
+  });
+
+  it("B4.3: sendHint keeps the Enter wording and is plain", async () => {
+    const { COMPOSER_WORDS } = await import("./words");
+    expect(COMPOSER_WORDS.sendHint).toBe("Enter to send · Shift+Enter for a new line");
+    plain(COMPOSER_WORDS.sendHint);
+  });
+
+  it("E1.2, B13.1, B21.1: Text size, chat month groups, and Show chats Panel tip are plain", async () => {
+    const { CHAT_GROUP_WORDS, CHAT_WORDS, TEXT_SIZE } = await import("./words");
+    expect(TEXT_SIZE.label).toBe("Text size");
+    expect(TEXT_SIZE.choice(125)).toBe("125%");
+    expect(CHAT_GROUP_WORDS.earlierThisMonth).toBe("Earlier this month");
+    expect(CHAT_GROUP_WORDS.month("October")).toBe("October");
+    expect(CHAT_GROUP_WORDS.month("December", 2025)).toBe("December 2025");
+    expect(CHAT_WORDS.closesPanel).toBe("The Panel closes to make room.");
+    expect(CHAT_WORDS.showChatsClosesPanel(false)).toBe("Show chats (Ctrl+B). The Panel closes to make room.");
+    expect(CHAT_WORDS.showChatsClosesPanel(true)).toBe("Show chats (⌘B). The Panel closes to make room.");
+    for (const text of [
+      TEXT_SIZE.label,
+      TEXT_SIZE.choice(100),
+      CHAT_GROUP_WORDS.earlierThisMonth,
+      CHAT_GROUP_WORDS.month("October"),
+      CHAT_GROUP_WORDS.month("December", 2025),
+      CHAT_WORDS.closesPanel,
+      CHAT_WORDS.showChatsClosesPanel(true),
+    ]) {
+      plain(text);
+    }
+  });
+});
+
+describe("[0.5.0 C2] the export words", () => {
+  it("contains no Ctrl+ and every file label is non-empty and within 200 characters", async () => {
+    const { EXPORT_WORDS } = await import("./words");
+    for (const v of Object.values(EXPORT_WORDS)) {
+      if (typeof v === "string") {
+        expect(v).not.toContain("Ctrl+");
+      }
+    }
+    for (const [k, label] of Object.entries(EXPORT_WORDS.file)) {
+      expect(label.length, `file.${k}`).toBeGreaterThan(0);
+      expect(label.length, `file.${k}`).toBeLessThanOrEqual(200);
+      expect(label, `file.${k}`).not.toContain("Ctrl+");
+    }
+  });
+
+  it("reads plainly for 1, 2, and many chats, failed titles, and saved paths", async () => {
+    const { EXPORT_WORDS } = await import("./words");
+    expect(EXPORT_WORDS.exportingAll(1, 1)).toBe("Saving chats: 1 of 1");
+    expect(EXPORT_WORDS.exportingAll(12, 40)).toBe("Saving chats: 12 of 40");
+    expect(EXPORT_WORDS.exportedAll(1, "/tmp/chats")).toBe("Saved 1 chat to /tmp/chats.");
+    expect(EXPORT_WORDS.exportedAll(2, "/tmp/chats")).toBe("Saved 2 chats to /tmp/chats.");
+    expect(EXPORT_WORDS.exportedAll(40, "/tmp/chats")).toBe("Saved 40 chats to /tmp/chats.");
+    expect(EXPORT_WORDS.exportAllFailed("Trip plans")).toBe("These could not be saved: Trip plans.");
+    expect(EXPORT_WORDS.exportAllFailed("Trip plans, Old notes")).toBe(
+      "These could not be saved: Trip plans, Old notes.",
+    );
+    expect(EXPORT_WORDS.saved("/tmp/chat.md")).toBe("Saved to /tmp/chat.md");
   });
 });

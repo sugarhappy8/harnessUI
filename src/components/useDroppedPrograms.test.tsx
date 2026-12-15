@@ -206,12 +206,8 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
     groupOn = false;
     answers["/w/hello-linux-x64"] = { kind: "insert", path: "/w/hello-linux-x64", fileName: "hello-linux-x64" };
     answers["/w/lib.so"] = { kind: "insert", path: "/w/lib.so", fileName: "lib.so" };
-    // The chat header's Tools button, as ChatView renders it.
-    const toolsButton = document.createElement("button");
-    toolsButton.title = "Tools for this chat";
-    const opened = vi.fn();
-    toolsButton.addEventListener("click", opened);
-    document.body.appendChild(toolsButton);
+    const { useHeader } = await import("../store/header");
+    useHeader.setState({ panelMounted: true, toolsOpen: false });
     try {
       const box = await setup();
       await dropPaths(["/w/hello-linux-x64"]);
@@ -221,7 +217,7 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Open Tools panel" }));
       });
-      expect(opened).toHaveBeenCalledTimes(1);
+      expect(useHeader.getState().toolsOpen).toBe(true);
       expect(screen.queryByText(one)).toBeNull();
       // Several files: one note about all of them.
       await dropPaths(["/w/hello-linux-x64", "/w/lib.so"]);
@@ -234,7 +230,7 @@ describe("dropping a program file on the window (0.0.6 item 5)", () => {
       await dropPaths(["/w/lib.so"]);
       expect(screen.queryByText(/turn on Reverse engineering/)).toBeNull();
     } finally {
-      toolsButton.remove();
+      useHeader.setState({ panelMounted: false, toolsOpen: false });
     }
   });
 

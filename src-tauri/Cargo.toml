@@ -84,6 +84,8 @@ usage = { workspace = true }
 # 0.3.0 Voice: a clip's text cut into pieces, and WAV sound read, joined and labelled
 # (crates/voice). The clips and voices of the next Voice tasks use it.
 voice = { workspace = true }
+# 0.5.0 C2: turns the chat's Markdown into the exported web page; widely used.
+pulldown-cmark = { workspace = true }
 
 [dev-dependencies]
 # Tests only: `HfClient::for_test`, so a Hub client can talk plain HTTP to a server on this

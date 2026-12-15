@@ -258,7 +258,7 @@ export function Composer(props: { tab: StudioTab }) {
               }
             }}
             rows={2}
-            className="field-sizing-content max-h-48 min-h-14 min-w-[min(100%,16rem)] flex-1 resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
+            className="field-sizing-content max-h-48 min-h-14 min-w-[min(100%,16rem)] flex-1 resize-none bg-transparent px-1.5 py-1 text-[0.9375rem] leading-relaxed outline-none placeholder:text-fg-muted"
           />
         </div>
         <div className="flex flex-col gap-1.5 px-1.5 empty:hidden">

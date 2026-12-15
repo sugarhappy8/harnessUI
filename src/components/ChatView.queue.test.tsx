@@ -181,12 +181,13 @@ describe("Send while the chat's model loads", () => {
     expect(box().value).toBe("Hello there");
   });
 
+  // B3: retargeted to Load a model to continue., Load it, and Use a.gguf instead.
   it("another model that is only loading is a refusal, not a wait: Send stays off", () => {
     show(chat(1, `local:${B}`), holding("ready", A));
     type("Hello there");
     expect((send() as HTMLButtonElement).disabled).toBe(true);
-    expect(box().placeholder).toBe("b.gguf is not loaded. Use a button above.");
-    expect(screen.getByRole("button", { name: "Load b.gguf" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Continue with a.gguf" })).toBeTruthy();
+    expect(box().placeholder).toBe("Load a model to continue.");
+    expect(screen.getByRole("button", { name: "Load it" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use a.gguf instead" })).toBeTruthy();
   });
 });

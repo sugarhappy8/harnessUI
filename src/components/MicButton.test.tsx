@@ -113,15 +113,15 @@ describe("MicButton", () => {
     const onSend = vi.fn();
     render(<Box onSend={onSend} />);
     const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-    const mic = screen.getByRole("button", { name: DICTATE.button.speak });
+    const mic = screen.getByRole("button", { name: DICTATE.button.name });
     expect(mic.title).toContain("Shift Space");
     await waitFor(() => expect(mic.getAttribute("data-dictate-ready")).toBe("true"));
     box.focus();
     box.setSelectionRange(5, 5);
     await act(async () => fireEvent.click(mic));
-    expect(screen.getByRole("button", { name: DICTATE.button.stop }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: DICTATE.button.nameStop }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText(DICTATE.listening("0:00"))).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.stop })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.nameStop })));
     await waitFor(() => expect(box.value).toBe("Hello and goodbye"));
     expect(recorders[0]!.stop).toHaveBeenCalled();
     expect(screen.getByText(DICTATE.checkIt)).toBeTruthy();
@@ -132,15 +132,49 @@ describe("MicButton", () => {
   // [0.5.0 B20.3] The button asks the app's one Mac check, not a copy of its own.
   it("names the keys with ⌘ on a Mac and Ctrl elsewhere", () => {
     render(<Box />);
-    expect(screen.getByRole("button", { name: DICTATE.button.speak }).title).toBe(
+    expect(screen.getByRole("button", { name: DICTATE.button.name }).title).toBe(
       `${DICTATE.button.speak} (Hold Ctrl Shift Space to speak)`,
     );
     cleanup();
     platform.mac = true;
     render(<Box />);
-    expect(screen.getByRole("button", { name: DICTATE.button.speak }).title).toBe(
+    expect(screen.getByRole("button", { name: DICTATE.button.name }).title).toBe(
       `${DICTATE.button.speak} (Hold ⌘ Shift Space to speak)`,
     );
+  });
+
+  it("B4.1: keeps the word Dictate, and a name that begins with it, in every phase", () => {
+    const check = (
+      phase: "idle" | "recording" | "working",
+      expectedName: string,
+      expectedTitle: string,
+    ) => {
+      useDictate.setState({ phase, where: phase === "idle" ? null : "chat" });
+      const r = render(<Box />);
+      const btn = screen.getByRole("button", { name: expectedName });
+      expect(btn.title).toBe(expectedTitle);
+      const tokens = btn.className.split(/\s+/);
+      expect(tokens).toContain("w-8");
+      expect(tokens).toContain("@min-[44rem]/box:w-auto");
+      expect(tokens.includes("text-danger")).toBe(phase === "recording");
+
+      const [iconSlot, wordSlot] = [...btn.children];
+      expect(iconSlot?.tagName).toBe("SPAN");
+      const iconTokens = iconSlot!.className.split(/\s+/);
+      expect(iconTokens).toContain("contents");
+      expect(iconTokens).toContain("@min-[44rem]/box:grid");
+      expect(iconTokens).toContain("@min-[44rem]/box:size-4");
+      expect(iconTokens).toContain("@min-[44rem]/box:shrink-0");
+      expect(iconTokens).toContain("@min-[44rem]/box:place-items-center");
+
+      expect(wordSlot?.tagName).toBe("SPAN");
+      expect(wordSlot?.textContent).toBe("Dictate");
+      expect(wordSlot?.className.split(/\s+/)).toEqual(["hidden", "@min-[44rem]/box:inline"]);
+      r.unmount();
+    };
+    check("idle", DICTATE.button.name, `${DICTATE.button.speak} (Hold Ctrl Shift Space to speak)`);
+    check("recording", DICTATE.button.nameStop, DICTATE.button.stop);
+    check("working", DICTATE.button.nameWorking, DICTATE.button.working);
   });
 
   it("with no speech model, says what it is and gets it in place, not in Voice", async () => {
@@ -148,7 +182,7 @@ describe("MicButton", () => {
     render(<Box />);
     const opened = vi.fn();
     window.addEventListener("app:open-voice", opened);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.speak })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.button.name })));
     expect(recorders).toHaveLength(0);
     expect(screen.getByText(DICTATE.needModel("1.0 GB"))).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: DICTATE.getModel })));
@@ -189,7 +223,7 @@ describe("MicButton", () => {
   it("is off while another box turns its words into text", () => {
     useDictate.setState({ phase: "working", where: "voice" });
     render(<Box />);
-    expect((screen.getByRole("button", { name: DICTATE.button.speak }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: DICTATE.button.name }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("records while the keys are held and finishes when one is let go", async () => {

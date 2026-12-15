@@ -17,6 +17,7 @@ import { useChatMode, type ApprovalModeName } from "../lib/approvalMode";
 import { MODE_LOOK } from "./AllowAllButton";
 import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 import { toErrorInfo, useApp } from "../store/app";
+import { openToolsPanel as openHeaderToolsPanel } from "../store/header";
 
 /** The chip when the chat has no folder (the file tools have nowhere to work). */
 export const NO_FOLDER = "No folder · Choose";
@@ -151,10 +152,18 @@ export function useWorkingFolderName(chatId: number | null): string | null {
   return working ? visiblePath(folderName(working.path)) : null;
 }
 
-/** Opens the Tools panel of the header the chip is in, as a click on its own button would. */
+/** Opens the Tools panel through the header store (0.5.0 B1.1). */
 export function openToolsPanel(from: HTMLElement | null) {
-  const scope: ParentNode = from?.closest("header") ?? document;
-  scope.querySelector<HTMLButtonElement>('button[title="Tools for this chat"]')?.click();
+  void from;
+  openHeaderToolsPanel();
+}
+
+/** [0.5.0 B1.1] Opens the folder picker to approve a folder for `chatId` and reloads the chat's
+ *  folders. Shared by FolderChip's "Add a folder…" and More's "Choose a folder…". */
+export function chooseFolder(chatId: number): void {
+  void (async () => {
+    if (await ipc.approveFolder(chatId)) await useChatFolders.getState().load(chatId);
+  })().catch((e) => useApp.getState().showError(toErrorInfo(e)));
 }
 
 const ITEM =
@@ -209,10 +218,7 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
       if (useApp.getState().activeChatId === chatId) await openChat(chatId);
       await reload();
     });
-  const add = () =>
-    run(async () => {
-      if (await ipc.approveFolder(chatId)) await reload();
-    });
+  const add = () => chooseFolder(chatId);
   const remove = (id: number) =>
     run(async () => {
       await ipc.removeApprovedFolder(id);
@@ -265,7 +271,7 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
             <span>{WHOLE_COMPUTER}</span>
           ) : working ? (
             <>
-              <bdi dir="ltr" className="max-w-[5rem] truncate @3xl:max-w-[14rem]">
+              <bdi dir="ltr" className="max-w-[5rem] truncate @3xl:max-w-[8rem]">
                 {name}
               </bdi>
               {list.length > 1 && (

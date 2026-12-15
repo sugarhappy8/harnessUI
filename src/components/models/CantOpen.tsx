@@ -229,7 +229,7 @@ export function CantOpenHint(props: { kind: string }) {
     <span
       data-hint="listing"
       title={tip}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-danger/40 px-2 py-0.5 text-[11px] text-danger"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-danger/40 px-2 py-0.5 text-xs text-danger"
     >
       <CircleSlash size={11} aria-hidden />
       {CANT_OPEN.short}

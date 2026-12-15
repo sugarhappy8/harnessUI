@@ -889,3 +889,32 @@ keeps no audio and no transcript.
 - **The pause setting.** *How long a pause ends my turn* (Settings → Voice, since 0.5.0) is stored
   on this computer with Voice's other settings and holds no audio: it only sets how long Talk
   waits in quiet before it sends what you said.
+
+## Chat export (0.5.0)
+
+*Export chat…* (in the chat header's *More* menu) and *Export all chats…* (*Settings → General →
+Your chats and data*) turn stored chats into Markdown files, offline web pages or printed PDFs on
+this computer, with no network use.
+
+- **Exported web pages run no script and load nothing.** Every `.html` page begins with a strict
+  Content Security Policy (`default-src 'none'; img-src data:; style-src 'unsafe-inline'`) and
+  `<meta name="referrer" content="no-referrer">`. Raw HTML from messages is escaped as text, only
+  `http://` and `https://` links become clickable links (with `rel="noopener noreferrer"` and
+  attribute escaping), and attached pictures are embedded as `data:` URLs within a size budget.
+  Printing from the main window sets the page into a sandboxed hidden `<iframe>`
+  (`allow-same-origin allow-modals`, no `allow-scripts`) through a dedicated Trusted Types policy
+  (`harnessui-export-print`) that accepts only HTML starting with that exact five-line head.
+- **No secrets or app folder paths.** Exports never read the keychain, never include system prompts
+  or tool images, keep `${secret:…}` placeholders as written, strip local paths from `local:` model
+  names, and replace the app's own data folder paths in exported text with `(the app's folder)`.
+  Export destinations cannot point inside the app's own folders.
+- **One temporary print page outside the app's folders.** When PDF export opens the system browser
+  (always on macOS, and on Windows or Linux when the webview cannot print), the page is written to
+  `~/Library/Caches/<identifier>/exports` on macOS, `%TEMP%\harnessui-export` on Windows, or
+  `~/.cache/<identifier>/exports` on Linux (mode 0700 on Unix), outside every app data folder. Only
+  prior `chat-<digits>.html` files inside that folder are removed before writing the next page.
+- **Artifacts in a `<name> files` folder.** When Markdown export includes attached files and
+  artifacts, HTML and SVG artifacts are written into `<name> files` as the model wrote them (the
+  same as *Save to file…*). Opening such a `.html` or `.svg` file directly in a browser runs its
+  scripts there; in the exported web page itself, HTML and Mermaid artifacts are shown as code
+  blocks and SVG artifacts as `<img>` pictures, which run no script.

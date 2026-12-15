@@ -257,4 +257,29 @@ describe("ApprovalModeMenu", () => {
     const text = [...APPROVAL_MODES.map((m) => m.description), ...Object.values(APPROVAL_HINTS)].join(" ");
     expect(text).not.toContain("!");
   });
+
+  it("B1: compact, Ask first is its icon named Approval mode: Ask first; Allow all and Full access keep their words", async () => {
+    mode[CHAT] = "ask";
+    await act(async () => {
+      render(<ApprovalModeMenu chatId={CHAT} compact />);
+    });
+    const askBtn = screen.getByRole("button", { name: "Approval mode: Ask first" });
+    expect(askBtn.textContent?.trim()).toBe("");
+    cleanup();
+
+    mode[CHAT] = "allowAll";
+    await act(async () => {
+      render(<ApprovalModeMenu chatId={CHAT} compact />);
+    });
+    const allowBtn = screen.getByRole("button", { name: "Allow all" });
+    expect(allowBtn.textContent).toContain("Allow all");
+    cleanup();
+
+    mode[CHAT] = "fullAccess";
+    await act(async () => {
+      render(<ApprovalModeMenu chatId={CHAT} compact />);
+    });
+    const fullBtn = screen.getByRole("button", { name: "Full access" });
+    expect(fullBtn.textContent).toContain("Full access");
+  });
 });

@@ -41,7 +41,7 @@ preview.useTalk = talkStore.useTalk;
 // sets the store as Talk would (its line, a level for the circle), with nothing listening. The
 // circle's tap and End act on the real store (End ends, as `end()` does from any phase).
 const { TALK } = words;
-const TALK_SHOWN: Record<string, { line: string; level?: number; notice?: string }> = {
+const TALK_SHOWN: Record<string, { line: string; level?: number; notice?: string; pauseFix?: "load" | "choose" | "retry" | null }> = {
   checking: { line: TALK.checking },
   listening: { line: TALK.listening, level: 0.35 },
   hearing: { line: TALK.hearing, level: 0.86 },
@@ -49,8 +49,10 @@ const TALK_SHOWN: Record<string, { line: string; level?: number; notice?: string
   thinking: { line: TALK.thinking },
   speaking: { line: TALK.speaking },
   waiting: { line: TALK.waiting },
-  paused: { line: TALK.pausedIdle },
-  failed: { line: TALK.sendFailed("The model stopped while it was loading. Choose Load at the top to try again.") },
+  paused: { line: TALK.pausedIdle, pauseFix: null },
+  failed: { line: TALK.sendFailed("The model stopped while it was loading."), pauseFix: "retry" },
+  // [0.5.0 B5.1] Paused on model-not-loaded with the Load model fix button.
+  failedLoad: { line: TALK.sendFailed("No model is loaded."), pauseFix: "load" },
   // [0.5.0 A8.1] Listening, with the notice for words dropped as made up.
   notCaught: { line: TALK.listening, level: 0.35, notice: TALK.notCaught },
 };
@@ -65,7 +67,7 @@ preview.showTalk = async (phase: string, mode?: string) => {
     if (chatId === null) throw new Error("no chat is open to put in an approval mode");
     await approvalStore.useApprovalMode.getState().setMode(chatId, mode as never);
   }
-  const talkPhase = phase === "failed" ? "paused" : phase === "notCaught" ? "listening" : phase;
+  const talkPhase = phase === "failed" || phase === "failedLoad" ? "paused" : phase === "notCaught" ? "listening" : phase;
   talkStore.useTalk.setState({
     phase: talkPhase as never,
     line: shown.line,
@@ -73,7 +75,8 @@ preview.showTalk = async (phase: string, mode?: string) => {
     needs: [],
     notice: shown.notice ?? null,
     // Why Talk paused, which decides the colour and the hint: 60 s of quiet, or a failure.
-    pausedBy: phase === "paused" ? "idle" : phase === "failed" ? "failure" : null,
+    pausedBy: phase === "paused" ? "idle" : phase === "failed" || phase === "failedLoad" ? "failure" : null,
+    pauseFix: shown.pauseFix ?? null,
     chatId,
   });
 };

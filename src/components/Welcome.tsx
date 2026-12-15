@@ -16,6 +16,7 @@ import { APP_NAME } from "../lib/app";
 import { backendWords, loadStageWords, readyLine } from "../lib/words";
 import { runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
+import { CHAT_COLUMN } from "./chatStyles";
 import { visiblePath } from "./FolderChip";
 import { GHOST_BUTTON, NOTICE_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
@@ -178,7 +179,7 @@ export function Welcome() {
     // [0.3.0 P1] With room to spare there with nothing loaded (the tallest card), also in the
     // wider fonts of Windows and macOS: the gaps, the mark and the cards' padding a step smaller.
     <div className="flex min-h-full flex-col justify-center px-4 py-3">
-      <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3">
+      <div className={`mx-auto flex w-full ${CHAT_COLUMN} flex-col items-center gap-3`}>
         <div className="enter flex flex-col items-center gap-2 text-center">
           <BrandMark size={44} glow />
           <h1 className="text-2xl font-semibold tracking-tight">
@@ -208,7 +209,7 @@ export function Welcome() {
 export function EmptyChat() {
   return (
     <div className="px-4 py-12">
-      <div className="mx-auto flex max-w-4xl flex-col items-center gap-5">
+      <div className={`mx-auto flex ${CHAT_COLUMN} flex-col items-center gap-5`}>
         <div className="enter flex flex-col items-center gap-2 text-center">
           <BrandMark size={40} glow />
           <p className="text-title">Send a message to start.</p>

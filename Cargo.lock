@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -141,7 +141,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "agent",
  "async-trait",
@@ -162,6 +162,7 @@ dependencies = [
  "net",
  "objc2",
  "policy",
+ "pulldown-cmark",
  "rand 0.9.5",
  "regex",
  "reqwest",
@@ -640,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "browser"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -961,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "computer"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1182,7 +1183,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3453,7 +3454,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-host"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3574,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "models"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -3680,7 +3681,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "http",
  "hyper-util",
@@ -4548,7 +4549,7 @@ dependencies = [
 
 [[package]]
 name = "policy"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dunce",
  "libc",
@@ -4742,6 +4743,24 @@ dependencies = [
  "tempfile",
  "unarray",
 ]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "pulldown-cmark-escape",
+ "unicase",
+]
+
+[[package]]
+name = "pulldown-cmark-escape"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "pxfm"
@@ -5015,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "reverse"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "dunce",
@@ -5155,7 +5174,7 @@ dependencies = [
 
 [[package]]
 name = "runtime"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures-util",
  "libc",
@@ -5441,7 +5460,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "search"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "dom_query 0.28.0",
@@ -5951,7 +5970,7 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
 name = "store"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "apple-native-keyring-store",
  "jiff 0.2.46",
@@ -7118,7 +7137,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tools"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7439,6 +7458,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
+
+[[package]]
 name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7522,7 +7547,7 @@ dependencies = [
 
 [[package]]
 name = "usage"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "libc",
  "objc2-core-foundation",
@@ -7606,7 +7631,7 @@ dependencies = [
 
 [[package]]
 name = "voice"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "rubato",
  "symphonia",

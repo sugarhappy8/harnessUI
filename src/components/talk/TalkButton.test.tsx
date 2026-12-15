@@ -84,4 +84,14 @@ describe("TalkButton", () => {
     render(<TalkButton disabled />);
     expect(button().disabled).toBe(true);
   });
+
+  it("B4.1: shows the word Talk beside the icon and keeps its name and tooltip", () => {
+    render(<TalkButton />);
+    const btn = button();
+    expect(btn.getAttribute("title")).toBeNull();
+    const word = btn.lastElementChild;
+    expect(word?.tagName).toBe("SPAN");
+    expect(word?.textContent).toBe(TALK.word);
+    expect(word?.className.split(/\s+/)).toEqual(["hidden", "@min-[44rem]/box:inline"]);
+  });
 });

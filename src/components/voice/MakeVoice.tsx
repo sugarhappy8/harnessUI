@@ -519,7 +519,7 @@ export function MakeVoice() {
                     {i > 0 && <ChevronRight size={14} aria-hidden className="text-fg-subtle" />}
                     <span
                       className={clsx(
-                        "grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums",
+                        "grid size-5 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums",
                         now ? "bg-accent text-accent-fg" : past ? "bg-accent/15 text-accent" : "bg-bg-muted text-fg-muted",
                       )}
                     >

@@ -40,14 +40,14 @@ export function ChangedFiles(props: { files: ChangedFile[]; notListed: number })
             >
               <span
                 className={
-                  "mt-0.5 w-12 shrink-0 text-[11px] " +
+                  "mt-0.5 w-12 shrink-0 text-xs " +
                   (f.kind === "deleted" ? "text-danger" : f.kind === "created" ? "text-success" : "text-fg-muted")
                 }
               >
                 {KIND[f.kind]}
               </span>
               <span className="min-w-0 flex-1 font-mono text-xs break-all">{f.shown}</span>
-              <span className="shrink-0 text-[11px] text-fg-muted">
+              <span className="shrink-0 text-xs text-fg-muted">
                 {copied === f.path ? "copied" : <Copy size={12} className="opacity-0 group-hover:opacity-100" aria-hidden />}
               </span>
             </button>

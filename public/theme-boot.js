@@ -15,4 +15,12 @@ Object.freeze(Object.prototype);
   } catch (e) {
     // Storage can be unavailable: the system's colours until the app has loaded.
   }
+  try {
+    var size = window.localStorage.getItem("textSize");
+    if (size === "90" || size === "100" || size === "110" || size === "125" || size === "150") {
+      document.documentElement.style.fontSize = size + "%";
+    }
+  } catch (e) {
+    // Storage can be unavailable: the default text size until the app has loaded.
+  }
 })();

@@ -31,7 +31,7 @@ Query flags: `?view=studio` (open Studio), `?empty=1` (first use: nothing instal
 endpoint, no runs), `&fits=0` with it (nothing in the catalog fits this computer either),
 `&pictures=1` with it (the picture models stay installed; no video model is installed or fits),
 `?cantopen=1` also shows Browse's Recommended for this computer, estimated sizes and fit on search rows, and a catalog name for the first chat model. It opens Models (`window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))`, or `installed`, `compare`) on the owner's Inkling 2 repository with its real file list and a made-up kind this version does not know (`mock/chatModels.ts`): a search card with the hint, the repository's page, an Installed row and a Compare column for a model that cannot open yet, beside one that opens, `&checks=slow|mixed|limited` with it (how the checks of a repository page's files answer once the page shows: never, so the rows say "Checking…"; with one file in an early layout and one not read in time; or with no verdict, as under a Hugging Face rate limit; left out, at once, every file opens), `?notice=0` (the local-model notice never accepted, so the first download shows it),
-`?firstrun=voice` (the chat's first run, whose *I have a GGUF file* picks a voice model's file,
+`?firstrun=voice` (the chat's first run, whose *Use a model file from this computer* picks a voice model's file,
 which the backend refuses), `?firstrun=models` (the first run with three untested suggestions: a long
 "good for" list with a publisher's quote, one already downloaded, one that does not fit).
 `?names=1` puts a repository whose files share their names first among the picture results
@@ -465,13 +465,13 @@ open, listing a model downloading, a LoRA downloading and a model ready to use (
 LoRAs button with two LoRAs added to SDXL, one of them for another model type (Task U8) · `mf`
 (file `m-model-files`) the side panel's Files for the untested model (flux-dev-copy, set up as
 SDXL), with Z-Image picked as its type: the plan of what that downloads, before it starts · `g` gallery grid (top) · `g2` grid as it opens · `g3` the grid's Select mode with two tiles ticked and its bar of actions (Task U9) · `g4` a tile's actions and prompt, shown as the keyboard reaches it (Task U9) · `h` viewer · `i`, `i2`
-Settings -> Studio · `j` main view at 900x650 · `k` Video tab · `o` the SDXL inpainting model
+Settings -> Studio · `i3` (`i3-settings-local-models`) Settings -> Local models, `i4` (`i4-settings-mcp`) Settings -> MCP servers, `i5` (`i5-settings-diagnostics`) Settings -> Diagnostics, `i6` (`i6-settings-computer`) Settings -> Computer use (0.5.0 E10.2) · `j` main view at 900x650 · `k` Video tab · `o` the SDXL inpainting model
 chosen, with its Picture to change and Mask zones · `n` *Add a model file*, from the model
 sheet's foot, with the file read · `q` the model sheet at 900x650 (a full-height sheet) ·
 `z1`, `z2` first use (empty, the model sheet) · `z3` no model on this computer and none that fits
 (`?empty=1&fits=0`): *Get models* (Task U9) · `z4` first use's button, which opens the model that fits in
 its detail panel (Task U9) · `z5` the Video tab with picture models installed and no video model
-(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'` · `e1-zoom150-<state>-<size>`, the app at 150% in each of the three sizes (E1.1), the states above, run with `--only 'e1-*'`. `e10-crash-details-1200`, `-1024` and `-720`: a model's page that cannot be drawn (`?real=1&crash=detail`), with its Details open and Copy details under the text (E10.1), run with `--only 'e10-*'`.
+(`?empty=1&pictures=1`): "No video models on this computer yet" (U9 fix round 1) · `x1` chat, `x2` chat model menu, `x3` Models dialog (for comparison) · `x4-720` (file `x4-models-dialog-720`), `x4-1200` and `x4-1024`: the Models dialog at each size, its title and Close models on screen (A4), run with `--only 'x4-*'` · `e1-zoom150-<state>-<size>`, the app at 150% in each of the three sizes (E1.1), the states above, run with `--only 'e1-*'`. `e10-crash-details-1200`, `-1024` and `-720`: a model's page that cannot be drawn (`?real=1&crash=detail`), with its Details open and Copy details under the text (E10.1), run with `--only 'e10-*'` · `c2-header-<size>`, `c2-export-<size>`, `c2-export-pdf-<size>` (Mac platform browser fallback line), `c2-data-<size>`, `c2-data-running-<size>` (`?export=slow`), `c2-data-done-<size>`: chat export in More, Export this chat, PDF browser line, and Settings → General → Your chats and data (C2.2), run with `--only 'c2-*'`.
 
 ## Updating it for a redesign
 

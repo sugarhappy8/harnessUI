@@ -110,9 +110,9 @@ describe("the composer", () => {
       await showVoice({ models: models([KOKORO]) });
       const bar = within(within(composer()).getByRole("toolbar", { name: "Voice and model" }));
       const buttons = bar.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
-      expect(buttons.indexOf("Speak instead of typing")).toBe(buttons.indexOf("Model: Kokoro 82M") + 1);
-      await act(async () => fireEvent.click(bar.getByRole("button", { name: "Speak instead of typing" })));
-      await act(async () => fireEvent.click(bar.getByRole("button", { name: "Stop and turn into text" })));
+      expect(buttons.indexOf("Dictate: speak instead of typing")).toBe(buttons.indexOf("Model: Kokoro 82M") + 1);
+      await act(async () => fireEvent.click(bar.getByRole("button", { name: "Dictate: speak instead of typing" })));
+      await act(async () => fireEvent.click(bar.getByRole("button", { name: "Dictate: stop and turn into text" })));
       await act(async () => wait(20));
       expect(useVoice.getState().text).toBe("Good evening.");
       expect(bar.getByRole("button", { name: "Create" }).hasAttribute("disabled")).toBe(false);
@@ -121,6 +121,12 @@ describe("the composer", () => {
       setRecorderFactory(null);
       useDictate.setState({ status: null, phase: "idle", where: null, notice: null });
     }
+  });
+
+  it("B4.1: Voice's microphone has no container to draw its word in", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    expect(composer().querySelector("[class*='@container/box']")).toBeNull();
+    expect(composer().className).not.toContain("@container/box");
   });
 
   it("keeps what is typed, and takes the cursor when Voice is opened by its key", async () => {

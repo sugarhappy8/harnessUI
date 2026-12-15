@@ -39,7 +39,7 @@ vi.mock("../lib/ipc", () => ipcMock);
 // 0.1.0 Studio: Stop Studio job stops the local run holding the graphics card.
 vi.mock("./studio/api");
 
-const { RuntimeIndicator, runtimeNotes, partOnProcessor } = await import("./RuntimeIndicator");
+const { RuntimeIndicator, runtimeNotes, partOnProcessor, compactStatus, chipMeter } = await import("./RuntimeIndicator");
 const { useApp } = await import("../store/app");
 const { useRestartNote, useWaiting } = await import("../store/modelChange");
 const { useApprovalMode } = await import("../lib/approvalMode");
@@ -761,7 +761,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
       const shown = screen.getByText(words);
       expect(shown.className).toContain("@max-xl:hidden");
       expect((shown.nextElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
-      expect(load.className).not.toContain("hidden");
+      expect(load.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
       cleanup();
     }
   });
@@ -1120,7 +1120,7 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     // The grey dot it replaces is gone: the model's own dot is on its name now.
     expect(menu.querySelector(".rounded-full")).toBeNull();
     expect(menu.getAttribute("aria-label")).toBe("Model menu");
-    expect(load.className).not.toContain("hidden");
+    expect(load.className.split(" ").filter((c) => c === "hidden" || c.endsWith(":hidden"))).toEqual([]);
     expect((load.previousElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
   });
 
@@ -1208,10 +1208,16 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
     const box = load.closest("[data-lines-below]") as HTMLElement;
     expect(box).not.toBeNull();
     expect(box.contains(screen.getByRole("status"))).toBe(true);
-    // The first line is 24 pixels high (the menu's button), 4 pixels down: its centre is the chip's.
-    expect(classes(box)).toContain("@min-[22.25rem]:pt-1");
+    // [0.5.0 B2.3] Non-quiet Load is a 32 px button (LOAD_BUTTON), so no 4 px top offset;
+    // the 24 px quiet line keeps @min-[22.25rem]:pt-1.
+    expect(classes(box)).not.toContain("@min-[22.25rem]:pt-1");
     expect(classes(box)).not.toContain("pt-1");
     expect(classes(load.parentElement)).toContain("min-h-6");
+    cleanup();
+    useApp.setState({ runtime: status({ reloadWaiting: true }), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator quiet />);
+    const quietBox = document.querySelector("[data-lines-below]") as HTMLElement;
+    expect(classes(quietBox)).toContain("@min-[22.25rem]:pt-1");
   });
 
   it("puts Studio's wait beside a chat whose model is not loaded on the chip's centre line, Stop on its first line", async () => {
@@ -1251,5 +1257,336 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
       expect(sentence.hasAttribute("title")).toBe(false);
       cleanup();
     }
+  });
+});
+
+describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
+  const A = "local:/models/a.gguf";
+  const B = "local:/models/b.gguf";
+  const CLOUD = "provider:2:anthropic/claude-sonnet-4.5";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.shareStatus.mockResolvedValue(SHARE_OFF);
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+    useStudio.setState({ live: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ generation: null, detail: null, runtime: null, modelOptions: [] });
+    useWaiting.setState({ change: null, kind: null, path: null });
+    useRestartNote.setState({ shown: false });
+  });
+
+  it("B1: compactStatus gives each state its dot, word and name", () => {
+    const base = {
+      runtime: status(),
+      modelRef: A,
+      waiting: false,
+      switchPath: null,
+      cantOpen: false,
+      hasNotes: false,
+      hasExtra: false,
+    };
+    // ready, nothing under it (including no usage number)
+    expect(compactStatus(base)).toEqual({ kind: "ready", dot: null, word: null, label: "Model ready" });
+    // ready with a note
+    expect(compactStatus({ ...base, hasNotes: true })).toEqual({
+      kind: "readyNote",
+      dot: "amber",
+      word: null,
+      label: "Model ready, with a note",
+    });
+    // loading with percentage and before percentage
+    expect(compactStatus({ ...base, runtime: status({ state: "starting", progress: 0.45 }) })).toEqual({
+      kind: "loading",
+      dot: "spinner",
+      word: "45%",
+      label: "Loading the model, 45%",
+    });
+    expect(compactStatus({ ...base, runtime: status({ state: "starting", progress: null }) })).toEqual({
+      kind: "loading",
+      dot: "spinner",
+      word: "Loading",
+      label: "Loading the model",
+    });
+    // failed
+    expect(compactStatus({ ...base, runtime: status({ state: "failed" }) })).toEqual({
+      kind: "failed",
+      dot: "red",
+      word: "Didn't load",
+      label: "Didn't load",
+    });
+    // can't open
+    expect(compactStatus({ ...base, modelRef: B, cantOpen: true })).toEqual({
+      kind: "cantOpen",
+      dot: "red",
+      word: "Can't open",
+      label: "Can't open",
+    });
+    // not loaded (another chat's model ready)
+    expect(compactStatus({ ...base, modelRef: B })).toEqual({
+      kind: "notLoaded",
+      dot: null,
+      word: "Not loaded",
+      label: "Not loaded",
+    });
+    // unloading
+    expect(compactStatus({ ...base, runtime: status({ state: "stopping" }) })).toEqual({
+      kind: "unloading",
+      dot: "spinner",
+      word: "Unloading",
+      label: "Unloading",
+    });
+    // waiting wins over ready, ready with a note, and not loaded
+    expect(compactStatus({ ...base, waiting: true })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    expect(compactStatus({ ...base, hasNotes: true, waiting: true })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    expect(compactStatus({ ...base, modelRef: B, waiting: true })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    // waiting for Studio
+    expect(compactStatus({ ...base, modelRef: B, runtime: status({ waitingForStudio: true }) })).toEqual({
+      kind: "waiting",
+      dot: "amber",
+      word: "Waiting",
+      label: "Waiting",
+    });
+    // endpoint chat with/without extra
+    expect(compactStatus({ ...base, modelRef: CLOUD, hasExtra: true })).toEqual({
+      kind: "endpoint",
+      dot: null,
+      word: null,
+      label: "How much it can remember",
+    });
+    expect(compactStatus({ ...base, modelRef: CLOUD, hasExtra: false })).toBeNull();
+  });
+
+  it("B1: the chip draws the bar only with both a usage number and a context size; otherwise the empty track or the Gauge icon, never an empty button", () => {
+    expect(chipMeter(4000, 16000)).toEqual({ kind: "bar", pct: 25, tone: "bg-accent" });
+    expect(chipMeter(12000, 16000)).toEqual({ kind: "bar", pct: 75, tone: "bg-warning" });
+    expect(chipMeter(15000, 16000)).toEqual({ kind: "bar", pct: 94, tone: "bg-danger" });
+    expect(chipMeter(null, 16000)).toEqual({ kind: "empty" });
+    expect(chipMeter(4000, null)).toEqual({ kind: "gauge" });
+    expect(chipMeter(null, null)).toEqual({ kind: "gauge" });
+
+    // Drawn chip: used + nCtx -> bar
+    useApp.setState({ runtime: status(), detail: chat(A), modelOptions: [] });
+    const { rerender } = render(
+      <RuntimeIndicator compact used={4000} nCtx={16000} meterTitle="How much it can remember: 4,000 of 16,000 tokens used" />,
+    );
+    let btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='bar']")).toBeTruthy();
+
+    // used null + nCtx known -> empty track
+    rerender(<RuntimeIndicator compact used={null} nCtx={16000} meterTitle={null} />);
+    btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='empty']")).toBeTruthy();
+
+    // used known + nCtx null -> Gauge, tooltip, no "tokens" text
+    rerender(
+      <RuntimeIndicator compact used={4000} nCtx={null} meterTitle="How much it can remember: 4,000 tokens used (about 3,000 words)" />,
+    );
+    btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='gauge']")).toBeTruthy();
+    expect(btn.title).toBe("How much it can remember: 4,000 tokens used (about 3,000 words)");
+    expect(btn.textContent).not.toContain("tokens");
+
+    // both null -> Gauge
+    rerender(<RuntimeIndicator compact used={null} nCtx={null} meterTitle={null} />);
+    btn = screen.getByRole("button", { name: "Model ready" });
+    expect(btn.querySelector("[data-chip-meter='gauge']")).toBeTruthy();
+
+    // endpoint chat with used known and nCtx null -> Gauge named "How much it can remember"
+    act(() => {
+      useApp.setState({ runtime: status(), detail: chat(CLOUD), modelOptions: [] });
+    });
+    rerender(
+      <RuntimeIndicator
+        compact
+        extra={<span>4,000 tokens</span>}
+        used={4000}
+        nCtx={null}
+        meterTitle="How much it can remember: 4,000 tokens used"
+      />,
+    );
+    const ep = screen.getByRole("button", { name: "How much it can remember" });
+    expect(ep.querySelector("[data-chip-meter='gauge']")).toBeTruthy();
+    expect(ep.textContent).not.toContain("tokens");
+  });
+
+  it("B1: the compact chip keeps the model settings host mounted while its popover is closed", async () => {
+    const { openModelSettings } = await import("./ModelSettings");
+    useApp.setState({ runtime: status(), detail: chat(A), modelOptions: [] });
+    render(<RuntimeIndicator compact used={null} nCtx={16000} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => {
+      openModelSettings("/models/a.gguf");
+    });
+    expect(ipcMock.modelLoadInfo).toHaveBeenCalledWith("/models/a.gguf");
+  });
+
+  it("B1: after a restart the chip shows its note, and once a reply ends the note and the amber dot go with the popover closed", () => {
+    const withMsg: ChatDetail = {
+      ...chat(A),
+      messages: [
+        {
+          id: 1,
+          parentId: null,
+          role: "user",
+          text: "hi",
+          reasoning: null,
+          status: "complete",
+          modelRef: null,
+          promptTokens: null,
+          completionTokens: null,
+          tokensPerSecond: null,
+          error: null,
+          createdAt: 0,
+          siblingIds: [1],
+          imageIds: [],
+          documents: [],
+          toolCalls: [],
+          toolResult: null,
+        },
+      ],
+    };
+    useRestartNote.setState({ shown: true });
+    useApp.setState({ runtime: status(), detail: withMsg, modelOptions: [], generation: null });
+    render(<RuntimeIndicator compact used={1000} nCtx={32768} />);
+    expect(document.querySelector("[data-header-status='readyNote']")).toBeTruthy();
+
+    // Start then finish a generation without ever opening the popover.
+    act(() => {
+      useApp.setState({
+        generation: {
+          chatId: 1,
+          text: "hello",
+          reasoning: "",
+          tools: [],
+          notes: [],
+          step: 0,
+          since: null,
+          contextUsed: null,
+          promptTokens: null,
+          completionTokens: null,
+          nCtx: null,
+          tokensPerSecond: null,
+        },
+      });
+    });
+    act(() => {
+      useApp.setState({ generation: null });
+    });
+    expect(useRestartNote.getState().shown).toBe(false);
+    expect(document.querySelector("[data-header-status='ready']")).toBeTruthy();
+    expect(document.querySelector("[data-header-status='readyNote']")).toBeNull();
+  });
+
+  it("B3: quiet, the not-loaded line shows no words and no Load, keeps its title, and keeps the Model menu", async () => {
+    useApp.setState({ runtime: status(), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator quiet />);
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    const quietEl = document.querySelector("[data-header-quiet]") as HTMLElement;
+    expect(quietEl).toBeTruthy();
+    expect(quietEl.getAttribute("title")).toBe("Not loaded");
+    // Only sr-only text, no visible words.
+    const srOnly = quietEl.querySelector(".sr-only");
+    expect(srOnly?.textContent).toBe("Not loaded");
+    const menuBtn = screen.getByRole("button", { name: "Model menu" });
+    expect(menuBtn.textContent?.trim()).toBe("");
+    await openMenu();
+    const unloadItem = screen.getByRole("menuitem", { name: /Unload a\.gguf to free memory/ });
+    await click(unloadItem);
+    expect(ipcMock.unloadModel).toHaveBeenCalledWith(true);
+
+    // Nothing loaded: no button at all.
+    cleanup();
+    useApp.setState({
+      runtime: status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }),
+      detail: chat(B),
+      modelOptions: [],
+    });
+    render(<RuntimeIndicator quiet />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(document.querySelector("[title='Not loaded']")).toBeTruthy();
+  });
+
+  it("B3: quiet with a change waiting keeps the waiting line and its Cancel", async () => {
+    useWaiting.setState({ change: "switch", kind: "switch" });
+    useApp.setState({ runtime: status({ reloadWaiting: true }), detail: chat(B), modelOptions: [] });
+    await act(async () => {
+      render(<RuntimeIndicator quiet />);
+    });
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Changes the model when the reply ends");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("B3: compact and quiet, the header draws the quiet line in place of the status chip; a waiting change keeps the Waiting chip", async () => {
+    useApp.setState({ runtime: status(), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator compact quiet />);
+    expect(document.querySelector("[data-header-status]")).toBeNull();
+    expect(document.querySelector("[data-header-quiet]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Model menu" })).toBeTruthy();
+    cleanup();
+
+    // Waiting change keeps the Waiting chip, whose popover renders Status quiet + waiting line.
+    useWaiting.setState({ change: "switch", kind: "switch" });
+    useApp.setState({ runtime: status({ reloadWaiting: true }), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator compact quiet />);
+    const chip = screen.getByRole("button", { name: "Waiting" });
+    expect(chip.getAttribute("data-header-status")).toBe("waiting");
+    await click(chip);
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("B2: Load in the not-loaded line is a bordered button", async () => {
+    const { HEADER_CONTROL } = await import("./ui/styles");
+    const pickModel = vi.fn(async () => undefined);
+    useApp.setState({ runtime: status(), detail: chat(B), modelOptions: [], pickModel });
+    render(<RuntimeIndicator />);
+    const load = screen.getByRole("button", { name: "Load" });
+    const cls = load.className.split(" ");
+    for (const c of [...HEADER_CONTROL.split(" "), "border", "border-border", "bg-surface", "px-2.5"]) {
+      expect(cls, c).toContain(c);
+    }
+    expect(cls).not.toContain("underline");
+    expect(load.closest("[title='Not loaded']")).toBeTruthy();
+    await click(load);
+    expect(pickModel).toHaveBeenCalledWith(B);
+  });
+
+  it("B2: Choose another model for a file this version can't open is the same bordered button, and Open Voice stays a link", async () => {
+    const { HEADER_CONTROL } = await import("./ui/styles");
+    useApp.setState({
+      runtime: status(),
+      detail: chat(B),
+      modelOptions: [{ ref: B, label: "b.gguf", source: "local", contextLength: null, cantOpen: true, cantOpenWhy: "voice" }],
+    });
+    render(<RuntimeIndicator />);
+    const choose = screen.getByRole("button", { name: "Choose another model" });
+    const cls = choose.className.split(" ");
+    for (const c of [...HEADER_CONTROL.split(" "), "border", "border-border", "bg-surface", "px-2.5"]) {
+      expect(cls, c).toContain(c);
+    }
+    expect(cls).not.toContain("underline");
+    const voice = screen.getByRole("button", { name: "Open Voice" });
+    expect(voice.className.split(" ")).toContain("underline");
   });
 });

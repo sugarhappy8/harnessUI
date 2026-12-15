@@ -1,7 +1,8 @@
-// [0.4.0 A3] The buttons above the message box when the chat's model is not the one loaded.
+// [0.5.0 B3.1, B3.2] The not-loaded card above the message box, gateShows, and middle-cut names.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { RuntimeStatus } from "../lib/types";
+import { CHAT_WORDS } from "../lib/words";
 
 const ipcMock = vi.hoisted(() => ({
   isTauri: () => false,
@@ -14,10 +15,12 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../lib/ipc", () => ipcMock);
 
 const { useApp } = await import("../store/app");
-const { ModelGate } = await import("./ModelGate");
+const { ModelGate, gateShows } = await import("./ModelGate");
 
 const A = "/models/a.gguf";
 const B = "/models/b.gguf";
+const LONG_A = "/models/Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q4_K_M.gguf";
+const LONG_B = "/models/Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf";
 
 function runtime(state: RuntimeStatus["state"], modelPath: string | null): RuntimeStatus {
   return { state, modelPath } as RuntimeStatus;
@@ -32,60 +35,84 @@ function gate(over: Partial<Parameters<typeof ModelGate>[0]> = {}) {
 const pickModel = vi.fn(async () => undefined);
 beforeEach(() => {
   pickModel.mockClear();
-  useApp.setState({ runtime: runtime("ready", A), pickModel });
+  useApp.setState({ runtime: runtime("ready", A), pickModel, modelOptions: [] });
 });
 afterEach(cleanup);
 
-describe("ModelGate", () => {
-  // [0.5.0 E1.1] In a window made short by a zoom (480 px high at 150% is 320), the gate's rows, each
-  // one or two lines long, left the message box no room: its Send button was under the window's
-  // edge. Under 28rem high (no window at 100% is) the sentence that the message box says again
-  // leaves the picture (a screen reader still has it), and the gate takes at most 35% of the
-  // window's height and scrolls inside that; its padding leaves room for a button's focus ring,
-  // which a scroller would cut.
-  it("in a short window drops its sentence from the picture and takes at most 35% of the height", () => {
-    gate();
-    const classes = screen.getByRole("group", { name: "Model for this chat" }).className.split(/\s+/);
-    expect(classes).toContain("max-h-[35vh]");
-    expect(classes).toContain("overflow-y-auto");
-    expect(classes).toContain("p-0.5");
-    expect(classes).toContain("-m-0.5");
-    expect(screen.getByText("b.gguf is not loaded.").className.split(/\s+/)).toContain("[@media(max-height:28rem)]:sr-only");
-  });
-
-  // [0.5.0 E1.1, review] Even so the two buttons stood one above the other, a row of 44 px each at
-  // 150% in the smallest window, and in a chat on a model that is not loaded the messages were left
-  // with next to nothing. In a short window they share one row, each cut with an ellipsis where its
-  // name is too long for half the row (its tooltip and its words for a screen reader keep the
-  // whole name); one button on its own keeps its own width.
-  it("in a short window puts Load and Continue on one row, each cut with an ellipsis", () => {
+describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
+  it("B3: says which model the chat uses, with one Load it button", () => {
+    useApp.setState({ runtime: runtime("stopped", null) });
     gate();
     const group = screen.getByRole("group", { name: "Model for this chat" });
-    expect(group.className.split(/\s+/)).toContain("[@media(max-height:28rem)]:flex-nowrap");
-    for (const name of ["Load b.gguf", "Continue with a.gguf"]) {
-      const classes = screen.getByRole("button", { name }).className.split(/\s+/);
-      // A button is `inline-flex`, which draws no ellipsis: a block does.
-      expect(classes, name).toContain("[@media(max-height:28rem)]:block");
-      expect(classes, name).toContain("[@media(max-height:28rem)]:min-w-0");
-      expect(classes, name).toContain("[@media(max-height:28rem)]:truncate");
-      // Not stretched to the row, so a button on its own is as wide as its words.
-      expect(classes, name).not.toContain("[@media(max-height:28rem)]:flex-1");
-    }
-    // The whole name is still there for the pointer and for a screen reader.
-    expect(screen.getByRole("button", { name: "Load b.gguf" }).getAttribute("title")).toContain("b.gguf");
-  });
-
-  it("offers Load and Continue when another model is ready", () => {
-    gate();
-    expect(screen.getByRole("group", { name: "Model for this chat" })).toBeTruthy();
-    expect(screen.getByText("b.gguf is not loaded.")).toBeTruthy();
-    expect(buttons()).toEqual(["Load b.gguf", "Continue with a.gguf"]);
-    fireEvent.click(screen.getByRole("button", { name: "Continue with a.gguf" }));
-    expect(pickModel).toHaveBeenLastCalledWith(`local:${A}`);
-    fireEvent.click(screen.getByRole("button", { name: "Load b.gguf" }));
+    expect(group.className).toContain("rounded-2xl");
+    expect(group.querySelector("[aria-hidden='true']")).toBeTruthy();
+    expect(group.textContent).toContain("This chat uses b.gguf.");
+    expect(buttons()).toEqual(["Load it"]);
+    const loadBtn = screen.getByRole("button", { name: "Load it" });
+    expect(loadBtn.classList.contains("btn-primary")).toBe(true);
+    expect(loadBtn.title).toBe(CHAT_WORDS.modelGate.loadHintFree("b.gguf"));
+    fireEvent.click(loadBtn);
     expect(pickModel).toHaveBeenLastCalledWith(`local:${B}`);
   });
 
+  it("B3: offers Use X instead as a link when another model is loaded", () => {
+    // Another model ready.
+    gate();
+    expect(buttons()).toEqual(["Load it", "Use a.gguf instead"]);
+    const loadBtn = screen.getByRole("button", { name: "Load it" });
+    expect(loadBtn.title).toBe(CHAT_WORDS.modelGate.loadHint("b.gguf"));
+    const insteadBtn = screen.getByRole("button", { name: "Use a.gguf instead" });
+    expect(insteadBtn.classList.contains("underline")).toBe(true);
+    expect(insteadBtn.classList.contains("btn-primary")).toBe(false);
+    fireEvent.click(insteadBtn);
+    expect(pickModel).toHaveBeenLastCalledWith(`local:${A}`);
+    cleanup();
+
+    // Another model starting.
+    useApp.setState({ runtime: runtime("starting", A) });
+    gate();
+    expect(buttons()).toEqual(["Load it", "Use a.gguf instead"]);
+    cleanup();
+
+    // Another model failed: Load it only.
+    useApp.setState({ runtime: runtime("failed", A) });
+    gate();
+    expect(buttons()).toEqual(["Load it"]);
+  });
+
+  it("B3: gateShows agrees with the card in every state", () => {
+    const cases: Array<{
+      name: string;
+      modelRef: string | null;
+      rt: RuntimeStatus | null;
+      cantOpen: boolean;
+      switching: boolean;
+      expected: boolean;
+    }> = [
+      { name: "stopped", modelRef: `local:${B}`, rt: runtime("stopped", null), cantOpen: false, switching: false, expected: true },
+      { name: "other ready", modelRef: `local:${B}`, rt: runtime("ready", A), cantOpen: false, switching: false, expected: true },
+      { name: "other starting", modelRef: `local:${B}`, rt: runtime("starting", A), cantOpen: false, switching: false, expected: true },
+      { name: "other failed", modelRef: `local:${B}`, rt: runtime("failed", A), cantOpen: false, switching: false, expected: true },
+      { name: "own ready", modelRef: `local:${B}`, rt: runtime("ready", B), cantOpen: false, switching: false, expected: false },
+      { name: "own starting", modelRef: `local:${B}`, rt: runtime("starting", B), cantOpen: false, switching: false, expected: false },
+      { name: "own failed", modelRef: `local:${B}`, rt: runtime("failed", B), cantOpen: false, switching: false, expected: false },
+      { name: "stopping", modelRef: `local:${B}`, rt: runtime("stopping", B), cantOpen: false, switching: false, expected: false },
+      { name: "endpoint", modelRef: "remote:1:m", rt: runtime("ready", A), cantOpen: false, switching: false, expected: false },
+      { name: "cantOpen", modelRef: `local:${B}`, rt: runtime("ready", A), cantOpen: true, switching: false, expected: false },
+      { name: "no model", modelRef: null, rt: runtime("ready", A), cantOpen: false, switching: false, expected: false },
+      { name: "switching", modelRef: `local:${B}`, rt: runtime("ready", A), cantOpen: false, switching: true, expected: false },
+      { name: "no runtime", modelRef: `local:${B}`, rt: null, cantOpen: false, switching: false, expected: false },
+    ];
+    for (const c of cases) {
+      expect(gateShows(c.modelRef, c.rt, c.cantOpen, c.switching), c.name).toBe(c.expected);
+      useApp.setState({ runtime: c.rt });
+      gate({ modelRef: c.modelRef, cantOpen: c.cantOpen, switching: c.switching });
+      expect(document.querySelector("[data-model-gate]") !== null, c.name).toBe(c.expected);
+      cleanup();
+    }
+  });
+
+  // B3: retargeted to "This chat uses Model B." and "Use Model A instead".
   it("names catalog models by their catalog name, as the header does", () => {
     useApp.setState({
       modelOptions: [
@@ -93,65 +120,20 @@ describe("ModelGate", () => {
         { ref: `local:${B}`, label: "b.gguf", source: "local", contextLength: null, friendlyName: "Model B" },
       ],
     });
-    try {
-      gate();
-      expect(screen.getByText("Model B is not loaded.")).toBeTruthy();
-      expect(buttons()).toEqual(["Load Model B", "Continue with Model A"]);
-    } finally {
-      useApp.setState({ modelOptions: [] });
-    }
+    gate();
+    expect(screen.getByRole("group", { name: "Model for this chat" }).textContent).toContain("This chat uses Model B.");
+    expect(buttons()).toEqual(["Load it", "Use Model A instead"]);
   });
 
-  it("offers Continue while the other model is starting, but not when it failed", () => {
-    useApp.setState({ runtime: runtime("starting", A) });
-    gate();
-    expect(buttons()).toEqual(["Load b.gguf", "Continue with a.gguf"]);
-    cleanup();
-    useApp.setState({ runtime: runtime("failed", A) });
-    gate();
-    expect(buttons()).toEqual(["Load b.gguf"]);
-  });
-
-  it("offers only Load when nothing is loaded", () => {
-    useApp.setState({ runtime: runtime("stopped", null) });
-    gate();
-    expect(buttons()).toEqual(["Load b.gguf"]);
-  });
-
-  it("is absent when the chat's own model is ready or loading or failed, for an endpoint chat, for a file this version cannot open, with no model, with no runtime, and while a switch to it runs", () => {
-    const none = () => expect(document.querySelector("[data-model-gate]")).toBeNull();
-    for (const state of ["ready", "starting", "failed"] as const) {
-      useApp.setState({ runtime: runtime(state, B) });
-      gate();
-      none();
-      cleanup();
-    }
-    useApp.setState({ runtime: runtime("ready", A) });
-    gate({ modelRef: "remote:1:m" });
-    none();
-    cleanup();
-    gate({ cantOpen: true });
-    none();
-    cleanup();
-    gate({ modelRef: null });
-    none();
-    cleanup();
-    gate({ switching: true });
-    none();
-    cleanup();
-    useApp.setState({ runtime: null });
-    gate();
-    none();
-  });
-
+  // B3: retargeted to hidden code in the card's sentence.
   it("names hidden characters as codes", () => {
     useApp.setState({ runtime: runtime("stopped", null) });
-    gate({ modelRef: "local:/models/b‮gnp.gguf" });
-    expect(screen.getByRole("button", { name: "Load b\\u{202E}gnp.gguf" })).toBeTruthy();
+    gate({ modelRef: "local:/models/b\u202Egnp.gguf" });
+    expect(screen.getByRole("group", { name: "Model for this chat" }).textContent).toContain("b\\u{202E}gnp.gguf");
   });
 
+  // B3: retargeted to "Use a.gguf instead".
   it("Continue sticks: the chat's model changes to the loaded one and nothing is loaded", async () => {
-    // The real store: the chat on b, a loaded.
     const { pickModel: realPick } = await import("../store/app").then((m) => m.useApp.getInitialState());
     const chat = { id: 1, modelRef: `local:${B}` };
     useApp.setState({
@@ -162,8 +144,42 @@ describe("ModelGate", () => {
     });
     ipcMock.getChat.mockResolvedValue({ chat: { ...chat, modelRef: `local:${A}` }, messages: [] } as never);
     gate();
-    await fireEvent.click(screen.getByRole("button", { name: "Continue with a.gguf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use a.gguf instead" }));
     await vi.waitFor(() => expect(ipcMock.setChatModel).toHaveBeenCalledWith(1, `local:${A}`));
     expect(ipcMock.loadLocalModel).not.toHaveBeenCalled();
+  });
+
+  it("B3: cuts a long file name in its middle, keeps the whole name as its title and for a screen reader", () => {
+    const fullB = LONG_B.split("/").pop()!;
+    const fullA = LONG_A.split("/").pop()!;
+    useApp.setState({ runtime: runtime("ready", LONG_A) });
+    gate({ modelRef: `local:${LONG_B}` });
+
+    const line = document.querySelector("[data-cut='gate']") as HTMLElement;
+    const drawn = line.querySelector('[aria-hidden="true"]:not([data-cut-sizer])') as HTMLElement;
+    expect(drawn.textContent).toMatch(/^Qwen3-Co/);
+    expect(drawn.textContent).toMatch(/Q5_K_M\.gguf$/);
+    expect(drawn.textContent).toContain("…");
+    expect(line.getAttribute("title")).toBe(fullB);
+    expect(line.querySelector(".sr-only")?.textContent).toBe(fullB);
+
+    const otherLine = document.querySelector("[data-cut='gate-other']") as HTMLElement;
+    const otherDrawn = otherLine.querySelector('[aria-hidden="true"]:not([data-cut-sizer])') as HTMLElement;
+    expect(otherDrawn.textContent).toMatch(/^Qwen3-Co/);
+    expect(otherDrawn.textContent).toMatch(/Q4_K_M\.gguf$/);
+    expect(otherDrawn.textContent).toContain("…");
+    expect(otherLine.querySelector(".sr-only")?.textContent).toBe(fullA);
+  });
+
+  it("B3: the tooltip over the other model's name in Use X instead is the link's own", () => {
+    const fullA = LONG_A.split("/").pop()!;
+    useApp.setState({ runtime: runtime("ready", LONG_A) });
+    gate({ modelRef: `local:${LONG_B}` });
+    const otherLine = document.querySelector("[data-cut='gate-other']") as HTMLElement;
+    expect(otherLine.hasAttribute("title")).toBe(false);
+    const drawn = otherLine.querySelector('[aria-hidden="true"]:not([data-cut-sizer])') as HTMLElement;
+    const tipHost = drawn.closest("[title]") as HTMLElement;
+    expect(tipHost.tagName).toBe("BUTTON");
+    expect(tipHost.getAttribute("title")).toBe(CHAT_WORDS.modelGate.continueHint(fullA));
   });
 });

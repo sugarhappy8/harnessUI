@@ -5,7 +5,7 @@ import type { ErrorInfo } from "../lib/types";
 import { isTauri } from "../lib/ipc";
 import { useInputDelay } from "../lib/useInputDelay";
 import { COPY_DETAILS } from "../lib/words";
-import { CARD_BUTTON, ICON_BUTTON, PRIMARY_BUTTON } from "./studio/styles";
+import { CARD_BUTTON, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 
 /** A plain-language error with a next step and the technical details behind
  *  "Copy details". Never a raw stack trace (ARCHITECTURE.md 15).
@@ -18,8 +18,9 @@ export function ErrorBanner(props: {
   /** "notice": the app stopped on purpose and nothing is broken (a limit was reached). */
   tone?: "error" | "notice";
   /** The one thing to do about it, as a button. With `delayMs`, clicks on it are ignored for
-   *  that long after it appears and after the app brings its window back (`useInputDelay`). */
-  action?: { label: string; onClick: () => void; delayMs?: number };
+   *  that long after it appears and after the app brings its window back (`useInputDelay`).
+   *  [0.5.0 B3.4] `secondary` draws it as `SECONDARY_BUTTON` when another main button takes precedence. */
+  action?: { label: string; onClick: () => void; delayMs?: number; secondary?: boolean };
   /** A second thing to do, beside the first in a quieter button (Task WW1). */
   also?: { label: string; onClick: () => void };
   /** [0.5.0 B3] Buttons of the caller's own, drawn first in the row, ahead of the action, the
@@ -64,11 +65,20 @@ export function ErrorBanner(props: {
               (props.action.delayMs === undefined ? (
                 // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
                 // the page's focus outline.
-                <button type="button" className={PRIMARY_BUTTON} onClick={props.action.onClick}>
+                <button
+                  type="button"
+                  className={props.action.secondary ? SECONDARY_BUTTON : PRIMARY_BUTTON}
+                  onClick={props.action.onClick}
+                >
                   {props.action.label}
                 </button>
               ) : (
-                <DelayedAction label={props.action.label} onClick={props.action.onClick} delayMs={props.action.delayMs} />
+                <DelayedAction
+                  label={props.action.label}
+                  onClick={props.action.onClick}
+                  delayMs={props.action.delayMs}
+                  secondary={props.action.secondary}
+                />
               ))}
             {props.also && (
               <button type="button" className={CARD_BUTTON} onClick={props.also.onClick}>
@@ -93,13 +103,13 @@ export function ErrorBanner(props: {
 }
 
 /** The action button with an input delay, which starts when the button appears. */
-function DelayedAction(props: { label: string; onClick: () => void; delayMs: number }) {
+function DelayedAction(props: { label: string; onClick: () => void; delayMs: number; secondary?: boolean }) {
   const { armed, armedRef } = useInputDelay(props.delayMs);
   return (
     <button
       type="button"
       aria-disabled={!armed}
-      className={`${PRIMARY_BUTTON} aria-disabled:opacity-50`}
+      className={`${props.secondary ? SECONDARY_BUTTON : PRIMARY_BUTTON} aria-disabled:opacity-50`}
       onClick={() => armedRef.current && props.onClick()}
     >
       {props.label}

@@ -1991,6 +1991,18 @@ export const COMPOSER_WORDS = {
   /** The model did not become ready: the message stayed in the box. */
   queueDropped: "The model didn't load, so your message was not sent. It is still in the box.",
   queuedSendTitle: "Send when the model is ready",
+  /** [0.5.0 B4.1] Word drawn beside the paperclip in a wide box. */
+  attachWord: "Attach",
+  /** [0.5.0 B4.3] First part of the hint line under the box. */
+  sendHint: "Enter to send · Shift+Enter for a new line",
+} as const;
+
+/** [0.5.0 B4.2] First-use tip above the Dictate button saying what Dictate and Talk do. */
+export const COMPOSER_TIP = {
+  label: "What Dictate and Talk do",
+  dictate: "Dictate turns your speech into text you can edit before sending.",
+  talk: "Talk is a spoken conversation: you speak, the model answers aloud.",
+  ok: "Got it",
 } as const;
 
 /**
@@ -2044,18 +2056,28 @@ export const CHAT_WORDS = {
    *  name and tooltip, with the shortcut that does the same (written as the sidebar's are).
    *  [0.5.0 B20.3] A function of the computer: "Show chats (Ctrl+B)", "Show chats (⌘B)" on a Mac. */
   showChatsFor: (mac: boolean) => `Show chats (${shortcut("Mod+B", mac)})`,
-  /** [0.4.0 A3] Above the message box when the chat's model is not the one loaded. */
+  /** [0.5.0 B21.1] Added to the Show chats tooltip and aria-description when showing the list
+   *  closes the open Panel to make room. */
+  closesPanel: "The Panel closes to make room.",
+  showChatsClosesPanel: (mac: boolean) => `Show chats (${shortcut("Mod+B", mac)}). The Panel closes to make room.`,
+  /** [0.5.0 B3] Above the message box when the chat's model is not loaded. */
   modelGate: {
     group: "Model for this chat",
-    notLoaded: (name: string) => `${name} is not loaded.`,
-    load: (name: string) => `Load ${name}`,
+    /** [0.5.0 B3] The card's sentence: which model this chat uses. */
+    uses: (name: string) => `This chat uses ${name}.`,
+    /** [0.5.0 B3] The card's main button: loads the chat's own model. */
+    loadIt: "Load it",
     loadHint: (name: string) =>
       `Loads ${name} for this chat. The model that is loaded now is unloaded to make room.`,
-    continueWith: (name: string) => `Continue with ${name}`,
+    /** [0.5.0 B3] The tooltip of Load it when no other model is loaded or loading. */
+    loadHintFree: (name: string) => `Loads ${name} for this chat.`,
+    /** [0.5.0 B3] The card's link: switch this chat to the model that is loaded. */
+    useInstead: (name: string) => `Use ${name} instead`,
     continueHint: (name: string) => `Switches this chat to ${name} from now on. Nothing is loaded.`,
   },
-  /** [0.4.0 A3] The box's placeholder for the same state (the buttons above are the way out). */
-  notLoadedBox: (name: string) => `${name} is not loaded. Use a button above.`,
+  /** [0.5.0 B3] The box's placeholder while the card above it shows: the card says which model
+   *  and has Load it. */
+  loadToContinue: "Load a model to continue.",
   /** [0.4.0 A3] The visible word on the Regenerate button. */
   regenerate: "Regenerate",
   /** [0.5.0 A3.2] The visible word on the Continue button under the newest reply that was cut off
@@ -2471,11 +2493,19 @@ export const SHORTCUT_WORDS = {
 // The sheet writes the keys themselves with shortcutKeys() (src/lib/shortcut.ts), so none of
 // these holds one.
 export const TEXT_SIZE = {
+  label: "Text size",
+  choice: (pct: number) => `${pct}%`,
   keys: {
     bigger: "Make text bigger",
     smaller: "Make text smaller",
     normal: "Normal text size",
   },
+} as const;
+
+/** [0.5.0 B13.1] Month headings for older chats in the sidebar list. */
+export const CHAT_GROUP_WORDS = {
+  earlierThisMonth: "Earlier this month",
+  month: (name: string, year?: number) => (year !== undefined ? `${name} ${year}` : name),
 } as const;
 
 /** Settings → Studio (Task B10): the local block first, then the gallery, cloud spending and
@@ -3861,13 +3891,12 @@ export const FIRST_RUN = {
     "No suggestion has passed the tool-calling test on real hardware yet, so none is preselected automatically. Choose one above to download it.",
   /** The caption under the selected row's quote. */
   publisherQuote: "From the model's publisher",
-  /** The closing card: what the app offers after this screen. */
-  afterTitle: "After this",
-  afterChat: `${SECTION_TABS.chat} is where you talk to a model and let it use tools.`,
-  afterStudio: `${STUDIO_NAV.name} makes pictures and video.`,
-  afterVoice: `${VOICE_NAV.name} reads your text aloud and makes voices.`,
-  afterModels:
-    "Studio and Voice have their own Get models pages. Chat models are in the Models button in the sidebar, any time.",
+  /** [0.5.0 B18.3] File import button, technical Details fold on the chosen row, and one-line
+   *  closing note under the buttons. */
+  fileButton: "Use a model file from this computer",
+  details: "Details",
+  afterLine:
+    "Next: chat in Chat, make pictures in Studio, make speech in Voice. Models are always under the Models button.",
 } as const;
 
 /** A first-run row's lead: what the model is good for, then its download size
@@ -3878,16 +3907,16 @@ export function firstRunLead(goodAt: readonly string[], totalBytes: number): str
   return `${first} · ${formatBytes(totalBytes)} download`;
 }
 
-/** A first-run row's details line: file type, licence in words, and whether it fits. */
+/** A first-run row's details line (0.5.0 B18.3): licence in words and whether it fits
+ *  (quantization moved into the chosen row's Details fold). */
 export function firstRunDetails(s: {
-  quant: string;
+  quant?: string;
   license: string;
   fits: boolean;
   memoryNeeded: number;
   installed: boolean;
 }): string {
   const parts = [
-    s.quant,
     licenseWords(s.license),
     s.fits ? "fits this computer" : `needs about ${formatBytes(s.memoryNeeded)} of memory`,
   ];
@@ -3964,6 +3993,12 @@ export const DICTATE = {
     speak: "Speak instead of typing",
     stop: "Stop and turn into text",
     working: "Turning your speech into text",
+    /** [0.5.0 B4.1] Word drawn beside the mic in a wide box, and the accessible names in each
+     *  phase so voice control ("Click Dictate") and screen readers match what is on screen. */
+    word: "Dictate",
+    name: "Dictate: speak instead of typing",
+    nameStop: "Dictate: stop and turn into text",
+    nameWorking: "Dictate: turning your speech into text",
   },
   /** The button's tooltip: the keys to hold. */
   shortcut: (mac: boolean) => `Hold ${mac ? "⌘ Shift Space" : "Ctrl Shift Space"} to speak`,
@@ -4194,9 +4229,13 @@ export const TALK = {
   /** [0.5.0 A8.1] Shown in place of the line for 2.5 s when Talk dropped words it heard as likely
    *  made up (store/talk.ts). Shown on screen, never spoken. */
   notCaught: "I didn't catch that",
-  paused: "Paused. Tap the circle to talk again.",
+  /** [0.5.0 A8.3] Shown once under the panel's line the first time Talk starts on this computer. */
+  headphonesTip: "Headphones work best. With speakers, speak up to interrupt.",
+  /** [0.5.0 B5] Heading shown when Talk is paused; the pause sentences below no longer repeat it. */
+  pausedTitle: "Paused",
+  paused: "Tap the circle to talk again.",
   /** After 60 seconds with nothing said: the microphone is let go. */
-  pausedIdle: "Paused. Tap the circle to talk again.",
+  pausedIdle: "Tap the circle to talk again.",
   /** What Talk needs before it starts (the panel lists each, with its size). */
   needs: "Talk needs a few things first.",
   needSpeech: (size: string | null) =>
@@ -4208,22 +4247,23 @@ export const TALK = {
   noSpeechOffer: DICTATE.noOffer,
   /** No voice model is suggested to download. */
   noVoiceOffer: "Get a voice model in Voice.",
-  /** Why it paused. `why` is the engine's or the app's own words. */
-  heardFailed: (why: string) => `Paused. Your speech could not be turned into text. ${why}`.trim(),
-  /** Turning the speech into text did not answer in time (60 s). */
-  turningTimeout: "Paused. Turning your speech into text took too long. Tap the circle to try again.",
-  sendFailed: (why: string) => `Paused. The message was not sent. ${why}`.trim(),
-  replyFailed: (why: string) => `Paused. The reply stopped. ${why}`.trim(),
-  voiceFailed: (why: string) => `Paused. The reply could not be read aloud. ${why}`.trim(),
-  /** A reply was still being written (one Talk did not send) when Talk had words to send. */
-  busy: "Paused. A reply is still being written. Wait for it, then tap the circle.",
+  /** Why it paused. `why` is the engine's or the app's own words. [0.5.0 B5] */
+  heardFailed: (why: string) => `Your speech could not be turned into text. ${why}`.trim(),
+  /** Turning the speech into text did not answer in time (60 s). [0.5.0 B5] */
+  turningTimeout: "Turning your speech into text took too long. Tap the circle to try again.",
+  sendFailed: (why: string) => `The message was not sent. ${why}`.trim(),
+  replyFailed: (why: string) => `The reply stopped. ${why}`.trim(),
+  voiceFailed: (why: string) => `The reply could not be read aloud. ${why}`.trim(),
+  /** A reply was still being written (one Talk did not send) when Talk had words to send. [0.5.0 B5] */
+  busy: "A reply is still being written. Wait for it, then tap the circle.",
   /** After a pause line, when the words heard were not sent and were put in the chat box, which
    *  shows them once Talk ends (re-review N-2). */
   wordsKept: "Your words are in the chat box.",
-  /** The microphone's own failures, in `DICTATE`'s words, after "Paused.". */
-  micFailed: (why: string) => `Paused. ${why}`,
-  /** The chat box's Talk button: its name and tooltip (T5). */
+  /** The microphone's own failures, in `DICTATE`'s words. [0.5.0 B5] */
+  micFailed: (why: string) => why,
+  /** The chat box's Talk button: its name and tooltip (T5), and its wide-box word (B4.1). */
   button: "Talk with the model",
+  word: "Talk",
   /** The talk panel: its name for a screen reader, End, and the hint under it: Esc, and what a
    *  tap on the circle does now (interrupts the reply, or starts again). */
   panel: "Talk",
@@ -4238,6 +4278,9 @@ export const TALK = {
    *  chosen in the model picker; with no voice model to suggest, Voice's Get models opens. */
   download: "Download",
   chooseModel: MODEL_PICKER.choose,
+  /** [0.5.0 B5] Fix buttons on the paused Talk panel. */
+  loadModel: "Load model",
+  tryAgain: "Try again",
   /** The chat's model is chosen but not loaded (unloaded, another model loaded): load it, as the
    *  header's Load does. Its load failed: choose another, or load it again. */
   load: "Load",
@@ -4251,3 +4294,84 @@ export const TALK = {
   /** [0.5.0 A10] The button beside either warning: puts this chat back in Ask first. */
   askFirstHere: "Ask first for this chat",
 } as const;
+
+/** [0.5.0 B1] The chat header in a narrow window: one row, the rest in More. */
+export const HEADER = {
+  more: "More for this chat",
+  /** B2.2 gives the wide Tools chip the same words. */
+  tools: (n: number | null) => (n !== null && n > 0 ? `Tools (${n})` : "Tools"),
+  toolsUnavailable: "Tools (unavailable)",
+  folder: (name: string) => `Folder: ${name}`,
+  chooseFolder: "Choose a folder…",
+  thinking: (word: "on" | "off" | "low") => `Thinking ${word}`,
+  systemPrompt: "System prompt…",
+  panel: "Panel beside the chat",
+  /** The approval chip's name when it shows only its icon. */
+  approvalAskFirst: "Approval mode: Ask first",
+  status: {
+    /** The popover's name. */
+    title: "Model status",
+    ready: "Model ready",
+    readyNote: "Model ready, with a note",
+    loading: (pct: number | null) => (pct === null ? "Loading" : `${pct}%`),
+    loadingName: (pct: number | null) => (pct === null ? "Loading the model" : `Loading the model, ${pct}%`),
+    failed: "Didn't load",
+    cantOpen: "Can't open",
+    notLoaded: "Not loaded",
+    unloading: "Unloading",
+    waiting: "Waiting",
+    /** An endpoint chat's chip, which holds only the meter. */
+    memory: "How much it can remember",
+  },
+} as const;
+
+/** [0.5.0 C2] Export a chat and export all chats (step 1). The `file` words are written into the
+ *  exported files; the app sends them to chat_export.rs with each export. */
+export const EXPORT_WORDS = {
+  menuItem: "Export chat…",
+  title: "Export this chat",
+  titleAll: "Export all chats",
+  format: "Format",
+  markdown: "Markdown",
+  markdownHint: "A text file that most apps open.",
+  webPage: "Web page",
+  webPageHint: "One file that opens in any browser, without the internet.",
+  pdf: "PDF",
+  pdfHint: "Opens the page so you can print it. Choose Save as PDF there.",
+  attachments: "Include attached files and artifacts",
+  reasoning: "Include the model's thinking",
+  tools: "Include tool details",
+  toolsHint: "One line for each tool the model used.",
+  export: "Export…",
+  chooseFolder: "Choose a folder…",
+  cancel: "Cancel",
+  close: "Close",
+  saved: (path: string) => `Saved to ${path}`,
+  browserOpened: "Your browser opened the chat. Print it from there to save a PDF.",
+  sectionTitle: "Your chats and data",
+  exportAll: "Export all chats…",
+  exportAllHint: "Saves every chat as a file you can open anywhere.",
+  exportingAll: (done: number, total: number) => `Saving chats: ${done} of ${total}`,
+  exportedAll: (n: number, folder: string) =>
+    n === 1 ? `Saved 1 chat to ${folder}.` : `Saved ${n} chats to ${folder}.`,
+  exportAllFailed: (titles: string) => `These could not be saved: ${titles}.`,
+  andMore: (n: number) => `and ${n} more`,
+  noChats: "There are no chats to export yet.",
+  file: {
+    you: "You",
+    assistant: "Assistant",
+    thinking: "Thinking",
+    tool: "Tool",
+    sources: "Sources",
+    artifacts: "Artifacts",
+    model: "Model:",
+    started: "Started",
+    attached: "Attached:",
+    notKept: "(no longer kept)",
+    pictureTooBig: "Picture left out (too big):",
+    appFolder: "(the app's folder)",
+    untitled: "Chat",
+    allFolder: "harnessUI chats",
+  },
+} as const;
+

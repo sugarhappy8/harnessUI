@@ -37,14 +37,23 @@ export function CutName(
     lines?: 1 | 2;
     /** The line's element: a paragraph where the list's line was one. */
     as?: "span" | "p";
+    /** [0.5.0 B3] The line's tooltip: the whole name when left out (as before), this text when
+     *  given, none when null (an element around it has its own tooltip). */
+    title?: string | null;
     className?: string;
   } & DataProps,
 ) {
-  const { mark, full, shown, lines = 1, as: Line = "span", className = "", ...data } = props;
+  const { mark, full, shown, lines = 1, as: Line = "span", title, className = "", ...data } = props;
   const whole = shown === full;
   const two = lines === 2;
   return (
-    <Line {...data} data-cut={mark} data-cut-lines={two ? 2 : undefined} title={full} className={`min-w-0 ${className}`}>
+    <Line
+      {...data}
+      data-cut={mark}
+      data-cut-lines={two ? 2 : undefined}
+      title={title === undefined ? full : (title ?? undefined)}
+      className={`min-w-0 ${className}`}
+    >
       <span
         className={
           two

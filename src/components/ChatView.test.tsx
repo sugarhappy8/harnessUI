@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatDetail, ErrorInfo, MessageDto, ModelOption, RuntimeStatus, ToolCallDto } from "../lib/types";
 import { CHAT_WORDS, TOOLS_REFUSED } from "../lib/words";
+import { stubMeasure } from "../lib/testing/measure";
 import { HEADER_CONTROL } from "./ui/styles";
 
 // The header's own components talk to the backend; the chat's layout is what is tested here.
@@ -305,6 +306,7 @@ describe("the header (header-layout)", () => {
     supportsTools: true,
   } as RuntimeStatus;
 
+  // [0.5.0 B2.1] Thinking moved to data-header-controls; System prompt and Panel moved into More.
   it("keeps the model and its lines in one group and the chat's buttons in another that wraps under it", () => {
     useApp.setState({ runtime: READY });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
@@ -324,64 +326,43 @@ describe("the header (header-layout)", () => {
     // [0.3.0 C4 fix 1] On rows of their own (a narrow window) they start at the left edge, in line
     // with the model's name, not right-aligned with a ragged left edge.
     for (const c of ["ml-auto", "justify-end"]) expect(controls.className.split(" ")).not.toContain(c);
-    // The meter and Thinking go with the model; the folder chip, System prompt and Panel with
-    // the buttons.
+    // The meter stays with the model; Thinking, the folder chip and More sit in the buttons.
     expect(model.contains(document.querySelector("[title^='How much it can remember']"))).toBe(true);
-    expect(model.contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(true);
+    expect(controls.contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(true);
     expect(controls.querySelector("[data-folder-chip]")).toBeTruthy();
-    expect(controls.contains(screen.getByRole("button", { name: "System prompt" }))).toBe(true);
-    expect(controls.contains(screen.getByRole("button", { name: "Panel" }))).toBe(true);
-    // [r2] System prompt says its name from @5xl (a window from about 1,300 pixels); below, the
-    // icon, with the name as its accessible name and tooltip.
-    const prompt = screen.getByRole("button", { name: "System prompt" }).querySelector("span") as HTMLElement;
-    expect(prompt.className).toBe("hidden @5xl:inline");
+    expect(controls.contains(screen.getByRole("button", { name: "More for this chat" }))).toBe(true);
+    expect(screen.queryByRole("button", { name: "System prompt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Panel" })).toBeNull();
   });
 
-  // [0.3.0 C4] The header's own buttons share the header's one look (fix 1: one system, quiet
-  // ghost buttons, and only a control that holds a state shows it): the same height, radius,
-  // words, hover ground and focus ring as Tools, the folder chip and the approval mode. Thinking,
-  // the one toggle with a word, keeps its box while it is off; System prompt and Panel are bare
-  // icons; pressed, Thinking and Panel take the accent. The look only: every name, tooltip and
-  // pressed state is as it was.
-  it("draws Thinking, System prompt and Panel in the header's one ghost look, only Thinking boxed, pressed in the accent", () => {
+  // [0.5.0 B2.1] Thinking and More share the header's ghost look; System prompt and Panel are in More.
+  it("draws Thinking and More in the header's one ghost look, only Thinking boxed, pressed in the accent", () => {
     useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
     const thinking = screen.getByRole("button", { name: "Thinking on" });
-    const prompt = screen.getByRole("button", { name: "System prompt" });
-    const panel = screen.getByRole("button", { name: "Panel" });
+    const more = screen.getByRole("button", { name: "More for this chat" });
     const classes = (e: Element) => e.className.split(" ");
     const pressed = ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"];
-    for (const b of [thinking, prompt, panel]) {
+    for (const b of [thinking, more]) {
       for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.title}: ${c}`).toContain(c);
-      // Never a colour of its own for "on": the pressed state alone gives the accent.
       expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
       for (const c of pressed) expect(classes(b), `${b.title}: ${c}`).toContain(c);
     }
-    // Thinking keeps its box while off: the border, the surface and the soft shadow; pressed,
-    // the accent's border and ground and no shadow.
+    // Thinking keeps its box while off: the border, the surface and the soft shadow.
     for (const c of ["border", "border-border", "bg-surface", "shadow-soft", "hover:border-border-strong"]) {
       expect(classes(thinking), c).toContain(c);
     }
-    // System prompt holds no state: no border, ground or shadow of its own at all.
-    expect(prompt.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
-    // Panel is bare until pressed: an invisible border at rest, so the accent's border it takes
-    // while the panel is open does not move its icon.
-    for (const c of ["border", "border-transparent"]) expect(classes(panel), c).toContain(c);
-    expect(panel.className).not.toMatch(/(^| )(border-border|bg-surface|shadow-soft)( |$)/);
+    // More is a bare icon button: w-7, no border, ground, shadow, or aria-pressed.
+    expect(classes(more)).toContain("w-7");
+    expect(more.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
+    expect(more.hasAttribute("aria-pressed")).toBe(false);
     expect(thinking.getAttribute("aria-pressed")).toBe("true");
-    expect(panel.getAttribute("aria-pressed")).toBe("true");
-    // System prompt opens a dialog: it is not a toggle.
-    expect(prompt.hasAttribute("aria-pressed")).toBe(false);
     expect(thinking.title).toBe("Thinking is on: slower, often better answers");
-    expect(prompt.title).toBe("System prompt");
-    expect(panel.title).toBe("Artifacts, task, sources and context beside the chat");
-    // The buttons' group starts level with the model's name, not half-way down its two rows.
+    // The buttons' group starts level with the model's name, and ends with More.
     const controls = document.querySelector("[data-header-controls]") as HTMLElement;
     expect(controls.className.split(" ")).toContain("self-start");
-    expect([...controls.querySelectorAll("button")].slice(-2)).toEqual([prompt, panel]);
-    act(() => useApp.setState({ workbench: { open: false, tab: "artifacts" } }));
-    expect(panel.getAttribute("aria-pressed")).toBe("false");
+    expect([...controls.querySelectorAll("button")].at(-1)).toBe(more);
   });
 
   // [0.3.0 C4 fix 1] A failed load's words (or a note under the ready line) take two or three
@@ -472,11 +453,11 @@ describe("the header (header-layout)", () => {
     for (const c of ["grow", "min-w-0", "@2xl:col-span-2", "@2xl:row-start-2", "@2xl:w-0", "@2xl:min-w-full"]) {
       expect(classes(usage)).toContain(c);
     }
-    // The meter, speed and Thinking: right-aligned beside the usage line, on the name's row from
-    // @2xl.
+    // The meter and speed stay in status; Thinking sits in data-header-controls (B2.1).
     for (const c of ["ml-auto", "shrink-0", "@2xl:col-start-2", "@2xl:row-start-1"]) expect(classes(status)).toContain(c);
     expect(status.querySelector("[title^='How much it can remember']")).toBeTruthy();
-    expect(status.contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(true);
+    expect(status.contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(false);
+    expect((header.querySelector("[data-header-controls]") as HTMLElement).contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(true);
     // The reply's speed, left out under 22.25rem (the reply shows it when it ends).
     const speed = status.querySelector("[data-speed]") as HTMLElement;
     expect(speed.textContent).toBe("12.5 tokens/s");
@@ -1447,5 +1428,204 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
     expect(button).toContain(`${short}:py-0.5`);
     // Nothing is stretched or hidden: the sentence is not left out of the picture, as the gate's is.
     expect(classes).not.toContain(`${short}:sr-only`);
+  });
+
+  it("B3: the chat column never shows two main buttons at once", () => {
+    const mainButtons = () =>
+      [...document.querySelectorAll("main .btn-primary")].filter(
+        (b) => b.getAttribute("aria-label") !== "Send" && !(b.getAttribute("type") === "submit" && b.closest("form")),
+      );
+    const stepCap = {
+      code: "stepCap",
+      message: "The model reached the step limit for one turn.",
+      nextStep: "Choose Continue.",
+      details: "",
+    };
+    const A = "/models/a.gguf";
+    const B = "/models/b.gguf";
+    const readyA = { state: "ready", modelPath: A, modelName: "a.gguf" } as RuntimeStatus;
+
+    // Card + too-long newest reply + stopped turn -> only "Load it" is primary.
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${B}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "", tooLong)],
+        summary: null,
+      },
+      runtime: readyA,
+      stoppedTurns: { 1: stepCap },
+      generation: null,
+      runningTurn: null,
+      error: null,
+      approvals: [],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(mainButtons().map((b) => b.textContent?.trim())).toEqual(["Load it"]);
+    cleanup();
+
+    // Chat moved to A (no card), still too-long + stopped turn -> only "Summarise and continue in a new chat" is primary.
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${A}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "", tooLong)],
+        summary: null,
+      },
+      runtime: readyA,
+      stoppedTurns: { 1: stepCap },
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(mainButtons().map((b) => b.textContent?.trim())).toEqual(["Summarise and continue in a new chat"]);
+    cleanup();
+
+    // No error, only stopped turn -> only "Continue" is primary.
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${A}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "done")],
+        summary: null,
+      },
+      runtime: readyA,
+      stoppedTurns: { 1: stepCap },
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(mainButtons().map((b) => b.textContent?.trim())).toEqual(["Continue"]);
+    useApp.setState({ stoppedTurns: {} });
+  });
+
+  it("B12: sets the chat column to 45rem and marks it with data-chat-column", () => {
+    const modelPath = "/models/a.gguf";
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${modelPath}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "hello")],
+        summary: null,
+      },
+      runtime: null,
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    const col = document.querySelector<HTMLElement>("[data-chat-column]");
+    expect(col).toBeTruthy();
+    expect(col!.className.split(/\s+/)).toContain("max-w-[45rem]");
+  });
+
+  it("B21.1: Show chats warns that the Panel closes to make room when showingClosesPanel is true", () => {
+    const { rerender } = render(
+      <UiProviders>
+        <ChatView chatListFolded showingClosesPanel={false} />
+      </UiProviders>,
+    );
+    const btn = screen.getByRole("button", { name: /Show chats/ });
+    expect(btn.getAttribute("aria-description")).toBeNull();
+    fireEvent.focus(btn);
+    expect(screen.getAllByRole("tooltip")[0]!.textContent).toBe("Show chats (Ctrl+B)");
+    fireEvent.blur(btn);
+
+    rerender(
+      <UiProviders>
+        <ChatView chatListFolded showingClosesPanel />
+      </UiProviders>,
+    );
+    const btn2 = screen.getByRole("button", { name: /Show chats/ });
+    expect(btn2.getAttribute("aria-description")).toBe("The Panel closes to make room.");
+    fireEvent.focus(btn2);
+    expect(screen.getAllByRole("tooltip")[0]!.textContent).toBe(
+      "Show chats (Ctrl+B). The Panel closes to make room.",
+    );
+  });
+
+  it("More has Export chat… in both layouts", async () => {
+    const measure = stubMeasure(1100);
+    try {
+      const chat = {
+        id: 1,
+        title: "Trip plans",
+        modelRef: "local:/models/a.gguf",
+        systemPrompt: null,
+        leafMessageId: 2,
+        createdAt: 0,
+        updatedAt: 0,
+        thinking: false,
+        workingFolder: null,
+      };
+      useApp.setState({
+        detail: { chat, messages: [message(1, "user", "hi"), message(2, "assistant", "hello")], summary: null },
+      });
+
+      for (const width of [1100, 700]) {
+        measure.setWidth(width);
+        const { unmount } = render(
+          <UiProviders>
+            <ChatView />
+          </UiProviders>,
+        );
+        await act(async () => {
+          fireEvent.pointerDown(screen.getByRole("button", { name: "More for this chat" }), { button: 0, ctrlKey: false });
+        });
+        const item = await screen.findByRole("menuitem", { name: "Export chat…" });
+        await act(async () => {
+          fireEvent.click(item);
+        });
+        expect(await screen.findByRole("heading", { name: "Export this chat" })).toBeTruthy();
+        unmount();
+      }
+    } finally {
+      measure.restore();
+    }
   });
 });

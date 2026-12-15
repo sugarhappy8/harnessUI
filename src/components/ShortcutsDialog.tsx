@@ -63,7 +63,7 @@ function Keys(props: { keys: readonly string[] }) {
       {props.keys.map((key, i) => (
         <span key={i} className="inline-flex items-center">
           {i > 0 && <span className="px-1 text-fg-muted">+</span>}
-          <kbd className="rounded border border-border bg-bg-muted px-1.5 py-0.5 font-mono text-[11px]">{key}</kbd>
+          <kbd className="rounded border border-border bg-bg-muted px-1.5 py-0.5 font-mono text-xs">{key}</kbd>
         </span>
       ))}
     </span>

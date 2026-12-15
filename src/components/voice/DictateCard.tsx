@@ -85,7 +85,7 @@ function OfferCard(props: { offer: DictateOffer; installed: boolean; group: stri
   return (
     <article aria-label={offer.name} data-dictate-card={offer.catalogId} className={MODEL_CARD}>
       <div className="min-w-0">
-        <h3 id={nameId} className="text-[15px] leading-snug font-semibold">
+        <h3 id={nameId} className="text-[0.9375rem] leading-snug font-semibold">
           {offer.name}
         </h3>
         <p className="text-meta break-words">{DICTATE.card.from(offer.repo)}</p>

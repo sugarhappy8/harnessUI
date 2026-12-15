@@ -106,7 +106,8 @@ Non-negotiable:
   - Flow: detect hardware → recommend one model that fits → one click to download → chatting. That's at most 5 clicks, and the download is the only wait.
   - Recommended models come from a curated JSON file bundled with the app, which can be refreshed when online. No model names are hardcoded.
   - Also offer "Use a model I already have" and "Connect Ollama / LM Studio".
-- Look and feel: a clean, minimal UI with light, dark and system themes, and keyboard shortcuts for common actions.
+- Look and feel: a clean, minimal UI with light, dark and system themes, text size (90–150%), and keyboard shortcuts for common actions.
+- Chat export: *Export chat…* in the chat header's *More* menu saves one chat as Markdown, a self-contained offline web page, or PDF; *Settings → General → Your chats and data* exports all chats into a dated folder offline.
 - Errors:
   - Show a plain-language message plus what to do next, with a "Copy details" button for the technical info. Never show a raw stack trace.
   - Cover at least: model too big for memory, port already in use, download interrupted, GPU driver missing or outdated, and MCP server failed to start.

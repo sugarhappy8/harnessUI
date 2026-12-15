@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Download, Ellipsis, LayoutGrid, PanelLeft, RefreshCw, Search, Star } from "lucide-react";
+import { Check, Download, Ellipsis, LayoutGrid, PanelLeft, RefreshCw, Search, Star } from "lucide-react";
+import { useWide } from "../../lib/useWide";
 import { listsUpdatedWords, STUDIO_BAR, STUDIO_NAV, STUDIO_TOPBAR } from "../../lib/words";
 import { useStudio } from "../../store/studio";
 import { FOCUS_RING } from "../ui/styles";
@@ -20,11 +21,11 @@ import { KindTabs } from "./KindTabs";
 // search, Starred and Grid, which act on the hidden cards, are hidden (Task B13), and *Get
 // models* reads as pressed (Task U5; pressed again, it goes back). Beside *Get models*, while a
 // Studio download runs or has just finished, the download indicator (Task U7,
-// DownloadIndicator.tsx) lists them. On a narrow Studio, Starred, Grid and the indicator keep
-// their icons (Starred and Grid their tooltips), and the search box narrows.
+// DownloadIndicator.tsx) lists them. [0.5.0 B1.3] Below 48rem, Starred and Grid move into the
+// menu as checkbox items (outside Get models only), so the bar stays on one row at 720 px.
 
-/** The bar is wide from this width (the `3xl` container size, 48rem) and shows today's spend
- *  itself; narrower, the spend is in the menu. */
+/** The bar is wide from this width (the `3xl` container size, 48rem): today's spend and the
+ *  Starred / Grid buttons show on the bar; narrower, they move into the menu. */
 const WIDE_REM = 48;
 
 /** How long the search box waits after the last key before it asks for the gallery. */
@@ -35,29 +36,9 @@ const TOGGLE =
   "aria-pressed:bg-accent/10 aria-pressed:text-accent " +
   FOCUS_RING;
 
-/** Whether `ref`'s element is `WIDE_REM` wide, followed as it is resized (`false` until it has
- *  been measured, so the spend is in the menu, never missing). */
-function useWide(ref: RefObject<HTMLElement | null>): boolean {
-  const [wide, setWide] = useState(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      setWide(el.getBoundingClientRect().width >= WIDE_REM * rem);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref]);
-  return wide;
-}
-
 /** Title, [Pictures | Video] (not while the grid or Get models is open), search, Starred and
- *  Grid (not while Get models is open), the download indicator, *Get models*, cloud spending
- *  today while a limit is on, and the menu. */
+ *  Grid (not while Get models is open; in the menu under 48rem), the download indicator,
+ *  *Get models*, cloud spending today while a limit is on, and the menu. */
 export function TopBar(props: { onError: (e: unknown) => void }) {
   const setTab = useStudio((s) => s.setTab);
   const starred = useStudio((s) => s.filter.starred ?? false);
@@ -66,7 +47,10 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
   const setFilter = useStudio((s) => s.setFilter);
   const setGrid = useStudio((s) => s.setGrid);
   const barRef = useRef<HTMLElement>(null);
-  const wide = useWide(barRef);
+  // Spend is false until measured (in the menu, never missing); buttons are true until measured so
+  // unmeasured test renders keep the buttons (0.5.0 B1.3).
+  const wide = useWide(barRef, WIDE_REM, false);
+  const wideControls = useWide(barRef, WIDE_REM, true);
 
   return (
     <header
@@ -90,32 +74,36 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
         {!localView && (
           <>
             <SearchBox onError={props.onError} />
-            <Tip content={STUDIO_BAR.starred}>
-              <button
-                type="button"
-                aria-pressed={starred}
-                onClick={() => void setFilter({ starred: !starred }).catch(props.onError)}
-                className={TOGGLE}
-              >
-                <Star size={15} aria-hidden /> <span className="@max-3xl:sr-only">{STUDIO_BAR.starred}</span>
-              </button>
-            </Tip>
-            <Tip content={STUDIO_BAR.grid}>
-              <button
-                type="button"
-                aria-pressed={grid}
-                onClick={() => void setGrid(!grid).catch(props.onError)}
-                className={TOGGLE}
-              >
-                <LayoutGrid size={15} aria-hidden /> <span className="@max-3xl:sr-only">{STUDIO_BAR.grid}</span>
-              </button>
-            </Tip>
+            {wideControls && (
+              <>
+                <Tip content={STUDIO_BAR.starred}>
+                  <button
+                    type="button"
+                    aria-pressed={starred}
+                    onClick={() => void setFilter({ starred: !starred }).catch(props.onError)}
+                    className={TOGGLE}
+                  >
+                    <Star size={15} aria-hidden /> <span className="@max-3xl:sr-only">{STUDIO_BAR.starred}</span>
+                  </button>
+                </Tip>
+                <Tip content={STUDIO_BAR.grid}>
+                  <button
+                    type="button"
+                    aria-pressed={grid}
+                    onClick={() => void setGrid(!grid).catch(props.onError)}
+                    className={TOGGLE}
+                  >
+                    <LayoutGrid size={15} aria-hidden /> <span className="@max-3xl:sr-only">{STUDIO_BAR.grid}</span>
+                  </button>
+                </Tip>
+              </>
+            )}
           </>
         )}
         <DownloadIndicator />
         <GetModels />
         {wide && <Spending />}
-        <StudioMenu onError={props.onError} wide={wide} />
+        <StudioMenu onError={props.onError} wide={wide} narrowControls={!wideControls && !localView} />
       </div>
     </header>
   );
@@ -214,8 +202,12 @@ function Spending() {
 
 /** *Update model lists* with when each endpoint's were saved, and, on a narrow bar, cloud
  *  spending today (a wide bar shows it itself; *Get models* is the top bar's own button). */
-function StudioMenu(props: { onError: (e: unknown) => void; wide: boolean }) {
+function StudioMenu(props: { onError: (e: unknown) => void; wide: boolean; narrowControls: boolean }) {
   const endpoints = useStudio((s) => s.endpoints);
+  const starred = useStudio((s) => s.filter.starred ?? false);
+  const grid = useStudio((s) => s.grid);
+  const setFilter = useStudio((s) => s.setFilter);
+  const setGrid = useStudio((s) => s.setGrid);
   const todays = useSpentToday();
   const spent = props.wide ? null : todays;
   const [updating, setUpdating] = useState(false);
@@ -253,6 +245,33 @@ function StudioMenu(props: { onError: (e: unknown) => void; wide: boolean }) {
           sideOffset={4}
           className="z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop"
         >
+          {props.narrowControls && (
+            <>
+              <DropdownMenu.CheckboxItem
+                className={MENU_ITEM}
+                checked={starred}
+                onCheckedChange={() => void setFilter({ starred: !starred }).catch(props.onError)}
+              >
+                <Star size={14} aria-hidden />
+                <span className="flex-1">{STUDIO_BAR.starred}</span>
+                <DropdownMenu.ItemIndicator>
+                  <Check size={14} aria-hidden className="text-accent" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.CheckboxItem>
+              <DropdownMenu.CheckboxItem
+                className={MENU_ITEM}
+                checked={grid}
+                onCheckedChange={() => void setGrid(!grid).catch(props.onError)}
+              >
+                <LayoutGrid size={14} aria-hidden />
+                <span className="flex-1">{STUDIO_BAR.grid}</span>
+                <DropdownMenu.ItemIndicator>
+                  <Check size={14} aria-hidden className="text-accent" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.CheckboxItem>
+              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+            </>
+          )}
           <DropdownMenu.Item
             className={MENU_ITEM}
             disabled={updating || endpoints.length === 0}

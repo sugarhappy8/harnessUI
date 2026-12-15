@@ -123,7 +123,7 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
             "No model loaded"
           )}
         </span>
-        <span className="block truncate text-[11px] text-fg-muted">
+        <span className="block truncate text-xs text-fg-muted">
           {state === "ready"
             ? where || "Ready"
             : state === "starting"
@@ -298,7 +298,7 @@ export function Sidebar(props: {
           {working > 0 && (
             <span
               aria-hidden
-              className="absolute -top-1 -right-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center text-[10px] leading-3.5 font-medium text-accent-fg"
+              className="absolute -top-1 -right-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center text-xs leading-3.5 font-medium text-accent-fg"
             >
               {working}
             </span>

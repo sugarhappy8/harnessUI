@@ -319,7 +319,7 @@ export function TaskTab(props: { chatId: number }) {
 
       <Section title="Changed files">
         <ChangedFiles files={task.changedFiles} notListed={task.filesNotListed} />
-        <p className="mt-1.5 text-[11px] text-fg-muted">
+        <p className="mt-1.5 text-xs text-fg-muted">
           Only changes made with the file tools are listed. Files a command changes are not tracked.
         </p>
       </Section>

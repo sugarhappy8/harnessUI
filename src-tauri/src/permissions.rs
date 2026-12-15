@@ -152,7 +152,7 @@ fn forbidden_folders(app: &AppHandle) -> Vec<PathBuf> {
 }
 
 /// Whether approving `path` would let tools reach `forbidden`: it is inside it, or holds it.
-fn overlaps(path: &Path, forbidden: &Path) -> bool {
+pub(crate) fn overlaps(path: &Path, forbidden: &Path) -> bool {
     path.starts_with(forbidden) || forbidden.starts_with(path)
 }
 

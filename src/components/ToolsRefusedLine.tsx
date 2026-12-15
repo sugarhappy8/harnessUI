@@ -1,6 +1,7 @@
 import { useApp } from "../store/app";
 import { TOOLS_REFUSED } from "../lib/words";
 import { PANEL_BUTTON } from "./studio/styles";
+import { CHAT_COLUMN } from "./chatStyles";
 
 /**
  * [0.5.0 A7] Above the message box while the server of the chat's model has turned down the tools
@@ -27,7 +28,7 @@ export function ToolsRefusedLine(props: { modelRef: string | null }) {
   const { modelRef } = props;
   if (modelRef === null || !refused.includes(modelRef)) return null;
   return (
-    <div className="mx-auto w-full max-w-4xl px-4 pb-1">
+    <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-1`}>
       <div
         data-tools-refused
         className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-fg-muted [@media(max-height:28rem)]:flex-nowrap"

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
-import { DropdownMenu } from "radix-ui";
-import { Ellipsis, RotateCcw, Settings2, PowerOff } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { DropdownMenu, Popover } from "radix-ui";
+import { Ellipsis, Gauge, Loader2, RotateCcw, Settings2, PowerOff } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
 import {
@@ -8,6 +8,7 @@ import {
   backendWords,
   CANT_OPEN,
   cantOpenReason,
+  HEADER,
   loadStageWords,
   readyLineParts,
   retryCanWork,
@@ -34,7 +35,7 @@ import { useStudio } from "../store/studio";
 import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
-import { FOCUS_RING } from "./ui/styles";
+import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
 /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
@@ -160,7 +161,109 @@ const MORE_BUTTON =
   "flex h-6 max-w-full min-w-6 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-bg-muted hover:text-fg " +
   "@max-xl:size-6 @max-xl:justify-center @max-xl:px-0 " +
   FOCUS_RING;
+/** [0.5.0 B2] The not-loaded line's one step, Load (or Choose another model): a real button
+ *  in the header's control height, with a border and the surface, as Thinking's box. */
+const LOAD_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-2.5`;
 const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-pop";
+
+/** [0.5.0 B1.1] What the compact status chip shows for the open chat's model. */
+export type CompactStatusKind =
+  | "ready"
+  | "readyNote"
+  | "loading"
+  | "failed"
+  | "cantOpen"
+  | "notLoaded"
+  | "unloading"
+  | "waiting"
+  | "endpoint";
+
+export type CompactStatusDot = "amber" | "red" | "spinner" | null;
+
+export interface CompactStatus {
+  kind: CompactStatusKind;
+  dot: CompactStatusDot;
+  word: string | null;
+  label: string;
+}
+
+/** [0.5.0 B1.1] Pure mapping from runtime/chat state to the compact status chip's dot, word and
+ *  accessible name (`docs/dev/0.5.0/chat-design.md`, B1.1). */
+export function compactStatus(input: {
+  runtime: RuntimeStatus | null;
+  modelRef: string | null;
+  waiting: boolean;
+  switchPath: string | null;
+  cantOpen: boolean;
+  hasNotes: boolean;
+  hasExtra: boolean;
+}): CompactStatus | null {
+  const { runtime, modelRef, waiting, switchPath, cantOpen, hasNotes, hasExtra } = input;
+  if (modelRef === null) return null;
+  const s = HEADER.status;
+  if (!modelRef.startsWith("local:")) {
+    return hasExtra ? { kind: "endpoint", dot: null, word: null, label: s.memory } : null;
+  }
+  if (!runtime) return null;
+  const chatPath = modelRef.slice(6);
+  const mine = holdsModel(runtime, chatPath);
+  const ready = mine && runtime.state === "ready";
+  const switching = switchingTo(runtime, chatPath, switchPath);
+  if (runtime.waitingForStudio === true && !ready) {
+    return { kind: "waiting", dot: "amber", word: s.waiting, label: s.waiting };
+  }
+  const loading = mine ? runtime.state === "starting" : switching && !waiting;
+  if (loading) {
+    const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
+    return { kind: "loading", dot: "spinner", word: s.loading(pct), label: s.loadingName(pct) };
+  }
+  if (mine && runtime.state === "failed") {
+    return { kind: "failed", dot: "red", word: s.failed, label: s.failed };
+  }
+  if (mine && runtime.state === "stopping") {
+    return { kind: "unloading", dot: "spinner", word: s.unloading, label: s.unloading };
+  }
+  // Waiting wins over ready, ready with a note, and not loaded.
+  if (waiting) {
+    return { kind: "waiting", dot: "amber", word: s.waiting, label: s.waiting };
+  }
+  if (ready) {
+    return hasNotes
+      ? { kind: "readyNote", dot: "amber", word: null, label: s.readyNote }
+      : { kind: "ready", dot: null, word: null, label: s.ready };
+  }
+  if (cantOpen) {
+    return { kind: "cantOpen", dot: "red", word: s.cantOpen, label: s.cantOpen };
+  }
+  return { kind: "notLoaded", dot: null, word: s.notLoaded, label: s.notLoaded };
+}
+
+/** [0.5.0 B1.1] What meter graphic the compact status chip draws from `used` and `nCtx`. */
+export type ChipMeter =
+  | { kind: "bar"; pct: number; tone: "bg-danger" | "bg-warning" | "bg-accent" }
+  | { kind: "empty" }
+  | { kind: "gauge" };
+
+export function chipMeter(used: number | null, nCtx: number | null): ChipMeter {
+  if (nCtx !== null && nCtx > 0) {
+    if (used === null) return { kind: "empty" };
+    const pct = Math.min(100, Math.round((used / nCtx) * 100));
+    const tone = pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent";
+    return { kind: "bar", pct, tone };
+  }
+  return { kind: "gauge" };
+}
+
+/** [0.5.0 B1.1] Clears the post-restart note once a reply ends, even while the compact status
+ *  popover (which mounts `Status`) is closed. */
+function useClearRestartNoteAfterReply(): void {
+  const generating = useApp((s) => s.generation !== null);
+  const wasGenerating = useRef(generating);
+  useEffect(() => {
+    if (wasGenerating.current && !generating) useRestartNote.setState({ shown: false });
+    wasGenerating.current = generating;
+  }, [generating]);
+}
 
 /**
  * The local model's state in the chat header (0.0.6 D1, D3, D4): loading in plain words,
@@ -173,13 +276,122 @@ const MENU_LIST = "z-50 max-w-sm min-w-64 rounded-xl border border-border bg-sur
  * words are a Model menu that can unload that model. A chat says its model loads from the
  * moment a switch to it is asked for, before the runtime does.
  */
-export function RuntimeIndicator() {
+export function RuntimeIndicator(props: {
+  /** [0.5.0 B1.1] Compact header: renders one slim chip opening the full status in a popover. */
+  compact?: boolean;
+  /** [0.5.0 B3.1] Quiet not-loaded line while the ModelGate card shows above the message box. */
+  quiet?: boolean;
+  /** [0.5.0 B1.1] Extra content drawn inside the compact popover (context meter and speed). */
+  extra?: ReactNode;
+  /** [0.5.0 B1.1] Used tokens for the compact chip's meter bar. */
+  used?: number | null;
+  /** [0.5.0 B1.1] Context size for the compact chip's meter bar. */
+  nCtx?: number | null;
+  /** [0.5.0 B1.1] Tooltip for the chip's meter/gauge when `used` is known. */
+  meterTitle?: string | null;
+}) {
+  useClearRestartNoteAfterReply();
   return (
     <>
-      <Status />
+      {props.compact ? (
+        <StatusChip
+          quiet={props.quiet}
+          extra={props.extra}
+          used={props.used ?? null}
+          nCtx={props.nCtx ?? null}
+          meterTitle={props.meterTitle ?? null}
+        />
+      ) : (
+        <Status quiet={props.quiet} />
+      )}
       <ModelSettingsHost />
       <QuestionHost />
     </>
+  );
+}
+
+/** [0.5.0 B1.1] Compact status chip: dot, optional short word, and mini bar or Gauge icon; opens a
+ *  popover containing the full `Status` line plus `extra` (meter and speed). */
+function StatusChip(props: {
+  quiet?: boolean;
+  extra?: ReactNode;
+  used: number | null;
+  nCtx: number | null;
+  meterTitle: string | null;
+}) {
+  const runtime = useApp((s) => s.runtime);
+  const detail = useApp((s) => s.detail);
+  const waiting = useWaiting((s) => s.change);
+  const switchPath = useWaiting((s) => s.path);
+  const restarted = useRestartNote((s) => s.shown);
+  const modelRef = detail?.chat.modelRef ?? null;
+  const cantOpen = useApp((s) => s.modelOptions.some((o) => o.ref === modelRef && o.cantOpen === true));
+  const isLocal = modelRef?.startsWith("local:") ?? false;
+  const chatPath = isLocal && modelRef ? modelRef.slice(6) : null;
+  const mine = chatPath !== null && holdsModel(runtime, chatPath);
+  const ready = mine && runtime?.state === "ready";
+  const hasNotes =
+    ready && runtime !== null && runtimeNotes(runtime, { restarted, hasMessages: (detail?.messages.length ?? 0) > 0 }).length > 0;
+  const status = compactStatus({
+    runtime,
+    modelRef,
+    waiting: isLocal && changeWaits(runtime, waiting),
+    switchPath,
+    cantOpen,
+    hasNotes,
+    hasExtra: Boolean(props.extra),
+  });
+  if (!status) return null;
+  // [0.5.0 B3.1] When quiet and not loaded, draw the quiet line (just the 24x24 Model menu dots
+  // or nothing visible) inline in place of the "Not loaded" status chip; a waiting change keeps
+  // the Waiting chip and passes `quiet` to its popover's Status.
+  if (props.quiet && status.kind === "notLoaded") {
+    return <Status quiet />;
+  }
+  const meter = chipMeter(props.used, props.nCtx);
+  const showMeter = status.word === null || meter.kind === "bar";
+  const tipTitle = props.meterTitle ?? status.label;
+
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          data-header-status={status.kind}
+          aria-label={status.label}
+          title={tipTitle}
+          className={`${HEADER_CONTROL} min-w-7 justify-center px-2`}
+        >
+          {status.dot === "amber" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />}
+          {status.dot === "red" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />}
+          {status.dot === "spinner" && <Loader2 size={13} aria-hidden className="shrink-0 animate-spin text-fg-muted" />}
+          {status.word !== null && <span className="whitespace-nowrap">{status.word}</span>}
+          {showMeter &&
+            (meter.kind === "bar" ? (
+              <span data-chip-meter="bar" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted">
+                <span className={`block h-full rounded-full ${meter.tone}`} style={{ width: `${meter.pct}%` }} />
+              </span>
+            ) : meter.kind === "empty" ? (
+              <span data-chip-meter="empty" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" />
+            ) : (
+              <Gauge data-chip-meter="gauge" size={14} aria-hidden className="shrink-0 text-fg-muted" />
+            ))}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="start"
+          sideOffset={6}
+          aria-label={HEADER.status.title}
+          className="enter z-50 rounded-xl border border-border bg-surface p-2 text-sm shadow-pop"
+        >
+          <div className="@container w-[36rem] max-w-[calc(100vw-2rem)] space-y-2">
+            {isLocal && <Status quiet={props.quiet} />}
+            {props.extra}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -200,7 +412,7 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
   );
   return (
     <div
-      className={`flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning${props.under ? "" : " leading-4"}`}
+      className={`flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning${props.under ? "" : " leading-4"}`}
       role="status"
     >
       <Tip content={STUDIO_CHAT_WAIT.waiting} side="bottom">
@@ -227,7 +439,7 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
 /** The D3 waiting line: a change waits for the loaded model to be free, and Cancel drops it. */
 function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
   return (
-    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
+    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-xs text-warning" role="status">
       <span className="truncate" title={props.words}>
         {props.words}
       </span>
@@ -243,11 +455,10 @@ function WaitingLine(props: { words: string; onError: (err: unknown) => void }) 
   );
 }
 
-function Status() {
+function Status(props: { quiet?: boolean } = {}) {
   const runtime = useApp((s) => s.runtime);
   const modelOptions = useApp((s) => s.modelOptions);
   const detail = useApp((s) => s.detail);
-  const generating = useApp((s) => s.generation !== null);
   const showError = useApp((s) => s.showError);
   const waiting = useWaiting((s) => s.change);
   const running = useWaiting((s) => s.kind);
@@ -268,13 +479,6 @@ function Status() {
   // A switch to this chat's model is on its way (a pick gives the chat its model, then asks
   // for the load): the runtime still holds another model, or none.
   const switching = chatPath !== null && switchingTo(runtime, chatPath, switchPath);
-
-  // The first reply after a restart is slower; the note goes once a reply has ended.
-  const wasGenerating = useRef(generating);
-  useEffect(() => {
-    if (wasGenerating.current && !generating) useRestartNote.setState({ shown: false });
-    wasGenerating.current = generating;
-  }, [generating]);
 
   // Polled only while a line needs them (no push event for these counts).
   const busy = usePoll<ModelBusy>(waitingLine && visible, ipc.modelBusy, busyDelay);
@@ -481,7 +685,7 @@ function Status() {
           <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
         ) : (
           top && (
-            <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning" role="status">
+            <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning" role="status">
               <span className="line-clamp-2 min-w-0" title={top.text}>
                 {top.text}
               </span>
@@ -540,7 +744,7 @@ function Status() {
           </button>
         </span>
         {(why || runtime.modelPath) && (
-          <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-fg-muted">
+          <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-fg-muted">
             {why && (
               <span
                 className="line-clamp-2 min-w-0 wrap-anywhere"
@@ -594,7 +798,39 @@ function Status() {
       ? "Unloaded to free memory"
       : "Not loaded";
   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
-  const notLoaded = (
+  const quiet = props.quiet === true && !cantOpen;
+  const quietMoreButton = `flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
+  const notLoaded = quiet ? (
+    // [0.5.0 B3.1] While the not-loaded card shows above the box, the header goes quiet: keep
+    // the title and sr-only words for screen readers and probes, and keep the 24x24 Model menu
+    // dots when another model is ready so its memory can still be freed from here.
+    <span
+      data-header-quiet
+      className="flex min-h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted"
+      title={stateWords}
+    >
+      <span className="sr-only">{stateWords}</span>
+      {runtime.state === "ready" && (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button type="button" aria-label="Model menu" className={quietMoreButton}>
+              <Ellipsis size={14} className="shrink-0" aria-hidden />
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
+              <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
+                <PowerOff size={14} aria-hidden />
+                <span className="min-w-0 wrap-anywhere">
+                  Unload <bdi dir="ltr">{visiblePath(runtimeModelText(runtime, modelOptions))}</bdi> to free memory
+                </span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      )}
+    </span>
+  ) : (
     // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
     // the menu's button keeps its box and Load stays inside the header. [0.3.0 P1] As high as
     // the menu's button (`min-h-6`) with or without it, so a waiting line under it can put
@@ -642,7 +878,7 @@ function Status() {
       <button
         type="button"
         onClick={() => (cantOpen ? chooseAnotherModel() : chatPath && void useApp.getState().pickModel(`local:${chatPath}`))}
-        className="underline hover:text-fg"
+        className={LOAD_BUTTON}
       >
         {cantOpen ? CANT_OPEN.chooseAnother : "Load"}
       </button>
@@ -651,11 +887,13 @@ function Status() {
   if (!waitingLine) return notLoaded;
   // A change still waits for the model that is loaded (this chat picked its own while a reply
   // was being written): the waiting line and its Cancel stay in sight under the state.
-  // [0.3.0 P1] The state's line (24 pixels high) 4 pixels down, its centre on the chip's, as a
-  // failed load's first line; the waiting line right under it (no gap: the line's box already
-  // has 4 pixels below its words). 110 pixels high at 720 pixels wide.
+  // [0.5.0 B2.3] With LOAD_BUTTON (32 px), only the 24 px quiet line needs the 4 px offset
+  // (`@min-[22.25rem]:pt-1`) to centre its first line on the model chip.
   return (
-    <div data-lines-below className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight @min-[22.25rem]:pt-1">
+    <div
+      data-lines-below
+      className={`flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight${quiet ? " @min-[22.25rem]:pt-1" : ""}`}
+    >
       {notLoaded}
       <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
     </div>

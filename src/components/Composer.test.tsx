@@ -802,6 +802,8 @@ describe("the message box's order (0.3.0 C3)", () => {
       screen.getByRole("list", { name: "Mentions" }),
       box,
       screen.getByRole("button", { name: "Attach files" }),
+      screen.getByRole("button", { name: "Dictate: speak instead of typing" }),
+      screen.getByRole("button", { name: "Talk with the model" }),
       screen.getByRole("button", { name: "Send" }),
     ];
     for (let i = 1; i < order.length; i++) {
@@ -839,20 +841,84 @@ describe("mention text", () => {
   });
 });
 
-// [0.3.0 P1 item 6] The hint under the box wraps in a narrow window instead of being cut short
-// ("…the model asks before it ch…" at 720 px); where it fits it stays on one line.
-describe("the hint under the box (0.3.0 P1)", () => {
+describe("the message box's buttons (0.5.0 B4, B12)", () => {
   afterEach(cleanup);
 
-  it("wraps in a narrow window instead of being cut", () => {
+  it("B4.1: the box is a container named box and uses CHAT_COLUMN", () => {
     setup();
-    const hint = screen.getByText(/Enter to send · Shift\+Enter for a new line/);
-    for (const cut of ["truncate", "overflow-hidden", "whitespace-nowrap", "text-ellipsis", "line-clamp-1"]) {
-      expect(hint.classList.contains(cut), cut).toBe(false);
+    const outer = document.querySelector<HTMLElement>("[data-composer] > div");
+    expect(outer).toBeTruthy();
+    const tokens = outer!.className.split(/\s+/);
+    expect(tokens).toContain("@container/box");
+    expect(tokens).toContain("relative");
+    expect(tokens).toContain("mx-auto");
+    expect(tokens).toContain("w-full");
+    expect(tokens).toContain("max-w-[45rem]");
+  });
+
+  it("B4.1: Attach, Dictate and Talk each have a word, drawn from 44rem, and keep their names", () => {
+    setup();
+    for (const [name, word] of [
+      ["Attach files", "Attach"],
+      ["Dictate: speak instead of typing", "Dictate"],
+      ["Talk with the model", "Talk"],
+    ] as const) {
+      const btn = screen.getByRole("button", { name });
+      const tokens = btn.className.split(/\s+/);
+      expect(tokens).toContain("w-8");
+      expect(tokens).toContain("justify-center");
+      expect(tokens).toContain("@min-[44rem]/box:w-auto");
+      const last = btn.lastElementChild;
+      expect(last?.tagName).toBe("SPAN");
+      expect(last?.textContent).toBe(word);
+      expect(last?.className.split(/\s+/)).toEqual(["hidden", "@min-[44rem]/box:inline"]);
+      expect(name).toContain(word);
     }
-    // Its lines of even length when it wraps, still centred under the box.
-    expect(hint.classList.contains("text-balance")).toBe(true);
-    expect(hint.classList.contains("text-center")).toBe(true);
+  });
+});
+
+describe("the hint under the box (0.5.0 B4.3)", () => {
+  afterEach(cleanup);
+
+  it("B4.3: is one line from 36rem of box and wraps below it, as in 0.3.0 P1", () => {
+    setup();
+    const hint = document.querySelector<HTMLElement>("[data-composer-hint]");
+    expect(hint).toBeTruthy();
+    const tokens = hint!.className.split(/\s+/);
+    expect(tokens).toContain("text-center");
+    expect(tokens).toContain("text-balance");
+    expect(tokens).toContain("@min-[36rem]/box:flex");
+    expect(tokens).toContain("@min-[36rem]/box:justify-center");
+    expect(tokens).toContain("@min-[36rem]/box:whitespace-nowrap");
+    for (const cut of ["whitespace-nowrap", "truncate", "overflow-hidden", "text-ellipsis", "line-clamp-1"]) {
+      expect(tokens.includes(cut), cut).toBe(false);
+    }
+  });
+
+  it("B4.3: the Enter part is cut with an ellipsis and whole in its tooltip", () => {
+    setup();
+    const part = screen.getByText("Enter to send · Shift+Enter for a new line");
+    const tokens = part.className.split(/\s+/);
+    expect(tokens).toContain("min-w-0");
+    expect(tokens).toContain("@min-[36rem]/box:truncate");
+    expect(part.getAttribute("title")).toBe("Enter to send · Shift+Enter for a new line");
+  });
+
+  it("B4.3: the approval part is never cut", () => {
+    setup();
+    const part = document.querySelector<HTMLElement>("[data-approval-hint]");
+    expect(part).toBeTruthy();
+    const tokens = part!.className.split(/\s+/);
+    expect(tokens).toContain("@min-[36rem]/box:shrink-0");
+    for (const cut of ["truncate", "overflow-hidden", "text-ellipsis", "line-clamp-1"]) {
+      expect(tokens.includes(cut), cut).toBe(false);
+    }
+  });
+
+  it("B4.3: reads as before", () => {
+    setup();
+    const hint = document.querySelector<HTMLElement>("[data-composer-hint]");
+    expect(hint?.textContent).toBe("Enter to send · Shift+Enter for a new line · ");
   });
 });
 
@@ -862,7 +928,6 @@ describe("the hint under the box (0.3.0 P1)", () => {
 // hint out; where sending works it stays.
 describe("the hint under a box that cannot send, in a short window (0.5.0 E1.1)", () => {
   afterEach(cleanup);
-  const HINT = /Enter to send · Shift\+Enter for a new line/;
 
   it("is left out of a short window while a reason blocks sending", () => {
     render(
@@ -874,12 +939,16 @@ describe("the hint under a box that cannot send, in a short window (0.5.0 E1.1)"
         onStop={() => undefined}
       />,
     );
-    expect(screen.getByText(HINT).className).toContain("[@media(max-height:28rem)]:hidden");
+    const hint = document.querySelector<HTMLElement>("[data-composer-hint]");
+    expect(hint).toBeTruthy();
+    expect(hint!.className).toContain("[@media(max-height:28rem)]:hidden");
   });
 
   it("stays in a short window where sending works", () => {
     setup();
-    expect(screen.getByText(HINT).className).not.toContain("max-height");
+    const hint = document.querySelector<HTMLElement>("[data-composer-hint]");
+    expect(hint).toBeTruthy();
+    expect(hint!.className).not.toContain("max-height");
   });
 });
 
@@ -946,7 +1015,7 @@ describe("audio files and the microphone (0.4.0 B2)", () => {
     const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
     for (const ext of [".wav", ".mp3", ".flac", ".ogg"]) expect(input.accept.split(",")).toContain(ext);
     expect(screen.getByRole("button", { name: "Attach files" }).title).toBe("Attach images, PDFs, text files or audio");
-    screen.getByRole("button", { name: "Speak instead of typing" });
+    screen.getByRole("button", { name: "Dictate: speak instead of typing" });
   });
 
   it("an audio file is a chip, not a document, and is never sent", async () => {

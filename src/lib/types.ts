@@ -1540,3 +1540,47 @@ export interface UsageNow {
   /** Apple silicon: graphics memory is computer memory. */
   unified: boolean;
 }
+
+// ---- Chat export (0.5.0 C2.1) ------------------------------------------------
+
+export interface ExportOptions {
+  attachments: boolean;
+  reasoning: boolean;
+  tools: boolean;
+}
+
+export type ExportFormat = "markdown" | "html";
+
+export interface ExportWords {
+  you: string;
+  assistant: string;
+  thinking: string;
+  tool: string;
+  sources: string;
+  artifacts: string;
+  model: string;
+  started: string;
+  attached: string;
+  notKept: string;
+  pictureTooBig: string;
+  appFolder: string;
+  untitled: string;
+  allFolder: string;
+  toolNames: Record<string, string>;
+}
+
+export interface FailedChat {
+  chatId: number;
+  title: string;
+}
+
+export interface ExportAllReport {
+  folder: string;
+  saved: number;
+  failed: FailedChat[];
+}
+
+export interface ExportProgress {
+  done: number;
+  total: number;
+}

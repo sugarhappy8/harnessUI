@@ -110,7 +110,7 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
         <Row text={memText} why={whyOf(m, "memory", apple)} />
         {placement && <Row text={`Where the model went: ${placementWords(placement, apple)}`} />}
       </div>
-      <p className="px-2.5 py-1 text-[11px] text-fg-muted">{USAGE_MENU.privacy}</p>
+      <p className="px-2.5 py-1 text-xs text-fg-muted">{USAGE_MENU.privacy}</p>
       {localPath !== null && (
         <>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
@@ -126,6 +126,20 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
   );
 }
 
+/** [0.5.0 B1.1] Plain-text computer usage line shown inside the compact header's More menu while
+ *  the menu is open; nothing while the first reading is on its way. */
+export function UsageText() {
+  const visible = usePageVisible();
+  const now = usePoll<UsageNow>(visible, readUsage, usageDelay);
+  if (!now) return null;
+  const text = usageLine(now, "wide");
+  return (
+    <span data-usage-text title={text} className="block truncate text-xs text-fg-muted tabular-nums">
+      {text}
+    </span>
+  );
+}
+
 /**
  * This computer's usage under the model name in the chat header (item 6, 6.1): how busy the
  * graphics card and the processor are and how much memory is in use, read on this computer
@@ -134,7 +148,11 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
  * the header's width (the header is the `@container`); the whole line opens a menu with every
  * figure, why one is missing, and where the loaded local model went.
  */
-export function UsageLine() {
+export function UsageLine(props: {
+  /** [0.5.0 B2] In a wide header beside the chat's buttons: shorter forms for each width
+   *  (small under 72rem, medium to 80rem, wide from 80rem), so 12 px text is never cut. */
+  crowded?: boolean;
+} = {}) {
   const visible = usePageVisible();
   const now = usePoll<UsageNow>(visible, readUsage, usageDelay);
   const modelRef = useApp((s) => s.detail?.chat.modelRef ?? null);
@@ -142,10 +160,11 @@ export function UsageLine() {
 
   if (!now) {
     // Keeps the header's height while the first reading is on its way (or not answered).
-    return <div className="h-[15px]" aria-hidden data-usage="waiting" />;
+    return <div className="h-4" aria-hidden data-usage="waiting" />;
   }
   // The narrowest form; the header keeps room for its icons by their number (`data-icons`).
   const icons = usageIcons(now);
+  const crowded = props.crowded === true;
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
@@ -154,15 +173,15 @@ export function UsageLine() {
           aria-label="Computer usage"
           // The whole line, also when a crowded header cuts it short.
           title={usageLine(now, "wide")}
-          className="block h-[15px] w-full min-w-0 truncate px-2.5 text-left text-[11px] leading-[15px] text-fg-muted tabular-nums hover:text-fg focus-visible:underline @max-xl:pr-0"
+          className="block h-4 w-full min-w-0 truncate px-2.5 text-left text-xs leading-4 text-fg-muted tabular-nums hover:text-fg focus-visible:underline @max-xl:pr-0"
         >
-          <span className="hidden @5xl:inline" data-usage="wide">
+          <span className={crowded ? "hidden @7xl:inline" : "hidden @5xl:inline"} data-usage="wide">
             {usageLine(now, "wide")}
           </span>
-          <span className="hidden @3xl:inline @5xl:hidden" data-usage="medium">
+          <span className={crowded ? "hidden @6xl:inline @7xl:hidden" : "hidden @3xl:inline @5xl:hidden"} data-usage="medium">
             {usageLine(now, "medium")}
           </span>
-          <span className="hidden @xl:inline @3xl:hidden" data-usage="small">
+          <span className={crowded ? "hidden @xl:inline @6xl:hidden" : "hidden @xl:inline @3xl:hidden"} data-usage="small">
             {usageLine(now, "small")}
           </span>
           <span className="inline-flex items-center gap-1.5 @xl:hidden" data-usage="icons" data-icons={icons.length}>
@@ -171,7 +190,7 @@ export function UsageLine() {
               return (
                 <span key={i.kind} className="inline-flex items-center gap-0.5" data-usage-icon={i.kind}>
                   <span role="img" aria-label={i.label} title={i.label} className="inline-flex">
-                    <Icon size={11} aria-hidden />
+                    <Icon size={12} aria-hidden />
                   </span>
                   {i.value}
                 </span>

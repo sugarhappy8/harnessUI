@@ -162,7 +162,7 @@ export function TalkCircle(props: { className?: string }) {
       onClick={() => {
         if (acts) useTalk.getState().tap();
       }}
-      className={`group relative grid size-24 shrink-0 place-items-center rounded-full transition-colors duration-300 aria-disabled:cursor-default aria-disabled:active:[transform:none] ${look.ink} ${FOCUS_RING} focus-visible:ring-offset-4 focus-visible:ring-offset-surface ${props.className ?? ""}`}
+      className={`group relative grid size-24 shrink-0 place-items-center rounded-full transition-colors duration-300 aria-disabled:cursor-default aria-disabled:active:[transform:none] [@media(max-height:599px)]:size-16 ${look.ink} ${FOCUS_RING} focus-visible:ring-offset-4 focus-visible:ring-offset-surface ${props.className ?? ""}`}
     >
       <span
         ref={disc}
@@ -174,7 +174,7 @@ export function TalkCircle(props: { className?: string }) {
       <span
         ref={core}
         aria-hidden
-        className={`absolute inset-2.5 rounded-full border-2 transition-colors duration-300 ${acts ? "group-hover:brightness-105 group-active:brightness-95" : ""} ${look.core}`}
+        className={`absolute inset-2.5 rounded-full border-2 transition-colors duration-300 [@media(max-height:599px)]:inset-1.5 ${acts ? "group-hover:brightness-105 group-active:brightness-95" : ""} ${look.core}`}
       />
       {tone === "work" && (
         // Working: a slow arc around the ring (none with reduced motion, as styles.css stops it).
@@ -183,7 +183,7 @@ export function TalkCircle(props: { className?: string }) {
           className="absolute inset-1 rounded-full border-2 border-transparent border-t-fg-muted/70 motion-safe:animate-[spin_1.6s_linear_infinite]"
         />
       )}
-      <Icon size={26} strokeWidth={2} aria-hidden className="relative" />
+      <Icon size={26} strokeWidth={2} aria-hidden className="relative [@media(max-height:599px)]:size-5" />
     </button>
   );
 }

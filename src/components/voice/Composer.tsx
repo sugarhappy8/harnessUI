@@ -237,7 +237,7 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
           }}
           rows={2}
           // Ten lines of 15 px text, then it scrolls; on a low window, no more than two fifths of it.
-          className="field-sizing-content max-h-[min(15.75rem,40vh)] min-h-14 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
+          className="field-sizing-content max-h-[min(15.75rem,40vh)] min-h-14 w-full resize-none bg-transparent px-1.5 py-1 text-[0.9375rem] leading-relaxed outline-none placeholder:text-fg-muted"
         />
         <div className="flex flex-col gap-1.5 px-1.5 empty:hidden">
           {why !== null && (

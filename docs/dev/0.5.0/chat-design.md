@@ -3119,3 +3119,120 @@ must be whole, and the Enter part may lose its last letters to an ellipsis (Risk
 window at 150%: icons, the hint on two lines or left out while the box says it cannot send, and, on
 a first start, the tip inside the window (Risks 18); and the mention picker over the header at
 720x480 on the Mac (Risks 12).
+
+---
+
+## B5. The Talk panel: a failure points to "the top" instead of giving a button
+
+Sub-tasks in 0.5.0: B5.1 paused heading, calm sentence and fix button; B5.2 End centred below the
+line; B5.3 short windows (64 px circle and two-line last-exchange caption).
+
+### Problem
+
+When Talk pauses because of a failure (for example, the model is not loaded or no model is chosen),
+its line is drawn in red, starts with "Paused. ", and tells the person to pick or load a model "at
+the top of the chat" instead of offering a button right there. The End button sits in the top-right
+corner away from the circle and line, and in a short window (under 600 px high, such as 720x480)
+the 96 px circle leaves little room to see what was just said.
+
+### Today
+
+- `src/store/talk.ts`: `pause(line, by)` (`:452`) stores `pausedBy: TalkPause | null` and `line`,
+  with no action hint (`pauseFix`). `errorWords(e)` (`:241`) joins `e.message` and `e.nextStep`,
+  which for `model_not_loaded` and `no_model` (`src-tauri/src/chat.rs:860-879`) ends with "at the
+  top of the chat". `sendWords` (`:694`, `:705`) appends `TALK.wordsKept` when words were saved to
+  the chat box.
+- `src/components/talk/TalkPanel.tsx`: a failed pause draws `data-talk-line` in `text-danger`
+  (`:165`, `:195`), has no heading or fix button, and places End at `absolute top-0 right-0`
+  (`:200`) in every non-needs phase. `ChatNeed` (`:396-417`) already loads the chat's model via
+  `useApp.getState().pickModel(modelRef)` or opens the picker via `app:choose-model`.
+- `src/components/talk/TalkCircle.tsx`: fixed `size-24` (96 px, `:165`) and 26 px icon (`:186`).
+- `src/lib/words.ts`: `TALK.paused`, `pausedIdle`, `heardFailed`, `turningTimeout`, `sendFailed`,
+  `replyFailed`, `voiceFailed`, `busy`, `micFailed` (`:4197-4224`) all start with `"Paused. "`.
+
+### Design
+
+#### B5.1 Paused heading, calm sentence, fix button
+
+- **Store (`src/store/talk.ts`)**:
+  - `export type TalkPauseFix = "load" | "choose" | "retry" | null;`
+  - `TalkState` gains `pauseFix: TalkPauseFix` (initial `null`). `go(...)`, `start()`, `open()`,
+    and `end()` reset it to `null`. `pause(line, by = "failure", fix: TalkPauseFix = null)` sets it.
+  - `export function fixFor(error: ErrorInfo | null | undefined): TalkPauseFix`:
+    - `code === "model_not_loaded"` → `"load"`;
+    - `code === "no_model"` → `"choose"`;
+    - any other non-null error → `"retry"`;
+    - `null` / `undefined` → `null`.
+  - `pauseErrorWords(e, fix)`: when `fix === "load"` or `fix === "choose"` (a button is offered on
+    the panel), drop `e.nextStep` if it points "at the top" (`/at the top/i`), leaving `e.message`
+    alone; otherwise keep `errorWords(e)`. `TALK.wordsKept` ("Your words are in the chat box.")
+    still appends when words were kept in the draft.
+  - Every failure pause passes `fix`: `settle()` and `sendWords()` pass `fixFor(failure)`;
+    `transcribe()` failure, `turningTimeout`, `readingEnded("failed")` and `micFailed` pass
+    `"retry"`; idle and busy pauses pass `null`.
+- **Panel (`src/components/talk/TalkPanel.tsx`)**:
+  - When `phase === "paused"`, show `<h3 data-talk-paused-title>` with `TALK.pausedTitle` ("Paused"),
+    followed by `<p data-talk-line>` in the normal text colour (`text-fg`, never `text-danger`).
+  - When `phase === "paused" && pauseFix !== null`, show one button right under the line:
+    - `"load"` → `TALK.loadModel` ("Load model"), calling `pickModel(modelRef)` (reusing the same
+      helper as `ChatNeed`);
+    - `"choose"` → `TALK.chooseModel` ("Choose a model"), dispatching `app:choose-model`;
+    - `"retry"` → `TALK.tryAgain` ("Try again"), calling `useTalk.getState().start()`.
+  - Screen reader (`[data-talk-said]`): in `toldNow`, when `phase === "paused"`, announce
+    `${TALK.pausedTitle}. ${line}` (once per pause line), since the `"Paused. "` prefix moved out
+    of `TALK`'s sentences into the heading.
+
+#### B5.2 End at the bottom centre
+
+- In every non-needs phase, remove the `absolute top-0 right-0` corner wrapper and render `end` in a
+  centred row below the panel's line (and below the pause fix button when shown).
+- In the `needs` phase (`inNeeds`), `end` stays beside the heading line, as today.
+
+#### B5.3 Short windows (under 600 px high)
+
+- **`src/components/talk/TalkCircle.tsx`**: under `[@media(max-height:599px)]`, the circle shrinks
+  from `size-24` (96 px) to `size-16` (64 px), `inset-2.5` core ring to `inset-1.5`, and icon from
+  26 px to 20 px.
+- **`src/components/talk/caption.ts` (new file)**: pure `lastExchange(messages, generation)` returning
+  `{ said: string | null; reply: string | null }`:
+  - `said`: the last non-empty `user` message's text, whitespace collapsed to one line.
+  - `reply`: if `generation` is running for this chat and has non-empty `text`, that text collapsed
+    to one line; otherwise the newest non-empty `assistant` message after that user message (or the
+    newest assistant message if no user message exists), collapsed to one line.
+  - Both return `null` when empty.
+- **`src/components/talk/TalkPanel.tsx`**: outside `needs` and `paused`, when either `said` or
+  `reply` is non-null, render a two-line caption block (`data-talk-caption`, `hidden
+  [@media(max-height:599px)]:flex flex-col items-center gap-0.5 max-w-full px-2 text-xs text-fg-muted`)
+  with one truncated (`truncate max-w-full`) line for what Talk last heard and one for how the
+  reply begins.
+
+### Words
+
+In `src/lib/words.ts` (`TALK`, marked `[0.5.0 B5]`):
+- `pausedTitle: "Paused"`
+- `loadModel: "Load model"`
+- `tryAgain: "Try again"`
+- `chooseModel` already exists (`MODEL_PICKER.choose`, "Choose a model").
+- `paused`, `pausedIdle`, `heardFailed`, `turningTimeout`, `sendFailed`, `replyFailed`,
+  `voiceFailed`, `busy`, `micFailed`: drop the leading `"Paused. "`.
+
+### Screens
+
+- `t-failed-load` (paused with `pauseFix: "load"`, showing the Paused heading, calm sentence, Load
+  model button, and centred End) and existing `t-failed-*`.
+- `t-speaking-720` (720x480: 64 px circle, two-line caption, centred End).
+
+### Tests
+
+- `src/store/talk.test.ts`: `fixFor` maps `model_not_loaded` → `"load"`, `no_model` → `"choose"`,
+  other errors → `"retry"`; `pauseFix` is set on failure and cleared on `start()` and `end()`;
+  no "at the top" next step when `"load"` or `"choose"` is offered.
+- `src/components/talk/TalkPanel.test.tsx`: Paused heading and normal text colour (no `text-danger`);
+  the three fix buttons (`Load model`, `Choose a model`, `Try again`, where Try again restarts Talk);
+  screen reader hears `"Paused. <line>"` once; End is centred below the line (not `absolute top-0
+  right-0`) in non-needs phases and beside the line in `needs`; short-window caption renders the
+  two truncated lines.
+- `src/components/talk/TalkCircle.test.tsx`: shrinks to `size-16` under `max-height:599px`.
+- `src/components/talk/caption.test.ts` (new): `lastExchange` picks the last user message and the
+  live or stored reply, collapses whitespace, and returns nulls on an empty chat.
+

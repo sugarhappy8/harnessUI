@@ -1,9 +1,9 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type Ref, type RefObject, useEffect, useRef } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
 import { isMac } from "../lib/shortcut";
 import { DICTATE } from "../lib/words";
 import { type DictateNotice, type DictateWhere, useDictate } from "../store/dictate";
-import { COMPOSER_CHIP } from "./studio/styles";
+import { BOX_CHIP, BOX_CHIP_ICON, BOX_CHIP_WORD } from "./chatStyles";
 import { FOCUS_RING } from "./ui/styles";
 
 // Speaking instead of typing (0.4.0, roadmap B2 step 1), for a text box: the microphone button,
@@ -58,7 +58,14 @@ function useDeliver(where: DictateWhere, box: RefObject<HTMLTextAreaElement | nu
 }
 
 /** The microphone button. */
-export function MicButton(props: {
+export function MicButton({
+  ref,
+  where,
+  box,
+  setText,
+  disabled,
+}: {
+  ref?: Ref<HTMLButtonElement>;
   where: DictateWhere;
   box: RefObject<HTMLTextAreaElement | null>;
   /** Writes the box's new text (the words put in at the caret). */
@@ -67,10 +74,9 @@ export function MicButton(props: {
    *  running can still be stopped. */
   disabled?: boolean;
 }) {
-  const { where } = props;
   const phase = useDictate((s) => s.phase);
   const mine = useDictate((s) => s.where === where);
-  const deliver = useDeliver(where, props.box, props.setText);
+  const deliver = useDeliver(where, box, setText);
   const status = useDictate((s) => s.status);
 
   // Knows on its first showing whether a speech model is here, so the first press is quick.
@@ -83,35 +89,38 @@ export function MicButton(props: {
   // Another box is recording, or turning its words into text: one at a time.
   const elsewhere = phase !== "idle" && !mine;
   const label = recording ? DICTATE.button.stop : working ? DICTATE.button.working : DICTATE.button.speak;
+  const name = recording ? DICTATE.button.nameStop : working ? DICTATE.button.nameWorking : DICTATE.button.name;
 
   function press() {
     const store = useDictate.getState();
     if (recording) void store.finish();
-    else if (phase === "idle" && !props.disabled) void store.start(where, deliver);
+    else if (phase === "idle" && !disabled) void store.start(where, deliver);
   }
 
   return (
     <button
+      ref={ref}
       type="button"
       data-dictate-button={where}
-      aria-label={label}
+      aria-label={name}
       aria-pressed={recording}
       aria-busy={working || undefined}
       title={recording || working ? label : `${label} (${DICTATE.shortcut(isMac)})`}
       data-dictate-ready={status === null ? undefined : status.installed !== null}
-      disabled={working || elsewhere || (props.disabled === true && !recording)}
+      disabled={working || elsewhere || (disabled === true && !recording)}
       onClick={press}
-      className={`${COMPOSER_CHIP} w-8 justify-center px-0 disabled:opacity-60 ${
-        recording ? "text-danger" : "text-fg-muted hover:text-fg"
-      }`}
+      className={`${BOX_CHIP} disabled:opacity-60 ${recording ? "text-danger" : "text-fg-muted hover:text-fg"}`}
     >
-      {working ? (
-        <Loader2 size={16} className="animate-spin" aria-hidden />
-      ) : recording ? (
-        <Square size={13} fill="currentColor" aria-hidden />
-      ) : (
-        <Mic size={16} aria-hidden />
-      )}
+      <span className={BOX_CHIP_ICON}>
+        {working ? (
+          <Loader2 size={16} className="animate-spin" aria-hidden />
+        ) : recording ? (
+          <Square size={13} fill="currentColor" aria-hidden />
+        ) : (
+          <Mic size={16} aria-hidden />
+        )}
+      </span>
+      <span className={BOX_CHIP_WORD}>{DICTATE.button.word}</span>
     </button>
   );
 }

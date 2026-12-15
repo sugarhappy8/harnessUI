@@ -9,9 +9,9 @@ import { DICTATE, TALK } from "../../lib/words";
 import { useDictate } from "../../store/dictate";
 import { useDownloads } from "../../store/downloads";
 import { useApp } from "../../store/app";
-import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPhase } from "../../store/talk";
+import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPauseFix, type TalkPhase } from "../../store/talk";
 import { useVoice } from "../../store/voice";
-import { TalkPanel, talkHint } from "./TalkPanel";
+import { TALK_TIP_KEY, TALK_TIP_MS, TalkPanel, talkHint } from "./TalkPanel";
 
 const INITIAL = useTalk.getState();
 const INITIAL_VOICE = useVoice.getState();
@@ -20,13 +20,16 @@ const INITIAL_MODES = useApprovalMode.getState();
 const INITIAL_APP = useApp.getState();
 
 let end: Mock<() => void>;
+let start: Mock<() => Promise<void>>;
 let getNeed: Mock<(need: TalkNeedKind) => Promise<void>>;
 
 beforeEach(() => {
   end = vi.fn<() => void>();
+  start = vi.fn<() => Promise<void>>(() => Promise.resolve());
   getNeed = vi.fn<(need: TalkNeedKind) => Promise<void>>(() => Promise.resolve());
-  useTalk.setState({ end, getNeed, tap: vi.fn() });
+  useTalk.setState({ end, start, getNeed, tap: vi.fn(), pauseFix: null });
   useDictate.setState({ notice: null, phase: "idle", where: null });
+  window.localStorage.setItem(TALK_TIP_KEY, "1");
   vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.stubGlobal("cancelAnimationFrame", () => undefined);
 });
@@ -34,6 +37,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.removeItem(TALK_TIP_KEY);
   useTalk.setState(INITIAL, true);
   useVoice.setState(INITIAL_VOICE, true);
   useDownloads.setState(INITIAL_DOWNLOADS, true);
@@ -41,8 +46,14 @@ afterEach(() => {
   useApp.setState(INITIAL_APP, true);
 });
 
-function show(phase: TalkPhase, line: string, needs: TalkNeed[] = [], pausedBy: TalkPause | null = null) {
-  act(() => useTalk.setState({ phase, line, needs, pausedBy }));
+function show(
+  phase: TalkPhase,
+  line: string,
+  needs: TalkNeed[] = [],
+  pausedBy: TalkPause | null = null,
+  pauseFix: TalkPauseFix = null,
+) {
+  act(() => useTalk.setState({ phase, line, needs, pausedBy, pauseFix }));
 }
 
 /** What the screen reader is told (the panel's one live region). */
@@ -76,7 +87,8 @@ describe("TalkPanel", () => {
     show("waiting", TALK.waiting);
     expect(said()).toBe(TALK.waiting);
     show("paused", TALK.sendFailed("No model."), [], "failure");
-    expect(said()).toBe(TALK.sendFailed("No model."));
+    // [0.5.0 B5.1] Screen reader hears "Paused." followed by the calm sentence once.
+    expect(said()).toBe(`${TALK.pausedTitle}. ${TALK.sendFailed("No model.")}`);
     show("needs", TALK.needs, [CHAT]);
     expect(said()).toBe(TALK.needs);
     // The same element the whole time, whatever the panel shows.
@@ -149,16 +161,18 @@ describe("TalkPanel", () => {
     expect(talkHint("paused", "timeout")).toBe(TALK.hint);
   });
 
-  it("T5 M4: shows a failed pause in red, and a busy or idle one not", () => {
+  it("B5.1: shows a Paused heading and the sentence in the normal text colour", () => {
     render(<TalkPanel />);
     const line = () => document.querySelector("[data-talk-line]")!;
-    show("paused", TALK.sendFailed("No model."), [], "failure");
-    expect(line().className).toContain("text-danger");
-    show("paused", TALK.turningTimeout, [], "timeout");
-    expect(line().className).toContain("text-danger");
-    show("paused", TALK.busy, [], "busy");
+    show("paused", TALK.sendFailed("No model."), [], "failure", "choose");
+    expect(screen.getByRole("heading", { name: TALK.pausedTitle })).toBeTruthy();
+    expect(line().className).toContain("text-fg");
     expect(line().className).not.toContain("text-danger");
-    show("paused", TALK.pausedIdle, [], "idle");
+    show("paused", TALK.turningTimeout, [], "timeout", "retry");
+    expect(line().className).not.toContain("text-danger");
+    show("paused", TALK.busy, [], "busy", null);
+    expect(line().className).not.toContain("text-danger");
+    show("paused", TALK.pausedIdle, [], "idle", null);
     expect(line().className).not.toContain("text-danger");
   });
 
@@ -736,3 +750,116 @@ describe("TalkPanel: the chat's approval mode (0.5.0 A10)", () => {
     expect(document.activeElement).toBe(elsewhere);
   });
 });
+
+describe("TalkPanel: first-time headphones tip (0.5.0 A8.3)", () => {
+  it("shows the headphones tip only on the first Talk start and clears it on the first sound", () => {
+    window.localStorage.removeItem(TALK_TIP_KEY);
+    show("listening", TALK.listening);
+    const first = render(<TalkPanel />);
+    expect(document.querySelector("[data-talk-tip]")?.textContent).toBe(TALK.headphonesTip);
+    expect(window.localStorage.getItem(TALK_TIP_KEY)).toBe("1");
+    // Clears when the first sound is heard.
+    show("hearing", TALK.hearing);
+    expect(document.querySelector("[data-talk-tip]")).toBeNull();
+    first.unmount();
+
+    // A second Talk on this computer never shows it again.
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    expect(document.querySelector("[data-talk-tip]")).toBeNull();
+  });
+
+  it("clears the headphones tip after 8 seconds", () => {
+    vi.useFakeTimers();
+    try {
+      window.localStorage.removeItem(TALK_TIP_KEY);
+      show("listening", TALK.listening);
+      render(<TalkPanel />);
+      expect(document.querySelector("[data-talk-tip]")?.textContent).toBe(TALK.headphonesTip);
+      act(() => {
+        vi.advanceTimersByTime(TALK_TIP_MS - 1);
+      });
+      expect(document.querySelector("[data-talk-tip]")).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(document.querySelector("[data-talk-tip]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the headphones tip without throwing when storage fails", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    show("listening", TALK.listening);
+    expect(() => render(<TalkPanel />)).not.toThrow();
+    expect(document.querySelector("[data-talk-tip]")?.textContent).toBe(TALK.headphonesTip);
+  });
+});
+
+describe("TalkPanel: pause fix, bottom-centre End, and short-window caption (0.5.0 B5)", () => {
+  it("B5.1: offers Load model, Choose a model, or Try again according to pauseFix", () => {
+    const pickModel = vi.fn(() => Promise.resolve());
+    act(() => useApp.setState({ pickModel, detail: { chat: { modelRef: "local:/m.gguf" }, messages: [] } } as never));
+    render(<TalkPanel />);
+
+    show("paused", TALK.sendFailed("Not loaded."), [], "failure", "load");
+    fireEvent.click(screen.getByRole("button", { name: TALK.loadModel }));
+    expect(pickModel).toHaveBeenCalledWith("local:/m.gguf");
+
+    const chosen = vi.fn();
+    window.addEventListener("app:choose-model", chosen);
+    show("paused", TALK.sendFailed("No model."), [], "failure", "choose");
+    fireEvent.click(screen.getByRole("button", { name: TALK.chooseModel }));
+    window.removeEventListener("app:choose-model", chosen);
+    expect(chosen).toHaveBeenCalledTimes(1);
+
+    show("paused", TALK.replyFailed("Connection dropped."), [], "failure", "retry");
+    fireEvent.click(screen.getByRole("button", { name: TALK.tryAgain }));
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("B5.2: places End centred below the line in every phase, and beside the line in the needs list", () => {
+    show("listening", TALK.listening);
+    render(<TalkPanel />);
+    const endRow = document.querySelector("[data-talk-end-row]")!;
+    expect(endRow).toBeTruthy();
+    expect(endRow.className).toContain("justify-center");
+    expect(endRow.contains(screen.getByRole("button", { name: TALK.end }))).toBe(true);
+    expect(document.querySelector(".absolute.top-0.right-0")).toBeNull();
+
+    show("needs", TALK.needs, [CHAT]);
+    expect(document.querySelector("[data-talk-end-row]")).toBeNull();
+    const endBtn = screen.getByRole("button", { name: TALK.end });
+    expect(endBtn.parentElement?.contains(document.querySelector("[data-talk-line]")!)).toBe(true);
+  });
+
+  it("B5.3: renders the two-line short-window caption from the last exchange", () => {
+    act(() => {
+      useTalk.setState({ chatId: 1 });
+      useApp.setState({
+        detail: {
+          chat: { id: 1 },
+          messages: [
+            { id: 1, role: "user", text: "Tell me about Lisbon" },
+            { id: 2, role: "assistant", text: "Lisbon sits on seven hills." },
+          ],
+        },
+        generation: null,
+      } as never);
+    });
+    show("speaking", TALK.speaking);
+    render(<TalkPanel />);
+    const caption = document.querySelector("[data-talk-caption]")!;
+    expect(caption.className).toContain("hidden");
+    expect(caption.className).toContain("[@media(max-height:599px)]:flex");
+    expect(document.querySelector("[data-talk-caption-said]")?.textContent).toBe("Tell me about Lisbon");
+    expect(document.querySelector("[data-talk-caption-reply]")?.textContent).toBe("Lisbon sits on seven hills.");
+  });
+});
+

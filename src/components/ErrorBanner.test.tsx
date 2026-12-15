@@ -119,4 +119,25 @@ describe("ErrorBanner", () => {
       vi.useRealTimers();
     }
   });
+
+  it("B3: a secondary action is drawn as a secondary button, with its delay", () => {
+    vi.useFakeTimers();
+    try {
+      const onClick = vi.fn();
+      render(<ErrorBanner error={error} tone="notice" action={{ label: "Continue", onClick, delayMs: 700, secondary: true }} />);
+      const button = screen.getByRole("button", { name: "Continue" });
+      expect(button.classList.contains("btn-primary")).toBe(false);
+      expect(button.classList.contains("border")).toBe(true);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(button);
+      expect(onClick).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(710);
+      });
+      fireEvent.click(button);
+      expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

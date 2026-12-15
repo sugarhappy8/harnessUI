@@ -1,3 +1,5 @@
+import { CHAT_GROUP_WORDS } from "./words";
+
 /** Decimal gigabytes / megabytes, the units Hugging Face shows file sizes in. */
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null || !Number.isFinite(bytes)) return "—";
@@ -28,13 +30,35 @@ export function formatEta(remainingBytes: number, bytesPerSecond: number | null)
   return `${(s / 3600).toFixed(1)} h left`;
 }
 
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
 /** The heading a chat goes under in the list, from when it was last used. */
-export function dayGroup(updatedAt: number, now: number = Date.now()): "Today" | "Yesterday" | "This week" | "Earlier" {
+export function dayGroup(updatedAt: number, now: number = Date.now()): string {
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
   const day = 24 * 60 * 60 * 1000;
   if (updatedAt >= startOfToday.getTime()) return "Today";
   if (updatedAt >= startOfToday.getTime() - day) return "Yesterday";
   if (updatedAt >= startOfToday.getTime() - 6 * day) return "This week";
-  return "Earlier";
+  const when = new Date(updatedAt);
+  if (when.getFullYear() === startOfToday.getFullYear() && when.getMonth() === startOfToday.getMonth()) {
+    return CHAT_GROUP_WORDS.earlierThisMonth;
+  }
+  const month = MONTHS[when.getMonth()] ?? "January";
+  return when.getFullYear() === startOfToday.getFullYear()
+    ? CHAT_GROUP_WORDS.month(month)
+    : CHAT_GROUP_WORDS.month(month, when.getFullYear());
 }

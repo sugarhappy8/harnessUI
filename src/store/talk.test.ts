@@ -51,7 +51,7 @@ const { noticeText, setDictateApi, useDictate } = await import("./dictate");
 const { useStudio } = await import("./studio");
 const { useVoice } = await import("./voice");
 const { useReadAloud } = await import("./readAloud");
-const { cleanWords, HALLUCINATIONS, IDLE_MS, NOTICE_MS, QUIET_WAIT_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
+const { cleanWords, fixFor, HALLUCINATIONS, IDLE_MS, NOTICE_MS, QUIET_WAIT_MS, STRICT_TAIL_MS, TURNING_TIMEOUT_MS, useTalk } = await import("./talk");
 const { draftOf, editDraft, useDrafts } = await import("./drafts");
 
 const OFFER = {
@@ -873,12 +873,47 @@ describe("pauses", () => {
     });
     await talk();
     await utter("Hello there");
-    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: `${TALK.sendFailed("No model is loaded. Load one at the top.")} ${TALK.wordsKept}`, pausedBy: "failure" });
+    // [0.5.0 B5.1] With a Choose a model button offered on the panel, the "at the top" next step is omitted.
+    expect(useTalk.getState()).toMatchObject({ phase: "paused", line: `${TALK.sendFailed("No model is loaded.")} ${TALK.wordsKept}`, pausedBy: "failure", pauseFix: "choose" });
     expect(fake().closed).toBe(true);
     await flush();
     vi.advanceTimersByTime(IDLE_MS * 2);
     expect(send).toHaveBeenCalledTimes(1);
     expect(phase()).toBe("paused");
+  });
+
+  it("B5.1: maps errors to load, choose or retry, and clears pauseFix on start and end", async () => {
+    expect(fixFor({ code: "model_not_loaded", message: "Not loaded.", nextStep: "Pick it at the top.", details: "" })).toBe("load");
+    expect(fixFor({ code: "no_model", message: "No model.", nextStep: "Choose one at the top.", details: "" })).toBe("choose");
+    expect(fixFor({ code: "network", message: "Lost connection.", nextStep: "Try again.", details: "" })).toBe("retry");
+    expect(fixFor(null)).toBeNull();
+
+    const notLoaded: ErrorInfo = { code: "model_not_loaded", message: "The model is not loaded.", nextStep: "Pick it at the top of the chat.", details: "" };
+    send.mockImplementationOnce(async () => {
+      useApp.setState({ error: notLoaded });
+      return false;
+    });
+    await talk();
+    await utter("Hello there");
+    expect(useTalk.getState()).toMatchObject({
+      phase: "paused",
+      pauseFix: "load",
+      line: `${TALK.sendFailed("The model is not loaded.")} ${TALK.wordsKept}`,
+    });
+    expect(useTalk.getState().line).not.toMatch(/at the top/i);
+
+    await useTalk.getState().start();
+    await flush();
+    expect(useTalk.getState().pauseFix).toBeNull();
+
+    send.mockImplementationOnce(async () => {
+      useApp.setState({ error: { code: "network", message: "Connection dropped.", nextStep: "Try again.", details: "" } });
+      return false;
+    });
+    await utter("Try once more");
+    expect(useTalk.getState().pauseFix).toBe("retry");
+    useTalk.getState().end();
+    expect(useTalk.getState().pauseFix).toBeNull();
   });
 
   it("final review M-4: a refused send puts what was said in the chat's draft, for the box to show when Talk ends", async () => {

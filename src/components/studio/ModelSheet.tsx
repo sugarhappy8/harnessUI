@@ -325,7 +325,7 @@ function SheetBody(props: {
             placeholder={`${MODEL_SHEET.search}…`}
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:appearance-none"
+            className="min-w-0 flex-1 bg-transparent text-[0.9375rem] outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:appearance-none"
           />
         </label>
         <ChipGroup

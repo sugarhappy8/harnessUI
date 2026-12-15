@@ -77,7 +77,7 @@ On GitHub, in this repository: Settings > Secrets and variables > Actions > New 
 - [ ] Open the disk image and drag harnessUI.app into Applications, replacing any older copy.
 - [ ] Open harnessUI: right-click it in Applications > Open, then Open in the dialog. If the dialog has no Open button, or macOS refuses to open the app, go to System Settings > Privacy & Security and click Open Anyway.
 - [ ] If macOS says the app is damaged, write FAIL with the exact message. Do not run the `xattr` command from the README for this test: it hides the result.
-- [ ] Press the microphone button in the chat box (its name is "Speak instead of typing"). Then:
+- [ ] Press Dictate, the microphone button in the chat box (its name is "Dictate: speak instead of typing", and its tooltip says "Speak instead of typing"). Then:
   - If macOS asks for the microphone, click Allow. The timer under the box then counts up (0:01, 0:02, ...). The line says "Listening..." from the first press, but the count starts only once the microphone is open, so the timer is the sign. Press the button again to stop.
   - If macOS does not ask, stop here: the test has not started. Tell Claude Code.
   - If the box says the app needs its speech model, the test has not started either. Tell Claude Code.

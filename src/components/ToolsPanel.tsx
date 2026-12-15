@@ -5,7 +5,9 @@ import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
 import type { ApprovedFolder, CodingAppsStatus, ToolDto } from "../lib/types";
 import { useApp, toErrorInfo } from "../store/app";
+import { useHeader } from "../store/header";
 import { useChatMode } from "../lib/approvalMode";
+import { HEADER } from "../lib/words";
 import { visiblePath } from "./FolderChip";
 import { HEADER_CONTROL } from "./ui/styles";
 
@@ -138,6 +140,8 @@ export function ToolsPanel(props: {
   unsupported?: boolean;
   /** The chat's stored working folder (null: the first approved folder). */
   workingFolder?: string | null;
+  /** [0.5.0 B1.1] Compact header: draws no trigger, anchors to its parent (More's wrapper). */
+  compact?: boolean;
 }) {
   // [0.0.7 P6a review] The tools read last, with the chat they were read for. Only the shown
   // chat's own list is shown and switched: a switch saves the whole list to the shown chat,
@@ -147,7 +151,8 @@ export function ToolsPanel(props: {
   const tools = ownList ? read.list : NO_TOOLS;
   const [folders, setFolders] = useState<ApprovedFolder[]>([]);
   const [loaded, setLoaded] = useState<string[]>([]);
-  const [open, setOpen] = useState(false);
+  const open = useHeader((s) => s.toolsOpen);
+  const setOpen = useHeader((s) => s.setToolsOpen);
   const [gitFallback, setGitFallback] = useState<string | null>(null);
   // "Choose tools for each task automatically" (a setting for every chat). On until read.
   const [auto, setAuto] = useState(true);
@@ -206,6 +211,29 @@ export function ToolsPanel(props: {
       .catch(() => setGitFallback(null));
   }, []);
 
+  // [0.5.0 B1.1] Publish mount/unmount so openToolsPanel() never leaves a stale open state.
+  useEffect(() => {
+    const h = useHeader.getState();
+    h.setPanelMounted(true);
+    h.setToolsOpen(false);
+    return () => {
+      const end = useHeader.getState();
+      end.setPanelMounted(false);
+      end.setToolsOpen(false);
+      end.setToolCount(null);
+    };
+  }, []);
+
+  // [0.5.0 B1.1] Refresh whenever toolsOpen rises (trigger, More menu, or openToolsPanel).
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      refresh();
+      refreshChatState();
+    }
+    wasOpen.current = open;
+  }, [open, refresh, refreshChatState]);
+
   // Also re-read when the model's context becomes known or changes: whether the Browser
   // group is on in a new chat depends on it.
   useEffect(() => {
@@ -218,6 +246,10 @@ export function ToolsPanel(props: {
   // other tool. They are not switches and are not counted as tools that are on.
   const usable = (t: ToolDto) => t.enabledInChat && t.available && !t.schemaError;
   const enabled = tools.filter((t) => !t.companion && usable(t));
+  const enabledCount = ownList ? enabled.length : null;
+  useEffect(() => {
+    useHeader.getState().setToolCount(enabledCount);
+  }, [enabledCount]);
   const companions = tools.filter((t) => t.companion && usable(t));
   // What a request carries: the tools that are shown, and [0.0.7] the list of every tool
   // that is on with the call guide in the system message.
@@ -329,44 +361,49 @@ export function ToolsPanel(props: {
   }
 
   return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (o) {
-          refresh();
-          refreshChatState();
-        }
-      }}
-    >
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          // [0.3.0 C4] The header's quiet ghost button, as wide and high as before.
-          className={`${HEADER_CONTROL} px-2`}
-          title="Tools for this chat"
-        >
-          <Wrench size={15} aria-hidden />{" "}
-          {props.unsupported ? (
-            // [0.0.6 header-layout r2] Shorter in the narrowest header (under @md, the smallest
-            // window), so the chat's buttons still fit on one row there; the panel says why.
-            <>
-              <span data-tools-label="full" className="@max-md:hidden">
-                Tools (unavailable)
-              </span>
-              <span data-tools-label="short" className="hidden @max-md:inline">
-                No tools
-              </span>
-            </>
-          ) : (
-            `Tools (${enabled.length})`
-          )}
-        </button>
-      </Popover.Trigger>
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      {props.compact ? (
+        <Popover.Anchor className="pointer-events-none absolute inset-0" />
+      ) : (
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            // [0.3.0 C4] The header's quiet ghost button, as wide and high as before.
+            className={`${HEADER_CONTROL} px-2`}
+            title="Tools for this chat"
+          >
+            <Wrench size={15} aria-hidden />{" "}
+            {props.unsupported ? (
+              // [0.0.6 header-layout r2] Shorter in the narrowest header (under @md, the smallest
+              // window), so the chat's buttons still fit on one row there; the panel says why.
+              <>
+                <span data-tools-label="full" className="@max-md:hidden">
+                  Tools (unavailable)
+                </span>
+                <span data-tools-label="short" className="hidden @max-md:inline">
+                  No tools
+                </span>
+              </>
+            ) : (
+              HEADER.tools(enabled.length)
+            )}
+          </button>
+        </Popover.Trigger>
+      )}
       <Popover.Portal>
         <Popover.Content
           align="end"
           sideOffset={6}
+          onCloseAutoFocus={
+            props.compact
+              ? (e) => {
+                  const more = document.querySelector<HTMLElement>("header[data-chat-header] [data-header-more]");
+                  if (!more) return;
+                  e.preventDefault();
+                  more.focus();
+                }
+              : undefined
+          }
           className="enter z-50 max-h-[70vh] w-96 overflow-y-auto rounded-xl border border-border bg-surface p-3 text-sm shadow-pop"
         >
           <div className="mb-2 flex items-baseline justify-between">
@@ -497,7 +534,7 @@ export function ToolsPanel(props: {
                           </span>
                           {usable(t) && !props.unsupported && (
                             <span
-                              className={`ml-1.5 rounded px-1 text-[10px] ${t.shown ? "bg-bg-muted text-fg-muted" : "text-fg-muted"}`}
+                              className={`ml-1.5 rounded px-1 text-xs ${t.shown ? "bg-bg-muted text-fg-muted" : "text-fg-muted"}`}
                               title={(t.shown ? MARK.shown : MARK.onRequest).title}
                             >
                               {(t.shown ? MARK.shown : MARK.onRequest).text}

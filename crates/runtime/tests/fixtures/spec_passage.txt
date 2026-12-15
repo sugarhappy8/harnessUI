@@ -1,0 +1,66 @@
+Harbor Dispatch Queue: Design Notes and Operational Manual
+
+1. Purpose and Scope
+
+The harbor dispatch queue coordinates bulk file transfers, checksum verification, and local archive indexing across desktop workstations that operate without a central server. Every transfer begins as an explicit user action, enters a single ordered backlog, and writes into a temporary staging path before the final destination is renamed into place. This manual describes the queue lifecycle, retry behavior, disk-space checks, logging guarantees, and recovery steps after an unexpected shutdown.
+
+Most failures in desktop transfer utilities happen in the gap between reading the last byte and updating the user interface. A drive may disconnect while a buffer is still dirty, an antivirus scanner may briefly lock a newly written file, or a laptop may enter sleep mode halfway through a multi-gigabyte copy. Treating each transfer as a small state machine with explicit transitions makes these edge cases predictable rather than mysterious.
+
+2. Queue States and Transitions
+
+Each job in the dispatch queue occupies one of six states: Queued, Staging, Verifying, Committing, Completed, or Failed. A job starts in Queued when the caller supplies a source identifier, an expected byte length, a SHA-256 digest, and a destination path inside an approved folder. Jobs are never reordered automatically behind the user's back; priority changes happen only when the user clicks Move to Top or pauses an earlier entry.
+
+When a worker slot opens, the dispatcher transitions the job from Queued to Staging. Staging allocates a sibling file in the same directory using a random suffix and a ".part" extension so that the final rename remains atomic on the same filesystem mount. If the target volume reports less than twice the remaining byte count in free space, the dispatcher refuses to start and records a clear disk-space error instead of filling the drive to zero bytes.
+
+Once all chunks have been written and flushed with sync_data, the job transitions to Verifying. The verifier re-reads the staged file sequentially in 256-kilobyte blocks and computes its SHA-256 digest from disk rather than trusting the bytes that passed through memory during the write. That extra read costs only a fraction of a second on modern solid-state drives and catches silent cache corruption or truncated copies caused by sleep transitions.
+
+After the digest matches the expected value, the job moves to Committing. On POSIX filesystems, a rename over a clean destination path completes atomically. On Windows, transient sharing violations from background indexers are handled with a bounded retry loop of up to five attempts spaced 150 milliseconds apart. Only when the destination file is visible under its final name does the dispatcher record Completed and remove the temporary metadata sidecar.
+
+3. Resuming Interrupted Transfers
+
+A transfer paused by the user or interrupted by a power loss leaves its ".part" file and a small JSON sidecar recording the source revision, expected digest, and last flushed offset. When the application restarts, the startup sweep scans the staging directory for orphaned sidecars. Entries that belong to an active job in the database remain resumable; entries whose parent job was deleted are removed once they are more than ten minutes old so they never collide with a still-running worker.
+
+Before resuming from a non-zero offset, the worker checks that the ".part" file's actual length on disk is at least as large as the recorded offset and truncates any trailing uncommitted bytes past the last verified block boundary. If the remote source's revision tag has changed since the transfer began, the worker discards the partial file and starts from byte zero so two incompatible versions are never spliced together.
+
+4. Concurrency and Backpressure
+
+Running too many concurrent downloads saturates both the disk queue and the local router while making every progress bar crawl. The default worker pool limits active network transfers to two simultaneous jobs and reserves a separate single-threaded lane for local checksum verification. Disk-bound verification never blocks network sockets from draining, and network stalls never delay local commits.
+
+Progress updates are coalesced before they cross the inter-process boundary. Emitting an event for every 16-kilobyte socket read would flood the interface thread and stall scrolling. Instead, the dispatcher tracks the timestamp of the last emitted progress frame and sends an update only when at least 100 milliseconds have elapsed or when the job changes state. When the job completes, one final frame with exact totals is always delivered immediately.
+
+5. Handling Transient and Permanent Errors
+
+Errors fall into two buckets: transient failures that may succeed on retry, and permanent failures that require user intervention. Transient failures include connection resets, DNS timeouts, HTTP 429 rate limits, and 503 service-unavailable responses. Permanent failures include HTTP 401 authentication errors, HTTP 404 missing resources, checksum mismatches, invalid destination paths, and insufficient disk space.
+
+For transient failures, the worker waits using exponential backoff starting at two seconds, doubling up to sixty seconds, with up to twenty percent random jitter so multiple stalled clients do not retry in lockstep. If the server supplies a Retry-After header, the worker honors the longer of the header duration and the computed backoff, capped at five minutes. After four consecutive transient failures, the job moves to Failed with a plain-language summary and a Retry button.
+
+Permanent failures transition immediately to Failed without wasting bandwidth or battery. Every failure message contains two parts: what went wrong in plain English without raw stack traces, and one concrete next step the user can take. Technical diagnostics such as HTTP status codes, byte offsets, and error codes are kept in a collapsible details panel and copied cleanly when the user presses Copy Details.
+
+6. Storage Integrity and Cleanup
+
+The queue database runs in write-ahead logging mode inside the application's local data directory. Network-mounted home folders on corporate Windows machines are explicitly avoided for SQLite storage because write-ahead shared memory files fail across SMB shares. Every schema change is appended as an immutable numbered migration; earlier migrations are never edited after a release ships.
+
+Before an upgrade runs any migration on an existing database, the startup routine writes a compacted snapshot using VACUUM INTO to a sibling file named with the incoming version number, keeping only the two newest pre-upgrade snapshots. If disk space is low or the copy fails, the warning is logged, the partial snapshot is deleted, and the migration proceeds inside its own transaction so a failed step rolls back cleanly without corrupting existing rows.
+
+7. Observability and Privacy Guarantees
+
+Operational logs rotate daily and stay strictly on the local machine. Log lines record job identifiers, state transitions, byte counts, elapsed durations, and error categories, but they never include authentication headers, API tokens, query parameters containing credentials, or user document contents. Any file path pointing inside the application's private data folder is replaced with a generic placeholder whenever a diagnostic summary is exported.
+
+When the user triggers a manual health check, the diagnostic runner inspects local storage permissions, available disk space, worker pool responsiveness, and checksum throughput on a synthetic in-memory buffer. The resulting report is written as plain text to the local logs folder so the user can review every line before deciding whether to share it in a bug report.
+
+8. Testing Strategy
+
+Automated tests cover every state transition using an in-memory SQLite store and a local loopback HTTP server capable of injecting mid-stream resets, truncated bodies, mismatched digests, slow trickle responses, and HTTP 429 Retry-After headers. Filesystem failure tests verify that partial files are never promoted on digest mismatch, that directory traversal sequences in suggested filenames are stripped, and that resuming after a truncated write rewinds to the last clean block.
+
+Integration benchmarks measure steady-state throughput and latency across cold starts and warm caches. Each benchmark records median values across at least three independent runs on quiet hardware, reporting both wall-clock time and effective rate so regressions are immediately visible before a release candidate is tagged.
+
+9. Upgrade Checklist for Maintainers
+
+Whenever a new transfer protocol or storage backend is added to the harbor dispatch queue, maintainers must verify five invariants before merging:
+- Every outbound connection passes through the single audited network client with proxy and redirect policies enforced per destination.
+- Every destination path is canonicalized and checked against the list of forbidden application directories before any file handle is opened.
+- Every temporary staging file uses a unique suffix and is cleaned up automatically if the worker exits early or panics.
+- Every user-visible status line, error message, and retry prompt lives in the centralized wording module with unit tests verifying plain language.
+- Every long-running loop listens for the cancellation token so pressing Stop halts network I/O, closes file descriptors, and releases locks within one second.
+
+Following these invariants keeps the dispatch queue dependable across laptops, desktop workstations, flaky connections, and sudden restarts without surprising the person waiting for their files.

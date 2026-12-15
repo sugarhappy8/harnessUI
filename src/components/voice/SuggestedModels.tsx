@@ -106,7 +106,7 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
     <article aria-label={model.name} data-suggested-card={model.catalogId} className={MODEL_CARD}>
       <div className="min-w-0">
         <div className="flex items-start gap-2">
-          <h3 id={nameId} className="text-[15px] leading-snug font-semibold">
+          <h3 id={nameId} className="text-[0.9375rem] leading-snug font-semibold">
             {model.name}
           </h3>
           {/* [0.4.0] The first suggested model, marked as Studio's top pick is. */}

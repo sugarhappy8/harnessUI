@@ -461,7 +461,7 @@ describe("ToolsPanel: tools chosen for each task", () => {
     ]);
     await openPanel();
     expect(screen.queryByText(/Always included/)).toBeNull();
-    expect(screen.getByTitle("Tools for this chat").textContent).toContain("Tools (0)");
+    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools");
   });
 
   it("has a switch for choosing tools automatically, with one line saying what it does", async () => {
@@ -896,7 +896,7 @@ describe("ToolsPanel: the header button (header-layout r2)", () => {
       render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
     const button = screen.getByTitle("Tools for this chat");
-    expect(button.textContent).toBe(" Tools (0)");
+    expect(button.textContent).toBe(" Tools");
     expect(button.querySelector("[data-tools-label]")).toBeNull();
   });
 
@@ -1040,7 +1040,7 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
       fireEvent.click(screen.getByTitle("Tools for this chat"));
     });
     // Nothing of the first chat is shown or can be switched.
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (0)");
+    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools");
     expect(screen.queryByText("Subagents")).toBeNull();
     expect(screen.queryByText("run_command")).toBeNull();
     expect(ipcMock.setChatTools).not.toHaveBeenCalled();
@@ -1078,7 +1078,7 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
     await act(async () => {
       fireEvent.click(screen.getByTitle("Tools for this chat"));
     });
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (0)");
+    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools");
     await act(async () => {
       fireEvent.click(codingSwitch());
     });
@@ -1211,5 +1211,68 @@ describe("ToolsPanel: a model that can't use tools (0.3.0)", () => {
       fireEvent.click(box("git_commit"));
     });
     expect(ipcMock.setChatTools).toHaveBeenCalledWith(CHAT, ["read_file", "ask_claude_code", "git_commit"]);
+  });
+});
+
+describe("ToolsPanel: header store integration (0.5.0 B1.1)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listChatTools.mockImplementation(async () => [tool("files", "read_file", { enabledInChat: true })]);
+    ipcMock.listApprovedFolders.mockImplementation(async () => []);
+    ipcMock.loadedSkills.mockImplementation(async () => []);
+  });
+  afterEach(cleanup);
+
+  it("B1: opened through the header store, the panel reads the chat's tools and folders again", async () => {
+    const { openToolsPanel, useHeader } = await import("../store/header");
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={8192} compact />);
+    });
+    expect(useHeader.getState().panelMounted).toBe(true);
+    expect(useHeader.getState().toolCount).toBe(1);
+    const toolCallsBefore = ipcMock.listChatTools.mock.calls.length;
+    const folderCallsBefore = ipcMock.listApprovedFolders.mock.calls.length;
+    await act(async () => {
+      openToolsPanel();
+    });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(ipcMock.listChatTools.mock.calls.length).toBeGreaterThan(toolCallsBefore);
+    expect(ipcMock.listApprovedFolders.mock.calls.length).toBeGreaterThan(folderCallsBefore);
+  });
+
+  it("B1: a panel that goes with its chat leaves the header store closed", async () => {
+    const { openToolsPanel, useHeader } = await import("../store/header");
+    const { unmount } = render(<ToolsPanel chatId={CHAT} nCtx={8192} compact />);
+    await act(async () => {});
+    await act(async () => {
+      openToolsPanel();
+    });
+    expect(useHeader.getState().toolsOpen).toBe(true);
+    unmount();
+    expect(useHeader.getState().panelMounted).toBe(false);
+    expect(useHeader.getState().toolsOpen).toBe(false);
+    expect(useHeader.getState().toolCount).toBeNull();
+  });
+
+  it("B2: says Tools with no count when no tool is on", async () => {
+    ipcMock.listChatTools.mockImplementation(async () => [tool("files", "read_file", { enabledInChat: false })]);
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
+    });
+    const btn = screen.getByTitle("Tools for this chat");
+    expect(btn.textContent).toBe(" Tools");
+    expect(btn.textContent).not.toContain("(0)");
+  });
+
+  it("B2: says Tools (3) when three tools are on", async () => {
+    ipcMock.listChatTools.mockImplementation(async () => [
+      tool("files", "read_file", { enabledInChat: true }),
+      tool("files", "write_file", { enabledInChat: true }),
+      tool("files", "list_dir", { enabledInChat: true }),
+    ]);
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
+    });
+    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (3)");
   });
 });

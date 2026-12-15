@@ -99,7 +99,7 @@ describe("FirstRun rows", () => {
     info = base(null, [suggestion("a", false, { goodAt: ["coding", "long-documents"], totalBytes: 12e9 })]);
     await show();
     expect(screen.getByText("Good for coding and long documents · 12.0 GB download")).toBeTruthy();
-    expect(screen.getByText(/Q4_K_M/).textContent).not.toMatch(/Good for/);
+    expect(screen.queryByText(/Q4_K_M/)).toBeNull();
   });
 
   it("an entry with no goodAt says it is a chat model", async () => {
@@ -108,18 +108,25 @@ describe("FirstRun rows", () => {
     expect(screen.getByText("A chat model · 2.0 GB download")).toBeTruthy();
   });
 
-  it("the details line holds quantisation, licence in words and fit", async () => {
+  it("B18.3: the details line holds licence in words and fit, and quantization moves into Details on the chosen row", async () => {
     info = base(null, [
       suggestion("a", false),
       suggestion("b", false, { fits: false, installed: true }),
     ]);
     await show();
     expect(screen.queryByText(/needs about/)).toBeNull();
-    expect(screen.getByText("Q4_K_M · Apache 2.0 · fits this computer")).toBeTruthy();
+    expect(screen.getByText("Apache 2.0 · fits this computer")).toBeTruthy();
+    expect(screen.queryByText("Details")).toBeNull();
+    // Selecting row "a" reveals its Details fold with quantization.
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("radio")[0]!);
+    });
+    const summary = screen.getByText("Details");
+    expect(summary.closest("details")?.textContent).toContain("Q4_K_M");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Show all suggestions" }));
     });
-    expect(screen.getByText("Q4_K_M · Apache 2.0 · needs about 3.0 GB of memory · already downloaded")).toBeTruthy();
+    expect(screen.getByText("Apache 2.0 · needs about 3.0 GB of memory · already downloaded")).toBeTruthy();
   });
 
   it("when nothing is tested the notice shows once, not on every row", async () => {
@@ -165,13 +172,15 @@ describe("FirstRun rows", () => {
     for (const r of screen.getAllByRole("radio")) expect(r.className).toContain("accent-[var(--accent)]");
   });
 
-  it("the closing card names Chat, Studio and Voice and the Models button", async () => {
+  it("B18.3: shows one closing line under the buttons and draws Skip for now as a normal second button", async () => {
     info = base(null, [suggestion("a", false)]);
     await show();
-    screen.getByText("Chat is where you talk to a model and let it use tools.");
-    screen.getByText("Studio makes pictures and video.");
-    screen.getByText("Voice reads your text aloud and makes voices.");
-    screen.getByText(/Chat models are in the Models button in the sidebar/);
+    screen.getByText(
+      "Next: chat in Chat, make pictures in Studio, make speech in Voice. Models are always under the Models button.",
+    );
+    const skip = screen.getByRole("button", { name: "Skip for now" });
+    expect(skip.className).toContain("border");
+    expect(skip.className).not.toContain("underline");
   });
 
   // [0.5.0 E1.1] A card taller than the window (the smallest window, or any one at 150%) scrolls from
@@ -221,7 +230,7 @@ describe("FirstRun hardware line", () => {
   });
 });
 
-describe("FirstRun: I have a GGUF file", () => {
+describe("FirstRun: Use a model file from this computer", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     info = base(null, [suggestion("small", false)]);
@@ -257,7 +266,7 @@ describe("FirstRun: I have a GGUF file", () => {
 
   async function importIt() {
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "I have a GGUF file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Use a model file from this computer" }));
     });
   }
 

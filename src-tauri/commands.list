@@ -285,3 +285,7 @@ dictate_download
 dictate_remove
 dictate_transcribe
 dictate_cancel
+export_chat
+export_chat_html
+export_all_chats
+open_export_in_browser

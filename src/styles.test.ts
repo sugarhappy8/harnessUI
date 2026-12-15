@@ -288,3 +288,36 @@ describe("a dialog is never taller than the window (0.5.0 E1.1)", () => {
     expect(layers).not.toMatch(/\[role="alertdialog"\]\s*\{/);
   });
 });
+
+// [0.5.0 E1.2] Root text size scales rem values; fixed px font sizes would ignore the setting.
+// Nothing in the UI draws text smaller than 0.75rem (12 px at 100%).
+describe("no fixed px font sizes (0.5.0 E1.2)", () => {
+  it("uses rem instead of px for every font size in src/ and stays at 0.75rem or larger", () => {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const p = resolve(dir, entry.name);
+        if (entry.isDirectory()) walk(p);
+        else if (/\.(tsx?|css)$/.test(entry.name) && !/\.(test|spec)\.tsx?$/.test(entry.name)) files.push(p);
+      }
+    };
+    walk(__dirname);
+    const badPx: string[] = [];
+    const tooSmall: string[] = [];
+    for (const p of files) {
+      const rel = p.slice(__dirname.length + 1);
+      readFileSync(p, "utf8")
+        .split("\n")
+        .forEach((line, i) => {
+          if (/text-\[\d+(?:\.\d+)?px\]|font-size:\s*\d+(?:\.\d+)?px/.test(line)) {
+            badPx.push(`${rel}:${i + 1}: ${line.trim()}`);
+          }
+          for (const m of line.matchAll(/text-\[(\d+(?:\.\d+)?)rem\]/g)) {
+            if (Number(m[1]) < 0.75) tooSmall.push(`${rel}:${i + 1}: ${m[0]}`);
+          }
+        });
+    }
+    expect(badPx, "fixed px font sizes").toEqual([]);
+    expect(tooSmall, "font sizes smaller than 0.75rem").toEqual([]);
+  });
+});
