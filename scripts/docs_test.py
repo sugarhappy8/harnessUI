@@ -2024,6 +2024,7 @@ class MacEntitlements(unittest.TestCase):
     ENTITLEMENTS = "src-tauri/entitlements.plist"
     MAC_CONFIG = "src-tauri/tauri.macos.conf.json"
     MICROPHONE = "com.apple.security.device.audio-input"
+    CAMERA = "com.apple.security.device.camera"
     SIDECARS = ("binaries/llama-server", "binaries/llama-fit-params", "binaries/sd-cli")
 
     @staticmethod
@@ -2031,9 +2032,9 @@ class MacEntitlements(unittest.TestCase):
         with (ROOT / rel).open("rb") as f:
             return plistlib.load(f)
 
-    def test_the_entitlements_file_asks_for_the_microphone_only(self):
+    def test_the_entitlements_file_asks_for_the_microphone_and_camera_only(self):
         self.assertTrue((ROOT / self.ENTITLEMENTS).is_file(), f"{self.ENTITLEMENTS} is missing")
-        self.assertEqual(self.plist(self.ENTITLEMENTS), {self.MICROPHONE: True})
+        self.assertEqual(self.plist(self.ENTITLEMENTS), {self.MICROPHONE: True, self.CAMERA: True})
 
     def test_the_mac_config_points_at_it(self):
         bundle = json.loads(read(self.MAC_CONFIG)).get("bundle", {})
@@ -2677,6 +2678,113 @@ class CiRunsTheSpeechTest(unittest.TestCase):
         known = entry.split("### Known limits", 1)[1]
         self.assertIn("listens to a tone, not to words", known)
         self.assertIn("clean_transcript", known)
+
+
+class ConnectDeps(unittest.TestCase):
+    """Connect Part 1 (CN1.1): ring-only iroh, no portmapper, no aws-lc-rs, no iroh metrics."""
+
+    def test_workspace_pins_iroh_without_metrics_or_portmapper(self):
+        cargo = read("Cargo.toml")
+        self.assertIn('"crates/connect"', cargo)
+        line = next((l for l in cargo.splitlines() if l.strip().startswith("iroh =")), "")
+        self.assertIn("default-features = false", line)
+        self.assertIn('"tls-ring"', line)
+        self.assertNotIn("portmapper", line)
+        self.assertNotIn("metrics", line)
+        self.assertNotIn("aws-lc", line)
+
+    def test_lock_has_no_portmapper_or_aws_lc_rs(self):
+        lock = read("Cargo.lock")
+        self.assertNotIn('name = "portmapper"', lock)
+        self.assertNotIn('name = "aws-lc-rs"', lock)
+        self.assertNotIn('name = "aws-lc-sys"', lock)
+        self.assertNotIn('name = "iroh-mdns-address-lookup"', lock)
+
+    def test_qr_crates_disable_default_features(self):
+        cargo = read("Cargo.toml")
+        for crate in ("qrcode", "rqrr"):
+            line = next((l for l in cargo.splitlines() if l.strip().startswith(f"{crate} =")), "")
+            self.assertIn("default-features = false", line, crate)
+
+    def test_src_tauri_wires_connect_client_and_windows_network_list(self):
+        cargo = read("src-tauri/Cargo.toml")
+        self.assertIn("connect = { workspace = true }", cargo)
+        self.assertIn("keepawake = { workspace = true }", cargo)
+        self.assertIn("gethostname = { workspace = true }", cargo)
+        hyper_line = next((l for l in cargo.splitlines() if l.strip().startswith("hyper =")), "")
+        self.assertIn('"client"', hyper_line)
+        self.assertIn("Win32_Networking_NetworkListManager", cargo)
+
+
+class ConnectPlist(unittest.TestCase):
+    """Connect Part 1 (CN1.14): macOS Info.plist carries Local Network, Camera, and Bonjour keys."""
+
+    def test_info_plist_has_local_network_camera_and_bonjour_keys(self):
+        with (ROOT / "src-tauri" / "Info.plist").open("rb") as f:
+            data = plistlib.load(f)
+        self.assertTrue(data.get("NSLocalNetworkUsageDescription", "").strip())
+        self.assertTrue(data.get("NSCameraUsageDescription", "").strip())
+        self.assertIn("_harnessui._udp", data.get("NSBonjourServices", []))
+
+
+class ConnectReadme(unittest.TestCase):
+    """Connect Part 1 (CN1.16a): README describes My computers honestly (same network only, off by default)."""
+
+    def test_readme_describes_my_computers(self):
+        text = doc_section("README.md", "## My computers: use a model on another computer")
+        for phrase in (
+            "Settings → My computers",
+            "Off by default",
+            "no relay",
+            "QUIC",
+            "Local Network",
+            "Private",
+        ):
+            with self.subTest(phrase):
+                self.assertIn(phrase, text)
+
+
+class ConnectDocs(unittest.TestCase):
+    """Connect Part 1 (CN1.16b, CN1.19): ARCHITECTURE, SECURITY, SPEC, and security checklist record match code."""
+
+    def test_architecture_7_14_and_13_6_and_13_7_cover_connect(self):
+        sec714 = "\n".join(section("### 7.14 My computers: LAN pairing and encrypted sharing (0.6.0)"))
+        for phrase in (
+            "`crates/connect/`",
+            "`src-tauri/src/connect/`",
+            "`src-tauri/src/share/proxy.rs`",
+            "`com.apple.security.device.camera`",
+            "`_harnessui._udp`",
+            "`src/components/connect/contract.json`",
+        ):
+            with self.subTest(phrase):
+                self.assertIn(phrase, sec714)
+        sec136 = "\n".join(section("### 13.6 Network use"))
+        self.assertIn("| My computers (0.6.0) |", sec136)
+        sec137 = "\n".join(section("### 13.7 Audit log"))
+        self.assertIn("server `my-computers`", sec137)
+
+    def test_security_md_and_spec_cover_connect(self):
+        sec = doc_section("SECURITY.md", "## My computers (0.6.0)")
+        for phrase in (
+            "tls-ring",
+            "SPAKE2",
+            "127.0.0.1",
+            "ScanGate",
+            "Zeroizing",
+            "com.apple.security.device.camera",
+            "my-computers",
+        ):
+            with self.subTest(phrase):
+                self.assertIn(phrase, sec)
+        self.assertIn("Settings → My computers", read("docs/SPEC.md"))
+
+    def test_connect_security_checklist_covers_all_18_items_and_29_threats(self):
+        checklist = read("docs/dev/0.5.0/connect-security-checklist.md")
+        for i in range(1, 19):
+            self.assertIn(f"| {i} |", checklist, f"missing checklist row {i}")
+        for i in range(1, 30):
+            self.assertIn(f"\n{i}. ", checklist, f"missing threat row {i}")
 
 
 if __name__ == "__main__":

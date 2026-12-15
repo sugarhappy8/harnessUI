@@ -141,6 +141,15 @@ pub struct ModelOptionEntry {
     /// 0.6.0 (D5.2a): measured reply and prompt speeds per engine on this computer.
     #[serde(rename = "measuredSpeed", skip_serializing_if = "Option::is_none")]
     pub measured_speed: Option<crate::model_speed::MeasuredSpeedDto>,
+    /// 0.6.0 (CN1.8b): paired computer device id (`source == "computer"`).
+    #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    /// 0.6.0 (CN1.8b): paired computer display name (`source == "computer"`).
+    #[serde(rename = "computerName", skip_serializing_if = "Option::is_none")]
+    pub computer_name: Option<String>,
+    /// 0.6.0 (CN1.8b): short reason a paired computer entry is dimmed in the model picker.
+    #[serde(rename = "disabledReason", skip_serializing_if = "Option::is_none")]
+    pub disabled_reason: Option<String>,
 }
 
 impl ModelOptionEntry {
@@ -157,6 +166,9 @@ impl ModelOptionEntry {
             quant: None,
             place: None,
             measured_speed: None,
+            device_id: None,
+            computer_name: None,
+            disabled_reason: None,
         }
     }
 }
@@ -417,6 +429,9 @@ pub fn local_entries(
             quant: None,
             place: None,
             measured_speed: None,
+            device_id: None,
+            computer_name: None,
+            disabled_reason: None,
         })
         .collect()
 }

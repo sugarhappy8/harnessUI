@@ -82,6 +82,16 @@ Press the Talk button beside the microphone in the chat's message box (its toolt
 - **When it ends or pauses.** Talk ends when you open another chat, leave the chat, or open *Models → Compare*. It pauses and lets the microphone go after 60 seconds with nothing said, when something fails (it says why), and when a reply it did not send is still being written. Tap the circle to talk again. A cough or another sound with no words is ignored, and Talk keeps listening. When a message can't be sent, what you said is put in the chat box, so it is there when Talk ends.
 - **Use headphones if you can.** With speakers, the microphone can hear the reply. Talk then needs a clearer, longer sound before it treats it as you, so the reply does not interrupt itself, but headphones work best. Talk has not yet been tried with a real microphone and speakers (see the 0.4.1 notes in CHANGELOG.md).
 
+## My computers: use a model on another computer
+
+Use a local chat model loaded on one of your computers from another on the same WiFi (*Settings → My computers*). Off by default, with no account, no relay and no telemetry.
+
+- **Pairing.** Open *Settings → My computers → Pair with another computer* on both machines: show a one-time QR picture and six-digit code on one computer, then scan the picture with the camera or type the six numbers on the other. Both screens show a four-digit check code, and the sharing computer must press **Pair** before anything is saved.
+- **Same network only, encrypted end to end.** Paired computers talk directly over QUIC (TLS 1.3 with both public keys pinned) on your local network. Announcements on the home network use rotating blinded names that change every 10 minutes so other devices on the WiFi do not learn your computer's name or identity.
+- **What stays on your computer.** Only the messages of the chat in use travel to the sharing computer in memory while it answers, and are never written down there. Your chats, files, tools, approvals, skills and keys stay on the computer you sit at.
+- **Permissions and firewalls.** On macOS, allow **Local Network** (and **Camera** if scanning a QR picture) when asked; if blocked, open **System Settings → Privacy & Security → Local Network** and restart harnessUI. While the Mac build is ad-hoc signed, macOS may ask again after an update. On Windows, mark your home WiFi as a **Private** network and allow harnessUI in Windows Firewall.
+- **Optional remote model switch.** Off by default: the sharing computer can turn on *Let them choose which model is loaded here* so paired computers can switch among its installed chat models from the model menu.
+
 ## Download
 
 Go to **[harnessui.site](https://harnessui.site)** and click **Download**. It offers the installer for your computer first, from the latest release. Or pick the link for your computer; both always give the newest version:

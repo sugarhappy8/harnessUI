@@ -281,6 +281,7 @@ pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
         endpoint_thinking: false,
         endpoint_thinking_low: false,
         browser_keep_signins: prefs.browser_keep_signins,
+        computer: None,
     }
 }
 
@@ -464,6 +465,7 @@ pub async fn create_chat(
 
 #[tauri::command]
 pub async fn get_chat(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     chat_id: store::ChatId,
 ) -> AppResult<ChatDetailDto> {
@@ -498,6 +500,19 @@ pub async fn get_chat(
     dto.cloud_host = marks.cloud_host;
     dto.endpoint_thinking = marks.thinking;
     dto.endpoint_thinking_low = marks.thinking_low;
+    // [0.6.0 CN1.8b] Paired computer chip in the chat header (never a cloud mark).
+    if let Some(pid) = chat
+        .model_ref
+        .as_deref()
+        .and_then(|r| r.strip_prefix("remote:"))
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(id, _)| id.parse::<i64>().ok())
+        && let Some(connect) = app.try_state::<std::sync::Arc<crate::connect::ConnectState>>()
+        && let Some(mark) = connect.chat_computer_mark(pid)
+    {
+        dto.cloud_host = None;
+        dto.computer = Some(mark);
+    }
     Ok(ChatDetailDto {
         chat: dto,
         messages,

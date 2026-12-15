@@ -366,11 +366,15 @@ describe("plain words", () => {
     expect(busyQuestion(busy({ otherApps: 2 }))).toBe(
       "Another app is using the model. Stop its request and restart the model?",
     );
+    expect(busyQuestion(busy({ pairedComputers: 1 }))).toBe(BUSY_QUESTIONS.pairedComputer);
+    expect(busyQuestion(busy({ otherApps: 1, pairedComputers: 1 }))).toBe(BUSY_QUESTIONS.otherApp);
+    expect(busyQuestion(busy({ pairedComputers: 1, modelChecks: 1 }))).toBe(BUSY_QUESTIONS.pairedComputer);
     expect(busyQuestion(busy({ modelChecks: 1 }))).toBe("A model check is running. Stop it and restart the model?");
     expect(busyQuestion(busy({ chatTurns: 1, otherApps: 1 }))).toBe(BUSY_QUESTIONS.reply);
     expect(waitingWords("reload", busy({ chatTurns: 1 }))).toBe("Restarts when the reply ends");
     expect(waitingWords("reload", null)).toBe("Restarts when the reply ends");
     expect(waitingWords("reload", busy({ otherApps: 1 }))).toBe("Restarts when the other app's request ends");
+    expect(waitingWords("reload", busy({ pairedComputers: 1 }))).toBe("Restarts when the other computer's request ends");
     expect(waitingWords("unload", busy({ modelChecks: 1 }))).toBe("Unloads when the model check ends");
     expect(waitingWords("switch", busy({ chatTurns: 1 }))).toBe("Changes the model when the reply ends");
   });
@@ -380,9 +384,17 @@ describe("plain words", () => {
     expect(switchWaitingReason(busy({ chatTurns: 1 }))).toBe("The model changes when the reply ends.");
     expect(switchWaitingReason(null)).toBe("The model changes when the reply ends.");
     expect(switchWaitingReason(busy({ otherApps: 1 }))).toBe("The model changes when the other app's request ends.");
+    expect(switchWaitingReason(busy({ pairedComputers: 1 }))).toBe("The model changes when the other computer's request ends.");
     expect(switchWaitingReason(busy({ modelChecks: 1 }))).toBe("The model changes when the model check ends.");
     // The same thing waited for as the header's line, whoever uses the model.
-    for (const b of [null, busy({}), busy({ chatTurns: 1, otherApps: 1 }), busy({ otherApps: 2 }), busy({ modelChecks: 1 })]) {
+    for (const b of [
+      null,
+      busy({}),
+      busy({ chatTurns: 1, otherApps: 1 }),
+      busy({ otherApps: 2 }),
+      busy({ pairedComputers: 1 }),
+      busy({ modelChecks: 1 }),
+    ]) {
       const what = waitingWords("switch", b).replace("Changes the model when ", "");
       expect(switchWaitingReason(b)).toBe(`The model changes when ${what}.`);
     }

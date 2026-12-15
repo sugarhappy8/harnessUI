@@ -176,55 +176,77 @@ export function Endpoints() {
         your system keychain and sent only to their endpoint.
       </p>
       <ul className="space-y-2">
-        {providers.map((p) => (
-          <li key={p.id} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm">
-            <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1.5 font-medium">
-                {p.name}
-                {p.cloud && (
-                  <span
-                    data-cloud-mark
-                    title={cloudTitle(p.baseUrl)}
-                    className="flex items-center gap-1 rounded-full border border-border px-1.5 text-xs font-normal text-fg-muted"
-                  >
-                    <Cloud size={12} aria-hidden />
-                    Cloud
-                    <span className="sr-only">: {cloudTitle(p.baseUrl)}</span>
+        {providers.map((p) => {
+          const isComputer = p.computer === true || p.kind === "computer";
+          if (isComputer) {
+            return (
+              <li
+                key={p.id}
+                data-endpoint-computer
+                className="flex items-center gap-2 rounded-md border border-border bg-bg-muted/30 px-3 py-2 text-sm"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1.5 font-medium">
+                    {p.name}
+                    <span className="rounded-full border border-border px-1.5 text-xs font-normal text-fg-muted">
+                      My computers
+                    </span>
+                  </p>
+                  <p className="text-xs text-fg-muted">Managed in Settings → My computers.</p>
+                </div>
+              </li>
+            );
+          }
+          return (
+            <li key={p.id} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm">
+              <div className="min-w-0 flex-1">
+                <p className="flex items-center gap-1.5 font-medium">
+                  {p.name}
+                  {p.cloud && (
+                    <span
+                      data-cloud-mark
+                      title={cloudTitle(p.baseUrl)}
+                      className="flex items-center gap-1 rounded-full border border-border px-1.5 text-xs font-normal text-fg-muted"
+                    >
+                      <Cloud size={12} aria-hidden />
+                      Cloud
+                      <span className="sr-only">: {cloudTitle(p.baseUrl)}</span>
+                    </span>
+                  )}
+                  <span data-abilities className="text-xs font-normal text-fg-muted">
+                    {abilitiesOf(p.kind)}
                   </span>
-                )}
-                <span data-abilities className="text-xs font-normal text-fg-muted">
-                  {abilitiesOf(p.kind)}
-                </span>
-              </p>
-              <p className="truncate text-xs text-fg-muted">
-                {p.baseUrl}
-                {p.hasApiKey ? " · API key saved" : ""}
-                {p.contextLength != null ? ` · at most ${p.contextLength.toLocaleString()} tokens` : ""}
-              </p>
-              {status[p.id] && <p className="text-xs">{status[p.id]}</p>}
-            </div>
-            <button type="button" className="text-xs underline" onClick={() => void test(p.id)}>
-              Test
-            </button>
-            <button
-              type="button"
-              aria-label={`Edit ${p.name}`}
-              title="Edit"
-              onClick={() => setForm(editForm(p))}
-              className="text-fg-muted hover:text-fg"
-            >
-              <Pencil size={14} aria-hidden />
-            </button>
-            <button
-              type="button"
-              aria-label={`Remove ${p.name}`}
-              onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
-              className="text-fg-muted hover:text-danger"
-            >
-              <Trash2 size={14} aria-hidden />
-            </button>
-          </li>
-        ))}
+                </p>
+                <p className="truncate text-xs text-fg-muted">
+                  {p.baseUrl}
+                  {p.hasApiKey ? " · API key saved" : ""}
+                  {p.contextLength != null ? ` · at most ${p.contextLength.toLocaleString()} tokens` : ""}
+                </p>
+                {status[p.id] && <p className="text-xs">{status[p.id]}</p>}
+              </div>
+              <button type="button" className="text-xs underline" onClick={() => void test(p.id)}>
+                Test
+              </button>
+              <button
+                type="button"
+                aria-label={`Edit ${p.name}`}
+                title="Edit"
+                onClick={() => setForm(editForm(p))}
+                className="text-fg-muted hover:text-fg"
+              >
+                <Pencil size={14} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label={`Remove ${p.name}`}
+                onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
+                className="text-fg-muted hover:text-danger"
+              >
+                <Trash2 size={14} aria-hidden />
+              </button>
+            </li>
+          );
+        })}
       </ul>
       {form && choice ? (
         <form

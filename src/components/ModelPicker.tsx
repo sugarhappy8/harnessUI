@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Boxes, ChevronDown, Cloud, FolderOpen, HardDrive, Network, Settings2 } from "lucide-react";
+import { Boxes, ChevronDown, ChevronRight, Cloud, FolderOpen, HardDrive, Monitor, Network, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
+import { useConnect } from "../store/connect";
 import { holdsModel } from "../store/modelChange";
 import type { ModelOption, Verdict } from "../lib/types";
-import { CANT_OPEN, FIT_WORDS, MODEL_MENU, MODEL_PICKER, MODEL_SPEED, cantOpenReason, measuredSpeedLine } from "../lib/words";
+import {
+  CANT_OPEN,
+  CONNECT,
+  FIT_WORDS,
+  MODEL_MENU,
+  MODEL_PICKER,
+  MODEL_SPEED,
+  cantOpenReason,
+  measuredSpeedLine,
+} from "../lib/words";
 import { formatBytes } from "../lib/format";
 import { localModelName, modelRefName } from "../lib/modelName";
 import { openVoiceModels } from "../lib/openVoice";
@@ -59,7 +69,12 @@ export function ModelPicker() {
 
   // [0.3.0 F7] A dimmed row's reason is its description for a screen reader: the ids hang on this.
   const reasonId = useId();
+  const connectStatus = useConnect((s) => s.status);
+  const connectDevices = connectStatus?.devices ?? [];
   const local = useMemo(() => modelOptions.filter((o) => o.source === "local"), [modelOptions]);
+  // [0.6.0 CN1.12] Paired computers sit in their own second group ("My computers"), never under
+  // "On your network" or "Online models".
+  const computers = useMemo(() => modelOptions.filter((o) => o.source === "computer"), [modelOptions]);
   const friendly = (o: ModelOption) => {
     const n = localModelName(o.ref.slice("local:".length), null, modelOptions);
     return n && n.text !== n.title ? n.text : null;
@@ -186,13 +201,17 @@ export function ModelPicker() {
 
   // [0.6.0 B11.3] Middle-cut names for every model row inside the fixed-width menu.
   const localNames = local.map((o) => visiblePath(friendly(o) ?? o.label));
+  const computerNames = computers.map((o) => visiblePath(o.label));
   const networkNames = network.map((o) => visiblePath(o.label));
   const onlineNames = online.map((o) => visiblePath(o.label));
-  const allMenuNames = [...localNames, ...networkNames, ...onlineNames];
+  const allMenuNames = [...localNames, ...computerNames, ...networkNames, ...onlineNames];
   const cutMenuNames = useCutNames(contentRef, "picker", open ? allMenuNames : [], 34);
   const localCuts = cutMenuNames.slice(0, localNames.length);
-  const networkCuts = cutMenuNames.slice(localNames.length, localNames.length + networkNames.length);
-  const onlineCuts = cutMenuNames.slice(localNames.length + networkNames.length);
+  const computerStart = localNames.length;
+  const computerCuts = cutMenuNames.slice(computerStart, computerStart + computerNames.length);
+  const networkStart = computerStart + computerNames.length;
+  const networkCuts = cutMenuNames.slice(networkStart, networkStart + networkNames.length);
+  const onlineCuts = cutMenuNames.slice(networkStart + networkNames.length);
 
   // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
   // loaded and ready on this computer, grey while it is not (also while it loads: the line
@@ -371,6 +390,85 @@ export function ModelPicker() {
                 >
                   <Settings2 size={14} aria-hidden />
                 </DropdownMenu.Item>
+              </div>
+            );
+          })}
+          {computers.length > 0 && (
+            <DropdownMenu.Label data-model-group="computer" className="px-2 pt-2 pb-1 text-xs text-fg-muted">
+              {MODEL_MENU.myComputers}
+            </DropdownMenu.Label>
+          )}
+          {computers.map((o, i) => {
+            const fullName = computerNames[i]!;
+            const cutName = computerCuts[i] ?? fullName;
+            const disabled = Boolean(o.disabledReason);
+            const device = o.deviceId ? connectDevices.find((d) => d.id === o.deviceId) : undefined;
+            const canLoad = device?.link.state === "connected" ? device.link.canLoad : undefined;
+            const hostName = o.computerName ?? device?.name ?? fullName;
+            return (
+              <div key={o.ref}>
+                <DropdownMenu.Item
+                  onSelect={() => void choose(o.ref)}
+                  disabled={disabled}
+                  title={o.disabledReason ?? fullName}
+                  aria-describedby={disabled ? `${reasonId}-computer-${i}` : undefined}
+                  className="flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
+                >
+                  <Monitor size={14} data-group-icon="computer" className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0" />
+                    {o.disabledReason && (
+                      <span className="mt-0.5 truncate text-xs text-fg-muted">{o.disabledReason}</span>
+                    )}
+                  </span>
+                </DropdownMenu.Item>
+                {o.disabledReason && (
+                  <span id={`${reasonId}-computer-${i}`} className="sr-only">
+                    {o.disabledReason}
+                  </span>
+                )}
+                {device && canLoad != null && (
+                  <DropdownMenu.Sub>
+                    <DropdownMenu.SubTrigger
+                      data-remote-load-trigger={device.id}
+                      className="flex cursor-default items-center justify-between gap-2 rounded-lg py-1 pr-2 pl-7 text-xs text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg data-[state=open]:bg-bg-muted"
+                    >
+                      <span className="truncate">{CONNECT.loadOnComputer(hostName)}</span>
+                      <ChevronRight size={12} className="shrink-0" aria-hidden />
+                    </DropdownMenu.SubTrigger>
+                    <DropdownMenu.Portal>
+                      <DropdownMenu.SubContent
+                        sideOffset={4}
+                        className="z-50 max-h-72 w-64 overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-pop"
+                      >
+                        <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">
+                          {CONNECT.loadOnComputerTitle(hostName)}
+                        </DropdownMenu.Label>
+                        {canLoad.length === 0 ? (
+                          <DropdownMenu.Item
+                            disabled
+                            className="rounded-lg px-2.5 py-1.5 text-xs text-fg-muted opacity-70 outline-none"
+                          >
+                            {CONNECT.loadOnComputerEmpty}
+                          </DropdownMenu.Item>
+                        ) : (
+                          canLoad.map((m) => (
+                            <DropdownMenu.Item
+                              key={m.key}
+                              onSelect={() => {
+                                void useConnect.getState().loadOn(device.id, m.key).catch(() => undefined);
+                              }}
+                              className="flex cursor-default items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-bg-muted"
+                            >
+                              <span className="min-w-0 truncate">{m.name}</span>
+                              <span className="shrink-0 tabular-nums text-fg-muted">{m.sizeGb.toFixed(1)} GB</span>
+                            </DropdownMenu.Item>
+                          ))
+                        )}
+                      </DropdownMenu.SubContent>
+                    </DropdownMenu.Portal>
+                  </DropdownMenu.Sub>
+                )}
               </div>
             );
           })}

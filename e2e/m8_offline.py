@@ -74,6 +74,7 @@ SETTINGS_PAGES = [
     "Skills",
     "Reverse engineering",
     "Other apps",
+    "My computers",
     "Audit log",
     "What this app contacted",
     "Diagnostics",

@@ -4,7 +4,7 @@
 Build a cross-platform desktop app (Windows .exe installer, macOS .dmg) that gives local AI models the agentic capabilities of the Claude, ChatGPT and Kimi desktop apps: chat, tools, skills and MCP. It is for people who run models on their own hardware. Keep the app name in one config constant so it's easy to change.
 
 Non-negotiable:
-- Works fully offline once a model is downloaded. Network use happens only when the user starts it: Hugging Face search and downloads, git clone/pull, the browser tool, remote endpoints and MCP servers the user adds, and an opt-in update check. *(Changed in 0.0.8 at the owner's request: the update check is automatic unless the user turns it off; see [docs/dev/0.0.8/README.md](dev/0.0.8/README.md).)*
+- Works fully offline once a model is downloaded. Network use happens only when the user starts it: Hugging Face search and downloads, git clone/pull, the browser tool, remote endpoints and MCP servers the user adds, and an opt-in update check. *(Changed in 0.0.8 at the owner's request: the update check is automatic unless the user turns it off; see [docs/dev/0.0.8/README.md](dev/0.0.8/README.md). Added in 0.6.0 at the owner's request (OD-11a): opt-in LAN pairing and encrypted chat-model sharing between the user's own computers in Settings → My computers, off by default, same network only, no relay and no account.)*
 - No account, no telemetry, no remote crash reporting. Logs stay on disk.
 - All user data (chats, settings, audit log) is stored locally.
 

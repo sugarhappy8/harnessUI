@@ -60,6 +60,18 @@ pub struct ChatDto {
     /// [0.6.0 E4.2] Whether this chat uses the saved browser profile instead of its own
     /// memory-only browser context.
     pub browser_keep_signins: bool,
+    /// [0.6.0 CN1.8b] Paired computer mark when this chat's model runs on another of the
+    /// owner's computers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<ChatComputerMarkDto>,
+}
+
+/// [0.6.0 CN1.8b] The paired computer running a chat's model (for the chat header chip).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatComputerMarkDto {
+    pub name: String,
+    pub route: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -421,12 +433,18 @@ pub struct ModelBusy {
     pub model_checks: u32,
     /// Requests from other apps being answered (WP5a).
     pub other_apps: u32,
+    /// [0.6.0 CN1.7] Requests from the owner's paired computers being answered.
+    #[serde(default)]
+    pub paired_computers: u32,
 }
 
 impl ModelBusy {
     /// Nothing is using the model.
     pub fn is_idle(&self) -> bool {
-        self.chat_turns == 0 && self.model_checks == 0 && self.other_apps == 0
+        self.chat_turns == 0
+            && self.model_checks == 0
+            && self.other_apps == 0
+            && self.paired_computers == 0
     }
 }
 
@@ -443,6 +461,8 @@ pub struct ProviderDto {
     pub cloud: bool,
     /// [0.0.7 P5] The context size chosen for this endpoint; `None` is Automatic.
     pub context_length: Option<u32>,
+    /// [0.6.0 CN1.8b] Managed by Settings → My computers; read-only in Settings → Endpoints.
+    pub computer: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1983,12 +2003,13 @@ mod tests {
             chat_turns: 1,
             model_checks: 0,
             other_apps: 2,
+            paired_computers: 1,
         };
         assert!(!b.is_idle());
         assert!(ModelBusy::default().is_idle());
         assert_eq!(
             serde_json::to_value(b).unwrap(),
-            json!({"chatTurns": 1, "modelChecks": 0, "otherApps": 2})
+            json!({"chatTurns": 1, "modelChecks": 0, "otherApps": 2, "pairedComputers": 1})
         );
     }
 

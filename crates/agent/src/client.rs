@@ -30,7 +30,7 @@ use url::Url;
 
 use crate::anthropic::{MessagesDecoder, ThinkingReplay};
 use crate::cloud;
-use crate::error::{ProviderError, as_u32, bounded, error_from_body};
+use crate::error::{ProviderError, as_u32, bounded, error_from_body, plain_error_from_body};
 use crate::media::{Fetched, LocalIo, MediaError, Saved, base_failure};
 use crate::stream::{ChunkParser, StreamDecoder, StreamEvent};
 use crate::types::ChatRequest;
@@ -103,6 +103,9 @@ pub struct ClientConfig {
     pub conversation: Option<String>,
     /// Why this client contacts another computer, for the network contact list (E6.2d).
     pub reason: net::Reason,
+    /// [0.6.0 CN1.8c] Set only for kind `"computer"` (paired computers): non-2xx error answers
+    /// keep their exact plain-language message and `code` verbatim without prefix or rewrite.
+    pub plain_errors: bool,
 }
 
 impl fmt::Debug for ClientConfig {
@@ -116,6 +119,7 @@ impl fmt::Debug for ClientConfig {
             .field("request_timeout", &self.request_timeout)
             .field("conversation", &self.conversation)
             .field("reason", &self.reason)
+            .field("plain_errors", &self.plain_errors)
             .finish()
     }
 }
@@ -135,6 +139,7 @@ impl ClientConfig {
             request_timeout: Some(Duration::from_secs(300)),
             conversation: None,
             reason: net::Reason::RemoteEndpoint,
+            plain_errors: false,
         }
     }
 
@@ -150,6 +155,7 @@ impl ClientConfig {
             request_timeout: None,
             conversation: None,
             reason: net::Reason::RemoteEndpoint,
+            plain_errors: false,
         }
     }
 }
@@ -545,7 +551,11 @@ impl OpenAiClient {
                             continue;
                         }
                     }
-                    let err = error_from_body(Some(status), &error_body, &reason);
+                    let err = if self.config.plain_errors {
+                        plain_error_from_body(status, &error_body, &reason)
+                    } else {
+                        error_from_body(Some(status), &error_body, &reason)
+                    };
                     return Err(with_wait(err, retry_after));
                 }
             }
@@ -1145,7 +1155,12 @@ impl OpenAiClient {
         if !status.is_success() {
             let reason = status.canonical_reason().unwrap_or("").to_owned();
             let body = read_capped(response, MAX_ERROR_BODY, true).await?;
-            return Err(error_from_body(Some(status.as_u16()), &body, &reason));
+            let err = if self.config.plain_errors {
+                plain_error_from_body(status.as_u16(), &body, &reason)
+            } else {
+                error_from_body(Some(status.as_u16()), &body, &reason)
+            };
+            return Err(err);
         }
         let body = read_capped(response, MAX_JSON_BODY, false).await?;
         serde_json::from_slice(&body)

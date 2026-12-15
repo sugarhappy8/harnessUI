@@ -110,6 +110,8 @@ reasons! {
     ReverseEngineeringDownload => "Reverse-engineering download",
     /// Downloading the agent's own browser (Chrome for Testing) in Settings → Browser.
     AgentBrowserDownload => "Agent browser download",
+    /// Pairing and chatting with the owner's own paired computers on the same local network.
+    MyComputers => "My computers",
 }
 
 // ===== Where an address leads =====

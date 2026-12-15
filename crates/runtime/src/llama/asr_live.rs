@@ -336,7 +336,7 @@ impl LiveSession {
         if pcm16.is_empty() {
             return Ok(());
         }
-        if pcm16.len() > MAX_CHUNK_BYTES || pcm16.len() % 2 != 0 {
+        if pcm16.len() > MAX_CHUNK_BYTES || !pcm16.len().is_multiple_of(2) {
             return Err(LiveError::ChunkTooLarge);
         }
         let next_total = self.sent_bytes.saturating_add(pcm16.len());
@@ -391,6 +391,7 @@ mod tests {
             let uri_slot = seen_uri.clone();
             let accepted = tokio_tungstenite::accept_hdr_async(
                 stream,
+                #[allow(clippy::result_large_err)]
                 move |req: &Request, resp: Response| {
                     *uri_slot.lock().unwrap() = Some(req.uri().to_string());
                     let auth = req

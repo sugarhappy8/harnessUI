@@ -201,6 +201,126 @@ const state = {
   approval: {} as Record<number, string>,
 };
 
+// ---- Connect Part 1 (0.6.0 CN1) ----------------------------------------------------------------
+const connectFlag = new URLSearchParams(location.search).get("connect");
+
+function previewQrMatrix(): { size: number; cells: string } {
+  // Deterministic 21x21 QR-like finder pattern so QrPicture draws crisp SVG rects in preview.
+  const size = 21;
+  const rows: string[] = [];
+  for (let y = 0; y < size; y++) {
+    let row = "";
+    for (let x = 0; x < size; x++) {
+      const inFinder = (fx: number, fy: number) => {
+        const dx = x - fx;
+        const dy = y - fy;
+        if (dx < 0 || dx > 6 || dy < 0 || dy > 6) return null;
+        if (dx === 0 || dx === 6 || dy === 0 || dy === 6) return "1";
+        if (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4) return "1";
+        return "0";
+      };
+      const f = inFinder(0, 0) ?? inFinder(14, 0) ?? inFinder(0, 14);
+      if (f !== null) {
+        row += f;
+      } else if (x === 6 || y === 6) {
+        row += (x + y) % 2 === 0 ? "1" : "0";
+      } else {
+        row += (x * 7 + y * 13 + (x ^ y)) % 3 === 0 ? "1" : "0";
+      }
+    }
+    rows.push(row);
+  }
+  return { size, cells: rows.join("") };
+}
+
+const PREVIEW_HOST_ID = "a1".repeat(32);
+const PREVIEW_GUEST_ID = "b2".repeat(32);
+
+const connectState = {
+  sharing: connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window" || connectFlag === "blocked",
+  name: "Workstation",
+  allowRemoteLoad: connectFlag === "paired" || connectFlag === "sharing",
+  autoStopMinutes: 1440,
+  keepAwake: false,
+  state:
+    connectFlag === "blocked"
+      ? ("blocked" as const)
+      : connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window"
+        ? ("ready" as const)
+        : ("off" as const),
+  blockedReason: connectFlag === "blocked" ? ("localNetwork" as const) : undefined,
+  devices:
+    connectFlag === "paired" || connectFlag === "unreachable"
+      ? [
+          {
+            id: PREVIEW_HOST_ID,
+            name: "Desk PC",
+            pairedAt: "2026-12-14T18:30:00Z",
+            canUseMine: false,
+            iUseTheirs: true,
+            link:
+              connectFlag === "unreachable"
+                ? { state: "unreachable" as const, loading: false, busyHere: false, queue: 0 }
+                : {
+                    state: "connected" as const,
+                    route: "lan" as const,
+                    model: { name: "Qwen3-32B-Q4_K_M", ctx: 32768 },
+                    loading: false,
+                    busyHere: false,
+                    queue: 0,
+                    canLoad: [
+                      { key: "qwen3-32b", name: "Qwen3-32B-Q4_K_M", sizeGb: 19.8 },
+                      { key: "gemma-4-26b", name: "Gemma-4-26B-A4B-Q4_K_M", sizeGb: 15.2 },
+                    ],
+                  },
+          },
+        ]
+      : connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window"
+        ? [
+            {
+              id: PREVIEW_GUEST_ID,
+              name: "MacBook Air",
+              pairedAt: "2026-12-15T09:15:00Z",
+              canUseMine: true,
+              iUseTheirs: false,
+              link: {
+                state: "connected" as const,
+                route: "lan" as const,
+                loading: false,
+                busyHere: false,
+                queue: 0,
+              },
+            },
+          ]
+        : [],
+  window:
+    connectFlag === "window"
+      ? {
+          qr: previewQrMatrix(),
+          code: "482 193",
+          expiresAt: Math.floor(Date.now() / 1000) + 300,
+        }
+      : undefined,
+  usingNow: connectFlag === "busy" ? [{ name: "MacBook Air" }] : [],
+  firstNoticeSeen: connectFlag !== null,
+};
+
+function connectStatusSnapshot() {
+  return {
+    sharing: connectState.sharing,
+    name: connectState.name,
+    allowRemoteLoad: connectState.allowRemoteLoad,
+    autoStopMinutes: connectState.autoStopMinutes,
+    keepAwake: connectState.keepAwake,
+    state: connectState.blockedReason ? "blocked" : connectState.sharing ? "ready" : "off",
+    ...(connectState.blockedReason ? { blockedReason: connectState.blockedReason } : {}),
+    devices: connectState.devices,
+    ...(connectState.window ? { window: connectState.window } : {}),
+    usingNow: connectState.usingNow,
+    firstNoticeSeen: connectState.firstNoticeSeen,
+  };
+}
+
 // ---- Voice (0.3.0) -----------------------------------------------------------------------------
 // Voice is opened from the sidebar's Voice button, or Ctrl+J. Its records are the fixtures of
 // src/components/voice/testing/fixtures.ts, in the shapes of the Voice contract.
@@ -1429,6 +1549,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           thinkingLevel: thinking ? thinkingLevel : null,
           browserKeepSignins: Boolean(state.browserKeepSignins[id]),
           ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}),
+          ...(connectFlag === "paired" ? { computer: { name: "Desk PC", route: "lan" as const } } : {}),
         },
       };
     }
@@ -1503,11 +1624,32 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "list_model_options": {
       const speed = speedtestFlag ? PREVIEW_MEASURED_SPEEDS.multi : PREVIEW_MEASURED_SPEEDS.single;
-      return MODEL_OPTIONS.map((o, i) => ({
-        ...o,
-        ...(i === 0 && cantOpen ? { friendlyName: "Qwen3 8B" } : {}),
-        ...(i === 0 ? { measuredSpeed: speed } : {}),
-      }));
+      const computerOptions = connectState.devices
+        .filter((d) => d.iUseTheirs)
+        .map((d, idx) => ({
+          ref: `provider:${900 + idx}:`,
+          label:
+            d.link.state === "connected" && d.link.model
+              ? `${d.link.model.name} — on ${d.name}`
+              : d.name,
+          source: "computer" as const,
+          contextLength: d.link.state === "connected" ? (d.link.model?.ctx ?? null) : null,
+          deviceId: d.id,
+          computerName: d.name,
+          ...(d.link.state !== "connected"
+            ? { disabledReason: "Can't be reached" }
+            : !d.link.model
+              ? { disabledReason: "No model loaded" }
+              : {}),
+        }));
+      return [
+        ...MODEL_OPTIONS.map((o, i) => ({
+          ...o,
+          ...(i === 0 && cantOpen ? { friendlyName: "Qwen3 8B" } : {}),
+          ...(i === 0 ? { measuredSpeed: speed } : {}),
+        })),
+        ...computerOptions,
+      ];
     }
     case "pending_approvals":
       return [];
@@ -1595,6 +1737,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_providers":
       return [
         { id: 1, name: "OpenRouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", hasApiKey: true, enabled: true, cloud: true },
+        ...connectState.devices
+          .filter((d) => d.iUseTheirs)
+          .map((d, idx) => ({
+            id: 900 + idx,
+            name: d.name,
+            kind: "computer",
+            baseUrl: "http://127.0.0.1:41234/v1",
+            hasApiKey: true,
+            enabled: true,
+            cloud: false,
+            computer: true,
+          })),
       ];
     // [0.5.0 A7] No server in the preview turns the tools down unless `?toolsrefused=1` says so (that
     // chat's model); forgetting one that is not remembered changes nothing, as in the app. *Try tools
@@ -1998,7 +2152,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     // Who uses the loaded model, for the waiting line (`?wait=line`): one reply being written.
     case "model_busy":
-      return { chatTurns: 1, modelChecks: 0, otherApps: 0 };
+      return { chatTurns: 1, modelChecks: 0, otherApps: 0, pairedComputers: connectFlag === "busy" ? 1 : 0 };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
     case "git_info":
@@ -2079,6 +2233,115 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         },
       ];
     }
+    // [0.6.0 CN1] Connect Part 1 commands (Settings → My computers, pairing, remote load).
+    case "connect_status":
+      return connectStatusSnapshot();
+    case "set_connect_sharing": {
+      connectState.sharing = Boolean(a.on);
+      connectState.firstNoticeSeen = true;
+      if (!connectState.sharing) connectState.usingNow = [];
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return snap;
+    }
+    case "set_connect_name": {
+      const cleaned = String(a.name ?? "").trim();
+      if (!cleaned) {
+        throw { code: "bad_request", message: "Give this computer a name.", nextStep: "", detail: "" };
+      }
+      connectState.name = cleaned;
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return snap;
+    }
+    case "set_connect_options": {
+      const patch = (a.options ?? {}) as { allowRemoteLoad?: boolean; autoStopMinutes?: number; keepAwake?: boolean };
+      if (typeof patch.allowRemoteLoad === "boolean") connectState.allowRemoteLoad = patch.allowRemoteLoad;
+      if (typeof patch.autoStopMinutes === "number") connectState.autoStopMinutes = patch.autoStopMinutes;
+      if (typeof patch.keepAwake === "boolean") connectState.keepAwake = patch.keepAwake;
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return snap;
+    }
+    case "connect_stop_now": {
+      connectState.sharing = false;
+      connectState.usingNow = [];
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return snap;
+    }
+    case "connect_pair_open": {
+      connectState.firstNoticeSeen = true;
+      connectState.window = {
+        qr: previewQrMatrix(),
+        code: "482 193",
+        expiresAt: Math.floor(Date.now() / 1000) + 300,
+      };
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return connectState.window;
+    }
+    case "connect_pair_cancel": {
+      connectState.window = undefined;
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return null;
+    }
+    case "connect_pair_answer": {
+      const accepted = Boolean(a.accept);
+      void emit("connect-pair-result", {
+        ok: accepted,
+        ...(accepted ? { name: "MacBook Air" } : { reason: "declined" }),
+      });
+      return null;
+    }
+    case "connect_list_nearby":
+      return [{ id: PREVIEW_HOST_ID, name: "Desk PC" }];
+    case "connect_pair_with_qr":
+    case "connect_pair_with_code": {
+      const res = { ok: true, name: "Desk PC", check: "42 91" };
+      void emit("connect-pair-result", res);
+      return res;
+    }
+    case "connect_scan_begin":
+    case "connect_scan_end":
+      return null;
+    case "connect_scan_frame":
+      return { text: null };
+    case "connect_remove": {
+      const id = String(a.id ?? "");
+      connectState.devices = connectState.devices.filter((d) => d.id !== id);
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return snap;
+    }
+    case "connect_set_device_allowed": {
+      const id = String(a.id ?? "");
+      connectState.devices = connectState.devices.map((d) =>
+        d.id === id
+          ? {
+              ...d,
+              ...(typeof a.canUseMine === "boolean" ? { canUseMine: a.canUseMine } : {}),
+              ...(typeof a.iUseTheirs === "boolean" ? { iUseTheirs: a.iUseTheirs } : {}),
+            }
+          : d,
+      );
+      const snap = connectStatusSnapshot();
+      void emit("connect-status", snap);
+      return snap;
+    }
+    case "connect_load_on": {
+      const id = String(a.id ?? "");
+      const key = String(a.key ?? "");
+      const dev = connectState.devices.find((d) => d.id === id);
+      const chosen = dev?.link.canLoad?.find((c) => c.key === key);
+      if (dev && chosen && dev.link.state === "connected") {
+        dev.link = { ...dev.link, model: { name: chosen.name, ctx: 32768 } };
+        void emit("connect-status", connectStatusSnapshot());
+        return { ok: true };
+      }
+      return { ok: false, reason: "not_allowed" };
+    }
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":
@@ -2094,6 +2357,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
 export function installMocks() {
   mockWindows("main");
   mockIPC((cmd, args) => handle(cmd, args as Args), { shouldMockEvents: true });
+  if (connectFlag === "pair-request") {
+    window.setTimeout(() => {
+      void emit("connect-pair-request", { name: "MacBook Air", check: "42 91" });
+    }, 250);
+  }
   (window as unknown as { __preview: unknown }).__preview = {
     unhandled,
     state,

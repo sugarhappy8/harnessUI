@@ -1,0 +1,48 @@
+[package]
+name = "connect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "LAN pairing and encrypted sharing between the owner's own computers (no Tauri)"
+
+[dependencies]
+# QUIC transport with pinned raw Ed25519 keys, ring TLS only; no metrics, no portmapper (OD-11e),
+# no relay (OD-11b), no aws-lc-rs.
+iroh = { workspace = true }
+# Private local-network discovery (blinded HMAC announcements and open pairing windows).
+mdns-sd = { workspace = true }
+# Password-authenticated key exchange for 6-digit typed pairing.
+spake2 = { workspace = true }
+# Key derivation and blinded-name / confirmation MACs (digest 0.11, matching workspace sha2 0.11).
+hkdf = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+# QR cell matrix generation (no image/svg/eps backends) and greyscale frame decoding.
+qrcode = { workspace = true }
+rqrr = { workspace = true }
+# RFC 4648 base32 (no padding) for QR text and blinded mDNS names; zeroised secrets in memory.
+data-encoding = { workspace = true }
+zeroize = { workspace = true }
+# Shared workspace plumbing.
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+rand = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+agent = { workspace = true }
+net = { workspace = true }
+proptest = { workspace = true }
+
+[lints]
+workspace = true

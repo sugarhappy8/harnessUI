@@ -2148,6 +2148,7 @@ fn failed(code: &str, message: impl Into<String>) -> TurnStatus {
 fn provider_failure(err: &ProviderError) -> TurnStatus {
     let code = match err {
         ProviderError::Http { .. } => "http",
+        ProviderError::PlainHttp { code, .. } => code.as_deref().unwrap_or("http"),
         ProviderError::ContextOverflow { .. } => "context_overflow",
         ProviderError::Unauthorized => "unauthorized",
         ProviderError::ServerParseError(_) => "model_output_unparseable",

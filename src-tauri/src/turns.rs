@@ -2216,10 +2216,19 @@ pub async fn run(
                     .and_then(|mut c| c.finish_stopped_at(std::time::Instant::now()))
             };
             let error = match &outcome.status {
-                agent::turn::TurnStatus::Failed { code, message } => serde_json::to_value(
-                    failed_turn_error(code, message, &partial_text, local_endpoint),
-                )
-                .ok(),
+                agent::turn::TurnStatus::Failed { code, message } => {
+                    let app_err = match computer_turn_context(app, &req.model_ref).await {
+                        Some((computer_name, cutoff_cause)) => failed_turn_error_for_computer(
+                            code,
+                            message,
+                            &partial_text,
+                            &computer_name,
+                            cutoff_cause,
+                        ),
+                        None => failed_turn_error(code, message, &partial_text, local_endpoint),
+                    };
+                    serde_json::to_value(app_err).ok()
+                }
                 _ => None,
             };
             let _ = sink.persist.send(Persist::Final {
@@ -2297,6 +2306,86 @@ pub async fn run(
         message,
     });
     Ok(())
+}
+
+/// [0.6.0 CN1.8c] Checks whether `model_ref` targets a paired computer provider and, if so,
+/// returns `(computer_name, Option<CutOffCause>)` for the turn that just ended.
+async fn computer_turn_context(
+    app: &AppHandle,
+    model_ref: &str,
+) -> Option<(String, Option<crate::connect::tunnel::CutOffCause>)> {
+    let pid: i64 = model_ref
+        .strip_prefix("remote:")?
+        .split_once(':')?
+        .0
+        .parse()
+        .ok()?;
+    let state = app.try_state::<AppState>()?;
+    let provider = state
+        .store
+        .get_provider(store::ProviderId(pid))
+        .await
+        .ok()
+        .flatten()?;
+    if provider.kind != crate::connect::provider::COMPUTER_PROVIDER_KIND {
+        return None;
+    }
+    let connect = app.try_state::<std::sync::Arc<crate::connect::ConnectState>>()?;
+    if let Some((name, cause)) = connect.take_cutoff_cause(pid).await {
+        return Some((name, Some(cause)));
+    }
+    Some((provider.name, None))
+}
+
+/// [0.6.0 CN1.8c] Formats a failed turn error for a paired computer chat:
+/// - `computer_unreachable` gets `CONNECT.unreachableNext` (names "Regenerate");
+/// - other `computer_*` codes keep their plain message with no extra line;
+/// - broken stream after partial text keeps code `"cut_off"` (so A3 Continue shows), swapping the
+///   sentence to `modelChanged` or `stoppedThere` when the tunnel recorded one;
+/// - never mentions Settings → Endpoints.
+fn failed_turn_error_for_computer(
+    code: &str,
+    message: &str,
+    partial_text: &str,
+    computer_name: &str,
+    cutoff_cause: Option<crate::connect::tunnel::CutOffCause>,
+) -> AppError {
+    if !partial_text.trim().is_empty() && matches!(code, "network" | "decode") {
+        let words = match cutoff_cause {
+            Some(crate::connect::tunnel::CutOffCause::ModelChanged) => {
+                crate::connect::words::model_changed(computer_name)
+            }
+            Some(crate::connect::tunnel::CutOffCause::StoppedThere) => {
+                crate::connect::words::stopped_there(computer_name)
+            }
+            None => format!("The reply was cut off: the connection to {computer_name} was lost."),
+        };
+        return AppError::new(
+            "cut_off",
+            words,
+            "Choose Continue to pick up where it stopped, or regenerate to start again.",
+            message,
+        );
+    }
+    let next_step = match code {
+        "computer_unreachable" => crate::connect::words::UNREACHABLE_NEXT,
+        "computer_not_sharing"
+        | "computer_not_allowed"
+        | "computer_removed"
+        | "computer_newer"
+        | "computer_older"
+        | "computer_busy"
+        | "model_not_loaded"
+        | "model_loading" => "",
+        "keychain" | "unauthorized" => crate::connect::words::TUNNEL_KEY_MISSING,
+        "tools_do_not_fit" => "Switch off some tools for this chat.",
+        "context_full" | "context_overflow" => "Start a new chat.",
+        "output_limit" => "Ask for a shorter answer, or regenerate.",
+        "no_answer" => "Regenerate, or try a different model.",
+        "pinned_do_not_fit" => crate::pinned::next_step(false),
+        _ => crate::connect::words::UNREACHABLE_NEXT,
+    };
+    AppError::new(code, message, next_step, String::new())
 }
 
 /// [0.5.0 A3] The words under a reply that broke after some text arrived (see
@@ -3608,5 +3697,73 @@ pub(crate) fn apply_local_sampling(
             .template
             .extra
             .insert("repeat_penalty".to_string(), serde_json::json!(penalty));
+    }
+}
+
+#[cfg(test)]
+mod computer_failure_tests {
+    use super::failed_turn_error_for_computer;
+    use crate::connect::tunnel::CutOffCause;
+    use crate::connect::words;
+
+    #[test]
+    fn computer_failures_never_point_to_endpoints_and_use_plain_advice() {
+        let unreach = failed_turn_error_for_computer(
+            "computer_unreachable",
+            &words::err_unreachable("Gaming PC"),
+            "",
+            "Gaming PC",
+            None,
+        );
+        assert_eq!(unreach.code, "computer_unreachable");
+        assert_eq!(unreach.next_step, words::UNREACHABLE_NEXT);
+        assert!(unreach.next_step.contains("Regenerate"));
+        assert!(!unreach.next_step.contains("Settings → Endpoints"));
+
+        for (code, msg) in [
+            ("computer_not_sharing", words::err_not_sharing("Gaming PC")),
+            ("computer_not_allowed", words::err_not_allowed("Gaming PC")),
+            ("computer_removed", words::err_removed("Gaming PC")),
+            ("computer_newer", words::err_newer("Gaming PC")),
+            ("computer_older", words::err_older("Gaming PC")),
+            ("computer_busy", words::err_busy("Gaming PC")),
+        ] {
+            let err = failed_turn_error_for_computer(code, &msg, "", "Gaming PC", None);
+            assert_eq!(err.code, code);
+            assert_eq!(err.message, msg);
+            assert!(err.next_step.is_empty(), "{code}: {}", err.next_step);
+        }
+
+        let key_err = failed_turn_error_for_computer("keychain", "missing", "", "Gaming PC", None);
+        assert_eq!(key_err.next_step, words::TUNNEL_KEY_MISSING);
+        assert!(key_err.next_step.contains("Settings → My computers"));
+        assert!(!key_err.next_step.contains("Settings → Endpoints"));
+    }
+
+    #[test]
+    fn computer_cut_off_keeps_cut_off_code_for_continue_and_names_cause() {
+        let switched = failed_turn_error_for_computer(
+            "network",
+            "stream reset",
+            "Half an answer",
+            "Gaming PC",
+            Some(CutOffCause::ModelChanged),
+        );
+        assert_eq!(switched.code, "cut_off");
+        assert_eq!(switched.message, words::model_changed("Gaming PC"));
+        assert!(switched.next_step.contains("Continue"));
+        assert!(!switched.next_step.contains("Settings → Endpoints"));
+
+        let stopped = failed_turn_error_for_computer(
+            "network",
+            "stream reset",
+            "Half an answer",
+            "Gaming PC",
+            Some(CutOffCause::StoppedThere),
+        );
+        assert_eq!(stopped.code, "cut_off");
+        assert_eq!(stopped.message, words::stopped_there("Gaming PC"));
+        assert!(stopped.next_step.contains("Continue"));
+        assert!(!stopped.next_step.contains("Settings → Endpoints"));
     }
 }

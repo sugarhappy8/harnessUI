@@ -643,3 +643,52 @@ export function onEngineSpeedProgress(
 ): Promise<UnlistenFn> {
   return listen<import("./types").EngineSpeedProgress>("engine-speed-progress", (e) => handler(e.payload));
 }
+
+// 0.6.0 (CN1.9): Connect Part 1 — LAN pairing & encrypted sharing between own computers.
+export const connectStatus = () => invoke<import("./types").ConnectStatus>("connect_status");
+export const setConnectSharing = (on: boolean) =>
+  invoke<import("./types").ConnectStatus>("set_connect_sharing", { on });
+export const setConnectName = (name: string) =>
+  invoke<import("./types").ConnectStatus>("set_connect_name", { name });
+export const setConnectOptions = (options: {
+  allowRemoteLoad?: boolean;
+  autoStopMinutes?: number;
+  keepAwake?: boolean;
+}) => invoke<import("./types").ConnectStatus>("set_connect_options", options);
+export const connectPairOpen = () => invoke<import("./types").PairWindowDto>("connect_pair_open");
+export const connectPairCancel = () => invoke<void>("connect_pair_cancel");
+export const connectPairAnswer = (accept: boolean) => invoke<void>("connect_pair_answer", { accept });
+export const connectPairListNearby = () =>
+  invoke<import("./types").NearbyPairComputerDto[]>("connect_pair_list_nearby");
+export const connectPairWithCode = (id: string, code: string) =>
+  invoke<import("./types").PairResultDto>("connect_pair_with_code", { id, code });
+export const connectPairWithQr = (text: string) =>
+  invoke<import("./types").PairResultDto>("connect_pair_with_qr", { text });
+export const connectScanBegin = () => invoke<void>("connect_scan_begin");
+export const connectScanFrame = (raw: Uint8Array) =>
+  invoke<import("./types").ScanFrameResult>("connect_scan_frame", raw);
+export const connectScanEnd = () => invoke<void>("connect_scan_end");
+export const connectRemove = (id: string) =>
+  invoke<import("./types").ConnectStatus>("connect_remove", { id });
+export const connectSetDeviceAllowed = (args: {
+  id: string;
+  canUseMine?: boolean;
+  iUseTheirs?: boolean;
+}) => invoke<import("./types").ConnectStatus>("connect_set_device_allowed", args);
+export const connectStopNow = () => invoke<import("./types").ConnectStatus>("connect_stop_now");
+export const connectLoadOn = (id: string, key: string) =>
+  invoke<import("./types").LoadOnResult>("connect_load_on", { id, key });
+
+export function onConnectStatus(handler: (s: import("./types").ConnectStatus) => void): Promise<UnlistenFn> {
+  return listen<import("./types").ConnectStatus>("connect:status", (e) => handler(e.payload));
+}
+export function onConnectPairRequest(handler: (r: import("./types").PairRequestEvent) => void): Promise<UnlistenFn> {
+  return listen<import("./types").PairRequestEvent>("connect:pair-request", (e) => handler(e.payload));
+}
+export function onConnectPairResult(handler: (r: import("./types").PairResultDto) => void): Promise<UnlistenFn> {
+  return listen<import("./types").PairResultDto>("connect:pair-result", (e) => handler(e.payload));
+}
+export function onConnectNotice(handler: (message: string) => void): Promise<UnlistenFn> {
+  return listen<string>("connect:notice", (e) => handler(e.payload));
+}
+

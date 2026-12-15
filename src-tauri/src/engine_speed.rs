@@ -174,6 +174,7 @@ pub trait EngineSpeedDriver: Send + Sync {
 }
 
 /// Core benchmark algorithm, decoupled from Tauri handles for thorough unit testing.
+#[cfg(test)]
 pub async fn run_with_driver<D: EngineSpeedDriver>(
     driver: &D,
     path: &Path,

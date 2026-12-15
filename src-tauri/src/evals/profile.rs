@@ -139,16 +139,24 @@ pub async fn identity_for(state: &AppState, model_ref: &str) -> Option<Identity>
         let backend = state.runtime.status().backend?;
         return local_identity(std::path::Path::new(path), &backend);
     }
+    remote_identity_for(&state.store, model_ref).await
+}
+
+/// Resolves a `remote:<id>:<model>` reference to its eval profile identity, returning `None`
+/// for paired `"computer"` rows (whose loopback tunnel URL does not identify the remote model).
+pub(crate) async fn remote_identity_for(store: &store::Store, model_ref: &str) -> Option<Identity> {
     let rest = model_ref.strip_prefix("remote:")?;
     let (id, model) = rest.split_once(':')?;
     let id: i64 = id.parse().ok()?;
-    let provider = state
-        .store
+    let provider = store
         .list_providers()
         .await
         .ok()?
         .into_iter()
         .find(|p| p.id.0 == id)?;
+    if provider.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND {
+        return None;
+    }
     Some(Identity::Remote {
         url: provider.base_url.trim_end_matches('/').to_owned(),
         model: model.to_owned(),
@@ -427,5 +435,23 @@ mod tests {
         // A value under the right key that names another model is not used.
         store.set_setting(&other.key(), &profile).await.unwrap();
         assert_eq!(load(&store, &other).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_computer_row_has_no_profile_identity() {
+        let store = store::Store::open_in_memory().unwrap();
+        let pid = store
+            .upsert_provider(store::ProviderInput {
+                id: None,
+                name: "Gaming PC".into(),
+                kind: crate::connect::provider::COMPUTER_PROVIDER_KIND.into(),
+                base_url: "http://127.0.0.1:55000/v1".into(),
+                secret_ref: None,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let model_ref = format!("remote:{}:{}", pid.0, runtime::MODEL_ALIAS);
+        assert_eq!(remote_identity_for(&store, &model_ref).await, None);
     }
 }

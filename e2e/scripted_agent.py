@@ -370,7 +370,7 @@ def p_settings(c, notes):
     s = c.s
     s.click_button("Settings")
     tabs = ["General", "Local models", "Endpoints", "Hugging Face", "MCP servers", "Skills", "Git", "Browser",
-            "Computer use", "Permissions", "Audit log", "Diagnostics"]
+            "Computer use", "Permissions", "My computers", "Audit log", "What this app contacted", "Diagnostics"]
     for tab in tabs:
         s.click_button(tab)
         time.sleep(0.7)
@@ -482,14 +482,14 @@ def settings_section_list(s, notes):
                      f"{geo['dialogBottom']:.0f}, list {geo['listTop']:.0f}-{geo['listBottom']:.0f}, last tab ends at "
                      f"{geo['tabs'][-1]['bottom']:.0f}; on two lines: {wrapped}; outside: {outside}")
         s.screenshot(str(OUT / "settings-sections-1200x800.png"))
-        assert len(labels) == 17 and labels[-1] == "Diagnostics", labels
+        assert len(labels) == 19 and labels[-1] == "Diagnostics", labels
         assert geo["dialogTop"] >= 0 and geo["dialogBottom"] <= geo["inner"] + 0.5, geo
         assert geo["uncovered"], f"the dialog's title or Close button is covered at 1200x800: {geo['covered']}"
         for label in labels:
             g = geometry(label)
             tab = next(t for t in g["tabs"] if t["label"] == label)
             assert inside(g, tab), f"{label!r} not reachable at 1200x800: {tab} in {g}"
-        assert set(wrapped) <= {"Reverse engineering"}, f"section names on two lines: {wrapped}"
+        assert set(wrapped) <= {"Reverse engineering", "What this app contacted"}, f"section names on two lines: {wrapped}"
         for height in (680, 480):
             s._req("POST", s._s("/window/rect"), {"width": 1200, "height": height})
             time.sleep(1.0)

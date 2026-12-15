@@ -211,11 +211,11 @@ mod tests {
         }
     }
 
-    /// The webview may open http(s), mailto and tel links, plus exactly the two macOS
-    /// Privacy panes the computer-use settings link to (the scope is a glob; `[?]` is a
-    /// literal `?`).
+    /// The webview may open http(s), mailto and tel links, plus exactly the three macOS
+    /// Privacy panes (computer-use Screen Recording + Accessibility, and Connect Local Network;
+    /// the scope is a glob; `[?]` is a literal `?`).
     #[test]
-    fn open_url_scope_is_the_two_privacy_panes() {
+    fn open_url_scope_is_the_three_privacy_panes() {
         let main: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
         let perms = main["permissions"].as_array().unwrap();
@@ -242,6 +242,7 @@ mod tests {
         let mut want = vec![
             computer::MACOS_ACCESSIBILITY_URL.to_string(),
             computer::MACOS_SCREEN_RECORDING_URL.to_string(),
+            crate::connect::platform::MACOS_LOCAL_NETWORK_URL.to_string(),
         ];
         want.sort();
         assert_eq!(urls, want);

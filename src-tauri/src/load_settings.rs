@@ -1760,6 +1760,7 @@ fn floor_ctx(trained: Option<u32>) -> u32 {
 /// What a load of the model uses (D1, D2): the model's own choices, else the defaults
 /// for all models; the projector; a fixed size capped at the trained length; Automatic
 /// sized for `machine` (built for this backend and [`device_choice`]).
+#[cfg(test)]
 pub fn resolve(
     overrides: &ModelLoadSettings,
     defaults: &LocalModelSettings,

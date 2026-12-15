@@ -816,6 +816,7 @@ export const TOO_LARGE_QUESTION = "This model probably needs more memory than th
 export const BUSY_QUESTIONS = {
   reply: "A reply is being written. Stop it and restart the model?",
   otherApp: "Another app is using the model. Stop its request and restart the model?",
+  pairedComputer: "One of your other computers is using the model. Stop its request and restart the model?",
   check: "A model check is running. Stop it and restart the model?",
 } as const;
 
@@ -823,6 +824,7 @@ export const BUSY_QUESTIONS = {
 export function busyQuestion(busy: ModelBusy): string | null {
   if (busy.chatTurns > 0) return BUSY_QUESTIONS.reply;
   if (busy.otherApps > 0) return BUSY_QUESTIONS.otherApp;
+  if ((busy.pairedComputers ?? 0) > 0) return BUSY_QUESTIONS.pairedComputer;
   if (busy.modelChecks > 0) return BUSY_QUESTIONS.check;
   return null;
 }
@@ -832,11 +834,20 @@ export type WaitingChange = "reload" | "switch" | "unload";
 
 /** What a change that waits is waiting for, by who uses the model. */
 function waitsFor(busy: ModelBusy | null): string {
-  return busy && busy.chatTurns === 0 && busy.otherApps > 0
-    ? "the other app's request"
-    : busy && busy.chatTurns === 0 && busy.otherApps === 0 && busy.modelChecks > 0
-      ? "the model check"
-      : "the reply";
+  if (busy && busy.chatTurns === 0 && busy.otherApps > 0) return "the other app's request";
+  if (busy && busy.chatTurns === 0 && busy.otherApps === 0 && (busy.pairedComputers ?? 0) > 0) {
+    return "the other computer's request";
+  }
+  if (
+    busy &&
+    busy.chatTurns === 0 &&
+    busy.otherApps === 0 &&
+    (busy.pairedComputers ?? 0) === 0 &&
+    busy.modelChecks > 0
+  ) {
+    return "the model check";
+  }
+  return "the reply";
 }
 
 /** The waiting line ("Restarts when the reply ends · Cancel", D3), by change and user. */
@@ -3538,6 +3549,7 @@ export const MODEL_PICKER = { choose: "Choose a model" } as const;
 /** [0.6.0 B11] Group headings and fact formatting in the chat's model menu. */
 export const MODEL_MENU = {
   local: "On this computer",
+  myComputers: "My computers",
   network: "On your network",
   online: "Online models (need the internet)",
   facts: (parts: string[]) => parts.join(" · "),
@@ -4598,6 +4610,7 @@ export const NETWORK_CONTACTS = {
     SpeechModel: "Getting the speech model",
     ReverseEngineeringDownload: "Downloading reverse-engineering tools",
     AgentBrowserDownload: "Downloading the agent's browser",
+    MyComputers: "My computers (paired on the same network)",
   } as Record<string, string>,
   relative: (atMs: number, nowMs: number = Date.now()): string => {
     const diffSec = Math.max(0, Math.round((nowMs - atMs) / 1000));
@@ -4628,6 +4641,162 @@ export const BROWSER_CHATS = {
   clearConfirm:
     "Clear saved sign-ins? This stops the agent's browser if it is running and deletes the app's saved browser profile folder (cookies and sign-ins kept by chats with Keep sign-ins on). Your own browser is not touched.",
   cleared: "Saved sign-ins were cleared.",
+} as const;
+
+/** [0.6.0 CN1.15] Every word shown by Connect Part 1 (Settings → My computers, pairing dialogs,
+ *  model menu, chat header chip, host using bar, status corner, and computer failure messages). */
+export const CONNECT = {
+  tab: "My computers",
+  title: "My computers",
+  intro:
+    "Use a model loaded on one of your computers from another on the same WiFi. Your chats, files, tools and keys stay on the computer you sit at.",
+  thisComputer: "This computer",
+  nameLabel: "Name of this computer",
+  nameEmpty: "Give this computer a name.",
+  sharingSwitch: "Let my other computers use this computer's models",
+  sharingHelp:
+    "Off by default. Only computers you pair with can reach this one, encrypted, on the same network.",
+  stateReady: "Ready on this network",
+  stateOff: "Off",
+  stateBlocked: "Blocked",
+  allowRemoteLoad: "Let them choose which model is loaded here",
+  allowRemoteLoadHelp:
+    "Off by default. Paired computers can ask this one to load another of your installed chat models.",
+  autoStopLabel: "Stop sharing after no use",
+  autoStopHour: "1 hour",
+  autoStopDay: "1 day",
+  autoStopNever: "Never",
+  keepAwake: "Keep this computer awake while sharing is on",
+  keepAwakeHelp:
+    "Prevents sleep while sharing is on. A sleeping computer can't be woken from another one.",
+  pairedComputers: "Paired computers",
+  nonePaired: "No computers paired yet.",
+  pairButton: "Pair with another computer",
+  canUseMine: "Can use this computer",
+  iUseTheirs: "Use its models from here",
+  remove: "Remove",
+  removeConfirm: (name: string) =>
+    `Remove ${name}? It will no longer be able to use this computer, and you won't be able to use its models until you pair again.`,
+  removeConfirmButton: "Remove",
+  cancel: "Cancel",
+
+  routeLan: "on the same network",
+  routeDirect: "over a direct connection",
+  routeRelay: "through a relay",
+  connectedLan: "Connected now · on the same network",
+  connectedDirect: "Connected now · direct connection",
+  connectedRelay: "Connected now · through a relay",
+  connecting: "Connecting…",
+  notConnected: "Not connected",
+  unreachableShort: "Can't be reached",
+  notSharingShort: "Sharing is off",
+  notAllowedShort: "Not allowed",
+  removedShort: "Removed on the other computer",
+  newerShort: "Has a newer harnessUI",
+  olderShort: "Has an older harnessUI",
+  noModelShort: "No model loaded",
+
+  pairTitle: "Pair with another computer",
+  chooseShow: "Show a code on this computer",
+  chooseShowHelp: "Let another computer use this one's models.",
+  chooseJoin: "Scan or type the code from the other computer",
+  chooseJoinHelp: "Use the other computer's models from here.",
+  showSteps:
+    "On your other computer, open Settings → My computers → Pair with another computer, then scan this picture or type the six numbers.",
+  worksOnceFor: (time: string) => `Works once, for ${time} more.`,
+  sameNetworkNote: "Both computers must be on the same network.",
+  codeExpired: "This code expired.",
+  showNewCode: "Show a new code",
+  scanTab: "Scan the picture",
+  typeTab: "Type the numbers",
+  scanLine1: "Hold the other computer's code in front of the camera.",
+  scanLine2: "The camera is used only while this tab is open, and nothing is saved.",
+  noCamera: "No camera was found on this computer. Type the six numbers instead.",
+  cameraDenied:
+    "Camera access was denied. Allow the camera in system settings, or type the six numbers instead.",
+  nearbyLabel: "Computers showing a code on this network",
+  nearbyEmpty: "No computer is showing a code on this network yet.",
+  nearbyRefresh: "Look again",
+  codeInputLabel: "Six-digit code",
+  codeInputPlaceholder: "123 456",
+  pairAction: "Pair",
+  dontPairAction: "Don't pair",
+  hostQuestion: (name: string) => `${name} wants to pair with this computer`,
+  checkCodeLabel: "Check that both screens show this code",
+  waitingForHost: (name: string) => `Waiting for ${name} to press Pair…`,
+  pairedSuccess: (name: string) => `Paired with ${name}.`,
+  done: "Done",
+
+  refusalExpired: "This code expired. Show a new code and try again.",
+  refusalWrong: "Those numbers didn't match. Check them and try again.",
+  refusalUsed: "This code was already used. Show a new code to pair another computer.",
+  refusalDeclined: "Pairing wasn't accepted on the other computer. Nothing was saved.",
+  refusalTimedOut: "The other computer didn't answer in time. Try again.",
+  refusalTooManyTries: "Too many wrong tries. The code closed — show a new one to try again.",
+  refusalTooManyCodes: "You've opened many codes in the last hour. Wait a while before showing another.",
+  refusalNotGenuine: (name: string) => `This doesn't look like ${name}. Nothing was saved.`,
+  refusalUnreachable:
+    "Couldn't reach the other computer. Check that both are on the same network and not behind a VPN.",
+  newerCode:
+    "This code comes from a newer harnessUI. Update this computer, or type the numbers instead.",
+  tooManyComputers:
+    "You've paired 16 computers, the most harnessUI keeps. Remove one before pairing another.",
+  pairKeychain:
+    "The system keychain didn't save the pairing, so nothing was kept. Unlock the keychain and pair again.",
+
+  modelOnComputer: (model: string, computer: string) => `${model} — on ${computer}`,
+  loadOnComputer: (computer: string) => `Load a model on ${computer}…`,
+  loadOnComputerTitle: (computer: string) => `Load a model on ${computer}`,
+  loadOnComputerEmpty: "No other chat models are installed there.",
+  loadingModelOn: (model: string, computer: string) => `Loading ${model} on ${computer}…`,
+  chipTooltip: (computer: string, routePhrase: string) =>
+    `Thinking happens on ${computer}, ${routePhrase}. Your files, tools and chats stay on this computer.`,
+  usingBar: (name: string) => `${name} is using this graphics card.`,
+  usingBarStop: "Stop",
+  usingBarStopped: "Sharing is off.",
+  usingBarSwitchOn: "Switch on again",
+  usedBy: (name: string) => `Used by ${name}`,
+  queueWaiting: (computer: string) => `Waiting for ${computer} to finish another reply…`,
+  loadedNotice: (guest: string, model: string) => `${guest} loaded ${model} on this computer.`,
+  autoStoppedNotice: "Sharing switched off automatically after no paired computer used it.",
+
+  endpointsManaged: "Managed in Settings → My computers.",
+  otherAppsSeeMyComputers: "To use this computer from your other computers, see My computers.",
+  tunnelKeyMissing:
+    "This computer's key is missing from the keychain. Remove it in Settings → My computers, then pair again.",
+  unreachableNext:
+    "Wake it or open harnessUI there, then choose Regenerate. Or pick a model on this computer.",
+
+  errUnreachable: (name: string) => `${name} can't be reached right now.`,
+  errNotSharing: (name: string) =>
+    `${name} has sharing switched off. Switch it on there in Settings → My computers.`,
+  errNotAllowed: (name: string) =>
+    `${name} isn't allowing this computer to use its models. Allow it there in Settings → My computers.`,
+  errRemoved: (name: string) =>
+    `${name} removed this computer. Pair again if you want to use it.`,
+  errNewer: (name: string) =>
+    `${name} has a newer harnessUI. Update this computer to keep using it.`,
+  errOlder: (name: string) =>
+    `${name} has an older harnessUI. Update harnessUI there to keep using it.`,
+  errBusy: (name: string) => `${name} is busy with other requests right now. Try again in a moment.`,
+  errBusyHere: (name: string) => `${name} is writing a reply. Try again when it's done.`,
+  modelChanged: (name: string) => `${name} switched to another model mid-reply.`,
+  stoppedThere: (name: string) => `${name} stopped sharing mid-reply.`,
+
+  noticeMacTitle: "macOS will ask for Local Network access",
+  noticeMacBody:
+    "Allow harnessUI to find devices on local networks so your computers can find each other on the same WiFi.",
+  noticeWinTitle: "Windows Firewall may ask to allow harnessUI",
+  noticeWinBody:
+    "Tick Private networks and choose Allow so your other computers on the same WiFi can reach this one.",
+  noticeContinue: "Continue",
+  blockedLocalNetwork:
+    "macOS blocked Local Network access for harnessUI. Turn it on in System Settings → Privacy & Security → Local Network, then restart harnessUI.",
+  openSystemSettings: "Open System Settings",
+  blockedPublicProfile:
+    "This network is marked Public in Windows, which hides this computer from your others. Set this network to Private in Windows Settings → Network & internet, or allow Public networks in Windows Firewall.",
+  blockedFirewall:
+    "No paired computer has been able to reach this one. Check that Windows Firewall allows harnessUI on Private networks and that neither computer is on a VPN.",
 } as const;
 
 

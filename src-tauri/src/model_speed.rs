@@ -188,6 +188,7 @@ pub async fn save_measurement(
 
 /// Reads stored measurements for `(file_name, size_bytes)` and marks any entry whose engine build
 /// or speed-relevant settings hash differs from the expected values as stale.
+#[cfg(test)]
 pub async fn read_measured_speed(
     store: &store::Store,
     file_name: &str,
@@ -202,6 +203,7 @@ pub async fn read_measured_speed(
 }
 
 /// Converts a stored record into the webview DTO, checking staleness per backend.
+#[cfg(test)]
 pub fn to_dto(
     stored: &StoredModelSpeed,
     expected_build: Option<&str>,

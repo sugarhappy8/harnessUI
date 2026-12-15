@@ -41,6 +41,8 @@ export interface Chat {
   endpointThinkingLow?: boolean;
   /** [0.6.0 E4.2] Whether this chat uses the saved browser profile instead of its own memory-only browser context. */
   browserKeepSignins?: boolean;
+  /** [0.6.0 CN1.8b] Paired computer mark when this chat's model runs on another of the owner's computers. */
+  computer?: ChatComputerMark | null;
 }
 
 export type Role = "system" | "user" | "assistant" | "tool";
@@ -297,7 +299,8 @@ export type ProviderKind =
   | "anthropic"
   | "openai"
   | "openrouter"
-  | "abliteration";
+  | "abliteration"
+  | "computer";
 
 export interface Provider {
   id: number;
@@ -310,12 +313,14 @@ export interface Provider {
   cloud?: boolean;
   /** [0.0.7 P5] The context size chosen for this endpoint; null or absent is Automatic. */
   contextLength?: number | null;
+  /** [0.6.0 CN1.8b] Managed by Settings → My computers; read-only in Settings → Endpoints. */
+  computer?: boolean;
 }
 
 export interface ModelOption {
   ref: string;
   label: string;
-  source: "local" | "provider";
+  source: "local" | "provider" | "computer";
   contextLength: number | null;
   /** [0.0.6 item 8] The end of a local file's folder ("Downloads\models"), only when another
    *  file in the list has the same name. */
@@ -341,6 +346,12 @@ export interface ModelOption {
   place?: "thisComputer" | "localNetwork" | "internet";
   /** [0.6.0 D5.2a] Measured reply and prompt speeds per engine on this computer. */
   measuredSpeed?: MeasuredSpeed | null;
+  /** [0.6.0 CN1.8b] For `source === "computer"`: paired device ID (64 hex). */
+  deviceId?: string;
+  /** [0.6.0 CN1.8b] For `source === "computer"`: paired computer display name. */
+  computerName?: string;
+  /** [0.6.0 CN1.8b] For `source === "computer"`: disabled reason code when unreachable / not sharing / no model. */
+  disabledReason?: string | null;
 }
 
 /** [0.6.0 D1.4b] An offered `mtp-*.gguf` speed-up file from a model's repository or catalog. */
@@ -1238,6 +1249,7 @@ export interface ModelBusy {
   chatTurns: number;
   modelChecks: number;
   otherApps: number;
+  pairedComputers?: number;
 }
 
 /** One model to compare: exactly one of these shapes. */
@@ -1714,3 +1726,131 @@ export interface NetworkContactDto {
   port: number;
   count: number;
 }
+
+// ---- Connect Part 1: My computers (0.6.0 CN1.9) -----------------------------
+
+export type ConnectRoute = "lan" | "direct" | "relay";
+
+export interface ChatComputerMark {
+  name: string;
+  route: ConnectRoute;
+}
+
+export type ConnectStateKind = "off" | "ready" | "blocked";
+export type ConnectBlockedReason = "localNetwork" | "publicProfile" | "firewall";
+export type ConnectLinkState =
+  | "off"
+  | "connecting"
+  | "connected"
+  | "unreachable"
+  | "notSharing"
+  | "notAllowed"
+  | "removed"
+  | "newer"
+  | "older";
+export type ConnectPairReason =
+  | "expired"
+  | "wrong"
+  | "used"
+  | "declined"
+  | "timedOut"
+  | "tooManyTries"
+  | "tooManyCodes"
+  | "notGenuine"
+  | "unreachable"
+  | "newerCode"
+  | "tooManyComputers"
+  | "keychain";
+
+export interface QrMatrixDto {
+  size: number;
+  cells: string;
+}
+
+export interface PairWindowDto {
+  qr: QrMatrixDto;
+  code: string;
+  expiresAt: number;
+}
+
+export interface ConnectLoadedModelDto {
+  name: string;
+  ctx: number;
+}
+
+export interface ConnectLoadableModelDto {
+  key: string;
+  name: string;
+  sizeGb: number;
+}
+
+export interface DeviceLinkDto {
+  state: ConnectLinkState;
+  route?: ConnectRoute | null;
+  model?: ConnectLoadedModelDto | null;
+  loading: boolean;
+  busyHere: boolean;
+  queue: number;
+  canLoad?: ConnectLoadableModelDto[] | null;
+}
+
+export interface DeviceDto {
+  id: string;
+  name: string;
+  pairedAt: string;
+  canUseMine: boolean;
+  iUseTheirs: boolean;
+  link: DeviceLinkDto;
+}
+
+export interface UsingNowDto {
+  name: string;
+}
+
+export interface ConnectStatus {
+  sharing: boolean;
+  name: string;
+  allowRemoteLoad: boolean;
+  autoStopMinutes: number;
+  keepAwake: boolean;
+  state: ConnectStateKind;
+  blockedReason?: ConnectBlockedReason | null;
+  devices: DeviceDto[];
+  window?: PairWindowDto | null;
+  usingNow: UsingNowDto[];
+  firstNoticeSeen?: boolean;
+}
+
+export interface NearbyPairComputerDto {
+  id: string;
+  name: string;
+}
+
+export interface PairResultDto {
+  ok: boolean;
+  name?: string | null;
+  check?: string | null;
+  reason?: ConnectPairReason | null;
+}
+
+export interface PairRequestEvent {
+  name: string;
+  check: string;
+}
+
+export interface ScanFrameResult {
+  text: string | null;
+  newer?: boolean;
+}
+
+export interface LoadOnResult {
+  ok: boolean;
+  reason?: string | null;
+}
+
+export interface ConnectOptionsPatch {
+  allowRemoteLoad?: boolean;
+  autoStopMinutes?: number;
+  keepAwake?: boolean;
+}
+

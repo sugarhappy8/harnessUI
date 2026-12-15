@@ -334,3 +334,97 @@ describe("speed-up file and engine speed commands (0.6.0 D1.4b, D1.4c, D5.3a)", 
   });
 });
 
+describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("wires all 17 connect IPC commands with their exact names and payloads", async () => {
+    const mod = await import("./ipc");
+    core.invoke.mockResolvedValue({});
+
+    await mod.connectStatus();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_status");
+
+    await mod.setConnectSharing(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_sharing", { on: true });
+
+    await mod.setConnectName("Gaming PC");
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_name", { name: "Gaming PC" });
+
+    await mod.setConnectOptions({ allowRemoteLoad: true, autoStopMinutes: 60, keepAwake: false });
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_options", {
+      allowRemoteLoad: true,
+      autoStopMinutes: 60,
+      keepAwake: false,
+    });
+
+    await mod.connectPairOpen();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_open");
+
+    await mod.connectPairCancel();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_cancel");
+
+    await mod.connectPairAnswer(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_answer", { accept: true });
+
+    await mod.connectPairListNearby();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_list_nearby");
+
+    await mod.connectPairWithCode("a".repeat(64), "123 456");
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_with_code", {
+      id: "a".repeat(64),
+      code: "123 456",
+    });
+
+    await mod.connectPairWithQr("HUI1-TEST");
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_with_qr", { text: "HUI1-TEST" });
+
+    await mod.connectScanBegin();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_scan_begin");
+
+    const raw = new Uint8Array([2, 0, 2, 0, 0, 255, 255, 0]);
+    await mod.connectScanFrame(raw);
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_scan_frame", raw);
+
+    await mod.connectScanEnd();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_scan_end");
+
+    await mod.connectRemove("a".repeat(64));
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_remove", { id: "a".repeat(64) });
+
+    await mod.connectSetDeviceAllowed({ id: "a".repeat(64), canUseMine: false, iUseTheirs: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_set_device_allowed", {
+      id: "a".repeat(64),
+      canUseMine: false,
+      iUseTheirs: true,
+    });
+
+    await mod.connectStopNow();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_stop_now");
+
+    await mod.connectLoadOn("a".repeat(64), "KEY123");
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_load_on", {
+      id: "a".repeat(64),
+      key: "KEY123",
+    });
+  });
+
+  it("listens to connect:status, connect:pair-request, and connect:pair-result", async () => {
+    const { onConnectStatus, onConnectPairRequest, onConnectPairResult } = await import("./ipc");
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValue(unlisten);
+
+    const h1 = vi.fn();
+    await onConnectStatus(h1);
+    expect(events.listen).toHaveBeenLastCalledWith("connect:status", expect.any(Function));
+
+    const h2 = vi.fn();
+    await onConnectPairRequest(h2);
+    expect(events.listen).toHaveBeenLastCalledWith("connect:pair-request", expect.any(Function));
+
+    const h3 = vi.fn();
+    await onConnectPairResult(h3);
+    expect(events.listen).toHaveBeenLastCalledWith("connect:pair-result", expect.any(Function));
+  });
+});
+
+

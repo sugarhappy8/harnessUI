@@ -29,6 +29,7 @@ import { Benchmarks } from "./evals/Benchmarks";
 import { ModelCheck } from "./evals/ModelCheck";
 import { LocalModels } from "./settings/LocalModels";
 import { OtherApps } from "./settings/OtherApps";
+import { MyComputers } from "./settings/MyComputers";
 import { Reverse } from "./settings/Reverse";
 import { Endpoints } from "./settings/Endpoints";
 import { Notifications } from "./settings/Notifications";
@@ -908,6 +909,7 @@ function SettingsBody(props: {
         <Tabs.Content value="skills"><Page><SkillsSettings /></Page></Tabs.Content>
         <Tabs.Content value="reverse"><Page><Reverse /></Page></Tabs.Content>
         <Tabs.Content value="otherApps"><Page><OtherApps /></Page></Tabs.Content>
+        <Tabs.Content value="myComputers"><Page><MyComputers /></Page></Tabs.Content>
         <Tabs.Content value="audit"><Page><AuditLogView /></Page></Tabs.Content>
         <Tabs.Content value="network"><Page><NetworkContacts /></Page></Tabs.Content>
         <Tabs.Content value="diagnostics"><Page><Diagnostics /><Benchmarks /></Page></Tabs.Content>

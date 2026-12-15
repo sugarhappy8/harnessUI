@@ -79,6 +79,10 @@ returns a finished Vulkan vs ROCm report (`done`), with multi-engine measured sp
 model picker and Installed rows.
 `?talklive=1` (0.6.0 D7.3) opens Talk in the `hearing` phase with live partial words shown muted
 under the circle (`Words heard so far`).
+`?connect=sharing|paired|unreachable|busy|blocked|window|pair-request` (0.6.0 CN1) exercises
+Settings → My computers, the model menu's *My computers* group (including remote model load),
+the chat header computer chip, the host *Using* bar + *Used by* status indicator, the blocked
+Local Network callout, an open pairing QR/code window, and the host pairing approval dialog.
 `?real=1` answers Get models with real backend answers captured from Hugging Face
 (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
 repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a

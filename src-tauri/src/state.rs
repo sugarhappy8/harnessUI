@@ -55,6 +55,8 @@ pub enum BusyKind {
     ModelCheck,
     /// A request from another app through the sharing proxy (WP5a).
     OtherApp,
+    /// A request from one of the owner's paired computers through the peer proxy path (CN1.7).
+    PairedComputer,
 }
 
 /// The one "model in use" counter (0.0.6 D3). Counts go up with [`BusyCounter::hold`] and
@@ -119,6 +121,7 @@ fn slot(c: &mut ModelBusy, kind: BusyKind) -> &mut u32 {
         BusyKind::ChatTurn => &mut c.chat_turns,
         BusyKind::ModelCheck => &mut c.model_checks,
         BusyKind::OtherApp => &mut c.other_apps,
+        BusyKind::PairedComputer => &mut c.paired_computers,
     }
 }
 
@@ -294,24 +297,28 @@ mod tests {
         let check = busy.hold(BusyKind::ModelCheck);
         let app1 = busy.hold(BusyKind::OtherApp);
         let app2 = busy.hold(BusyKind::OtherApp);
+        let peer1 = busy.hold(BusyKind::PairedComputer);
         assert_eq!(turn.kind(), BusyKind::ChatTurn);
         assert_eq!(
             busy.snapshot(),
             ModelBusy {
                 chat_turns: 1,
                 model_checks: 1,
-                other_apps: 2
+                other_apps: 2,
+                paired_computers: 1,
             }
         );
         assert!(busy.is_busy());
         drop(app1);
         drop(turn);
+        drop(peer1);
         assert_eq!(
             busy.snapshot(),
             ModelBusy {
                 chat_turns: 0,
                 model_checks: 1,
-                other_apps: 1
+                other_apps: 1,
+                paired_computers: 0,
             }
         );
         drop((check, app2));

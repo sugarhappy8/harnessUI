@@ -948,3 +948,55 @@ this computer, with no network use.
   same as *Save to file…*). Opening such a `.html` or `.svg` file directly in a browser runs its
   scripts there; in the exported web page itself, HTML and Mermaid artifacts are shown as code
   blocks and SVG artifacts as `<img>` pictures, which run no script.
+
+## My computers (0.6.0)
+
+*Settings → My computers* lets one of your computers use the chat model loaded on another of your
+computers on the same local network. It is off by default, requires no account, uses no relay or
+router port opening, and sends nothing to the internet.
+
+- **End-to-end encryption and pinned keys.** Paired computers talk directly over QUIC with TLS 1.3
+  (`crates/connect`, pinned `iroh` with `tls-ring`, relays disabled, `portmapper` and `metrics`
+  not compiled). Each computer generates an Ed25519 device key stored only in the OS keychain
+  (`connect.device-key`, never read while sharing is off and no computer is in use). The host's
+  gatekeeper rejects any peer whose public key is not in its paired-and-allowed set right after
+  the handshake; unknown refusals are counted and capped in memory and never written to the audit
+  log.
+- **Pairing.** A pairing window stays open for 5 minutes and works once. The QR payload carries a
+  128-bit single-use secret (with an `expires_at` and up to 4 LAN addresses); typed pairing runs
+  SPAKE2 over a six-digit code, bound to both computers' public keys. Both screens display a
+  four-digit check code, and nothing is saved until the host clicks **Pair**. Three wrong guesses
+  close the window; more than 10 windows in an hour are refused. Display names are stripped of
+  control/override characters and capped at 40 characters before display.
+- **Private LAN discovery.** Outside an open pairing window, a sharing computer announces only a
+  blinded mDNS instance name (`HMAC-SHA256` keyed by each pair key, rotating every 10 minutes)
+  with no computer name, device id or key in the TXT record.
+- **What travels and what stays.** Only the active chat's prompts and replies travel to the host
+  in memory while answering. The host's share proxy (`src-tauri/src/share/proxy.rs`, peer path)
+  rebuilds every request, allows only chat generation endpoints, enforces a 32 MiB body cap, 3
+  concurrent requests and 60 requests per minute per paired computer, drops `chat_template_kwargs`,
+  and writes audit rows under server `my-computers` with no message text, keys or codes. Files,
+  tools, approvals, chats, skills and keys stay on the computer you sit at, and the guest's
+  approval mode still governs every tool call a remote reply asks for.
+- **Guest loopback tunnel.** Each paired host you use gets an internal provider (`kind =
+  "computer"`, read-only in *Settings → Endpoints*) aimed at a per-device loopback tunnel on
+  `127.0.0.1`. The tunnel requires its own per-device bearer key from the OS keychain, checks the
+  `Host` header for `127.0.0.1` only, and refuses any request carrying an `Origin` header (blocking
+  browser DNS-rebinding or cross-site fetches).
+- **Camera and macOS entitlements.** QR scanning uses the camera only while the scan tab is open,
+  gated in Rust (`src-tauri/src/mic_permission.rs`, `ScanGate`) to the main window's own origin
+  for at most 5 minutes. Video frames are turned into greyscale bytes in memory, decoded by `rqrr`
+  and immediately discarded; all camera tracks are stopped on close, tab switch or unmount. On
+  macOS, `src-tauri/entitlements.plist` carries `com.apple.security.device.audio-input` and
+  `com.apple.security.device.camera` (and nothing else), and `src-tauri/Info.plist` carries
+  `NSLocalNetworkUsageDescription`, `NSCameraUsageDescription` and `NSBonjourServices`
+  (`_harnessui._udp`). Because Tauri signs the sidecars beside the app with the same entitlements,
+  `llama-server`, `llama-fit-params` and `sd-cli` carry both entitlements on macOS as well.
+- **Secrets, revocation and remote loading.** Device, pair and tunnel keys live only in the OS
+  keychain (`store::SecretStore`), are wrapped in `Zeroizing` in memory, and are verified by test
+  never to appear in logs or audit rows. Pressing **Remove** or switching off *Can use this
+  computer* drops active QUIC links immediately and deletes the pair key, tunnel key and provider
+  row (with crash-safe startup repair). *Let them choose which model is loaded here* is off by
+  default and accepts only opaque per-session HMAC keys for installed chat models, never file
+  paths.
+

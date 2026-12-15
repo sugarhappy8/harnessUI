@@ -20,6 +20,9 @@
         },
         {
           "url": "x-apple.systempreferences:com.apple.preference.security[?]Privacy_Accessibility"
+        },
+        {
+          "url": "x-apple.systempreferences:com.apple.preference.security[?]Privacy_LocalNetwork"
         }
       ]
     },
@@ -328,6 +331,23 @@
     "allow-export-chat-html",
     "allow-export-all-chats",
     "allow-open-export-in-browser",
-    "allow-list-network-contacts"
+    "allow-list-network-contacts",
+    "allow-connect-status",
+    "allow-set-connect-sharing",
+    "allow-set-connect-name",
+    "allow-set-connect-options",
+    "allow-connect-pair-open",
+    "allow-connect-pair-cancel",
+    "allow-connect-pair-answer",
+    "allow-connect-pair-list-nearby",
+    "allow-connect-pair-with-code",
+    "allow-connect-pair-with-qr",
+    "allow-connect-scan-begin",
+    "allow-connect-scan-frame",
+    "allow-connect-scan-end",
+    "allow-connect-remove",
+    "allow-connect-set-device-allowed",
+    "allow-connect-stop-now",
+    "allow-connect-load-on"
   ]
 }

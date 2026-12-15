@@ -57,13 +57,20 @@
 //!   cut off, so an app that hangs cannot hold it for ever.
 //! - **The approval mode changes nothing here** (D12): the proxy is not a tool action, reads
 //!   no mode, and its switch is changed only by the user.
+//! - **Paired computers (0.6.0 CN1.7).** Requests arriving over an authenticated Connect QUIC
+//!   link (`serve_peer`) go through the same request rebuilding, body cap, media rules, header
+//!   list, answer cleaning, `ModelMoved` recheck and caller-stall guard as loopback apps. Only
+//!   the first gate differs (`check_peer_target`: `Host: harnessui.peer`, no `Origin`, no API key
+//!   because QUIC + gatekeeper proved identity), alongside `BusyKind::PairedComputer`, a
+//!   per-computer limiter (1 in flight, 2 waiting, 60 req/min → HTTP 429 `computer_busy` with
+//!   `Retry-After: 5`), and audit rows under `my-computers` decided by `pairing`.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -84,6 +91,10 @@ use crate::state::{BusyCounter, BusyKind};
 pub const MODEL_ALIAS: &str = runtime::MODEL_ALIAS;
 /// The audit log's server name for requests from other apps.
 pub const AUDIT_SERVER: &str = "other-apps";
+/// [0.6.0 CN1.7] The audit log's server name for requests from paired computers.
+pub const AUDIT_SERVER_PEERS: &str = "my-computers";
+/// Expected `Host` header on HTTP/1.1 requests tunneled from a paired computer.
+pub const PEER_HOST: &str = "harnessui.peer";
 /// The largest request body read, and the largest non-streamed answer passed back.
 pub const MAX_BODY: usize = 32 * 1024 * 1024;
 /// The highest output limit forwarded (also never more than the model's context).
@@ -96,9 +107,9 @@ pub const REFUSALS_PER_SECOND: u32 = 20;
 /// Kept well under the 256 open files a macOS app gets by default.
 pub const MAX_CONNECTIONS: usize = 64;
 /// How long a client may take to send its request line and headers.
-const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a client may take to send its body.
-const BODY_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a caller may leave a streamed answer unread before it is cut off. Without it, an
 /// app that hangs with its connection open would hold the busy counter for ever, and "Restart
 /// when it ends" (D3) would never come. Short in tests, which wait for it.
@@ -311,6 +322,29 @@ pub fn check_target(uri: &Uri, headers: &HeaderMap, port: u16) -> Result<(), Ref
     let loopback = format!("127.0.0.1:{port}");
     let named = format!("localhost:{port}");
     if host != loopback && !host.eq_ignore_ascii_case(&named) {
+        return Err(Refused::Host);
+    }
+    if headers.contains_key(header::ORIGIN) {
+        return Err(Refused::Origin);
+    }
+    Ok(())
+}
+
+/// [0.6.0 CN1.7] First gate for a paired computer arriving over an authenticated QUIC stream:
+/// plain path, exactly one `Host: harnessui.peer`, and no `Origin` header. No API key is
+/// required because the QUIC handshake and gatekeeper already proved the caller's device ID.
+pub fn check_peer_target(uri: &Uri, headers: &HeaderMap) -> Result<(), Refused> {
+    if uri.scheme().is_some() || uri.authority().is_some() {
+        return Err(Refused::Host);
+    }
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let (Some(host), None) = (hosts.next(), hosts.next()) else {
+        return Err(Refused::Host);
+    };
+    let Ok(host) = host.to_str() else {
+        return Err(Refused::Host);
+    };
+    if !host.eq_ignore_ascii_case(PEER_HOST) {
         return Err(Refused::Host);
     }
     if headers.contains_key(header::ORIGIN) {
@@ -1310,17 +1344,152 @@ impl Drop for Active {
     }
 }
 
-/// Everything one listening proxy uses.
+/// Everything one sharing proxy uses (shared between loopback other-apps and Connect peers).
 pub struct Deps {
-    pub port: u16,
-    /// The sharing key now; replacing it takes effect on the next request.
-    pub key: Arc<RwLock<String>>,
     pub model: Arc<dyn ModelSource>,
     pub store: store::Store,
     pub busy: Arc<BusyCounter>,
     pub counters: Arc<Counters>,
     /// Turns WebP pictures into JPEG or PNG (0.0.6 webp-other-paths).
     pub pictures: crate::attachments::PictureWorker,
+}
+
+/// Loopback-only gate settings for other apps on this computer (`127.0.0.1:<port>` + key).
+#[derive(Clone)]
+pub struct LoopbackGate {
+    pub port: u16,
+    /// The sharing key now; replacing it takes effect on the next request.
+    pub key: Arc<RwLock<String>>,
+}
+
+impl LoopbackGate {
+    fn key(&self) -> String {
+        self.key.read().map(|k| k.clone()).unwrap_or_default()
+    }
+}
+
+/// [0.6.0 CN1.7] Per-paired-computer rate & concurrency limiter:
+/// - at most 60 requests per rolling 60-second window;
+/// - at most 1 generation in flight and 2 waiting (a 4th concurrent request gets HTTP 429).
+pub struct PeerLimiter {
+    in_flight: Arc<tokio::sync::Semaphore>,
+    waiting: AtomicUsize,
+    active: AtomicUsize,
+    recent: Mutex<VecDeque<Instant>>,
+}
+
+impl Default for PeerLimiter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Guard holding a paired computer's active generation slot until the answer ends.
+struct PeerSlotGuard {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    limiter: Arc<PeerLimiter>,
+}
+
+impl Drop for PeerSlotGuard {
+    fn drop(&mut self) {
+        self.limiter.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Drop guard decrementing `waiting` if a queued request is cancelled before acquiring the slot.
+struct WaitingGuard<'a>(&'a AtomicUsize);
+
+impl Drop for WaitingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl PeerLimiter {
+    pub fn new() -> Self {
+        Self {
+            in_flight: Arc::new(tokio::sync::Semaphore::new(
+                connect::limits::PEER_MAX_IN_FLIGHT,
+            )),
+            waiting: AtomicUsize::new(0),
+            active: AtomicUsize::new(0),
+            recent: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    /// Number of active + waiting requests currently queued for this computer.
+    pub fn queued_count(&self) -> usize {
+        self.active.load(Ordering::Relaxed) + self.waiting.load(Ordering::Relaxed)
+    }
+
+    /// Checks and records one request against the 60 req/min sliding window.
+    pub fn allow_rate(&self, now: Instant) -> bool {
+        let Ok(mut q) = self.recent.lock() else {
+            return false;
+        };
+        let cutoff = now.checked_sub(Duration::from_secs(60));
+        while let Some(&front) = q.front() {
+            if cutoff.is_some_and(|c| front <= c) {
+                q.pop_front();
+            } else {
+                break;
+            }
+        }
+        if q.len() >= connect::limits::PEER_MAX_REQUESTS_PER_MINUTE {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
+
+    /// Acquires the 1-in-flight slot, permitting at most 2 waiting requests behind it; returns
+    /// `None` immediately when 1 is running and 2 are already waiting.
+    async fn acquire(self: &Arc<Self>) -> Option<PeerSlotGuard> {
+        if let Ok(permit) = Arc::clone(&self.in_flight).try_acquire_owned() {
+            self.active.fetch_add(1, Ordering::SeqCst);
+            return Some(PeerSlotGuard {
+                _permit: permit,
+                limiter: Arc::clone(self),
+            });
+        }
+        // Try to claim one of the waiting slots atomically.
+        let prev = self.waiting.fetch_add(1, Ordering::SeqCst);
+        let _wait_guard = WaitingGuard(&self.waiting);
+        if prev >= connect::limits::PEER_MAX_WAITING {
+            return None;
+        }
+        let permit = Arc::clone(&self.in_flight).acquire_owned().await.ok()?;
+        drop(_wait_guard);
+        self.active.fetch_add(1, Ordering::SeqCst);
+        Some(PeerSlotGuard {
+            _permit: permit,
+            limiter: Arc::clone(self),
+        })
+    }
+}
+
+/// [0.6.0 CN1.7] Authenticated paired computer invoking [`serve_peer`].
+#[derive(Clone)]
+pub struct PeerCaller {
+    /// First 8 hex characters of the peer's device ID (for audit rows).
+    pub device: String,
+    /// Display name of the paired computer from `connectDevices`.
+    pub name: String,
+    /// How this connection reached us (`Lan` or `Direct`).
+    pub route: connect::route::Route,
+    /// Per-computer concurrency and rate limiter.
+    pub limiter: Arc<PeerLimiter>,
+    /// Plain-language busy sentence returned with HTTP 429 `computer_busy`.
+    pub busy_message: String,
+}
+
+#[derive(Clone)]
+enum Caller {
+    App {
+        gate: LoopbackGate,
+        keyed: Arc<AtomicBool>,
+    },
+    Peer(Arc<PeerCaller>),
 }
 
 struct Shared {
@@ -1330,11 +1499,29 @@ struct Shared {
     pictures_at_once: tokio::sync::Semaphore,
 }
 
-impl Shared {
-    fn key(&self) -> String {
-        self.deps.key.read().map(|k| k.clone()).unwrap_or_default()
-    }
+/// Opaque shared proxy state handed to [`serve_peer`] for incoming Connect streams.
+#[derive(Clone)]
+pub struct PeerShared(Arc<Shared>);
 
+impl PeerShared {
+    pub fn new(deps: Deps) -> io::Result<Self> {
+        Ok(Self(build_shared(deps)?))
+    }
+}
+
+fn build_shared(deps: Deps) -> io::Result<Arc<Shared>> {
+    let client = runtime::llama::server::loopback_client_builder()
+        .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
+        .build()
+        .map_err(io::Error::other)?;
+    Ok(Arc::new(Shared {
+        deps,
+        client,
+        pictures_at_once: tokio::sync::Semaphore::new(PICTURES_AT_ONCE),
+    }))
+}
+
+impl Shared {
     /// Counts a refusal and answers it (a bare 429 over the per-second allowance).
     fn refuse(&self, api: Option<Api>, why: Refused) -> Response<Body> {
         if Counters::due(
@@ -1396,21 +1583,43 @@ impl Running {
     }
 }
 
-/// Serves `listener` until stopped.
-pub fn serve(listener: TcpListener, deps: Deps) -> io::Result<Running> {
+/// Serves `listener` for local apps until stopped.
+pub fn serve(listener: TcpListener, deps: Deps, gate: LoopbackGate) -> io::Result<Running> {
     let port = listener.local_addr()?.port();
-    let client = runtime::llama::server::loopback_client_builder()
-        .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
-        .build()
-        .map_err(io::Error::other)?;
-    let shared = Arc::new(Shared {
-        deps,
-        client,
-        pictures_at_once: tokio::sync::Semaphore::new(PICTURES_AT_ONCE),
-    });
+    let shared = build_shared(deps)?;
     let cancel = CancellationToken::new();
-    let task = tokio::spawn(accept_loop(listener, shared, cancel.clone()));
+    let task = tokio::spawn(accept_loop(listener, shared, gate, cancel.clone()));
     Ok(Running { port, cancel, task })
+}
+
+/// [0.6.0 CN1.7] Serves one HTTP/1.1 connection from an authenticated paired computer over any
+/// async byte stream (a Connect QUIC bi-stream via `tokio::io::join(recv, send)`, or a duplex
+/// stream in unit tests), using the exact same HTTP/1 limits and timeouts as `accept_loop`.
+pub async fn serve_peer<IO>(
+    io: IO,
+    shared: PeerShared,
+    caller: Arc<PeerCaller>,
+    cancel: CancellationToken,
+) where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let shared = shared.0;
+    let service = hyper::service::service_fn(move |req| {
+        let shared = Arc::clone(&shared);
+        let caller = Caller::Peer(Arc::clone(&caller));
+        async move { Ok::<_, Infallible>(handle(req, &shared, &caller).await) }
+    });
+    let mut builder = hyper::server::conn::http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
+        .max_buf_size(64 * 1024)
+        .max_headers(64);
+    let connection = builder.serve_connection(TokioIo::new(io), service);
+    tokio::select! {
+        _ = connection => {}
+        () = cancel.cancelled() => {}
+    }
 }
 
 /// One connection the accept loop serves, as the loop sees it.
@@ -1442,7 +1651,12 @@ fn make_room(slots: &mut VecDeque<Slot>) -> bool {
     }
 }
 
-async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, cancel: CancellationToken) {
+async fn accept_loop(
+    listener: TcpListener,
+    shared: Arc<Shared>,
+    gate: LoopbackGate,
+    cancel: CancellationToken,
+) {
     let mut slots = VecDeque::new();
     let mut connections = tokio::task::JoinSet::new();
     loop {
@@ -1478,11 +1692,15 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, cancel: Cancell
         );
         slots.push_back(slot);
         let shared = Arc::clone(&shared);
+        let gate = gate.clone();
         connections.spawn(async move {
             let service = hyper::service::service_fn(move |req| {
                 let shared = Arc::clone(&shared);
-                let keyed = Arc::clone(&keyed);
-                async move { Ok::<_, Infallible>(handle(req, &shared, &keyed).await) }
+                let caller = Caller::App {
+                    gate: gate.clone(),
+                    keyed: Arc::clone(&keyed),
+                };
+                async move { Ok::<_, Infallible>(handle(req, &shared, &caller).await) }
             });
             let mut builder = hyper::server::conn::http1::Builder::new();
             builder
@@ -1503,21 +1721,29 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, cancel: Cancell
     while connections.join_next().await.is_some() {}
 }
 
-async fn handle(req: Request<Incoming>, shared: &Shared, keyed: &AtomicBool) -> Response<Body> {
+async fn handle(req: Request<Incoming>, shared: &Shared, caller: &Caller) -> Response<Body> {
     let path = req.uri().path().to_owned();
     let api = Api::from_path(&path);
-    let port = shared.deps.port;
-    if let Err(why) = check_target(req.uri(), req.headers(), port) {
-        return shared.refuse(api, why);
+    match caller {
+        Caller::App { gate, keyed } => {
+            if let Err(why) = check_target(req.uri(), req.headers(), gate.port) {
+                return shared.refuse(api, why);
+            }
+            if !key_matches(req.headers(), &gate.key()) {
+                return shared.refuse(api, Refused::Key);
+            }
+            // This connection is now never closed to make room for another.
+            keyed.store(true, Ordering::Relaxed);
+        }
+        Caller::Peer(_) => {
+            if let Err(why) = check_peer_target(req.uri(), req.headers()) {
+                return shared.refuse(api, why);
+            }
+        }
     }
-    if !key_matches(req.headers(), &shared.key()) {
-        return shared.refuse(api, Refused::Key);
-    }
-    // This connection is now never closed to make room for another.
-    keyed.store(true, Ordering::Relaxed);
     match route(req.method(), &path) {
         Route::Models => json_response(StatusCode::OK, &models_body()),
-        Route::Api(api) => forward(req, api, shared).await,
+        Route::Api(api) => forward(req, api, shared, caller).await,
         Route::MethodNotAllowed => {
             let status = StatusCode::METHOD_NOT_ALLOWED;
             json_response(
@@ -1598,15 +1824,72 @@ impl ModelMoved {
     }
 }
 
-async fn forward(req: Request<Incoming>, api: Api, shared: &Shared) -> Response<Body> {
+fn peer_busy_response(api: Api, message: &str) -> Response<Body> {
+    let status = StatusCode::TOO_MANY_REQUESTS;
+    let mut response = json_response(
+        status,
+        &error_body(Some(api), status, message, Some("computer_busy")),
+    );
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+    response
+}
+
+async fn forward(
+    req: Request<Incoming>,
+    api: Api,
+    shared: &Shared,
+    caller_kind: &Caller,
+) -> Response<Body> {
     let started = Instant::now();
-    let caller = says(req.headers());
+    let caller_ua = says(req.headers());
+    let peer_caller = match caller_kind {
+        Caller::Peer(p) => Some(p.as_ref()),
+        Caller::App { .. } => None,
+    };
     // An authenticated request the proxy answers itself still has its audit row (round 1),
     // saying why it never reached the model.
     let unforwarded = async |status: StatusCode, message: &str, code, why: NotForwarded| {
-        AuditRow::not_forwarded(shared, api, &caller, why, started).await;
+        AuditRow::not_forwarded(shared, api, &caller_ua, peer_caller, why, started).await;
         json_response(status, &error_body(Some(api), status, message, code))
     };
+
+    // [0.6.0 CN1.7] Per-computer rate & concurrency limits (60/min; 1 in flight + 2 waiting).
+    let peer_slot = if let Caller::Peer(peer) = caller_kind {
+        if !peer.limiter.allow_rate(Instant::now()) {
+            AuditRow::not_forwarded(
+                shared,
+                api,
+                &caller_ua,
+                Some(peer.as_ref()),
+                NotForwarded::Refused("Refused: too many requests from this computer."),
+                started,
+            )
+            .await;
+            return peer_busy_response(api, &peer.busy_message);
+        }
+        match peer.limiter.acquire().await {
+            Some(guard) => Some(guard),
+            None => {
+                AuditRow::not_forwarded(
+                    shared,
+                    api,
+                    &caller_ua,
+                    Some(peer.as_ref()),
+                    NotForwarded::Refused(
+                        "Refused: too many concurrent requests from this computer.",
+                    ),
+                    started,
+                )
+                .await;
+                return peer_busy_response(api, &peer.busy_message);
+            }
+        }
+    } else {
+        None
+    };
+
     let too_large = NotForwarded::Refused("Refused: the request was too large.");
     let declared = req
         .headers()
@@ -1659,8 +1942,13 @@ async fn forward(req: Request<Incoming>, api: Api, shared: &Shared) -> Response<
     // [0.0.6 webp-other-paths, final round] The busy counter (D3) and the request count are
     // held from before the model is looked up until the answer ends, so turning WebP
     // pictures (seconds, or a wait behind other requests' pictures) counts too: a change of
-    // model asks about this request ("Another app") or waits for it.
-    let busy = shared.deps.busy.hold(BusyKind::OtherApp);
+    // model asks about this request ("Another app" or "One of your other computers") or waits.
+    let busy_kind = if peer_caller.is_some() {
+        BusyKind::PairedComputer
+    } else {
+        BusyKind::OtherApp
+    };
+    let busy = shared.deps.busy.hold(busy_kind);
     let active = Active::new(&shared.deps.counters);
     let (base_url, upstream_key, model, n_ctx) = match shared.deps.model.current().await {
         Upstream::Ready {
@@ -1749,7 +2037,7 @@ async fn forward(req: Request<Incoming>, api: Api, shared: &Shared) -> Response<
         json_response(status, &error_body(Some(api), status, message, None))
     };
 
-    let audit = AuditRow::open(shared, api, rebuilt.stream, &caller).await;
+    let audit = AuditRow::open(shared, api, rebuilt.stream, &caller_ua, peer_caller).await;
     let scrub = Scrub::new(&model);
     let sent = shared
         .client
@@ -1790,6 +2078,7 @@ async fn forward(req: Request<Incoming>, api: Api, shared: &Shared) -> Response<
     if status.is_success() && event_stream {
         let (mut sender, body) = Channel::<Bytes, io::Error>::new(16);
         tokio::spawn(async move {
+            let _peer_slot = peer_slot;
             let _busy = busy;
             let _active = active;
             let mut filter = SseFilter::new(scrub);
@@ -1866,6 +2155,7 @@ async fn forward(req: Request<Incoming>, api: Api, shared: &Shared) -> Response<
     drop(upstream);
     drop(busy);
     drop(active);
+    drop(peer_slot);
     if read.is_err() {
         audit
             .finish("error", Some("The model's answer was cut off.".into()))
@@ -1956,10 +2246,54 @@ fn audit_wanted(shared: &Shared, api: Api) -> bool {
 fn audit_entry(
     api: Api,
     caller: &str,
+    peer: Option<&PeerCaller>,
     stream: Option<bool>,
     forwarded: bool,
     decision: store::AuditDecision,
 ) -> store::AuditEntry {
+    if let Some(peer) = peer {
+        let preview = if forwarded {
+            format!(
+                "{} used the loaded model ({}) {}.",
+                peer.name,
+                api.label(),
+                peer.route.audit_phrase()
+            )
+        } else {
+            format!(
+                "{} sent a request ({}) that was not passed to the model.",
+                peer.name,
+                api.label()
+            )
+        };
+        let mut arguments = json!({
+            "path": api.upstream_path(),
+            "computer": peer.name,
+            "device": peer.device,
+            "route": peer.route.as_str(),
+        });
+        if let Some(stream) = stream {
+            arguments["stream"] = json!(stream);
+        }
+        return store::AuditEntry {
+            ts: None,
+            chat_id: None,
+            server: AUDIT_SERVER_PEERS.into(),
+            tool: api.upstream_path().into(),
+            arguments,
+            preview,
+            risk: "normal".into(),
+            decision,
+            decided_by: match decision {
+                store::AuditDecision::RefusedByPolicy => "sharing proxy".into(),
+                _ => "pairing".into(),
+            },
+            note: None,
+            parent_audit_id: None,
+            result: None,
+        };
+    }
+
     let says = if caller.is_empty() {
         "It did not say which program it is.".to_owned()
     } else {
@@ -2000,7 +2334,13 @@ fn audit_entry(
 }
 
 impl AuditRow {
-    async fn open(shared: &Shared, api: Api, stream: bool, caller: &str) -> Self {
+    async fn open(
+        shared: &Shared,
+        api: Api,
+        stream: bool,
+        caller: &str,
+        peer: Option<&PeerCaller>,
+    ) -> Self {
         let store = shared.deps.store.clone();
         let started = Instant::now();
         let id = if audit_wanted(shared, api) {
@@ -2008,6 +2348,7 @@ impl AuditRow {
                 .append_audit(audit_entry(
                     api,
                     caller,
+                    peer,
                     Some(stream),
                     true,
                     store::AuditDecision::AllowedWithoutPrompt,
@@ -2033,6 +2374,7 @@ impl AuditRow {
         shared: &Shared,
         api: Api,
         caller: &str,
+        peer: Option<&PeerCaller>,
         why: NotForwarded,
         started: Instant,
     ) {
@@ -2045,7 +2387,7 @@ impl AuditRow {
         };
         let store = &shared.deps.store;
         let written = store
-            .append_audit(audit_entry(api, caller, None, false, decision))
+            .append_audit(audit_entry(api, caller, peer, None, false, decision))
             .await;
         let result = match written {
             Ok(id) => {

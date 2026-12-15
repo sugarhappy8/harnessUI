@@ -147,7 +147,7 @@ const TAKE_OVER_EVERY: Duration = Duration::from_millis(200);
 
 /// Nothing uses the model but the backend check itself (its one model check).
 fn only_the_check(b: &ModelBusy) -> bool {
-    b.chat_turns == 0 && b.other_apps == 0 && b.model_checks <= 1
+    b.chat_turns == 0 && b.other_apps == 0 && b.paired_computers == 0 && b.model_checks <= 1
 }
 
 /// The change of what is loaded that waits for the model to be free, and the users of the

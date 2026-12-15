@@ -15,6 +15,7 @@ mod checkpoints;
 mod children;
 mod commands;
 mod computer_cmd;
+mod connect;
 mod context_cmd;
 mod diagnostics;
 mod dictate;
@@ -511,6 +512,24 @@ pub fn run() {
             chat_export::export_all_chats,
             chat_export::open_export_in_browser,
             commands::list_network_contacts,
+            // 0.6.0: Connect Part 1 (LAN pairing & encrypted sharing).
+            connect::commands::connect_status,
+            connect::commands::set_connect_sharing,
+            connect::commands::set_connect_name,
+            connect::commands::set_connect_options,
+            connect::commands::connect_pair_open,
+            connect::commands::connect_pair_cancel,
+            connect::commands::connect_pair_answer,
+            connect::commands::connect_pair_list_nearby,
+            connect::commands::connect_pair_with_code,
+            connect::commands::connect_pair_with_qr,
+            connect::commands::connect_scan_begin,
+            connect::commands::connect_scan_frame,
+            connect::commands::connect_scan_end,
+            connect::commands::connect_remove,
+            connect::commands::connect_set_device_allowed,
+            connect::commands::connect_stop_now,
+            connect::commands::connect_load_on,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -752,8 +771,30 @@ pub fn run() {
             reverse_cmd::load_saved_choice(&handle);
             // 0.0.5: sharing the loaded model with other apps; listens again only if the
             // user left it on.
-            app.manage(share::Sharing::default());
+            let sharing = share::Sharing::default();
+            let peer_shared = {
+                let state = handle.state::<state::AppState>();
+                sharing
+                    .peer_shared(&share::Env::from_state(&state))
+                    .map_err(|e| std::io::Error::other(format!("connect peer proxy init: {e}")))?
+            };
+            app.manage(sharing);
             share::start_saved(&handle);
+            // 0.6.0: Connect Part 1 (LAN pairing and encrypted sharing between own computers).
+            {
+                let state = handle.state::<state::AppState>();
+                let connect = connect::ConnectState::for_app(
+                    handle.clone(),
+                    state.store.clone(),
+                    state.secrets.clone(),
+                    peer_shared,
+                    state.model_busy.clone(),
+                );
+                app.manage(connect.clone());
+                tauri::async_runtime::spawn(async move {
+                    connect.start_saved().await;
+                });
+            }
             // 0.0.5: the coding apps found when the user last turned that group on.
             {
                 let handle = handle.clone();
@@ -875,12 +916,19 @@ pub fn run() {
                 let studio = handle
                     .try_state::<Arc<studio::manager::StudioManager>>()
                     .map(|s| s.inner().clone());
+                let connect = handle
+                    .try_state::<Arc<connect::ConnectState>>()
+                    .map(|c| c.inner().clone());
                 if let Some(c) = handle.try_state::<computer_cmd::ComputerHandle>()
                     && let Some(server) = c.0.clone()
                 {
                     server.shutdown();
                 }
                 tauri::async_runtime::block_on(async move {
+                    // 0.6.0: Connect says Bye, withdraws announcements, and stops tunnels within 2s.
+                    if let Some(connect) = connect {
+                        connect.shutdown().await;
+                    }
                     // 0.1.0: Studio's run tasks stop where they are and record nothing, so the
                     // next start finds each run as it was.
                     if let Some(studio) = studio {
@@ -927,20 +975,25 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         .unwrap_or_else(|| "App".to_string());
     let window_configs = app.config().app.windows.clone();
     let dev = cfg!(debug_assertions);
+    let scan_gate = app
+        .try_state::<Arc<connect::ConnectState>>()
+        .map(|c| c.scan_gate().clone());
 
     for config in &window_configs {
         // A frame inside the main window may load an artifact preview (artifacts.rs).
         let previews = config.label == MAIN_WINDOW;
         let main = previews;
+        let scan_gate = scan_gate.clone();
         let mut builder = WebviewWindowBuilder::from_config(app.handle(), config)?
             .on_navigation(move |url| {
                 navigation::is_allowed(url, dev)
                     || (previews && artifacts::is_frame_navigation(url))
             })
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
-            // 0.4.0: the microphone, for the main window's own page alone.
+            // 0.4.0 / 0.6.0: microphone for main page; camera ONLY while Connect QR scan is open.
             .on_permission_request(move |webview, kind| {
-                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev)
+                let scan_open = scan_gate.as_ref().is_some_and(|g| g.is_open());
+                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev, scan_open)
             });
         if config.label == MAIN_WINDOW {
             // Created hidden and shown below with the theme's background: a window is

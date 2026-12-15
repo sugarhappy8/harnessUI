@@ -683,7 +683,14 @@ pub async fn list_model_options(
         .await;
     }
     let mut endpoints = Vec::new();
+    // [0.6.0 CN1.8b] Paired computers come from live Connect link status, not cached lists.
+    if let Some(connect) = app.try_state::<std::sync::Arc<crate::connect::ConnectState>>() {
+        endpoints.extend(connect.model_options());
+    }
     for p in state.store.list_providers().await? {
+        if p.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND {
+            continue;
+        }
         let place = crate::model_options::place_word(&p.base_url);
         let cached: Vec<ModelOptionDto> = state
             .store
@@ -697,6 +704,25 @@ pub async fn list_model_options(
         }));
     }
     Ok(crate::model_options::arrange(local, endpoints))
+}
+
+/// [0.6.0 CN1.13] Loads an installed chat model requested by a paired computer (OD-11d) through
+/// the same path as `load_local_model` with `when_idle = true`.
+pub async fn load_local_model_for_connect(app: &tauri::AppHandle, path: String) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let model = existing_model(&path)?;
+    let plan = load::plan(&state, &path, None).await;
+    let waited = after_backend_check(
+        state.runtime.check_backend(&plan.resolved),
+        state.runtime.before_change(&state.model_busy, true),
+    )
+    .await?;
+    let plan = if waited {
+        load::plan(&state, &path, None).await
+    } else {
+        plan
+    };
+    run_load(&state, model, &plan).await
 }
 
 /// "On this computer" for the chat's model list (`model_options::local_options`), with each

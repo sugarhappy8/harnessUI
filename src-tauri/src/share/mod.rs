@@ -20,7 +20,7 @@
 //! - **No approval mode changes any of this** (D12): sharing is not a tool action, and no
 //!   tool reaches the switch, the port or the key in Ask first, Allow all or Full access.
 
-mod proxy;
+pub mod proxy;
 pub mod setup_text;
 #[cfg(test)]
 mod tests;
@@ -317,10 +317,8 @@ impl Sharing {
         }
     }
 
-    fn deps(&self, env: &Env, port: u16) -> proxy::Deps {
+    fn deps(&self, env: &Env) -> proxy::Deps {
         proxy::Deps {
-            port,
-            key: self.key.clone(),
             model: env.model.clone(),
             store: env.store.clone(),
             busy: env.busy.clone(),
@@ -331,7 +329,17 @@ impl Sharing {
 
     fn serve(&self, env: &Env, listener: tokio::net::TcpListener) -> AppResult<proxy::Running> {
         let port = listener.local_addr().map_err(AppError::internal)?.port();
-        proxy::serve(listener, self.deps(env, port)).map_err(AppError::internal)
+        let gate = proxy::LoopbackGate {
+            port,
+            key: self.key.clone(),
+        };
+        proxy::serve(listener, self.deps(env), gate).map_err(AppError::internal)
+    }
+
+    /// [0.6.0 CN1.7] Shared proxy handle for Connect paired computers, independent of whether
+    /// loopback sharing with other apps is switched on.
+    pub fn peer_shared(&self, env: &Env) -> io::Result<proxy::PeerShared> {
+        proxy::PeerShared::new(self.deps(env))
     }
 
     /// The status the page shows.

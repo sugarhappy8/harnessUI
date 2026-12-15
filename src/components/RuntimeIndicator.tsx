@@ -8,6 +8,7 @@ import {
   backendWords,
   CANT_OPEN,
   cantOpenReason,
+  CONNECT,
   HEADER,
   loadStageWords,
   readyLineParts,
@@ -20,6 +21,7 @@ import {
 } from "../lib/words";
 import { usePageVisible, usePoll } from "../lib/usePoll";
 import { toErrorInfo, useApp } from "../store/app";
+import { useConnect } from "../store/connect";
 import { runtimeModelText } from "../lib/modelName";
 import {
   changeWaits,
@@ -483,6 +485,8 @@ function Status(props: { quiet?: boolean } = {}) {
   // Polled only while a line needs them (no push event for these counts).
   const busy = usePoll<ModelBusy>(waitingLine && visible, ipc.modelBusy, busyDelay);
   const share = usePoll<ShareStatus>(ready && visible, ipc.shareStatus, shareDelay);
+  const connectStatus = useConnect((s) => s.status);
+  const usingComputers = connectStatus?.usingNow ?? [];
 
   if (!runtime || !isLocal) return null;
   const fail = (err: unknown) => showError(toErrorInfo(err));
@@ -577,6 +581,7 @@ function Status(props: { quiet?: boolean } = {}) {
     const parts = runtime.nCtx ? readyLineParts(runtime.nCtx, runtime.ctxSource) : null;
     const full = parts ? parts.remembers + parts.reason : "Ready";
     const shared = share?.inUse ?? false;
+    const usedByLines = usingComputers.map((u) => CONNECT.usedBy(u.name));
     // [0.3.0 P1] The waiting line and Studio's wait are one line each.
     const waitLine = waitingLine || studioWait;
     return (
@@ -608,7 +613,12 @@ function Status(props: { quiet?: boolean } = {}) {
               <button
                 type="button"
                 aria-label="Model menu"
-                title={[full, shared ? "Used by another app" : null, runtime.modelPath && visiblePath(runtime.modelPath)]
+                title={[
+                  full,
+                  shared ? "Used by another app" : null,
+                  ...usedByLines,
+                  runtime.modelPath && visiblePath(runtime.modelPath),
+                ]
                   .filter(Boolean)
                   .join("\n")}
                 className={MENU_BUTTON}
@@ -646,6 +656,11 @@ function Status(props: { quiet?: boolean } = {}) {
                   {backendWords(runtime.backend)}
                   <span className="block">{full}</span>
                   {shared && <span className="block text-accent">Used by another app</span>}
+                  {usedByLines.map((line) => (
+                    <span key={line} className="block text-accent">
+                      {line}
+                    </span>
+                  ))}
                 </DropdownMenu.Label>
                 {notes.map((n) => (
                   <p key={n.text} className="px-2.5 py-1 text-xs text-warning">
@@ -670,6 +685,12 @@ function Status(props: { quiet?: boolean } = {}) {
               <span aria-hidden>·</span>Used by another app
             </span>
           )}
+          {usedByLines.map((line) => (
+            <span key={line} data-used-by-computer className="flex items-center gap-1.5 text-accent">
+              <span aria-hidden>·</span>
+              {line}
+            </span>
+          ))}
           {/* A pointer shortcut for the menu's Model settings…, which the keyboard and
               screen readers use (this one may sit on the clipped row). */}
           <span className="flex items-center gap-1.5" aria-hidden>

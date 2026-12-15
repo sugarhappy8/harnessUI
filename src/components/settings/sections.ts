@@ -19,6 +19,7 @@ export type SettingsSection =
   | "skills"
   | "reverse"
   | "otherApps"
+  | "myComputers"
   | "audit"
   | "network"
   | "diagnostics";
@@ -173,6 +174,12 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
     label: "Other apps",
     group: "advanced",
     keywords: ["coding apps", "share"],
+  },
+  {
+    value: "myComputers",
+    label: "My computers",
+    group: "advanced",
+    keywords: ["pair", "other computer", "MacBook", "share", "graphics card", "QR"],
   },
   {
     value: "audit",

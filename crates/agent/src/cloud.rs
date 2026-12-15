@@ -906,6 +906,15 @@ pub(crate) fn scrub_key(err: ProviderError, key: Option<&str>) -> ProviderError 
             status,
             message: clean(message),
         },
+        ProviderError::PlainHttp {
+            status,
+            code,
+            message,
+        } => ProviderError::PlainHttp {
+            status,
+            code,
+            message: clean(message),
+        },
         ProviderError::ServerParseError(text) => ProviderError::ServerParseError(clean(text)),
         ProviderError::Network(text) => ProviderError::Network(clean(text)),
         ProviderError::Decode(text) => ProviderError::Decode(clean(text)),
