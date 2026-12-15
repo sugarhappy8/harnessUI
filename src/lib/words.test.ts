@@ -1549,6 +1549,32 @@ describe("Talk's button and panel (0.4.1 T5)", () => {
       expect(text).not.toMatch(/Ctrl|—/);
     }
   });
+
+  it("[A8.3, B5] provides the headphones tip, paused heading, fix buttons, and drops leading Paused.", async () => {
+    const { TALK } = await import("./words");
+    expect(TALK.headphonesTip).toBe("Headphones work best. With speakers, speak up to interrupt.");
+    expect(TALK.pausedTitle).toBe("Paused");
+    expect(TALK.loadModel).toBe("Load model");
+    expect(TALK.tryAgain).toBe("Try again");
+    for (const text of [
+      TALK.headphonesTip,
+      TALK.pausedTitle,
+      TALK.loadModel,
+      TALK.tryAgain,
+      TALK.paused,
+      TALK.pausedIdle,
+      TALK.turningTimeout,
+      TALK.busy,
+      TALK.sendFailed("No model."),
+      TALK.replyFailed("Stopped."),
+      TALK.heardFailed("Error."),
+      TALK.voiceFailed("Error."),
+      TALK.micFailed("No microphone."),
+    ]) {
+      plain(text);
+      expect(text).not.toMatch(/^Paused\./);
+    }
+  });
 });
 
 describe("Voice's words (0.3.0)", () => {

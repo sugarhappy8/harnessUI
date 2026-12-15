@@ -86,10 +86,15 @@ export interface TalkNeed {
  *  send, the reply, the voice). */
 export type TalkPause = "idle" | "busy" | "timeout" | "failure";
 
+/** [0.5.0 B5.1] The button offered on the paused panel when a failure paused Talk, or `null`. */
+export type TalkPauseFix = "load" | "choose" | "retry" | null;
+
 export interface TalkState {
   phase: TalkPhase;
   /** Why it paused while `phase` is "paused"; `null` otherwise. */
   pausedBy: TalkPause | null;
+  /** [0.5.0 B5.1] Action offered on the paused panel (`load`, `choose`, `retry`), or `null`. */
+  pauseFix: TalkPauseFix;
   /** The microphone's level, 0..1, as the detector gives it (not smoothed). */
   level: number;
   /** The panel's one line: what it is doing, or why it paused. */
@@ -241,6 +246,23 @@ function micWords(err: unknown): string {
 function errorWords(e: ErrorInfo | null | undefined): string {
   if (!e) return "";
   return e.nextStep ? `${e.message} ${e.nextStep}` : e.message;
+}
+
+/** [0.5.0 B5.1] Maps a failure to the button the paused Talk panel offers: `load` for an unloaded
+ *  model, `choose` when no model is chosen, `retry` for any other failure, or `null` with no error. */
+export function fixFor(e: ErrorInfo | null | undefined): TalkPauseFix {
+  if (!e) return null;
+  if (e.code === "model_not_loaded") return "load";
+  if (e.code === "no_model") return "choose";
+  return "retry";
+}
+
+/** [0.5.0 B5.1] Leaves out a "top of the chat" next step when the paused panel offers a button
+ *  that performs that action directly. */
+function pauseErrorWords(e: ErrorInfo | null | undefined, fix: TalkPauseFix): string {
+  if (!e) return "";
+  if ((fix === "load" || fix === "choose") && /at the top/i.test(e.nextStep)) return e.message;
+  return errorWords(e);
 }
 
 function clearIdle(): void {
@@ -404,12 +426,12 @@ export const useTalk = create<TalkState>()((set, get) => {
       const mine = epoch;
       idleTimer = setTimeout(() => {
         idleTimer = null;
-        if (epoch === mine && get().phase === "listening") pause(TALK.pausedIdle, "idle");
+        if (epoch === mine && get().phase === "listening") pause(TALK.pausedIdle, "idle", null);
       }, IDLE_MS);
     }
     const notice = phase === "listening" ? get().notice : null;
     if (notice === null) clearNotice();
-    set({ phase, pausedBy: null, line: line ?? lineOf(phase), notice });
+    set({ phase, pausedBy: null, pauseFix: null, line: line ?? lineOf(phase), notice });
   }
 
   /** Shows `text` in place of the line for `NOTICE_MS`, on screen only (A8.1). */
@@ -447,9 +469,9 @@ export const useTalk = create<TalkState>()((set, get) => {
     }
   }
 
-  /** Pauses with `line` (`by`: why): the microphone let go, nothing on its way acts, the reading
-   *  stopped. */
-  function pause(line: string, by: TalkPause = "failure"): void {
+  /** Pauses with `line` (`by`: why, `fix`: panel action button): the microphone let go, nothing on
+   *  its way acts, the reading stopped. */
+  function pause(line: string, by: TalkPause = "failure", fix: TalkPauseFix = null): void {
     const phase = get().phase;
     if (phase === "off" || phase === "paused") return;
     epoch += 1;
@@ -457,7 +479,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     // Off first, so the reading stopped here is not taken for the turn's end.
     talkFollow(false);
     if (phase !== "needs" && phase !== "checking") useReadAloud.getState().stop();
-    set({ phase: "paused", pausedBy: by, line, level: 0, notice: null });
+    set({ phase: "paused", pausedBy: by, pauseFix: fix, line, level: 0, notice: null });
   }
 
   /** Listening again (or, under an approval card, once it is answered). */
@@ -520,7 +542,9 @@ export const useTalk = create<TalkState>()((set, get) => {
       turn = null;
       // The send's failure: whether the words were stored is known once `send` answers.
       if (sending) failedSend = sendCount;
-      pause(sending ? TALK.sendFailed(errorWords(failure)) : TALK.replyFailed(errorWords(failure)));
+      const fix = fixFor(failure);
+      const words = pauseErrorWords(failure, fix);
+      pause(sending ? TALK.sendFailed(words) : TALK.replyFailed(words), "failure", fix);
       return;
     }
     if (!t.readingOver && useReadAloud.getState().reading !== null) return;
@@ -543,7 +567,7 @@ export const useTalk = create<TalkState>()((set, get) => {
   /** Opens the microphone and listens. */
   async function open(mine: number): Promise<void> {
     stopNeedWatch();
-    set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [] });
+    set({ phase: "checking", pausedBy: null, pauseFix: null, line: TALK.checking, needs: [] });
     talkFollow(true);
     const c = new AbortController();
     ctrl = c;
@@ -561,13 +585,13 @@ export const useTalk = create<TalkState>()((set, get) => {
         vad: talkPauseVad(useVoice.getState().prefs?.talkPause ?? "normal"),
         signal: c.signal,
         onLost: (err) => {
-          if (epoch === mine) pause(TALK.micFailed(micWords(err)));
+          if (epoch === mine) pause(TALK.micFailed(micWords(err)), "failure", "retry");
         },
       });
     } catch (err) {
       // Ended (or paused) while it opened: its rejection is the abort's, not a failure.
       if (c.signal.aborted || epoch !== mine) return;
-      pause(TALK.micFailed(micWords(err)));
+      pause(TALK.micFailed(micWords(err)), "failure", "retry");
       return;
     }
     if (c.signal.aborted || epoch !== mine) {
@@ -617,7 +641,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     const current = () => epoch === mine && request === id && utter === u;
     turningTimer = setTimeout(() => {
       turningTimer = null;
-      if (current()) pause(TALK.turningTimeout, "timeout");
+      if (current()) pause(TALK.turningTimeout, "timeout", "retry");
     }, TURNING_TIMEOUT_MS);
     let text: string;
     try {
@@ -634,7 +658,7 @@ export const useTalk = create<TalkState>()((set, get) => {
         return;
       }
       cancelTurning();
-      pause(TALK.heardFailed(noticeText(err) ?? ""));
+      pause(TALK.heardFailed(noticeText(err) ?? ""), "failure", "retry");
       return;
     }
     if (!current()) return;
@@ -673,7 +697,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       if (!current()) return;
       if (!ok) {
         keepWords(get().chatId, words);
-        return pause(`${TALK.busy} ${TALK.wordsKept}`, "busy");
+        return pause(`${TALK.busy} ${TALK.wordsKept}`, "busy", null);
       }
     }
     sending = true;
@@ -702,8 +726,10 @@ export const useTalk = create<TalkState>()((set, get) => {
     turn = null;
     const failure = t ? turnFailure(t) : null;
     // The pause line says where the words went (re-review N-2).
-    if (failure) pause(`${TALK.sendFailed(errorWords(failure))} ${TALK.wordsKept}`);
-    else pause(`${TALK.busy} ${TALK.wordsKept}`, "busy");
+    if (failure) {
+      const fix = fixFor(failure);
+      pause(`${TALK.sendFailed(pauseErrorWords(failure, fix))} ${TALK.wordsKept}`, "failure", fix);
+    } else pause(`${TALK.busy} ${TALK.wordsKept}`, "busy", null);
   }
 
   function readingStarted(chatId: number): void {
@@ -722,7 +748,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     if (e.chatId !== get().chatId) return;
     const phase = get().phase;
     if (phase !== "thinking" && phase !== "speaking" && phase !== "waiting") return;
-    if (e.how === "failed") return pause(TALK.voiceFailed(errorWords(e.error)));
+    if (e.how === "failed") return pause(TALK.voiceFailed(errorWords(e.error)), "failure", "retry");
     if (e.how === "stopped") {
       // Stopped by the person (Stop reading, another reply's speaker button, Stop) or by another
       // sound: Talk stops waiting on this reply and listens; the reply goes on on screen.
@@ -863,6 +889,7 @@ export const useTalk = create<TalkState>()((set, get) => {
   return {
     phase: "off",
     pausedBy: null,
+    pauseFix: null,
     level: 0,
     line: "",
     notice: null,
@@ -879,7 +906,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       const mine = epoch;
       letGo();
       stopNeedWatch();
-      set({ phase: "checking", pausedBy: null, line: TALK.checking, needs: [], level: 0, notice: null, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
+      set({ phase: "checking", pausedBy: null, pauseFix: null, line: TALK.checking, needs: [], level: 0, notice: null, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
       const voice = useVoice.getState();
       /** The voice models, read after Settings → Voice when Voice has not read it yet, so the
        *  model the store chooses as it reads them is the saved default (and a model that arrives
@@ -911,7 +938,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       stopWatching();
       talkFollow(false);
       if (phase !== "needs" && phase !== "checking" && phase !== "paused") useReadAloud.getState().stop();
-      set({ phase: "off", pausedBy: null, level: 0, line: "", notice: null, needs: [], chatId: null });
+      set({ phase: "off", pausedBy: null, pauseFix: null, level: 0, line: "", notice: null, needs: [], chatId: null });
     },
 
     tap() {

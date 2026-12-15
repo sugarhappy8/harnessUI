@@ -4194,9 +4194,13 @@ export const TALK = {
   /** [0.5.0 A8.1] Shown in place of the line for 2.5 s when Talk dropped words it heard as likely
    *  made up (store/talk.ts). Shown on screen, never spoken. */
   notCaught: "I didn't catch that",
-  paused: "Paused. Tap the circle to talk again.",
+  /** [0.5.0 A8.3] Shown once under the panel's line the first time Talk starts on this computer. */
+  headphonesTip: "Headphones work best. With speakers, speak up to interrupt.",
+  /** [0.5.0 B5] Heading shown when Talk is paused; the pause sentences below no longer repeat it. */
+  pausedTitle: "Paused",
+  paused: "Tap the circle to talk again.",
   /** After 60 seconds with nothing said: the microphone is let go. */
-  pausedIdle: "Paused. Tap the circle to talk again.",
+  pausedIdle: "Tap the circle to talk again.",
   /** What Talk needs before it starts (the panel lists each, with its size). */
   needs: "Talk needs a few things first.",
   needSpeech: (size: string | null) =>
@@ -4208,20 +4212,20 @@ export const TALK = {
   noSpeechOffer: DICTATE.noOffer,
   /** No voice model is suggested to download. */
   noVoiceOffer: "Get a voice model in Voice.",
-  /** Why it paused. `why` is the engine's or the app's own words. */
-  heardFailed: (why: string) => `Paused. Your speech could not be turned into text. ${why}`.trim(),
-  /** Turning the speech into text did not answer in time (60 s). */
-  turningTimeout: "Paused. Turning your speech into text took too long. Tap the circle to try again.",
-  sendFailed: (why: string) => `Paused. The message was not sent. ${why}`.trim(),
-  replyFailed: (why: string) => `Paused. The reply stopped. ${why}`.trim(),
-  voiceFailed: (why: string) => `Paused. The reply could not be read aloud. ${why}`.trim(),
-  /** A reply was still being written (one Talk did not send) when Talk had words to send. */
-  busy: "Paused. A reply is still being written. Wait for it, then tap the circle.",
+  /** Why it paused. `why` is the engine's or the app's own words. [0.5.0 B5] */
+  heardFailed: (why: string) => `Your speech could not be turned into text. ${why}`.trim(),
+  /** Turning the speech into text did not answer in time (60 s). [0.5.0 B5] */
+  turningTimeout: "Turning your speech into text took too long. Tap the circle to try again.",
+  sendFailed: (why: string) => `The message was not sent. ${why}`.trim(),
+  replyFailed: (why: string) => `The reply stopped. ${why}`.trim(),
+  voiceFailed: (why: string) => `The reply could not be read aloud. ${why}`.trim(),
+  /** A reply was still being written (one Talk did not send) when Talk had words to send. [0.5.0 B5] */
+  busy: "A reply is still being written. Wait for it, then tap the circle.",
   /** After a pause line, when the words heard were not sent and were put in the chat box, which
    *  shows them once Talk ends (re-review N-2). */
   wordsKept: "Your words are in the chat box.",
-  /** The microphone's own failures, in `DICTATE`'s words, after "Paused.". */
-  micFailed: (why: string) => `Paused. ${why}`,
+  /** The microphone's own failures, in `DICTATE`'s words. [0.5.0 B5] */
+  micFailed: (why: string) => why,
   /** The chat box's Talk button: its name and tooltip (T5). */
   button: "Talk with the model",
   /** The talk panel: its name for a screen reader, End, and the hint under it: Esc, and what a
@@ -4238,6 +4242,9 @@ export const TALK = {
    *  chosen in the model picker; with no voice model to suggest, Voice's Get models opens. */
   download: "Download",
   chooseModel: MODEL_PICKER.choose,
+  /** [0.5.0 B5] Fix buttons on the paused Talk panel. */
+  loadModel: "Load model",
+  tryAgain: "Try again",
   /** The chat's model is chosen but not loaded (unloaded, another model loaded): load it, as the
    *  header's Load does. Its load failed: choose another, or load it again. */
   load: "Load",

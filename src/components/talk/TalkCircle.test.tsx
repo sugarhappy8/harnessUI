@@ -240,4 +240,13 @@ describe("TalkCircle", () => {
     step(16);
     expect(frames).toHaveLength(0);
   });
+
+  it("B5.3: shrinks to 64 px under 600 px window height", () => {
+    motion(false);
+    setPhase("speaking", { line: TALK.speaking });
+    render(<TalkCircle />);
+    const circle = screen.getByRole("button");
+    expect(circle.className).toContain("size-24");
+    expect(circle.className).toContain("[@media(max-height:599px)]:size-16");
+  });
 });

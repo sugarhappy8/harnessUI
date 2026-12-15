@@ -1,17 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AudioLines, Boxes, Download, Mic, type LucideIcon } from "lucide-react";
 import { useApprovalMode, type ApprovalModeName } from "../../lib/approvalMode";
+import type { MessageDto } from "../../lib/types";
 import { TALK } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { useDictate } from "../../store/dictate";
 import { useDownloads } from "../../store/downloads";
-import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPhase } from "../../store/talk";
+import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPauseFix, type TalkPhase } from "../../store/talk";
 import { useVoice } from "../../store/voice";
 import { MODE_LOOK } from "../AllowAllButton";
 import { DictateLine } from "../MicButton";
 import { progressWords } from "../studio/DownloadState";
 import { COMPOSER_CHIP } from "../studio/styles";
 import { shownDownload } from "../voice/SuggestedModels";
+import { lastExchange } from "./caption";
 import { TalkCircle } from "./TalkCircle";
 
 // The talk panel (0.4.1 T5, design section 2): what the chat box shows while Talk is on, inside
@@ -36,6 +38,36 @@ import { TalkCircle } from "./TalkCircle";
 const BUTTON = `${COMPOSER_CHIP} px-3 font-medium`;
 /** End's width. */
 const END_ROOM = "w-[4.5rem]";
+/** [0.5.0 A8.3] Stored once Talk has shown the first-time headphones tip on this computer. */
+export const TALK_TIP_KEY = "harnessui.talkTipSeen";
+/** [0.5.0 A8.3] How long the first-time headphones tip stays if no sound is heard first. */
+export const TALK_TIP_MS = 8_000;
+const EMPTY_MESSAGES: readonly MessageDto[] = [];
+
+function readTalkTipSeen(): boolean {
+  try {
+    return window.localStorage.getItem(TALK_TIP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markTalkTipSeen(): void {
+  try {
+    window.localStorage.setItem(TALK_TIP_KEY, "1");
+  } catch {
+    // Storage failure shows the tip without throwing (0.5.0 A8.3).
+  }
+}
+
+function loadChatModel(): void {
+  const modelRef = useApp.getState().detail?.chat.modelRef;
+  if (modelRef) void useApp.getState().pickModel(modelRef);
+}
+
+function chooseChatModel(): void {
+  window.dispatchEvent(new Event("app:choose-model"));
+}
 
 /** What the chat model's need offers, as the chat box's reason it cannot send says: choose one
  *  (none chosen, or one this version cannot open), load the chosen one (unloaded, another model
@@ -81,17 +113,19 @@ interface Told {
   warned: string | null;
 }
 
-/** What the live region says now: the line, but only in the phases a screen reader is told about
- *  (the others keep what it was told last), and the mode's warning with the first Listening that
- *  has one (A10), then not again. When the chat is back in Ask first, nothing of the warning is
- *  left to be read. Returns `was` itself when nothing changes. */
+/** What the live region says now: the line (prefixed with "Paused." when paused, B5.1), only in
+ *  the phases a screen reader is told about (the others keep what it was told last), and the
+ *  mode's warning with the first Listening that has one (A10), then not again. When the chat is
+ *  back in Ask first, nothing of the warning is left to be read. Returns `was` itself when nothing
+ *  changes. */
 function toldNow(was: Told, phase: TalkPhase, line: string, warning: string | null): Told {
   // No warning applies: none is left in what was said, and one that comes back is said again.
   const base = warning === null && (was.warning !== null || was.warned !== null) ? { ...was, warning: null, warned: null } : was;
   if (!announced(phase)) return base;
+  const spoken = phase === "paused" ? `${TALK.pausedTitle}. ${line}` : line;
   const withWarning = phase === "listening" && warning !== null && warning !== base.warned;
-  if (line === base.line && !withWarning) return base;
-  return { line, warning: withWarning ? warning : null, warned: withWarning ? warning : base.warned };
+  if (spoken === base.line && !withWarning) return base;
+  return { line: spoken, warning: withWarning ? warning : null, warned: withWarning ? warning : base.warned };
 }
 
 /** Panels shown now (StrictMode mounts one twice): the last one gone ends Talk. */
@@ -102,8 +136,10 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
   const line = useTalk((s) => s.line);
   const notice = useTalk((s) => s.notice);
   const needs = useTalk((s) => s.needs);
-  const pausedBy = useTalk((s) => s.pausedBy);
+  const pauseFix = useTalk((s) => s.pauseFix);
   const chatId = useTalk((s) => s.chatId);
+  const messages = useApp((s) => s.detail?.messages ?? EMPTY_MESSAGES);
+  const generation = useApp((s) => s.generation);
   // [0.5.0 A10] The chat's mode as the window knows it, read exactly as the hint under the box
   // (`ApprovalHint`) reads it, so the two never disagree: the mode every chat starts in stands for a
   // chat whose own was not read yet, and for the chat Talk's first send is about to make (`chatId`
@@ -117,6 +153,18 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
   const toldAfter = toldNow(told, phase, line, warning);
   if (toldAfter !== told) setTold(toldAfter);
   const said = toldAfter.warning === null ? toldAfter.line : `${toldAfter.line} ${toldAfter.warning}`;
+
+  // [0.5.0 A8.3] First-time headphones tip: shown on the first Listening on this computer, cleared
+  // on the first sound (leaving Listening) or after 8 seconds.
+  const [tip, setTip] = useState<"pending" | "shown" | "done">(() => (readTalkTipSeen() ? "done" : "pending"));
+  if (tip === "pending" && phase === "listening") setTip("shown");
+  if (tip === "shown" && phase !== "listening") setTip("done");
+  useEffect(() => {
+    if (tip !== "shown") return;
+    markTalkTipSeen();
+    const timer = setTimeout(() => setTip("done"), TALK_TIP_MS);
+    return () => clearTimeout(timer);
+  }, [tip]);
 
   // Esc ends Talk when nothing else took it: on the document, after the focused control's own
   // handler (one that takes Esc marks it taken), before the window's Esc (which would stop the
@@ -162,10 +210,11 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
       {TALK.end}
     </button>
   );
-  const failed = phase === "paused" && (pausedBy === "failure" || pausedBy === "timeout");
+  const paused = phase === "paused";
+  const caption = !inNeeds && !paused ? lastExchange(messages, generation, chatId) : { said: null, reply: null };
 
-  // End sits at the panel's top right in every phase, so the circle stays in the middle and the
-  // line has the whole width under it.
+  // [0.5.0 B5.2] End sits centred below the line in every non-needs phase, and beside the line in
+  // the needs list.
   return (
     <div ref={panel} data-talk-panel role="group" aria-label={TALK.panel} className="relative flex min-h-[9rem] flex-col">
       <p data-talk-said aria-live="polite" className="sr-only">
@@ -186,22 +235,73 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
           </ul>
         </div>
       ) : (
-        <>
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 pt-2.5">
-            <TalkCircle />
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 pt-2.5">
+          <TalkCircle />
+          <div className="flex max-w-full flex-col items-center gap-1 px-2">
+            {paused && (
+              <h3 data-talk-paused-title className="text-base font-semibold text-fg">
+                {TALK.pausedTitle}
+              </h3>
+            )}
             {/* The notice (A8.1) takes the line's place on screen only; the live region above is not changed. */}
-            <p
-              data-talk-line
-              className={`max-w-full px-2 text-center text-[15px] leading-snug text-balance break-words ${failed ? "text-danger" : "text-fg"}`}
-            >
+            <p data-talk-line className="max-w-full text-center text-[15px] leading-snug text-balance break-words text-fg">
               {notice ?? line}
             </p>
+            {tip === "shown" && (
+              <p data-talk-tip className="max-w-full text-center text-xs text-fg-muted">
+                {TALK.headphonesTip}
+              </p>
+            )}
+            {(caption.said !== null || caption.reply !== null) && (
+              <div
+                data-talk-caption
+                className="hidden max-w-full flex-col items-center gap-0.5 text-center text-xs text-fg-muted [@media(max-height:599px)]:flex"
+              >
+                {caption.said !== null && (
+                  <p data-talk-caption-said className="max-w-full truncate">
+                    {caption.said}
+                  </p>
+                )}
+                {caption.reply !== null && (
+                  <p data-talk-caption-reply className="max-w-full truncate">
+                    {caption.reply}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
-          <div className="absolute top-0 right-0">{end}</div>
-        </>
+          {paused && pauseFix !== null && <PauseFixButton fix={pauseFix} />}
+          <div data-talk-end-row className="flex justify-center">
+            {end}
+          </div>
+        </div>
       )}
       {warning !== null && <ModeWarning chatId={chatId} mode={mode} warning={warning} />}
     </div>
+  );
+}
+
+/** [0.5.0 B5.1] The one step offered when Talk pauses after a failure: load the chat's model,
+ *  choose a model, or restart Talk. */
+function PauseFixButton(props: { fix: Exclude<TalkPauseFix, null> }) {
+  if (props.fix === "load") {
+    return (
+      <button type="button" onClick={loadChatModel} className={BUTTON}>
+        {TALK.loadModel}
+      </button>
+    );
+  }
+  if (props.fix === "choose") {
+    return (
+      <button type="button" onClick={chooseChatModel} className={BUTTON}>
+        {TALK.chooseModel}
+      </button>
+    );
+  }
+  return (
+    <button type="button" onClick={() => void useTalk.getState().start()} className={BUTTON}>
+      {TALK.tryAgain}
+    </button>
   );
 }
 
@@ -397,20 +497,13 @@ function ChatNeed(props: { fix: ChatFix }) {
   if (props.fix === null) return null;
   if (props.fix === "load") {
     return (
-      <button
-        type="button"
-        onClick={() => {
-          const modelRef = useApp.getState().detail?.chat.modelRef;
-          if (modelRef) void useApp.getState().pickModel(modelRef);
-        }}
-        className={BUTTON}
-      >
+      <button type="button" onClick={loadChatModel} className={BUTTON}>
         {TALK.load}
       </button>
     );
   }
   return (
-    <button type="button" onClick={() => window.dispatchEvent(new Event("app:choose-model"))} className={BUTTON}>
+    <button type="button" onClick={chooseChatModel} className={BUTTON}>
       {props.fix === "chooseOrLoad" ? TALK.chooseOrLoad : TALK.chooseModel}
     </button>
   );
