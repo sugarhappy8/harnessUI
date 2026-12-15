@@ -124,7 +124,7 @@ function CodeBlock(props: { children?: ReactNode }) {
         role="region"
         aria-label={CHAT_WORDS.codeIn(language)}
         tabIndex={0}
-        className={`overflow-x-auto bg-surface p-3 font-mono text-[13px] leading-relaxed focus-visible:ring-inset ${FOCUS_RING}`}
+        className={`overflow-x-auto bg-surface p-3 font-mono text-[0.84375rem] leading-[1.7] focus-visible:ring-inset ${FOCUS_RING}`}
       >
         {props.children}
       </pre>
@@ -188,7 +188,7 @@ const components: Components = {
   // Code reads left to right, also inside a sentence in Arabic or Hebrew; its own `dir` also
   // leaves it out when a paragraph or a list finds its direction from its words.
   code: ({ children, className }) => (
-    <code dir="ltr" className={(className ?? "") + " rounded-md bg-bg-muted px-1 py-0.5 font-mono text-[13px]"}>
+    <code dir="ltr" className={(className ?? "") + " rounded-md bg-bg-muted px-1 py-0.5 font-mono text-[0.84375rem]"}>
       {children}
     </code>
   ),

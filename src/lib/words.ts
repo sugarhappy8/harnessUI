@@ -1991,6 +1991,18 @@ export const COMPOSER_WORDS = {
   /** The model did not become ready: the message stayed in the box. */
   queueDropped: "The model didn't load, so your message was not sent. It is still in the box.",
   queuedSendTitle: "Send when the model is ready",
+  /** [0.5.0 B4.1] Word drawn beside the paperclip in a wide box. */
+  attachWord: "Attach",
+  /** [0.5.0 B4.3] First part of the hint line under the box. */
+  sendHint: "Enter to send · Shift+Enter for a new line",
+} as const;
+
+/** [0.5.0 B4.2] First-use tip above the Dictate button saying what Dictate and Talk do. */
+export const COMPOSER_TIP = {
+  label: "What Dictate and Talk do",
+  dictate: "Dictate turns your speech into text you can edit before sending.",
+  talk: "Talk is a spoken conversation: you speak, the model answers aloud.",
+  ok: "Got it",
 } as const;
 
 /**
@@ -3970,6 +3982,12 @@ export const DICTATE = {
     speak: "Speak instead of typing",
     stop: "Stop and turn into text",
     working: "Turning your speech into text",
+    /** [0.5.0 B4.1] Word drawn beside the mic in a wide box, and the accessible names in each
+     *  phase so voice control ("Click Dictate") and screen readers match what is on screen. */
+    word: "Dictate",
+    name: "Dictate: speak instead of typing",
+    nameStop: "Dictate: stop and turn into text",
+    nameWorking: "Dictate: turning your speech into text",
   },
   /** The button's tooltip: the keys to hold. */
   shortcut: (mac: boolean) => `Hold ${mac ? "⌘ Shift Space" : "Ctrl Shift Space"} to speak`,
@@ -4232,8 +4250,9 @@ export const TALK = {
   wordsKept: "Your words are in the chat box.",
   /** The microphone's own failures, in `DICTATE`'s words. [0.5.0 B5] */
   micFailed: (why: string) => why,
-  /** The chat box's Talk button: its name and tooltip (T5). */
+  /** The chat box's Talk button: its name and tooltip (T5), and its wide-box word (B4.1). */
   button: "Talk with the model",
+  word: "Talk",
   /** The talk panel: its name for a screen reader, End, and the hint under it: Esc, and what a
    *  tap on the circle does now (interrupts the reply, or starts again). */
   panel: "Talk",

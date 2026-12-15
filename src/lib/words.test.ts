@@ -2413,3 +2413,39 @@ describe("Models → Installed's words (0.5.0 B18)", () => {
     }
   });
 });
+
+describe("the message box's words (0.5.0 B4)", () => {
+  it("B4.1: the box's words are plain, and each name contains its word", async () => {
+    const { COMPOSER_WORDS, DICTATE, TALK } = await import("./words");
+    expect(DICTATE.button.word).toBe("Dictate");
+    expect(DICTATE.button.name.startsWith(`${DICTATE.button.word}: `)).toBe(true);
+    expect(DICTATE.button.nameStop.startsWith(`${DICTATE.button.word}: `)).toBe(true);
+    expect(DICTATE.button.nameWorking.startsWith(`${DICTATE.button.word}: `)).toBe(true);
+    expect("Attach files").toContain(COMPOSER_WORDS.attachWord);
+    expect(TALK.button).toContain(TALK.word);
+    for (const text of [
+      COMPOSER_WORDS.attachWord,
+      DICTATE.button.word,
+      DICTATE.button.name,
+      DICTATE.button.nameStop,
+      DICTATE.button.nameWorking,
+      TALK.word,
+    ]) {
+      plain(text);
+    }
+  });
+
+  it("B4.2: the tip's words are plain, and name both buttons", async () => {
+    const { COMPOSER_TIP } = await import("./words");
+    expect(COMPOSER_TIP.dictate).toContain("Dictate");
+    expect(COMPOSER_TIP.talk).toContain("Talk");
+    expect(COMPOSER_TIP.ok).toBe("Got it");
+    for (const text of Object.values(COMPOSER_TIP)) plain(text);
+  });
+
+  it("B4.3: sendHint keeps the Enter wording and is plain", async () => {
+    const { COMPOSER_WORDS } = await import("./words");
+    expect(COMPOSER_WORDS.sendHint).toBe("Enter to send · Shift+Enter for a new line");
+    plain(COMPOSER_WORDS.sendHint);
+  });
+});

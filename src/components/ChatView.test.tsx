@@ -1532,4 +1532,34 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
     expect(mainButtons().map((b) => b.textContent?.trim())).toEqual(["Continue"]);
     useApp.setState({ stoppedTurns: {} });
   });
+
+  it("B12: sets the chat column to 45rem and marks it with data-chat-column", () => {
+    const modelPath = "/models/a.gguf";
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${modelPath}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "hello")],
+        summary: null,
+      },
+      runtime: null,
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    const col = document.querySelector<HTMLElement>("[data-chat-column]");
+    expect(col).toBeTruthy();
+    expect(col!.className.split(/\s+/)).toContain("max-w-[45rem]");
+  });
 });

@@ -13,8 +13,11 @@ import { DictateLine } from "../MicButton";
 import { progressWords } from "../studio/DownloadState";
 import { COMPOSER_CHIP } from "../studio/styles";
 import { shownDownload } from "../voice/SuggestedModels";
+import { markTalkTipSeen, readTalkTipSeen, TALK_TIP_KEY } from "../../lib/talkTip";
 import { lastExchange } from "./caption";
 import { TalkCircle } from "./TalkCircle";
+
+export { TALK_TIP_KEY };
 
 // The talk panel (0.4.1 T5, design section 2): what the chat box shows while Talk is on, inside
 // the box's own frame. The circle, the one line saying what is happening, and End; Esc ends too.
@@ -38,27 +41,9 @@ import { TalkCircle } from "./TalkCircle";
 const BUTTON = `${COMPOSER_CHIP} px-3 font-medium`;
 /** End's width. */
 const END_ROOM = "w-[4.5rem]";
-/** [0.5.0 A8.3] Stored once Talk has shown the first-time headphones tip on this computer. */
-export const TALK_TIP_KEY = "harnessui.talkTipSeen";
 /** [0.5.0 A8.3] How long the first-time headphones tip stays if no sound is heard first. */
 export const TALK_TIP_MS = 8_000;
 const EMPTY_MESSAGES: readonly MessageDto[] = [];
-
-function readTalkTipSeen(): boolean {
-  try {
-    return window.localStorage.getItem(TALK_TIP_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function markTalkTipSeen(): void {
-  try {
-    window.localStorage.setItem(TALK_TIP_KEY, "1");
-  } catch {
-    // Storage failure shows the tip without throwing (0.5.0 A8.3).
-  }
-}
 
 function loadChatModel(): void {
   const modelRef = useApp.getState().detail?.chat.modelRef;

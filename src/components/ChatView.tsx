@@ -39,14 +39,15 @@ import { changesToReplace, type Replaced } from "../lib/replyChanges";
 import { useWide } from "../lib/useWide";
 import { useChatMode } from "../lib/approvalMode";
 import { HeaderMoreMenu } from "./HeaderMoreMenu";
+import { CHAT_COLUMN } from "./chatStyles";
 import { setThinking } from "./chatThinking";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
 // Studio's and Voice's), with the faint glow of the accent behind the messages. The messages,
-// the notices above the message box and the box itself share one column (`max-w-4xl`, Studio's
-// width); the messages of different turns are `space-y-5` apart, and the steps of one reply
-// follow each other closely.
+// the notices above the message box and the box itself share one column (`CHAT_COLUMN`, 45rem);
+// the messages of different turns are `space-y-5` apart, and the steps of one reply follow each
+// other closely.
 
 /** [0.3.0 C2] The name of the model that wrote a reply: as the chat's list names it, else (a
  *  model the list no longer holds) its file's name, or its id on an endpoint. Null when the reply
@@ -869,7 +870,11 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
       >
         {!detail && <Welcome />}
         {detail && messages.length === 0 && !live && <EmptyChat />}
-        <div ref={columnRef} className={"mx-auto max-w-4xl space-y-5 px-4 py-6" + (detail ? "" : " hidden")}>
+        <div
+          ref={columnRef}
+          data-chat-column
+          className={`mx-auto ${CHAT_COLUMN} space-y-5 px-4 py-6` + (detail ? "" : " hidden")}
+        >
           {hidden > 0 && (
             <div className="text-center">
               <button
@@ -1058,7 +1063,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
       {detail && stopped && (
         // [0.0.7 P6] Why this chat's last turn stopped: kept with the chat, so it never shows
         // in another one, and Continue goes on here.
-        <div className="mx-auto w-full max-w-4xl px-4 pb-2">
+        <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
           {stopped.code === "stepCap" || stopped.code === NO_REPLY ? (
             // Not a failure: the turn stopped at the step limit, and the model can go on.
             // [0.3.0 F3] Or the app kept the person's message without starting the reply (the
@@ -1089,13 +1094,13 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
         </div>
       )}
       {error && (
-        <div className="mx-auto w-full max-w-4xl px-4 pb-2">
+        <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
           <ErrorBanner error={error} onDismiss={() => showError(null)} />
         </div>
       )}
       {elsewhere !== null && (
         // [0.0.7 P6] Not a Stop here: it would stop the other chat's reply.
-        <div className="mx-auto w-full max-w-4xl px-4 pb-1">
+        <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-1`}>
           <p data-turn-elsewhere className="text-sm text-fg-muted">
             {elsewhereTitle === null
               ? elsewhereWaits

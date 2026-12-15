@@ -5,6 +5,7 @@ import { holdsModel } from "../store/modelChange";
 import { CHAT_WORDS } from "../lib/words";
 import { LINK_BUTTON, NOTICE_CARD, PRIMARY_BUTTON } from "./studio/styles";
 import { CutName, useCutNames } from "./studio/CutName";
+import { CHAT_COLUMN } from "./chatStyles";
 import { visiblePath } from "./FolderChip";
 import { localModelName } from "../lib/modelName";
 import type { ModelOption, RuntimeStatus } from "../lib/types";
@@ -66,7 +67,7 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
   const [insteadBefore = "", insteadAfter = ""] = g.useInstead("\u0000").split("\u0000");
 
   return (
-    <div className="mx-auto w-full max-w-4xl px-4 pb-2">
+    <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
       <div
         ref={cardRef}
         role="group"

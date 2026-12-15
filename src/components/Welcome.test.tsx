@@ -156,4 +156,17 @@ describe("the welcome screen", () => {
       expect(text, label).not.toContain(label);
     }
   });
+
+  it("B12: uses the comfortable 45rem chat column", async () => {
+    const { EmptyChat } = await import("./Welcome");
+    useApp.setState({ runtime: null, modelOptions: [] });
+    const w = render(<Welcome />);
+    expect(w.container.querySelector(".max-w-\\[45rem\\]")).toBeTruthy();
+    expect(w.container.querySelector(".max-w-4xl")).toBeNull();
+    w.unmount();
+
+    const e = render(<EmptyChat />);
+    expect(e.container.querySelector(".max-w-\\[45rem\\]")).toBeTruthy();
+    expect(e.container.querySelector(".max-w-4xl")).toBeNull();
+  });
 });

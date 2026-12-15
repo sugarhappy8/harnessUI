@@ -3,7 +3,7 @@ import { TALK } from "../../lib/words";
 import { turnChatId, useApp } from "../../store/app";
 import { useDictate } from "../../store/dictate";
 import { useTalk } from "../../store/talk";
-import { COMPOSER_CHIP } from "../studio/styles";
+import { BOX_CHIP, BOX_CHIP_WORD } from "../chatStyles";
 import { Tip } from "../ui/Tip";
 
 // The chat box's Talk button (0.4.1 T5, design section 2), beside the microphone and drawn as it
@@ -24,9 +24,10 @@ export function TalkButton(props: { disabled?: boolean }) {
         aria-label={TALK.button}
         disabled={off}
         onClick={() => void useTalk.getState().start()}
-        className={`${COMPOSER_CHIP} w-8 justify-center px-0 text-fg-muted hover:text-fg disabled:opacity-60`}
+        className={`${BOX_CHIP} text-fg-muted hover:text-fg disabled:opacity-60`}
       >
         <AudioLines size={16} aria-hidden />
+        <span className={BOX_CHIP_WORD}>{TALK.word}</span>
       </button>
     </Tip>
   );

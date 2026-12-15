@@ -56,12 +56,34 @@ const message = () => screen.getByRole("combobox", { name: "Message" }) as HTMLT
 describe("Composer and Talk", () => {
   it("puts the Talk button right after the mic", () => {
     render(box());
-    const mic = screen.getByRole("button", { name: DICTATE.button.speak });
+    const mic = screen.getByRole("button", { name: DICTATE.button.name });
     const talk = screen.getByRole("button", { name: TALK.button });
     expect(mic.nextElementSibling).toBe(talk);
     // Drawn as the mic is: the same chip, size and colours.
     const look = (el: Element) => el.className.split(/\s+/).sort().join(" ");
     expect(look(talk)).toBe(look(mic));
+  });
+
+  it("B4.2: with the tip open, Talk is still the mic's next sibling", () => {
+    window.localStorage.removeItem("harnessui.composerTipSeen");
+    render(box());
+    const tip = screen.getByRole("dialog", { name: "What Dictate and Talk do" });
+    expect(tip.closest("[data-composer]")).toBeNull();
+    const mic = screen.getByRole("button", { name: DICTATE.button.name });
+    const talk = screen.getByRole("button", { name: TALK.button });
+    expect(mic.nextElementSibling).toBe(talk);
+    const look = (el: Element) => el.className.split(/\s+/).sort().join(" ");
+    expect(look(talk)).toBe(look(mic));
+  });
+
+  it("B4.3: the Talk panel's line is the same kind of part", () => {
+    render(box());
+    act(() => useTalk.setState({ phase: "listening", line: TALK.listening }));
+    const span = screen.getByText(TALK.hint);
+    expect(span.tagName).toBe("SPAN");
+    expect(span.className.split(/\s+/)).toEqual(["min-w-0", "@min-[36rem]/box:truncate"]);
+    expect(span.getAttribute("title")).toBe(TALK.hint);
+    expect(document.querySelector("[data-approval-hint]")).toBeNull();
   });
 
   it("shows the talk panel in the box's frame while Talk is on, and the box again after", () => {

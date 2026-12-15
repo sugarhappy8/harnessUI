@@ -41,6 +41,10 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}"],
     // Every test runs under the main window's Trusted Types rule (src/lib/testing/trustedTypes.ts).
     // findBy*/waitFor wait up to 4 s, for busy CI runners (src/lib/testing/asyncWaitSetup.ts).
-    setupFiles: ["src/lib/testing/enforceTrustedTypesSetup.ts", "src/lib/testing/asyncWaitSetup.ts"],
+    setupFiles: [
+      "src/lib/testing/enforceTrustedTypesSetup.ts",
+      "src/lib/testing/asyncWaitSetup.ts",
+      "src/lib/testing/composerTipSetup.ts",
+    ],
   },
 });

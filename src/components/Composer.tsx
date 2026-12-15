@@ -18,7 +18,18 @@ import { useTalk } from "../store/talk";
 import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
 import { AUDIO_EXTENSIONS, AudioChip, isAudioFile, withAudios } from "./AudioChip";
-import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
+import {
+  ATTACHMENT_CHIP,
+  BOX_CHIP,
+  BOX_CHIP_WORD,
+  BOX_HINT,
+  BOX_HINT_END,
+  BOX_HINT_START,
+  CHAT_COLUMN,
+  CHIP_REMOVE,
+  PICTURE_REMOVE,
+} from "./chatStyles";
+import { ComposerTip } from "./ComposerTip";
 import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
 import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
 import {
@@ -237,6 +248,8 @@ export function Composer(props: {
   const talking = useTalk((s) => s.phase !== "off");
   const dropped = useDroppedPrograms(chatId, ref, setText, talking);
   const fileInput = useRef<HTMLInputElement>(null);
+  const micRef = useRef<HTMLButtonElement>(null);
+  const boxHasSomething = text !== "" || images.length + documents.length + audios.length > 0;
   // Mentions: the picker while an `@` is typed.
   const [picking, setPicking] = useState<{ start: number; query: string } | null>(null);
   const [hits, setHits] = useState<MentionHit[]>([]);
@@ -499,7 +512,7 @@ export function Composer(props: {
         }
       }}
     >
-      <div className="relative mx-auto w-full max-w-4xl">
+      <div className={`@container/box relative mx-auto w-full ${CHAT_COLUMN}`}>
         {pickerOpen && (
           <MentionPicker
             id={listId}
@@ -719,9 +732,10 @@ export function Composer(props: {
                 aria-label="Attach files"
                 title={DICTATE.file.attachTitle}
                 onClick={() => fileInput.current?.click()}
-                className={`${COMPOSER_CHIP} w-8 justify-center px-0 text-fg-muted hover:text-fg`}
+                className={`${BOX_CHIP} text-fg-muted hover:text-fg`}
               >
                 <Paperclip size={16} aria-hidden />
+                <span className={BOX_CHIP_WORD}>{COMPOSER_WORDS.attachWord}</span>
               </button>
               <input
                 ref={fileInput}
@@ -734,7 +748,7 @@ export function Composer(props: {
                   e.target.value = "";
                 }}
               />
-              <MicButton where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
+              <MicButton ref={micRef} where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
               <TalkButton disabled={queued !== null || sending} />
               {props.busy ? (
                 <button
@@ -791,23 +805,28 @@ export function Composer(props: {
             </div>
           </div>
         </div>
-        {/* [0.3.0 P1] Wraps in a narrow window, its lines even, instead of being cut short.
-            [0.5.0 E1.1] Left out of a short window while a reason blocks sending (the box says it,
-            Enter does nothing): at 150% in the smallest window the page is 320 px high and this
-            line, under the header and the "not loaded" buttons, was cut at the window's edge. */}
+        {/* [0.5.0 B4.3] One line from 36rem of box width; under it, wrapped as in 0.3.0 P1. Where a
+            reason blocks sending, a page under 28rem high leaves it out (0.5.0 E1.1). */}
         <p
-          className={`mt-1.5 px-3 text-center text-balance text-meta${
-            props.disabledReason ? " [@media(max-height:28rem)]:hidden" : ""
-          }`}
+          data-composer-hint
+          className={`${BOX_HINT}${props.disabledReason ? " [@media(max-height:28rem)]:hidden" : ""}`}
         >
           {talking ? (
-            hint
+            <span title={hint} className={BOX_HINT_START}>
+              {hint}
+            </span>
           ) : (
             <>
-              Enter to send · Shift+Enter for a new line · <ApprovalHint />
+              <span title={COMPOSER_WORDS.sendHint} className={BOX_HINT_START}>
+                {COMPOSER_WORDS.sendHint}
+              </span>{" "}
+              <span data-approval-hint className={BOX_HINT_END}>
+                · <ApprovalHint />
+              </span>
             </>
           )}
         </p>
+        <ComposerTip target={micRef} box={ref} quiet={boxHasSomething} />
       </div>
     </div>
   );
