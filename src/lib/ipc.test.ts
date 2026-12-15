@@ -294,3 +294,43 @@ describe("browser sign-ins (0.6.0 E4.2)", () => {
   });
 });
 
+describe("speed-up file and engine speed commands (0.6.0 D1.4b, D1.4c, D5.3a)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("downloadSpeedupFile and forgetUnreadableSpeedupFile send modelId only", async () => {
+    const { downloadSpeedupFile, forgetUnreadableSpeedupFile } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await downloadSpeedupFile(42);
+    expect(core.invoke).toHaveBeenLastCalledWith("download_speedup_file", { modelId: 42 });
+    await forgetUnreadableSpeedupFile(42);
+    expect(core.invoke).toHaveBeenLastCalledWith("forget_unreadable_speedup_file", { modelId: 42 });
+  });
+
+  it("testEngineSpeeds, stopEngineSpeedTest, and onEngineSpeedProgress wire cleanly", async () => {
+    const { testEngineSpeeds, stopEngineSpeedTest, onEngineSpeedProgress } = await import("./ipc");
+    core.invoke.mockResolvedValue({
+      path: "/m/a.gguf",
+      results: [],
+      repliesVerdict: { kind: "none" },
+      readingVerdict: { kind: "none" },
+      stopped: false,
+    });
+    await testEngineSpeeds("/m/a.gguf");
+    expect(core.invoke).toHaveBeenLastCalledWith("test_engine_speeds", { path: "/m/a.gguf" });
+    await stopEngineSpeedTest();
+    expect(core.invoke).toHaveBeenLastCalledWith("stop_engine_speed_test");
+
+    let send: (p: { backend: string; step: number; total: number }) => void = () => undefined;
+    const unlisten = vi.fn();
+    events.listen.mockImplementationOnce(async (_name, handler) => {
+      send = (p) => handler({ payload: p });
+      return unlisten;
+    });
+    const heard = vi.fn();
+    await expect(onEngineSpeedProgress(heard)).resolves.toBe(unlisten);
+    expect(events.listen).toHaveBeenLastCalledWith("engine-speed-progress", expect.any(Function));
+    send({ backend: "vulkan", step: 1, total: 2 });
+    expect(heard).toHaveBeenCalledWith({ backend: "vulkan", step: 1, total: 2 });
+  });
+});
+

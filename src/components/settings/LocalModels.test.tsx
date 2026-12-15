@@ -9,6 +9,22 @@ const ipcMock = vi.hoisted(() => ({
   setLocalModelSettings: vi.fn<(s: LocalModelSettings) => Promise<void>>(async () => undefined),
   listPacks: vi.fn(async () => []),
   onPackProgress: vi.fn(async () => () => undefined),
+  listInstalledModels: vi.fn(async () => [
+    {
+      id: 1,
+      path: "/models/qwen.gguf",
+      repo: "org/qwen",
+      fileName: "qwen.gguf",
+      sizeBytes: 5e9,
+      source: "download" as const,
+      projectorPath: null,
+      summary: null,
+      architectureSupported: true,
+    },
+  ]),
+  testEngineSpeeds: vi.fn(),
+  stopEngineSpeedTest: vi.fn(async () => undefined),
+  onEngineSpeedProgress: vi.fn(async () => () => undefined),
 }));
 vi.mock("../../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
@@ -31,6 +47,19 @@ const BACKENDS: BackendInfo[] = [
   { kind: "cpu", source: "bundled", build: "b1", available: true, devices: [], error: null },
 ];
 
+const TWO_GPU_BACKENDS: BackendInfo[] = [
+  BACKENDS[0]!,
+  {
+    kind: "rocm",
+    source: "download",
+    build: "b1",
+    available: true,
+    devices: [{ name: "ROCm0", description: "AMD Radeon RX 9070 XT", totalMib: 16_384, freeMib: 15_000 }],
+    error: null,
+  },
+  BACKENDS[2]!,
+];
+
 function defaults(patch: Partial<LocalModelSettings> = {}): LocalModelSettings {
   return {
     ctx: 8192,
@@ -46,8 +75,8 @@ function defaults(patch: Partial<LocalModelSettings> = {}): LocalModelSettings {
   };
 }
 
-async function show(settings: LocalModelSettings) {
-  ipcMock.listBackends.mockResolvedValue(BACKENDS);
+async function show(settings: LocalModelSettings, backends = BACKENDS) {
+  ipcMock.listBackends.mockResolvedValue(backends);
   ipcMock.getLocalModelSettings.mockResolvedValue(settings);
   await act(async () => {
     render(<LocalModels />);
@@ -135,5 +164,37 @@ describe("Settings → Local models: defaults for all models", () => {
     Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
     await show(defaults());
     expect(screen.getByLabelText("Use Apple graphics")).toBeTruthy();
+  });
+
+  it("hides Measure each engine when fewer than two graphics engines are usable", async () => {
+    await show(defaults(), BACKENDS);
+    expect(screen.queryByRole("button", { name: "Measure each engine" })).toBeNull();
+  });
+
+  it("shows Measure each engine with two graphics engines, shows verdicts, and only switches on click", async () => {
+    ipcMock.testEngineSpeeds.mockResolvedValue({
+      path: "/models/qwen.gguf",
+      results: [
+        { backend: "vulkan", replyTps: 48, promptTps: 410 },
+        { backend: "rocm", replyTps: 56, promptTps: 520 },
+      ],
+      repliesVerdict: { kind: "faster", engine: "rocm", percent: 17 },
+      readingVerdict: { kind: "faster", engine: "rocm", percent: 27 },
+      stopped: false,
+    });
+    await show(defaults({ backend: "vulkan" }), TWO_GPU_BACKENDS);
+    const btn = screen.getByRole("button", { name: "Measure each engine" });
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    expect(ipcMock.testEngineSpeeds).toHaveBeenCalledWith("/models/qwen.gguf");
+    expect(document.body.textContent).toContain("Replies: ROCm is 17% faster.");
+    expect(document.body.textContent).toContain("Reading long prompts: ROCm is 27% faster.");
+    // Nothing switched automatically!
+    expect(ipcMock.setLocalModelSettings).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use ROCm" }));
+    });
+    expect(ipcMock.setLocalModelSettings).toHaveBeenCalledWith(defaults({ backend: "rocm" }));
   });
 });

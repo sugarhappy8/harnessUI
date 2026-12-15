@@ -452,6 +452,11 @@
         "size": 927607488,
         "sha256": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"
       },
+      "speedup": {
+        "path": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf",
+        "size": 1369590656,
+        "sha256": "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e"
+      },
       "quant": "UD-Q4_K_M",
       "capabilities": [
         "tools",
@@ -598,6 +603,11 @@
         "size": 614194304,
         "sha256": "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d"
       },
+      "speedup": {
+        "path": "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+        "size": 1060038720,
+        "sha256": "44464ffa579a6607aebb99ef2ed34eb486a30e5ac2285a27ed0217eb2550c9f1"
+      },
       "quant": "Q4_K_M",
       "capabilities": [
         "tools",
@@ -641,6 +651,11 @@
         "path": "mmproj-F16.gguf",
         "size": 927607488,
         "sha256": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"
+      },
+      "speedup": {
+        "path": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf",
+        "size": 1369590656,
+        "sha256": "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e"
       },
       "quant": "UD-Q6_K",
       "capabilities": [

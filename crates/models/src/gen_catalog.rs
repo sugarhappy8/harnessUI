@@ -2017,14 +2017,14 @@ mod tests {
         ));
         assert_eq!(e.kind, GenKind::Video);
         assert_eq!(e.limits.video_rule().unwrap().frame_step, 4);
-        assert_eq!(e.defaults.high_noise.as_ref().unwrap().cfg, 4.0);
+        assert_eq!(e.defaults.high_noise.as_ref().unwrap().cfg, 7.0);
         assert_eq!(e.defaults.moe_boundary, Some(0.875));
         assert_eq!(
             e.defaults.high_noise,
             Some(HighNoiseDefaults {
                 steps: -1,
-                cfg: 4.0,
-                sampler: Some("euler".into())
+                cfg: 7.0,
+                sampler: None,
             })
         );
         assert_eq!(

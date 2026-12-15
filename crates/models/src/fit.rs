@@ -139,6 +139,8 @@ pub struct FitInput {
     pub weights_bytes: u64,
     /// The projector's size, when images will be used.
     pub projector_bytes: u64,
+    /// [0.5.0 D1.4a] The MTP speed-up file's size, when Faster replies loads one.
+    pub speedup_bytes: u64,
     /// The conversation memory as a function of the context, from
     /// [`crate::summary::ModelSummary::kv_size`] (0.0.7 P1; it was bytes per token).
     pub kv: KvSize,
@@ -154,11 +156,12 @@ impl FitInput {
     pub fn compute_bytes(&self) -> u64 {
         COMPUTE_BASE_BYTES.saturating_add(self.vocab_size.saturating_mul(UBATCH).saturating_mul(4))
     }
-    /// What the model needs where it runs at `ctx` tokens: weights, projector, the
-    /// conversation memory llama.cpp allocates ([`KvSize::at`]) and the working space.
+    /// What the model needs where it runs at `ctx` tokens: weights, projector, speed-up file,
+    /// the conversation memory llama.cpp allocates ([`KvSize::at`]) and the working space.
     pub fn needed_at(&self, ctx: u64) -> u64 {
         self.weights_bytes
             .saturating_add(self.projector_bytes)
+            .saturating_add(self.speedup_bytes)
             .saturating_add(self.kv.at(ctx))
             .saturating_add(self.compute_bytes())
     }
@@ -633,6 +636,7 @@ mod tests {
         FitInput {
             weights_bytes: weights,
             projector_bytes: 0,
+            speedup_bytes: 0,
             kv: KvSize::per_token(131_072), // 8B-class model, f16 cache
             vocab_size: 128_256,
             ctx,
@@ -1016,6 +1020,7 @@ mod tests {
         let i = FitInput {
             weights_bytes: 11_000_000_000,
             projector_bytes: 0,
+            speedup_bytes: 0,
             kv: KvSize::default(),
             vocab_size: 0,
             ctx: 4096,
@@ -1122,6 +1127,7 @@ mod tests {
         FitInput {
             weights_bytes: weights,
             projector_bytes: 122_031_232,
+            speedup_bytes: 0,
             kv,
             vocab_size: 262_144,
             ctx: 65_536,
@@ -1593,5 +1599,28 @@ mod tests {
             ram_free_bytes: 8_000_000_000,
         };
         assert_eq!(search_estimate(0, &t), None);
+    }
+
+    #[test]
+    fn the_speedup_file_counts_like_weights() {
+        let base = input(4 * GB, 8192);
+        let with_speedup = FitInput {
+            speedup_bytes: 1_369_590_656,
+            ..base.clone()
+        };
+        assert_eq!(
+            with_speedup.needed_at(8192),
+            base.needed_at(8192) + 1_369_590_656
+        );
+        let with_extra_weights = FitInput {
+            weights_bytes: base.weights_bytes + 1_369_590_656,
+            ..base
+        };
+        let gpu = Target::Gpu {
+            name: "GPU".into(),
+            free_bytes: 12 * GB,
+            ram_free_bytes: Some(32 * GB),
+        };
+        assert_eq!(check(&with_speedup, &gpu), check(&with_extra_weights, &gpu));
     }
 }

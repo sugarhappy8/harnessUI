@@ -288,6 +288,14 @@ dictate_download
 dictate_remove
 dictate_transcribe
 dictate_cancel
+dictate_live_start
+dictate_live_append
+dictate_live_commit
+dictate_live_cancel
+download_speedup_file
+forget_unreadable_speedup_file
+test_engine_speeds
+stop_engine_speed_test
 export_chat
 export_chat_html
 export_all_chats

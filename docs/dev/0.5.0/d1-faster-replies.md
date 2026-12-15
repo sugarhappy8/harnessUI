@@ -132,3 +132,81 @@ Optional overrides: `SPEC_RUNS=3`, `SPEC_MAX_TOKENS=256`, `SPEC_CTX=8192`, `SPEC
 - **Default On** only if `ngram-mod` is **at least +15% faster** on the 1,500-word rewrite workload on **both** the RX 9070 XT (Vulkan) and the M5 (Metal), **and never slower** (`>= 0.0%`) on the plain prompt on either machine.
 - **Otherwise:** keep *Faster replies* **Off by default** (or leave it out) and record the measured numbers in `CHANGELOG.md`.
 
+## 3. Step 2: the speed-up file (D1.3)
+
+### 3.1 Catalog Qwen repositories checked at their pinned revisions
+
+Live Hugging Face file listings queried at each catalog entry's pinned commit (`catalog/models.json`):
+
+| Catalog entry | Repository & pinned revision | `mtp-*.gguf` file | Size (bytes) | LFS SHA-256 |
+|---|---|---|---|---|
+| `qwen3.5-4b-q4km` | `unsloth/Qwen3.5-4B-GGUF` @ `f635609198a3` | None | — | — |
+| `qwen3.5-9b-q4km` | `unsloth/Qwen3.5-9B-GGUF` @ `5025799640b1` | None | — | — |
+| `qwen3.8-27b-udq4km` | `unsloth/Qwen3.8-27B-GGUF` @ `4ca720788d1e` | `MTP/mtp-Qwen3.8-27B-Q4_0.gguf` | `1,369,590,656` (1.37 GB) | `50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e` |
+| `qwen3.8-27b-udq6k` | `unsloth/Qwen3.8-27B-GGUF` @ `4ca720788d1e` | `MTP/mtp-Qwen3.8-27B-Q4_0.gguf` | `1,369,590,656` (1.37 GB) | `50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e` |
+| `qwen3.6-35b-a3b-q4km` | `ggml-org/Qwen3.6-35B-A3B-GGUF` @ `eb0b3cc97fec` | `mtp-Qwen3.6-35B-A3B-Q4_0.gguf` | `1,060,038,720` (1.06 GB) | `44464ffa579a6607aebb99ef2ed34eb486a30e5ac2285a27ed0217eb2550c9f1` |
+
+### 3.2 Matching rule
+
+A repository may ship one `mtp-*.gguf` file that serves every quant of the same base model (both `Qwen3.8-27B-UD-Q4_K_M.gguf` and `Qwen3.8-27B-UD-Q6_K.gguf` share `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`). When selecting from a repository's `speedups` list:
+
+1. Ignore anything that is not a `.gguf` file whose basename starts with `mtp-` (case-insensitive). `dflash-`, `eagle3-` and `dspark-` stay hidden.
+2. When multiple `mtp-*.gguf` files exist in one repository, prefer one whose stem shares the model's base stem (before the quant label), breaking ties by smallest file size (`Q4_0` before `Q8_0` / `F16`) and then lexicographical path.
+3. On disk, the app saves a downloaded speed-up file directly in the model's own folder under its plain basename (`mtp-<name>.gguf`, stripping any repository subfolder such as `MTP/`) so the path check always stays inside the model's folder.
+
+### 3.3 Whether `-md` is needed
+
+Yes for all three catalog entries above. Both `unsloth/Qwen3.8-27B-GGUF` and `ggml-org/Qwen3.6-35B-A3B-GGUF` export the MTP head separately (`--mtp` / `--no-nextn`), so the main GGUF files carry no MTP layers and `--spec-type draft-mtp` without `-md` exits with code 1 (`failed to create MTP context`). The app always passes `--spec-type draft-mtp -md <path>` when a usable `mtp-*.gguf` file is present beside the model, and falls back to `Speculation::Ngram` when no file is present or the file is remembered as unreadable.
+
+### 3.4 Memory added by the speed-up file
+
+When `Speculation::Mtp { file: Some(path) }` is resolved, `FitInput.speedup_bytes` is set to the speed-up file's byte size (`1.37 GB` for Qwen3.8 27B; `1.06 GB` for Qwen3.6 35B-A3B) and added directly to `FitInput::needed_at` alongside the main weights and projector, so Automatic context sizing and the green/yellow/red fit badge include the speed-up file.
+
+### 3.5 Interaction with Save memory, Fine control, and ROCm
+
+- **Save memory (`-ctk q8_0 -ctv q8_0 -fa on`):** Orthogonal to `--spec-type draft-mtp -md`. The supervisor's retry chain tries dropping an invalid speed-up file first (`LoadFailure::SpeedUpFileInvalid` → `Speculation::Ngram`) before turning down Save memory or GPU layers.
+- **Fine control (`-ngl`, `-ot`):** The main model's layer/expert placement stays unchanged; `FitInput.speedup_bytes` counts the draft head with the device weights.
+- **ROCm pack (`lemonade-b1409`):** Ships upstream llama.cpp commit `17cc84664dc9` (after `b12774`), which carries the same `draft-mtp` / `-md` server code and `spec_model` load stage.
+- **Verified against pinned `b12977`:** Running `.cache/llama-linux-b12977/llama-server` in managed-child mode with `--spec-type draft-mtp -md <damaged mtp-broken.gguf>` emits `spec_model` on stdout and `load_model: failed to load draft model, '<path>'` on stderr (captured in `crates/runtime/tests/fixtures/stderr_speedup_file_bad.txt`).
+
+### 3.6 Download choice (OD-35)
+
+Faster replies remains **Off by default**. The speed-up file is never downloaded automatically with the model; it is downloaded only when the user turns Faster replies on for a model whose repository or catalog entry offers one (`download_speedup_file`).
+
+### 3.7 Owner commands for D1.6
+
+**Windows PC (RX 9070 XT, Vulkan) — PowerShell:**
+
+```powershell
+$env:LLAMA_SERVER_BIN = "$PWD\src-tauri\resources\llama\main\llama-server.exe"
+$env:TEST_GGUF        = "$HOME\harnessUI\models\Qwen3.8-27B-UD-Q4_K_M.gguf"
+$env:SPEC_MTP_FILE    = "$HOME\harnessUI\models\mtp-Qwen3.8-27B-Q4_0.gguf"
+$env:SPEC_BACKEND     = "vulkan"
+$env:SPEC_DEVICE      = "Vulkan0"
+$env:SPEC_MODE        = "mtp"
+cargo test -p runtime --test spec_speed -- --ignored --nocapture
+```
+
+Repeat with `Qwen3.6-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen3.6-35B-A3B-Q4_0.gguf`.
+
+**Mac (Apple Silicon M5, Metal) — zsh:**
+
+```bash
+LLAMA_SERVER_BIN=".cache/llama-mac/llama-server" \
+TEST_GGUF="$HOME/harnessUI/models/Qwen3.8-27B-UD-Q4_K_M.gguf" \
+SPEC_MTP_FILE="$HOME/harnessUI/models/mtp-Qwen3.8-27B-Q4_0.gguf" \
+SPEC_BACKEND=metal \
+SPEC_DEVICE=MTL0 \
+SPEC_MODE=mtp \
+cargo test -p runtime --test spec_speed -- --ignored --nocapture
+```
+
+Repeat with `Qwen3.6-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen3.6-35B-A3B-Q4_0.gguf`.
+
+### 3.8 Catalog entries that carry a speed-up file (pinned by D1.4d)
+
+1. `qwen3.8-27b-udq4km` → `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`
+2. `qwen3.8-27b-udq6k` → `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`
+3. `qwen3.6-35b-a3b-q4km` → `mtp-Qwen3.6-35B-A3B-Q4_0.gguf`
+
+

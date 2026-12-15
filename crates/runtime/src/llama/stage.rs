@@ -28,8 +28,9 @@ pub enum LoadStage {
     ReadingModel,
     /// Reading the image reader, the projector (llama.cpp's `mmproj_model`).
     ReadingImageReader,
-    /// Any other stage llama.cpp reports (for example `spec_model`, or a name a newer
-    /// build adds).
+    /// [0.5.0 D1.4a] Reading the MTP speed-up file (llama.cpp's `spec_model`).
+    ReadingSpeedUp,
+    /// Any other stage llama.cpp reports (a name a newer build adds).
     Loading,
     /// Starting again after the server stopped unexpectedly: restart `attempt` of `max`
     /// within the restart window.
@@ -95,6 +96,10 @@ pub enum LoadStage {
         #[serde(default, skip_serializing_if = "is_false")]
         memory: bool,
     },
+    /// [0.5.0 D1.4c] The model loaded but its speed-up file could not be read
+    /// ([`LoadFailure::SpeedUpFileInvalid`]), so it is loaded again with n-gram speculation
+    /// on the same backend. JSON `{"kind":"retryingWithoutSpeedUp"}`.
+    RetryingWithoutSpeedUp,
     /// Moving to the next backend down after `from` failed. Sent by the supervisor as
     /// [`ServerEvent::SteppedDown`], never as [`ServerEvent::Stage`].
     SteppingDown {
@@ -108,12 +113,13 @@ pub enum LoadStage {
 }
 
 impl LoadStage {
-    /// The stage for a name from the managed-child protocol (`text_model`, `mmproj_model`
-    /// and so on). Unknown names are [`LoadStage::Loading`].
+    /// The stage for a name from the managed-child protocol (`text_model`, `mmproj_model`,
+    /// `spec_model` and so on). Unknown names are [`LoadStage::Loading`].
     pub fn from_llama_stage(name: &str) -> Self {
         match name {
             "text_model" => Self::ReadingModel,
             "mmproj_model" => Self::ReadingImageReader,
+            "spec_model" => Self::ReadingSpeedUp,
             _ => Self::Loading,
         }
     }
@@ -154,6 +160,7 @@ impl LoadStage {
                 | Self::RetryingWithoutFastAttention { .. }
                 | Self::RetryingWithLessGpu { .. }
                 | Self::RetryingWithoutImageFile { .. }
+                | Self::RetryingWithoutSpeedUp
                 | Self::SteppingDown { .. }
         )
     }
@@ -190,9 +197,30 @@ mod tests {
             LoadStage::from_llama_stage("mmproj_model"),
             LoadStage::ReadingImageReader
         );
-        for other in ["spec_model", "", "some_new_stage", "TEXT_MODEL"] {
+        assert_eq!(
+            LoadStage::from_llama_stage("spec_model"),
+            LoadStage::ReadingSpeedUp
+        );
+        for other in ["", "some_new_stage", "TEXT_MODEL"] {
             assert_eq!(LoadStage::from_llama_stage(other), LoadStage::Loading);
         }
+    }
+
+    #[test]
+    fn spec_model_is_the_speedup_stage() {
+        assert_eq!(
+            LoadStage::from_llama_stage("spec_model"),
+            LoadStage::ReadingSpeedUp
+        );
+        assert_eq!(
+            LoadStage::of_event(&ServerEvent::Progress {
+                stage: Some("spec_model".into()),
+                value: Some(0.25),
+            }),
+            Some(LoadStage::ReadingSpeedUp)
+        );
+        assert!(!LoadStage::ReadingSpeedUp.is_adjustment());
+        assert!(LoadStage::RetryingWithoutSpeedUp.is_adjustment());
     }
 
     #[test]
@@ -211,7 +239,7 @@ mod tests {
         );
         assert_eq!(
             LoadStage::of_event(&progress(Some("spec_model"))),
-            Some(LoadStage::Loading)
+            Some(LoadStage::ReadingSpeedUp)
         );
         assert_eq!(LoadStage::of_event(&progress(None)), None);
         assert_eq!(
@@ -245,6 +273,7 @@ mod tests {
             },
             LoadStage::RetryingWithoutImageFile { memory: false },
             LoadStage::RetryingWithoutImageFile { memory: true },
+            LoadStage::RetryingWithoutSpeedUp,
         ] {
             assert_eq!(
                 LoadStage::of_event(&ServerEvent::Stage(retry.clone())),
@@ -283,6 +312,7 @@ mod tests {
             },
             LoadStage::RetryingWithoutImageFile { memory: false },
             LoadStage::RetryingWithoutImageFile { memory: true },
+            LoadStage::RetryingWithoutSpeedUp,
             LoadStage::SteppingDown {
                 from: BackendKind::Vulkan,
                 to: BackendKind::Cpu,
@@ -296,6 +326,7 @@ mod tests {
             LoadStage::Starting,
             LoadStage::ReadingModel,
             LoadStage::ReadingImageReader,
+            LoadStage::ReadingSpeedUp,
             LoadStage::Loading,
             LoadStage::Restarting { attempt: 1, max: 3 },
         ] {
@@ -313,6 +344,7 @@ mod tests {
                 LoadStage::ReadingImageReader,
                 r#"{"kind":"readingImageReader"}"#,
             ),
+            (LoadStage::ReadingSpeedUp, r#"{"kind":"readingSpeedUp"}"#),
             (LoadStage::Loading, r#"{"kind":"loading"}"#),
             (
                 LoadStage::Restarting { attempt: 1, max: 3 },
@@ -357,6 +389,10 @@ mod tests {
             (
                 LoadStage::RetryingWithoutImageFile { memory: true },
                 r#"{"kind":"retryingWithoutImageFile","memory":true}"#,
+            ),
+            (
+                LoadStage::RetryingWithoutSpeedUp,
+                r#"{"kind":"retryingWithoutSpeedUp"}"#,
             ),
             (
                 LoadStage::SteppingDown {

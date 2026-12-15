@@ -339,6 +339,62 @@ export interface ModelOption {
   quant?: string;
   /** [0.6.0 B11] Where an endpoint sits, by its address alone: near or internet. */
   place?: "thisComputer" | "localNetwork" | "internet";
+  /** [0.6.0 D5.2a] Measured reply and prompt speeds per engine on this computer. */
+  measuredSpeed?: MeasuredSpeed | null;
+}
+
+/** [0.6.0 D1.4b] An offered `mtp-*.gguf` speed-up file from a model's repository or catalog. */
+export interface SpeedupOffer {
+  repoPath: string;
+  fileName: string;
+  size: number;
+  sha256?: string;
+}
+
+/** [0.6.0 D5.2a] One engine's measured reply and prompt-reading speed for a local model. */
+export interface MeasuredBackendSpeed {
+  backend: string;
+  replyTps: number;
+  promptTps?: number;
+  stale: boolean;
+}
+
+/** [0.6.0 D5.2a & D1.5] Saved per-engine speed measurements for a local model. */
+export interface MeasuredSpeed {
+  entries: MeasuredBackendSpeed[];
+  stale: boolean;
+  fasterRepliesWith?: number;
+  fasterRepliesWithout?: number;
+}
+
+/** [0.6.0 D5.3a] Progress payload emitted by `engine-speed-progress`. */
+export interface EngineSpeedProgress {
+  backend: string;
+  step: number;
+  total: number;
+}
+
+/** [0.6.0 D5.3a] One graphics engine's outcome in an `EngineSpeedReport`. */
+export interface EngineSpeedEntry {
+  backend: string;
+  replyTps?: number;
+  promptTps?: number;
+  error?: string;
+}
+
+/** [0.6.0 D5.3a] Verdict comparing the fastest two measured graphics engines. */
+export type SpeedVerdict =
+  | { kind: "faster"; engine: string; percent: number }
+  | { kind: "same" }
+  | { kind: "none" };
+
+/** [0.6.0 D5.3a] Final report returned by `test_engine_speeds`. */
+export interface EngineSpeedReport {
+  path: string;
+  results: EngineSpeedEntry[];
+  repliesVerdict: SpeedVerdict;
+  readingVerdict: SpeedVerdict;
+  stopped: boolean;
 }
 
 /**
@@ -630,6 +686,14 @@ export interface InstalledModel {
   onlyImageOutside?: boolean;
   /** [0.0.7 P6b] How many of its files Delete would leave because another model on the list uses them. */
   keptInUse?: number;
+  /** [0.6.0 D1.4b] Usable speed-up file on disk beside this model, if any. */
+  speedupPath?: string | null;
+  /** [0.6.0 D1.4b] Offered `mtp-*.gguf` speed-up file from saved listing or catalog. */
+  speedupOffer?: SpeedupOffer | null;
+  /** [0.6.0 D1.4c] True when a speed-up file on disk is remembered as unreadable. */
+  speedupUnreadable?: boolean;
+  /** [0.6.0 D5.2a] Measured reply and prompt speeds per engine on this computer. */
+  measuredSpeed?: MeasuredSpeed | null;
 }
 
 /** [0.0.7 P2] What an installed model's Hugging Face repository offers as its image file.
@@ -998,6 +1062,7 @@ export type LoadFailure =
   | { code: "context_too_large" }
   // [0.0.7 P2] The model loaded, its image file could not be read.
   | { code: "image_file_invalid" }
+  | { code: "speedup_file_invalid" }
   | { code: "unknown" };
 
 /** One step of loading a model, or a transition between attempts. */
@@ -1005,6 +1070,7 @@ export type LoadStage =
   | { kind: "starting" }
   | { kind: "readingModel" }
   | { kind: "readingImageReader" }
+  | { kind: "readingSpeedUp" }
   | { kind: "loading" }
   | { kind: "restarting"; attempt: number; max: number }
   | { kind: "retryingWithoutSaveMemory"; backend: BackendKind }
@@ -1014,7 +1080,9 @@ export type LoadStage =
   // [0.0.7 P2] Loaded again without its image file, which could not be read (also listed when a
   // load leaves out one remembered as unreadable).
   // [0.0.7 P2] `memory`: left out because there was not enough memory for it too (the file is fine).
-  | { kind: "retryingWithoutImageFile"; memory?: boolean };
+  | { kind: "retryingWithoutImageFile"; memory?: boolean }
+  // [0.6.0 D1.4c] Loaded again with n-gram speculation after its speed-up file could not be read.
+  | { kind: "retryingWithoutSpeedUp" };
 
 /** "Use the graphics card": All of it, As much as fits, Don't use it. */
 export type GpuUse = "all" | "fit" | "off";
@@ -1151,6 +1219,18 @@ export interface ModelLoadInfo {
   recommended?: RecommendedTemp | null;
   /** 0.6.0 C17: temperature in effect when nothing is chosen (Model check profile, else loaded model's default). */
   inEffect?: InEffectTemp | null;
+  /** 0.6.0 D1.4b: Installed model row id (for speed-up file commands). */
+  modelId?: number | null;
+  /** 0.6.0 D1.4b: Offered `mtp-*.gguf` speed-up file from saved listing or catalog. */
+  speedupOffer?: SpeedupOffer | null;
+  /** 0.6.0 D1.4b: Usable speed-up file on disk beside this model, if any. */
+  speedupPath?: string | null;
+  /** 0.6.0 D1.4b: Size in bytes of the usable speed-up file on disk (0 when none). */
+  speedupBytes?: number;
+  /** 0.6.0 D1.4c: True when a speed-up file on disk failed last time. */
+  speedupUnreadable?: boolean;
+  /** 0.6.0 D5.2a: Measured reply and prompt speeds per engine. */
+  measuredSpeed?: MeasuredSpeed | null;
 }
 
 /** What is using the local model now (D3). */

@@ -279,55 +279,166 @@ impl RuntimeManager {
             .map(|e| (e.base_url, e.api_key, e.model, e.n_ctx))
     }
 
-    /// Times a short generation after a load (7.4). A GPU backend that generates very
-    /// slowly has probably spilled into system memory (NVIDIA drivers do this instead of
-    /// failing); that is reported as "loaded but slow".
-    pub async fn speed_check(&self) {
+    /// [0.6.0 D5.2a] Measures reply generation speed ("Say hello.", 24 tokens) and prompt-reading
+    /// speed (~1,000-token fixed prompt, max_tokens 1) against `client` within a single timeout.
+    pub(crate) async fn measure_reply_and_prompt_with(
+        client: &agent::OpenAiClient,
+        cancel: CancellationToken,
+    ) -> Option<(f64, Option<f64>)> {
         use futures_util::StreamExt;
-        let Some((base_url, key, _, _)) = self.endpoint().await else {
-            return;
-        };
-        let Ok(client) = local_client(base_url, key) else {
-            return;
-        };
-        let mut request = agent::ChatRequest::new(
+        let mut reply_req = agent::ChatRequest::new(
             "local".to_string(),
             vec![agent::ChatMessage::user("Say hello.")],
         );
-        request.stream = true;
-        request.max_tokens = Some(SPEED_TEST_TOKENS);
-        request
+        reply_req.stream = true;
+        reply_req.max_tokens = Some(SPEED_TEST_TOKENS);
+        reply_req
             .extra
             .insert("cache_prompt".into(), serde_json::json!(false));
-        request.extra.insert(
+        reply_req.extra.insert(
             "chat_template_kwargs".into(),
             serde_json::json!({"enable_thinking": false}),
         );
+        let mut reply_tps = None;
+        if let Ok(stream) = client.stream_chat(&reply_req, cancel.clone()).await {
+            futures_util::pin_mut!(stream);
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(agent::StreamEvent::Timings(t)) => {
+                        reply_tps = t.predicted_per_second.or(reply_tps);
+                    }
+                    Ok(agent::StreamEvent::Done) | Err(_) => break,
+                    _ => {}
+                }
+            }
+        }
+        let reply_tps = reply_tps?;
+
+        let mut prompt_req = agent::ChatRequest::new(
+            "local".to_string(),
+            vec![agent::ChatMessage::user(crate::model_speed::SPEED_PROMPT)],
+        );
+        prompt_req.stream = true;
+        prompt_req.max_tokens = Some(1);
+        prompt_req
+            .extra
+            .insert("cache_prompt".into(), serde_json::json!(false));
+        prompt_req.extra.insert(
+            "chat_template_kwargs".into(),
+            serde_json::json!({"enable_thinking": false}),
+        );
+        let mut prompt_tps = None;
+        if !cancel.is_cancelled()
+            && let Ok(stream) = client.stream_chat(&prompt_req, cancel.clone()).await
+        {
+            futures_util::pin_mut!(stream);
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(agent::StreamEvent::Timings(t)) => {
+                        prompt_tps = t.prompt_per_second.or(prompt_tps);
+                    }
+                    Ok(agent::StreamEvent::Done) | Err(_) => break,
+                    _ => {}
+                }
+            }
+        }
+        Some((reply_tps, prompt_tps))
+    }
+
+    /// [0.6.0 D5.2a/D5.3a] Measures reply and prompt-reading speed against the running local
+    /// model inside one 60-second limit.
+    pub async fn measure_reply_and_prompt(&self) -> Option<(f64, Option<f64>)> {
+        let (base_url, key, _, _) = self.endpoint().await?;
+        let client = local_client(base_url, key).ok()?;
         let cancel = CancellationToken::new();
         let timer = cancel.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(60)).await;
             timer.cancel();
         });
-        let mut tps = None;
-        if let Ok(stream) = client.stream_chat(&request, cancel.clone()).await {
-            futures_util::pin_mut!(stream);
-            while let Some(item) = stream.next().await {
-                match item {
-                    Ok(agent::StreamEvent::Timings(t)) => tps = t.predicted_per_second.or(tps),
-                    Ok(agent::StreamEvent::Done) | Err(_) => break,
-                    _ => {}
-                }
-            }
-        }
+        let result = Self::measure_reply_and_prompt_with(&client, cancel.clone()).await;
         cancel.cancel();
-        let Some(tps) = tps else { return };
-        tracing::info!(tokens_per_second = tps, "speed check after load");
+        result
+    }
+
+    /// Times a short generation and ~1,000-token prompt read after a load (7.4, D5.2a).
+    /// A GPU backend that generates very slowly has probably spilled into system memory
+    /// (NVIDIA drivers do this instead of failing); that is reported as "loaded but slow".
+    /// Also saves the per-backend measurement in `modelSpeed:*`.
+    pub async fn speed_check(&self) {
+        let Some((reply_tps, prompt_tps)) = self.measure_reply_and_prompt().await else {
+            return;
+        };
+        tracing::info!(
+            tokens_per_second = reply_tps,
+            prompt_tokens_per_second = ?prompt_tps,
+            "speed check after load"
+        );
         self.update(|s| {
             let gpu = s.backend.as_deref().is_some_and(|b| b != "cpu");
-            s.speed_tps = Some(tps);
-            s.slow = gpu && tps < SLOW_GPU_TPS;
+            s.speed_tps = Some(reply_tps);
+            s.slow = gpu && reply_tps < SLOW_GPU_TPS;
         });
+        self.record_measured_speed(reply_tps, prompt_tps).await;
+    }
+
+    async fn record_measured_speed(&self, reply_tps: f64, prompt_tps: Option<f64>) {
+        use tauri::Manager;
+        let Some(state) = self.app.try_state::<AppState>() else {
+            return;
+        };
+        let status = self.status();
+        let Some(backend) = status.backend else {
+            return;
+        };
+        let Some(loaded) = self.current.lock().ok().and_then(|c| c.clone()) else {
+            return;
+        };
+        let Some((file_name, size_bytes)) = crate::load_settings::file_identity(&loaded.path)
+        else {
+            return;
+        };
+        let build = self
+            .probed_backends()
+            .and_then(|list| {
+                list.into_iter()
+                    .find(|(b, _)| b.kind.as_str() == backend)
+                    .map(|(b, _)| b.build)
+            })
+            .unwrap_or_else(|| crate::model_speed::pinned_build().to_owned());
+        let eff_gpu = if backend == "cpu" {
+            GpuUse::Off
+        } else {
+            loaded.resolved.gpu
+        };
+        let eff_dev = if backend == "cpu" {
+            None
+        } else {
+            loaded.resolved.device.as_deref()
+        };
+        let hash = crate::model_speed::settings_hash(
+            &backend,
+            eff_dev,
+            eff_gpu,
+            loaded.resolved.save_memory,
+            &loaded.resolved.speculation,
+        );
+        let faster = !matches!(loaded.resolved.speculation, runtime::Speculation::None);
+        if let Err(e) = crate::model_speed::save_measurement(
+            &state.store,
+            &file_name,
+            size_bytes,
+            &backend,
+            reply_tps,
+            prompt_tps,
+            &build,
+            &hash,
+            faster,
+        )
+        .await
+        {
+            tracing::warn!("could not save measured model speed: {e}");
+        }
     }
 
     /// The backend probes made so far, without waiting for one: `None` before the first, or
@@ -812,6 +923,10 @@ impl RuntimeManager {
             .as_ref()
             .map(PathBuf::from)
             .filter(|p| p.is_file());
+        let speedup_file = match &settings.speculation {
+            runtime::Speculation::Mtp { file: Some(path) } => Some(path.clone()),
+            _ => None,
+        };
         let launch = launch_config(
             &settings,
             &first,
@@ -856,6 +971,21 @@ impl RuntimeManager {
                         && let Some(loaded) = current.as_mut()
                     {
                         loaded.resolved.mmproj = None;
+                    }
+                }
+                // [0.6.0 D1.4c] The speed-up file could not be read, so the supervisor is
+                // retrying once with n-gram speculation: remember it as unreadable before
+                // ready so later loads leave it out until it changes or the user forgets it.
+                if matches!(event, ServerEvent::Stage(LoadStage::RetryingWithoutSpeedUp))
+                    && let Some(speedup) = &speedup_file
+                {
+                    me.remember_unreadable_speedup_file(&events_model, speedup)
+                        .await;
+                    if me.loads.is_current(seq)
+                        && let Ok(mut current) = me.current.lock()
+                        && let Some(loaded) = current.as_mut()
+                    {
+                        loaded.resolved.speculation = runtime::Speculation::Ngram;
                     }
                 }
                 let ready = matches!(event, ServerEvent::State(ServerState::Ready));
@@ -1159,6 +1289,16 @@ impl RuntimeManager {
         use tauri::Manager;
         if let Some(state) = self.app.try_state::<AppState>() {
             crate::hub::image_file::mark_unreadable(&state.store, model, image).await;
+        }
+    }
+
+    /// [0.6.0 D1.4c] The speed-up file `speedup` could not be read with `model`; remembered on
+    /// the model's Installed row, so later loads fall back to n-gram speculation until it changes
+    /// or the user chooses *Use the speed-up file again*.
+    async fn remember_unreadable_speedup_file(&self, model: &Path, speedup: &Path) {
+        use tauri::Manager;
+        if let Some(state) = self.app.try_state::<AppState>() {
+            crate::hub::speedup_file::mark_unreadable(&state.store, model, speedup).await;
         }
     }
 
@@ -2742,6 +2882,160 @@ mod tests {
             product.matches("waiting_for_studio = true").count(),
             0,
             "the flag is set only through the guard"
+        );
+    }
+
+    /// [0.6.0 D1.4c] When a speed-up file causes `SpeedUpFileInvalid`, the supervisor retries
+    /// once with `Speculation::Ngram` emitting `RetryingWithoutSpeedUp`, and marking the file
+    /// unreadable makes later loads resolve without the broken file.
+    #[tokio::test]
+    async fn a_bad_speedup_file_is_remembered_and_the_model_loads_without_it() {
+        let dir = std::env::temp_dir().join(format!("speedup-rm-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model_path = dir.join("Qwen3.6-35B-A3B-Q4_K_M.gguf");
+        let speedup_path = dir.join("mtp-Qwen3.6-35B-A3B-Q4_0.gguf");
+        std::fs::write(&model_path, b"model").unwrap();
+        std::fs::write(&speedup_path, b"not-a-gguf").unwrap();
+
+        let store = store::Store::open_in_memory().expect("store");
+        let model_str = model_path.display().to_string();
+        let speedup_str = speedup_path.display().to_string();
+        store
+            .upsert_model(store::ModelInput {
+                path: model_str.clone(),
+                repo: Some("ggml-org/Qwen3.6-35B-A3B-GGUF".into()),
+                file_name: "Qwen3.6-35B-A3B-Q4_K_M.gguf".into(),
+                size_bytes: 5,
+                sha256: None,
+                gguf_summary: serde_json::json!({
+                    "speedup": [{ "path": "mtp-Qwen3.6-35B-A3B-Q4_0.gguf", "size": 10 }]
+                }),
+                source: store::ModelSource::Download,
+            })
+            .await
+            .expect("seed model");
+
+        let catalog = models::catalog::Catalog::bundled();
+        let before = crate::hub::speedup_file::choice_for(&store, &catalog, &model_str).await;
+        assert_eq!(before.path.as_deref(), Some(speedup_str.as_str()));
+
+        // Verify RuntimeManager::load handles RetryingWithoutSpeedUp by stamping the file and
+        // downgrading the loaded speculation to Ngram.
+        let source = include_str!("runtime_manager.rs").replace("\r\n", "\n");
+        let product = &source[..source.find("\n#[cfg(test)]\nmod tests").expect("tests")];
+        assert!(product.contains("LoadStage::RetryingWithoutSpeedUp"));
+        assert!(product.contains("remember_unreadable_speedup_file"));
+        assert!(product.contains("loaded.resolved.speculation = runtime::Speculation::Ngram"));
+
+        // Simulating what the event handler performs on RetryingWithoutSpeedUp:
+        crate::hub::speedup_file::mark_unreadable(&store, &model_path, &speedup_path).await;
+        let after = crate::hub::speedup_file::choice_for(&store, &catalog, &model_str).await;
+        assert_eq!(after.path, None);
+        assert!(after.unreadable);
+        let overrides = crate::load_settings::ModelLoadSettings {
+            faster_replies: crate::load_settings::Toggle::On,
+            ..Default::default()
+        };
+        let resolved = crate::load_settings::resolve_with_speedup(
+            &overrides,
+            &crate::dto::LocalModelSettings::default(),
+            None,
+            after.path,
+            None,
+            &crate::load_settings::Machine::default(),
+        );
+        assert_eq!(resolved.speculation, runtime::Speculation::Ngram);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// [0.6.0 D5.2a] `measure_reply_and_prompt_with` sends the short reply probe first and the
+    /// ~1,000-token prompt probe (`max_tokens: 1`) second, returning both tokens/s figures.
+    #[tokio::test]
+    async fn the_speed_check_measures_reply_and_prompt_speed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().unwrap();
+        let seen_bodies = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let seen_clone = Arc::clone(&seen_bodies);
+
+        let server = tokio::spawn(async move {
+            for idx in 0..2 {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 65_536];
+                let mut total = 0usize;
+                let mut content_len = None;
+                let mut header_end = None;
+                loop {
+                    let n = sock.read(&mut buf[total..]).await.expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    total += n;
+                    if header_end.is_none()
+                        && let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&buf[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse::<usize>().ok();
+                            }
+                        }
+                    }
+                    if let (Some(he), Some(cl)) = (header_end, content_len)
+                        && total >= he + cl
+                    {
+                        break;
+                    }
+                }
+                let body = match header_end {
+                    Some(he) => String::from_utf8_lossy(&buf[he..total]).into_owned(),
+                    None => String::new(),
+                };
+                seen_clone.lock().unwrap().push(body);
+                let sse = if idx == 0 {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n\
+                     data: {\"choices\":[],\"timings\":{\"predicted_per_second\":48.5,\"prompt_per_second\":120.0}}\n\n\
+                     data: [DONE]\n\n"
+                } else {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Ok\"}}]}\n\n\
+                     data: {\"choices\":[],\"timings\":{\"predicted_per_second\":40.0,\"prompt_per_second\":612.25}}\n\n\
+                     data: [DONE]\n\n"
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    sse.len(),
+                    sse
+                );
+                sock.write_all(resp.as_bytes()).await.expect("write");
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        let client = local_client(format!("http://{addr}"), "test-key".into()).expect("client");
+        let (reply_tps, prompt_tps) =
+            RuntimeManager::measure_reply_and_prompt_with(&client, CancellationToken::new())
+                .await
+                .expect("both speeds");
+        server.await.expect("server");
+
+        assert!((reply_tps - 48.5).abs() < 1e-6);
+        assert!((prompt_tps.expect("prompt tps") - 612.25).abs() < 1e-6);
+
+        let bodies = seen_bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 2);
+        let req1: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+        let req2: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+        assert_eq!(req1["max_tokens"], SPEED_TEST_TOKENS);
+        assert_eq!(req1["messages"][0]["content"], "Say hello.");
+        assert_eq!(req2["max_tokens"], 1);
+        assert_eq!(
+            req2["messages"][0]["content"],
+            crate::model_speed::SPEED_PROMPT
         );
     }
 }

@@ -38,3 +38,9 @@ export interface DictateText {
 
 /** What the audio sent is: a recording (16-bit mono at 16 kHz) or an audio file's bytes. */
 export type DictateKind = "pcm16k" | "file";
+
+/** [0.6.0 D7.2] Partial transcript chunk emitted on `dictate-live-delta`. */
+export interface DictateLiveDelta {
+  id: string;
+  text: string;
+}

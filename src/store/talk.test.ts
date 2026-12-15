@@ -1370,3 +1370,72 @@ describe("re-review minors", () => {
     expect(phase()).toBe("listening");
   });
 });
+
+describe("D7.3 live words in Talk", () => {
+  it("streams chunks, shows live deltas while hearing, commits final text, and clears liveWords", async () => {
+    const deltaRef: { current: ((d: { id: string; text: string }) => void) | null } = { current: null };
+    const liveStart = vi.fn<(id: string) => Promise<void>>(async () => undefined);
+    const liveAppend = vi.fn<(id: string, pcm: Uint8Array) => Promise<void>>(async () => undefined);
+    const liveCommit = vi.fn<(id: string) => Promise<{ text: string }>>(async () => ({
+      text: "Tell me about Lisbon",
+    }));
+    const liveCancel = vi.fn<(id: string) => Promise<void>>(async () => undefined);
+    setDictateApi({
+      ...dictate,
+      liveStart,
+      liveAppend,
+      liveCommit,
+      liveCancel,
+      onLiveDelta: async (cb) => {
+        deltaRef.current = cb;
+        return () => {
+          deltaRef.current = null;
+        };
+      },
+    });
+    await talk();
+    fake().emit({ type: "start" });
+    await flush();
+    expect(liveStart).toHaveBeenCalledTimes(1);
+    const liveId = liveStart.mock.calls[0]![0];
+    fake().opts.onSpeechChunk?.(audio(0.2));
+    await flush();
+    expect(liveAppend).toHaveBeenCalledTimes(1);
+    deltaRef.current?.({ id: liveId, text: "Tell me about" });
+    expect(useTalk.getState().liveWords).toBe("Tell me about");
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    expect(liveCommit).toHaveBeenCalledWith(liveId);
+    expect(dictate.transcribe).not.toHaveBeenCalled();
+    expect(useTalk.getState().liveWords).toBe("");
+    expect(send).toHaveBeenCalledWith("Tell me about Lisbon");
+  });
+
+  it("falls back cleanly to one-shot transcribe when the live session fails", async () => {
+    const liveStart = vi.fn(async () => {
+      throw new Error("realtime unsupported");
+    });
+    const liveAppend = vi.fn(async () => undefined);
+    const liveCommit = vi.fn(async () => ({ text: "never" }));
+    const liveCancel = vi.fn(async () => undefined);
+    setDictateApi({
+      ...dictate,
+      liveStart,
+      liveAppend,
+      liveCommit,
+      liveCancel,
+      onLiveDelta: async () => () => undefined,
+    });
+    await talk();
+    fake().emit({ type: "start" });
+    await flush();
+    fake().opts.onSpeechChunk?.(audio(0.2));
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    expect(liveCommit).not.toHaveBeenCalled();
+    expect(dictate.transcribe).toHaveBeenCalledTimes(1);
+    asked[0]!.answer("Fallback transcript works");
+    await flush();
+    expect(send).toHaveBeenCalledWith("Fallback transcript works");
+  });
+});

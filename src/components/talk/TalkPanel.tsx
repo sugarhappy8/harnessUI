@@ -119,6 +119,7 @@ let shown = 0;
 export function TalkPanel(props: { chatFix?: ChatFix }) {
   const phase = useTalk((s) => s.phase);
   const line = useTalk((s) => s.line);
+  const liveWords = useTalk((s) => s.liveWords);
   const notice = useTalk((s) => s.notice);
   const needs = useTalk((s) => s.needs);
   const pauseFix = useTalk((s) => s.pauseFix);
@@ -232,6 +233,15 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
             <p data-talk-line className="max-w-full text-center text-[0.9375rem] leading-snug text-balance break-words text-fg">
               {notice ?? line}
             </p>
+            {liveWords.length > 0 && (phase === "hearing" || phase === "turning") && (
+              <p
+                data-talk-live-words
+                aria-label={TALK.liveWordsLabel}
+                className="max-w-full text-center text-sm leading-snug text-balance break-words text-fg-muted"
+              >
+                {liveWords}
+              </p>
+            )}
             {tip === "shown" && (
               <p data-talk-tip className="max-w-full text-center text-xs text-fg-muted">
                 {TALK.headphonesTip}

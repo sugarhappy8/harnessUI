@@ -30,8 +30,23 @@ import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
 import { answerApproval, chatFor, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
-import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
-import { modelLoadInfoFor, resetModelOverrides, saveModelOverrides } from "./modelSettings";
+import {
+  type ChecksMode,
+  compareFacts,
+  fileChecksFor,
+  INSTALLED_CANT_OPEN,
+  PREVIEW_MEASURED_SPEEDS,
+  recommendedList,
+  repoViewFor,
+  searchPage,
+} from "./chatModels";
+import {
+  forgetPreviewSpeedupUnreadable,
+  markPreviewSpeedupDownloaded,
+  modelLoadInfoFor,
+  resetModelOverrides,
+  saveModelOverrides,
+} from "./modelSettings";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -136,10 +151,14 @@ let previewRuntime =
   loadFlag === "progress"
     ? { ...RUNTIME, state: "stopped" as const, modelPath: null, modelName: null, progress: null, loadStage: null }
     : null;
-/** `?modelsettings=1` (0.5.0 D1.1): Settings for this model has its facts (mock/modelSettings.ts), so
- *  the chat's model menu opens the panel with its Faster replies row, and Save and Reset to defaults
- *  keep and clear the choices. Left out, `model_load_info` answers `null`, as it always did. */
-const modelSettingsOn = new URLSearchParams(location.search).get("modelsettings") === "1";
+const speedupFlag = new URLSearchParams(location.search).get("speedup");
+const speedtestFlag = new URLSearchParams(location.search).get("speedtest");
+let cancelPreviewSpeedtest: (() => void) | null = null;
+/** `?modelsettings=1` (0.5.0 D1.1) or `?speedup=...` (0.6.0 D1.5): Settings for this model has its
+ *  facts (mock/modelSettings.ts), so the chat's model menu opens the panel with its Faster replies
+ *  row, and Save and Reset to defaults keep and clear the choices. */
+const modelSettingsOn =
+  new URLSearchParams(location.search).get("modelsettings") === "1" || speedupFlag !== null;
 const LONG_MODEL = MODEL_OPTIONS[2]!;
 const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
@@ -1337,6 +1356,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { text: "Can you make the summary shorter and add a list of the main points?" };
     case "dictate_cancel":
       return null;
+    case "dictate_live_start":
+      if (!dictate.installed) throw DICTATE_ERRORS.noModel;
+      return null;
+    case "dictate_live_append":
+      return null;
+    case "dictate_live_commit":
+      if (!dictate.installed) throw DICTATE_ERRORS.noModel;
+      if (dictateFlag === "quiet") throw DICTATE_ERRORS.nothingHeard;
+      return { text: "Can you make the summary shorter and add a list of the main points?" };
+    case "dictate_live_cancel":
+      return null;
 
     // ---- the app shell and chat ------------------------------------------------------------
     case "app_info":
@@ -1471,9 +1501,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         void emit("runtime-status", previewRuntime);
       }
       return null;
-    case "list_model_options":
-      // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
-      return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;
+    case "list_model_options": {
+      const speed = speedtestFlag ? PREVIEW_MEASURED_SPEEDS.multi : PREVIEW_MEASURED_SPEEDS.single;
+      return MODEL_OPTIONS.map((o, i) => ({
+        ...o,
+        ...(i === 0 && cantOpen ? { friendlyName: "Qwen3 8B" } : {}),
+        ...(i === 0 ? { measuredSpeed: speed } : {}),
+      }));
+    }
     case "pending_approvals":
       return [];
     case "running_turn":
@@ -1495,8 +1530,27 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       return null;
     }
-    case "list_installed_models":
-      return cantOpen ? [...INSTALLED_CHAT_MODELS, INSTALLED_CANT_OPEN] : INSTALLED_CHAT_MODELS;
+    case "list_installed_models": {
+      const speed = speedtestFlag ? PREVIEW_MEASURED_SPEEDS.multi : PREVIEW_MEASURED_SPEEDS.single;
+      const base = INSTALLED_CHAT_MODELS.map((m, i) =>
+        i === 0
+          ? {
+              ...m,
+              measuredSpeed: speed,
+              ...(speedupFlag === "offered"
+                ? {
+                    speedupOffer: {
+                      repoPath: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+                      fileName: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+                      size: 952_000_000,
+                    },
+                  }
+                : {}),
+            }
+          : m,
+      );
+      return cantOpen ? [...base, INSTALLED_CANT_OPEN] : base;
+    }
     // Models -> Browse and Compare (`?cantopen=1`); without the flag they answer nothing, as before.
     case "hub_search":
       return cantOpen ? searchPage() : null;
@@ -1563,6 +1617,20 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           ],
           error: null,
         },
+        ...(speedtestFlag
+          ? [
+              {
+                kind: "rocm",
+                source: "download",
+                build: "lemonade-b1409",
+                available: true,
+                devices: [
+                  { name: "ROCm0", description: "AMD Radeon RX 7600", totalMib: 8192, freeMib: 7420 },
+                ],
+                error: null,
+              },
+            ]
+          : []),
         {
           kind: "cpu",
           source: "bundled",
@@ -1943,6 +2011,44 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return modelSettingsOn ? saveModelOverrides(String(args?.path), args?.overrides as ModelLoadSettings) : null;
     case "reset_model_load_settings":
       return modelSettingsOn ? resetModelOverrides(String(args?.path)) : null;
+    case "download_speedup_file":
+      markPreviewSpeedupDownloaded();
+      return "speedup-group";
+    case "forget_unreadable_speedup_file":
+      forgetPreviewSpeedupUnreadable();
+      return true;
+    case "test_engine_speeds": {
+      if (speedtestFlag === "running") {
+        void emit("engine-speed-progress", { backend: "vulkan", step: 1, total: 2 });
+        return await new Promise((resolve) => {
+          cancelPreviewSpeedtest = () => {
+            cancelPreviewSpeedtest = null;
+            resolve({
+              path: String(a.path ?? ""),
+              results: [],
+              repliesVerdict: { kind: "none" },
+              readingVerdict: { kind: "none" },
+              stopped: true,
+            });
+          };
+        });
+      }
+      void emit("engine-speed-progress", { backend: "vulkan", step: 1, total: 2 });
+      void emit("engine-speed-progress", { backend: "rocm", step: 2, total: 2 });
+      return {
+        path: String(a.path ?? ""),
+        results: [
+          { backend: "vulkan", replyTps: 48.0, promptTps: 410.0 },
+          { backend: "rocm", replyTps: 56.0, promptTps: 520.0 },
+        ],
+        repliesVerdict: { kind: "faster", engine: "rocm", percent: 17 },
+        readingVerdict: { kind: "faster", engine: "rocm", percent: 27 },
+        stopped: false,
+      };
+    }
+    case "stop_engine_speed_test":
+      cancelPreviewSpeedtest?.();
+      return null;
     case "list_network_contacts": {
       if (new URLSearchParams(location.search).get("contacts") === "empty") return [];
       const now = Date.now();

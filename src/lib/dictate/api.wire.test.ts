@@ -2,7 +2,7 @@
 // list agree, the headers are the backend's, and the error words the store shows are its own.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { KIND_HEADER, REQUEST_HEADER } from "./api";
+import { KIND_HEADER, LIVE_DELTA_EVENT, REQUEST_HEADER } from "./api";
 
 const read = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 
@@ -17,14 +17,16 @@ describe("the dictation wrappers", () => {
       .split("\n")
       .map((l) => l.trim())
       .filter((l) => l.startsWith("dictate_"));
-    expect(listed.length).toBe(5);
+    expect(listed.length).toBe(9);
     expect(called().sort()).toEqual([...listed].sort());
   });
 
-  it("send the headers the backend reads", () => {
+  it("send the headers and listen to the live event the backend uses", () => {
     const commands = read("src-tauri/src/dictate/commands.rs");
     expect(commands).toContain(`pub const KIND_HEADER: &str = "${KIND_HEADER}";`);
     expect(commands).toContain(`pub const REQUEST_HEADER: &str = "${REQUEST_HEADER}";`);
+    const live = read("src-tauri/src/dictate/live.rs");
+    expect(live).toContain(`pub const LIVE_DELTA_EVENT: &str = "${LIVE_DELTA_EVENT}";`);
   });
 
   it("are the only webview code that invokes them", () => {

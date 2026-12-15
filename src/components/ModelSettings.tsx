@@ -18,6 +18,7 @@ import type {
   Toggle,
   Verdict,
 } from "../lib/types";
+import { formatBytes } from "../lib/format";
 import {
   ANSWER_STYLE,
   automaticResult,
@@ -33,6 +34,7 @@ import {
   HELP,
   isAppleComputer,
   pictureWarning,
+  SPEEDUP_WORDS,
   THINKING_WORDS,
   TOO_LARGE_LINE,
   tokensWithWords,
@@ -386,9 +388,25 @@ export function ModelSettings(props: {
   async function save(): Promise<ModelLoadInfo | null> {
     if (!info || !draft) return null;
     if (!dirty) return info;
+    const prevFasterOn = toggleOn(info.overrides.fasterReplies, info.defaults.fasterReplies);
+    const nextFasterOn = toggleOn(draft.fasterReplies, info.defaults.fasterReplies);
     try {
       const next = await ipc.setModelLoadSettings(path, draft);
       took(next);
+      if (
+        !prevFasterOn &&
+        nextFasterOn &&
+        next.speedupOffer &&
+        !next.speedupPath &&
+        !next.speedupUnreadable &&
+        next.modelId != null
+      ) {
+        try {
+          await ipc.downloadSpeedupFile(next.modelId);
+        } catch (err) {
+          setError(toErrorInfo(err));
+        }
+      }
       return next;
     } catch (err) {
       setError(toErrorInfo(err));
@@ -417,6 +435,18 @@ export function ModelSettings(props: {
     run("Going back to the defaults…", async () => {
       took(await ipc.resetModelLoadSettings(path));
       setSaved(false);
+    });
+
+  const onForgetSpeedup = () =>
+    run("Updating speed-up file…", async () => {
+      if (!info || info.modelId == null) return;
+      await ipc.forgetUnreadableSpeedupFile(info.modelId);
+      const refreshed = await ipc.modelLoadInfo(path);
+      took(refreshed);
+      if (loaded && toggleOn(refreshed.overrides.fasterReplies, refreshed.defaults.fasterReplies)) {
+        const state = useApp.getState();
+        void reloadModel(state.runtime, false).catch((err) => state.showError(toErrorInfo(err)));
+      }
     });
 
   const onApply = async () => {
@@ -476,6 +506,7 @@ export function ModelSettings(props: {
                 local={isLocal}
                 disabled={working !== null}
                 onChange={change}
+                onForgetSpeedup={() => void onForgetSpeedup()}
                 picture={picture}
                 measuring={measuring}
                 measuredMark={measuredMark}
@@ -574,6 +605,8 @@ function Controls(props: {
   /** While a command runs, nothing can be changed. */
   disabled: boolean;
   onChange: (patch: Partial<ModelLoadSettings>) => void;
+  /** [0.6.0 D1.5] Forgets an unreadable speed-up file stamp and reloads if needed. */
+  onForgetSpeedup: () => void;
   /** Item 6: the latest picture for the choices on screen (the measurement when there is one). */
   picture: OffloadPreview | null;
   /** Exact figures are being worked out for the choices on screen. */
@@ -583,8 +616,21 @@ function Controls(props: {
   fineOpen: boolean;
   onFineToggle: (open: boolean) => void;
 }) {
-  const { info, draft, dirty, apple, local, disabled, onChange, picture, measuring, measuredMark, fineOpen, onFineToggle } =
-    props;
+  const {
+    info,
+    draft,
+    dirty,
+    apple,
+    local,
+    disabled,
+    onChange,
+    onForgetSpeedup,
+    picture,
+    measuring,
+    measuredMark,
+    fineOpen,
+    onFineToggle,
+  } = props;
   const d = info.defaults;
   // A backend without item 6 sends no `fineFacts`; Fine control then stays hidden.
   const fineFacts = info.fineFacts ?? null;
@@ -659,6 +705,14 @@ function Controls(props: {
     { value: "on", label: "On" },
     { value: "off", label: "Off" },
   ];
+
+  // [0.6.0 D1.5] Faster replies with an `mtp-*.gguf` speed-up file.
+  const hasUsableSpeedup = Boolean(info.speedupPath && !info.speedupUnreadable);
+  const hasOfferedSpeedup = Boolean(info.speedupOffer && !info.speedupPath && !info.speedupUnreadable);
+  const fasterHelp = hasUsableSpeedup || hasOfferedSpeedup ? SPEEDUP_WORDS.helpWithFile : HELP.fasterReplies;
+  const speedupBytes = info.speedupBytes ?? 0;
+  const fasterWith = info.measuredSpeed?.fasterRepliesWith ?? null;
+  const fasterWithout = info.measuredSpeed?.fasterRepliesWithout ?? null;
 
   // More options: which graphics card (more than one), how long it may think (thinking models).
   const showDevice = info.devices.length > 1;
@@ -763,7 +817,40 @@ function Controls(props: {
         options={toggle(d.fasterReplies)}
         disabled={disabled}
         onChange={(v) => onChange({ fasterReplies: v as Toggle })}
-        help={<p>{HELP.fasterReplies}</p>}
+        help={
+          <>
+            <p>{fasterHelp}</p>
+            {hasOfferedSpeedup && info.speedupOffer && (
+              <p data-speedup-download-size>{SPEEDUP_WORDS.downloadSize(formatBytes(info.speedupOffer.size))}</p>
+            )}
+            {hasUsableSpeedup && speedupBytes > 0 && (
+              <p data-speedup-memory-size>{SPEEDUP_WORDS.memorySize(formatBytes(speedupBytes))}</p>
+            )}
+            {fasterWith !== null && fasterWithout !== null && (
+              <p data-speedup-compare className="text-fg">
+                {SPEEDUP_WORDS.speedCompare(fasterWith, fasterWithout)}
+              </p>
+            )}
+            {info.speedupUnreadable && (
+              <div
+                data-speedup-unreadable
+                className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/5 px-2.5 py-1.5 text-warning"
+              >
+                <span>{SPEEDUP_WORDS.unreadableNotice}</span>
+                {info.modelId != null && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={onForgetSpeedup}
+                    className="shrink-0 font-medium underline hover:opacity-80 disabled:opacity-40"
+                  >
+                    {SPEEDUP_WORDS.useAgain}
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        }
       />
       {picture && (
         <OffloadPicture

@@ -20,6 +20,7 @@ mod diagnostics;
 mod dictate;
 mod downloads;
 mod dto;
+mod engine_speed;
 mod error;
 mod evals;
 mod git_cmd;
@@ -37,6 +38,7 @@ mod mcp_cmd;
 mod mentions;
 mod mic_permission;
 mod model_options;
+mod model_speed;
 mod models_cmd;
 mod navigation;
 // 0.0.6 item 6 (WP10d): "Where the model goes" and the usage line.
@@ -496,6 +498,14 @@ pub fn run() {
             dictate::commands::dictate_remove,
             dictate::commands::dictate_transcribe,
             dictate::commands::dictate_cancel,
+            dictate::commands::dictate_live_start,
+            dictate::commands::dictate_live_append,
+            dictate::commands::dictate_live_commit,
+            dictate::commands::dictate_live_cancel,
+            hub::speedup_file::download_speedup_file,
+            hub::speedup_file::forget_unreadable_speedup_file,
+            engine_speed::test_engine_speeds,
+            engine_speed::stop_engine_speed_test,
             chat_export::export_chat,
             chat_export::export_chat_html,
             chat_export::export_all_chats,
@@ -655,6 +665,8 @@ pub fn run() {
                 dictate::engine::app_deps(handle.clone()),
             )));
             app.manage(dictate::transcribe::Cancels::default());
+            app.manage(dictate::live::LiveSessions::default());
+            app.manage(engine_speed::EngineSpeedRunner::default());
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
                 tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_PASS_THROUGH))

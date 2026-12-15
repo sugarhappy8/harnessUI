@@ -18,6 +18,8 @@ const ipcMock = vi.hoisted(() => ({
   getChat: vi.fn(async (id: number) => ({ chat: { id, modelRef: null }, messages: [] })),
   listModelOptions: vi.fn(async () => []),
   offloadMeasure: vi.fn<(path: string, o: ModelLoadSettings) => Promise<OffloadPreview>>(),
+  downloadSpeedupFile: vi.fn(async () => "speedup-group"),
+  forgetUnreadableSpeedupFile: vi.fn(async () => true),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
@@ -1110,6 +1112,78 @@ describe("ModelSettings: How it answers (0.6.0 C17)", () => {
     });
     expect(screen.queryByText("How it answers")).toBeNull();
     expect(screen.queryByLabelText("Answer style")).toBeNull();
+  });
+});
+
+describe("ModelSettings: speed-up file for Faster replies (0.6.0 D1.5)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.setModelLoadSettings.mockImplementation(async (path, overrides) => ({
+      ...opened,
+      path,
+      overrides,
+    }));
+    ipcMock.previewModelLoadSettings.mockImplementation(async (path, overrides) => ({
+      ...opened,
+      path,
+      overrides,
+    }));
+    useApp.setState({ runtime: null, pickModel: vi.fn(async () => undefined) });
+  });
+  afterEach(cleanup);
+
+  it("shows download size when offered and starts download_speedup_file when switched on", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      modelId: 42,
+      speedupOffer: {
+        repoPath: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+        fileName: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+        size: 952_000_000,
+      },
+      speedupPath: null,
+      speedupBytes: 0,
+      speedupUnreadable: false,
+    };
+    await openPanel(info);
+    expect(document.body.textContent).toContain("draft several words at once with its speed-up file");
+    expect(document.body.textContent).toContain("it is downloaded when you switch this on.");
+    await choose("Faster replies", "on");
+    await click("Save");
+    expect(ipcMock.downloadSpeedupFile).toHaveBeenCalledWith(42);
+  });
+
+  it("shows memory size and before/after speed comparison when speed-up file is on disk", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      modelId: 42,
+      speedupPath: "/models/mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+      speedupBytes: 952_000_000,
+      speedupUnreadable: false,
+      measuredSpeed: {
+        entries: [{ backend: "vulkan", replyTps: 64, promptTps: 420, stale: false }],
+        stale: false,
+        fasterRepliesWith: 64,
+        fasterRepliesWithout: 48,
+      },
+    };
+    await openPanel(info);
+    expect(document.body.textContent).toContain("The speed-up file adds about");
+    expect(document.body.textContent).toContain("with Faster replies,");
+    expect(document.body.textContent).toContain("without it.");
+  });
+
+  it("shows unreadable notice and lets the user forget the stamp", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      modelId: 42,
+      speedupUnreadable: true,
+    };
+    await openPanel(info);
+    expect(document.body.textContent).toContain("The speed-up file did not work last time, so this model now loads without it.");
+    await click("Use the speed-up file again");
+    expect(ipcMock.forgetUnreadableSpeedupFile).toHaveBeenCalledWith(42);
   });
 });
 

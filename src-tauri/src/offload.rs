@@ -210,7 +210,10 @@ impl<'a> Placer<'a> {
             copies: 0,
             compute_gpu: self.compute_gpu,
             compute_cpu: models::fit::COMPUTE_BASE_BYTES,
-            projector: self.facts.projector_bytes,
+            projector: self
+                .facts
+                .projector_bytes
+                .saturating_add(self.facts.speedup_bytes),
         }
     }
 
@@ -227,6 +230,18 @@ impl<'a> Placer<'a> {
         let input = self.input(ctx, fine);
         let (place, about) = self.place(&input, gpu, fine);
         let mut split = placement::split(&input, &place);
+        // [0.6.0 D1.4b] The speed-up file reserves GPU/CPU room alongside the projector during
+        // layer fitting, then reports under Model weights (never Image reader) in the memory bar.
+        let speedup = self.facts.speedup_bytes;
+        if speedup > 0 {
+            if split.gpu.image_reader >= speedup {
+                split.gpu.image_reader -= speedup;
+                split.gpu.model = split.gpu.model.saturating_add(speedup);
+            } else if split.cpu.image_reader >= speedup {
+                split.cpu.image_reader -= speedup;
+                split.cpu.model = split.cpu.model.saturating_add(speedup);
+            }
+        }
         let copies = self.copies_of(&split, ctx, gpu, fine);
         split.copies = copies.bytes;
         Worked {
@@ -405,6 +420,8 @@ pub fn estimate(
     machine: &Machine,
     resolved: &ResolvedLoad,
 ) -> OffloadPreview {
+    let eff = facts.for_speculation(&resolved.speculation);
+    let facts = &eff;
     let gpu = resolved.gpu;
     let fine = &resolved.fine;
     match Placer::new(facts, machine, resolved.save_memory) {
@@ -529,7 +546,7 @@ fn not_readable(
     let (need, copies, verdict) = match facts.fit_input(layout) {
         Some(input) => (
             Parts {
-                model: input.weights_bytes,
+                model: input.weights_bytes.saturating_add(input.speedup_bytes),
                 context: input.kv.at(ctx),
                 compute: input.compute_bytes(),
                 image_reader: input.projector_bytes,
@@ -539,7 +556,7 @@ fn not_readable(
         ),
         None => (
             Parts {
-                model: facts.weights_bytes,
+                model: facts.weights_bytes.saturating_add(facts.speedup_bytes),
                 image_reader: facts.projector_bytes,
                 ..Parts::default()
             },

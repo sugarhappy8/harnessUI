@@ -5,7 +5,7 @@ import * as ipc from "../lib/ipc";
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
 import { holdsModel } from "../store/modelChange";
 import type { ModelOption, Verdict } from "../lib/types";
-import { CANT_OPEN, FIT_WORDS, MODEL_MENU, MODEL_PICKER, cantOpenReason } from "../lib/words";
+import { CANT_OPEN, FIT_WORDS, MODEL_MENU, MODEL_PICKER, MODEL_SPEED, cantOpenReason, measuredSpeedLine } from "../lib/words";
 import { formatBytes } from "../lib/format";
 import { localModelName, modelRefName } from "../lib/modelName";
 import { openVoiceModels } from "../lib/openVoice";
@@ -328,6 +328,21 @@ export function ModelPicker() {
                         )}
                       </span>
                     )}
+                    {!o.cantOpen &&
+                      (() => {
+                        const measured = measuredSpeedLine(o.measuredSpeed);
+                        if (!measured) return null;
+                        return (
+                          <span
+                            data-measured-speed
+                            className="mt-0.5 truncate text-xs text-fg-muted"
+                            title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text}
+                          >
+                            {measured.text}
+                            {measured.stale && <> · {MODEL_SPEED.stale}</>}
+                          </span>
+                        );
+                      })()}
                   </span>
                 </DropdownMenu.Item>
                 {o.cantOpen && (

@@ -310,10 +310,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (b.targets.as_slice(), b.commit.as_str()),
-            (
-                ["sd-cli".to_string()].as_slice(),
-                l.sd_cpp.commit.as_str()
-            )
+            (["sd-cli".to_string()].as_slice(), l.sd_cpp.commit.as_str())
         );
     }
 

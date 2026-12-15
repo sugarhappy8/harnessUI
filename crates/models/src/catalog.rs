@@ -186,6 +186,9 @@ pub struct Entry {
     pub files: Vec<RepoFile>,
     #[serde(default)]
     pub mmproj: Option<RepoFile>,
+    /// [0.5.0 D1.4a] Optional MTP speed-up file (`mtp-*.gguf`) offered when Faster replies is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speedup: Option<RepoFile>,
     pub quant: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
@@ -409,7 +412,12 @@ impl Catalog {
             if e.files.is_empty() {
                 return bad(format!("{id}: no files"));
             }
-            for f in e.files.iter().chain(e.mmproj.iter()) {
+            for f in e
+                .files
+                .iter()
+                .chain(e.mmproj.iter())
+                .chain(e.speedup.iter())
+            {
                 if validate_repo_path(&f.path).is_err()
                     || !f.path.to_ascii_lowercase().ends_with(".gguf")
                 {
@@ -421,6 +429,14 @@ impl Catalog {
                 if f.size == 0 {
                     return bad(format!("{id}: {} has no size", f.path));
                 }
+            }
+            if let Some(speedup) = &e.speedup
+                && !crate::files::is_speedup(&speedup.path)
+            {
+                return bad(format!(
+                    "{id}: speedup {} must be an mtp-*.gguf file",
+                    speedup.path
+                ));
             }
         }
         for (tier, t) in &self.tiers {
@@ -1564,5 +1580,110 @@ mod tests {
             count >= 1,
             "at least one chat model should carry a recommended temperature"
         );
+    }
+
+    #[test]
+    fn a_speedup_file_is_checked_like_the_image_file() {
+        let valid_sha = "11".repeat(32);
+        let check = |speedup: RepoFile| {
+            let mut cat = Catalog::bundled();
+            cat.models
+                .get_mut("qwen3.5-4b-q4km")
+                .expect("entry")
+                .speedup = Some(speedup);
+            cat.validate()
+        };
+
+        // Valid speedup (root or repo subfolder) passes.
+        assert!(
+            check(RepoFile {
+                path: "mtp-Qwen3.5-4B-Q4_0.gguf".into(),
+                size: 1024,
+                sha256: Some(valid_sha.clone()),
+            })
+            .is_ok()
+        );
+
+        assert!(
+            check(RepoFile {
+                path: "MTP/mtp-Qwen3.5-4B-Q4_0.gguf".into(),
+                size: 1024,
+                sha256: Some(valid_sha.clone()),
+            })
+            .is_ok()
+        );
+
+        // Non-mtp name refused.
+        assert!(
+            check(RepoFile {
+                path: "dflash-Qwen3.5-4B.gguf".into(),
+                size: 1024,
+                sha256: Some(valid_sha.clone()),
+            })
+            .is_err()
+        );
+
+        // Traversal refused.
+        assert!(
+            check(RepoFile {
+                path: "../mtp-evil.gguf".into(),
+                size: 1024,
+                sha256: Some(valid_sha.clone()),
+            })
+            .is_err()
+        );
+
+        // Zero size refused.
+        assert!(
+            check(RepoFile {
+                path: "mtp-Qwen3.5-4B-Q4_0.gguf".into(),
+                size: 0,
+                sha256: Some(valid_sha.clone()),
+            })
+            .is_err()
+        );
+
+        // Uppercase SHA-256 refused.
+        assert!(
+            check(RepoFile {
+                path: "mtp-Qwen3.5-4B-Q4_0.gguf".into(),
+                size: 1024,
+                sha256: Some("AA".repeat(32)),
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn speedup_files_are_on_exactly_the_entries_d1_3_lists() {
+        let cat = Catalog::bundled();
+        let expected = [
+            "qwen3.6-35b-a3b-q4km",
+            "qwen3.8-27b-udq4km",
+            "qwen3.8-27b-udq6k",
+        ];
+        let mut actual: Vec<&str> = cat
+            .models
+            .iter()
+            .filter_map(|(id, e)| e.speedup.as_ref().map(|_| id.as_str()))
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
+
+        for id in expected {
+            let e = &cat.models[id];
+            let s = e.speedup.as_ref().expect("speedup");
+            assert!(crate::files::is_speedup(&s.path), "{id}: {}", s.path);
+            assert!(s.size > 0, "{id}: zero size");
+            let sha = s.sha256.as_deref().expect("sha256");
+            assert!(is_hex(sha, 64), "{id}: bad sha");
+            for f in e.files.iter().chain(e.mmproj.iter()) {
+                assert_ne!(
+                    f.sha256.as_deref(),
+                    Some(sha),
+                    "{id}: speedup sha must differ from model/mmproj"
+                );
+            }
+        }
     }
 }

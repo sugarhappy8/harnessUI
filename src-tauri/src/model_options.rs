@@ -138,6 +138,9 @@ pub struct ModelOptionEntry {
     /// 0.6.0 (B11): for an endpoint's model: "thisComputer", "localNetwork" or "internet".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<&'static str>,
+    /// 0.6.0 (D5.2a): measured reply and prompt speeds per engine on this computer.
+    #[serde(rename = "measuredSpeed", skip_serializing_if = "Option::is_none")]
+    pub measured_speed: Option<crate::model_speed::MeasuredSpeedDto>,
 }
 
 impl ModelOptionEntry {
@@ -153,6 +156,7 @@ impl ModelOptionEntry {
             size_bytes: None,
             quant: None,
             place: None,
+            measured_speed: None,
         }
     }
 }
@@ -412,6 +416,7 @@ pub fn local_entries(
             size_bytes: None,
             quant: None,
             place: None,
+            measured_speed: None,
         })
         .collect()
 }

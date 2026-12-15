@@ -258,6 +258,13 @@ enum Asked {
     Stopped,
 }
 
+/// Keeps the dictation engine awake while a live transcription WebSocket session is open.
+pub struct LiveLease {
+    pub base_url: String,
+    pub api_key: String,
+    _busy: Busy,
+}
+
 impl DictateEngine {
     pub fn new(deps: EngineDeps) -> Self {
         Self {
@@ -269,6 +276,18 @@ impl DictateEngine {
             }),
             turn: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// [0.6.0 D7.2] Ensures the speech engine is running for `model` and returns its loopback
+    /// base URL and per-launch key while keeping the idle timer paused until the lease drops.
+    pub async fn acquire_live(&self, model: &ModelFiles) -> AppResult<LiveLease> {
+        let busy = Busy::new(&self.shared);
+        let live = self.ensure(model).await?;
+        Ok(LiveLease {
+            base_url: live.base_url,
+            api_key: live.api_key,
+            _busy: busy,
+        })
     }
 
     /// Whether a server runs (or starts), and on the card: for the tests and the log.

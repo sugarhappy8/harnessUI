@@ -70,6 +70,15 @@ chat's *Model for this chat* menu then opens the panel, from the settings button
 forget the choices, and a change the loaded model has to restart for turns *Apply and restart* on.
 Left out, the mock answers nothing for the panel, as it always did, so no other screen changes.
 `shoot.mjs --only 'd11-*'` shoots it at the three sizes: as it opens, and with Faster replies On.
+`?speedup=offered|on|unreadable` (0.6.0 D1.5) enables Settings for this model with a speed-up file
+offered (and shows the Installed row availability line), downloaded and on (with before/after
+measured speeds), or remembered as unreadable (with the warning and *Use the speed-up file again*).
+`?speedtest=running|done` (0.6.0 D5.3b) exposes both Vulkan and ROCm in Settings → Local models so
+the *Measure each engine* block appears and either holds in progress with Stop (`running`) or
+returns a finished Vulkan vs ROCm report (`done`), with multi-engine measured speeds shown in the
+model picker and Installed rows.
+`?talklive=1` (0.6.0 D7.3) opens Talk in the `hearing` phase with live partial words shown muted
+under the circle (`Words heard so far`).
 `?real=1` answers Get models with real backend answers captured from Hugging Face
 (`src/components/studio/fixtures/real/`: the search for "qwen image uncensored" and the
 repositories saved there), and `&crash=detail` with it takes the parts out of their plans, so a

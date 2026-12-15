@@ -6,6 +6,7 @@
 //! place to re-check (ARCHITECTURE.md 7.1, "No interface guarantee").
 
 pub mod asr;
+pub mod asr_live;
 pub mod backend;
 pub mod devices;
 pub mod failure;

@@ -126,11 +126,15 @@ fn build_launch(model: PathBuf, gpu: GpuUse, speculation: Speculation) -> Launch
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(8192);
+    let device = std::env::var("SPEC_DEVICE")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     LaunchConfig {
         model,
         mmproj: None,
         ctx,
-        device: None,
+        device,
         gpu,
         cache_ram_mib: 128,
         reasoning_budget: None,
@@ -139,6 +143,23 @@ fn build_launch(model: PathBuf, gpu: GpuUse, speculation: Speculation) -> Launch
         hip_visible_devices: None,
         speculation,
         ..LaunchConfig::default()
+    }
+}
+
+fn parse_spec_mode() -> (Speculation, &'static str) {
+    let mode = std::env::var("SPEC_MODE")
+        .unwrap_or_else(|_| "ngram".to_owned())
+        .trim()
+        .to_ascii_lowercase();
+    match mode.as_str() {
+        "ngram" | "ngram-mod" => (Speculation::Ngram, "ngram-mod"),
+        "mtp" | "draft-mtp" => {
+            let file = std::env::var_os("SPEC_MTP_FILE")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            (Speculation::Mtp { file }, "draft-mtp")
+        }
+        other => panic!("unsupported SPEC_MODE={other:?}; use ngram or mtp"),
     }
 }
 
@@ -278,6 +299,7 @@ async fn measure_ngram_speculation_speed() {
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|&n| n >= 16)
         .unwrap_or(DEFAULT_MAX_TOKENS);
+    let (spec_on, mode_label) = parse_spec_mode();
 
     let backend = pick_backend(&bin);
     let gpu = gpu_use_for(&backend);
@@ -291,19 +313,10 @@ async fn measure_ngram_speculation_speed() {
 
     let plain_off =
         measure_workload(&backend, &gguf, gpu, Speculation::None, &plain_body, runs).await;
-    let plain_on =
-        measure_workload(&backend, &gguf, gpu, Speculation::Ngram, &plain_body, runs).await;
+    let plain_on = measure_workload(&backend, &gguf, gpu, spec_on.clone(), &plain_body, runs).await;
     let rewrite_off =
         measure_workload(&backend, &gguf, gpu, Speculation::None, &rewrite_body, runs).await;
-    let rewrite_on = measure_workload(
-        &backend,
-        &gguf,
-        gpu,
-        Speculation::Ngram,
-        &rewrite_body,
-        runs,
-    )
-    .await;
+    let rewrite_on = measure_workload(&backend, &gguf, gpu, spec_on, &rewrite_body, runs).await;
 
     let plain_delta = speedup_pct(plain_off.tokens_per_sec, plain_on.tokens_per_sec);
     let rewrite_delta = speedup_pct(rewrite_off.tokens_per_sec, rewrite_on.tokens_per_sec);
@@ -323,12 +336,12 @@ async fn measure_ngram_speculation_speed() {
 
     println!();
     println!(
-        "### Speculative decoding benchmark (`{model_name}`, backend `{}`, {runs} independent runs/cell, max_tokens={max_tokens})",
+        "### Speculative decoding benchmark (`{model_name}`, mode `{mode_label}`, backend `{}`, {runs} independent runs/cell, max_tokens={max_tokens})",
         backend.kind
     );
     println!();
     println!(
-        "| Workload | Plain (tok/s) | `ngram-mod` (tok/s) | Speedup | Predicted (plain / ngram) | Draft acceptance (`ngram-mod`) |"
+        "| Workload | Plain (tok/s) | `{mode_label}` (tok/s) | Speedup | Predicted (plain / {mode_label}) | Draft acceptance (`{mode_label}`) |"
     );
     println!("|---|---:|---:|---:|---:|---:|");
     println!(

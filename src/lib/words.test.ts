@@ -105,6 +105,7 @@ const FAILURES: Record<LoadFailure["code"], LoadFailure> = {
   unknown_architecture: { code: "unknown_architecture" },
   context_too_large: { code: "context_too_large" },
   image_file_invalid: { code: "image_file_invalid" },
+  speedup_file_invalid: { code: "speedup_file_invalid" },
   unknown: { code: "unknown" },
 };
 
@@ -113,6 +114,7 @@ const STAGES: Record<LoadStage["kind"], LoadStage[]> = {
   starting: [{ kind: "starting" }],
   readingModel: [{ kind: "readingModel" }],
   readingImageReader: [{ kind: "readingImageReader" }],
+  readingSpeedUp: [{ kind: "readingSpeedUp" }],
   loading: [{ kind: "loading" }],
   restarting: [{ kind: "restarting", attempt: 1, max: 3 }],
   retryingWithoutSaveMemory: BACKENDS.map((backend) => ({ kind: "retryingWithoutSaveMemory", backend })),
@@ -127,6 +129,7 @@ const STAGES: Record<LoadStage["kind"], LoadStage[]> = {
   ),
   retryingWithoutFastAttention: BACKENDS.map((backend) => ({ kind: "retryingWithoutFastAttention", backend })),
   retryingWithoutImageFile: [{ kind: "retryingWithoutImageFile" }, { kind: "retryingWithoutImageFile", memory: true }],
+  retryingWithoutSpeedUp: [{ kind: "retryingWithoutSpeedUp" }],
 };
 
 const SOURCES: Record<ContextSource, true> = {
@@ -1194,7 +1197,7 @@ describe("a repository's file labels (Task S6)", () => {
       expect(name, word).not.toBe("");
       expect(name, word).not.toBe(word);
     }
-    expect(Object.keys(VERSION_NAME)).toHaveLength(60);
+    expect(Object.keys(VERSION_NAME)).toHaveLength(62);
     expect(Object.values(KIND_WORD)).toEqual(["picture", "picture edit", "video"]);
     expect(Object.keys(SLOT_LABEL)).toHaveLength(16);
     expect(SLOT_LABEL.t5xxl).toBe("Text encoder (T5-XXL)");

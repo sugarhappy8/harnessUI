@@ -354,7 +354,73 @@ async fn info_from(
     let profile_temp = profile_temperature(state, path, plan).await;
     info.recommended = load::recommended_temp(maker, model_default);
     info.in_effect = load::in_effect_temp(profile_temp, model_default);
+    // [0.6.0 D1.4b–D1.4c & D5.2a] Installed row id, speed-up file offer/state, and measured speed.
+    let catalog = crate::hub::current_catalog_in_store(&state.store).await;
+    let speedup = crate::hub::speedup_file::choice_for(&state.store, &catalog, path).await;
+    if let Ok(Some(row)) = state.store.model_by_path(path).await {
+        info.model_id = Some(row.id.0);
+    }
+    info.speedup_offer = speedup.offer;
+    info.speedup_path = speedup.path.clone();
+    info.speedup_bytes = speedup.bytes;
+    info.speedup_unreadable = speedup.unreadable;
+    let probed = state.runtime.probed_backends();
+    info.measured_speed = crate::model_speed::read_for_model(
+        &state.store,
+        &facts.file_name,
+        facts.size_bytes,
+        &plan.defaults,
+        probed.as_deref(),
+        speedup.path.is_some(),
+    )
+    .await;
     info
+}
+
+/// [0.6.0 D1.4b] Called when a speed-up file finishes downloading for `model_path`: if that
+/// model is currently loaded with Faster replies enabled, reloads it cleanly through
+/// `before_change` (`when_idle: true`) so any running reply finishes first.
+pub(crate) fn reload_after_speedup_download(app: AppHandle, model_path: String) {
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let status = state.runtime.status();
+        let is_loaded = matches!(status.state, crate::dto::RuntimeStateDto::Ready)
+            && status
+                .model_path
+                .as_deref()
+                .is_some_and(|p| crate::model_options::same_file(p, &model_path));
+        if !is_loaded {
+            return;
+        }
+        let active_path = status.model_path.unwrap_or(model_path);
+        let plan = load::plan(&state, &active_path, None).await;
+        if !matches!(plan.resolved.speculation, runtime::Speculation::Mtp { .. }) {
+            return;
+        }
+        if state
+            .runtime
+            .loaded_choices(&active_path)
+            .is_some_and(|loaded| loaded.same_launch(&plan.resolved))
+        {
+            return;
+        }
+        let Ok(waited) = after_backend_check(
+            state.runtime.check_backend(&plan.resolved),
+            state.runtime.before_change(&state.model_busy, true),
+        )
+        .await
+        else {
+            return;
+        };
+        let plan = if waited {
+            load::plan(&state, &active_path, None).await
+        } else {
+            plan
+        };
+        let _ = run_load(&state, PathBuf::from(&active_path), &plan).await;
+    });
 }
 
 async fn maker_temperature(state: &AppState, path: &str) -> Option<f32> {
@@ -587,9 +653,8 @@ pub async fn list_model_options(
     .flatten();
     let chat = chat_model.as_deref().and_then(|r| r.strip_prefix("local:"));
     // A kind the pinned list lacks: judged as a load would judge it (Task RW2).
-    let newer =
-        crate::hub::newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref())
-            .await;
+    let probed = state.runtime.probed_backends();
+    let newer = crate::hub::newer_kinds_for_lists(&state.store, probed.as_deref()).await;
     let mut local = local_model_options(&state.store, loaded.as_deref(), chat, newer).await?;
     // 0.4.0: a file that is exactly a catalog model carries the catalog's name. The in-memory
     // catalog only; nothing is fetched.
@@ -597,6 +662,26 @@ pub async fn list_model_options(
     let catalog = crate::hub::current_catalog(&app).await;
     crate::model_options::apply_catalog_names(&mut local, &rows, &catalog);
     crate::model_options::apply_model_facts(&mut local, &rows);
+    // [0.6.0 D5.2a] Attach measured speeds per engine for each local model (offline, no probe).
+    let defaults = load::read_defaults(&state.store).await.settings;
+    for entry in &mut local {
+        let Some(path) = entry.option.reference.strip_prefix("local:") else {
+            continue;
+        };
+        let Some((file_name, size_bytes)) = load::file_identity(std::path::Path::new(path)) else {
+            continue;
+        };
+        let speedup = crate::hub::speedup_file::choice_for(&state.store, &catalog, path).await;
+        entry.measured_speed = crate::model_speed::read_for_model(
+            &state.store,
+            &file_name,
+            size_bytes,
+            &defaults,
+            probed.as_deref(),
+            speedup.path.is_some(),
+        )
+        .await;
+    }
     let mut endpoints = Vec::new();
     for p in state.store.list_providers().await? {
         let place = crate::model_options::place_word(&p.base_url);

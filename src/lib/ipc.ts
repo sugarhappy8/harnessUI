@@ -627,3 +627,19 @@ export const usageNow = () => invoke<import("./types").UsageNow>("usage_now");
 
 // 0.6.0 (E6.4): Settings → What this app contacted.
 export const listNetworkContacts = () => invoke<import("./types").NetworkContactDto[]>("list_network_contacts");
+
+// 0.6.0 (D1.4b–D1.4c): Model MTP speed-up files (`mtp-*.gguf`).
+export const downloadSpeedupFile = (modelId: number) =>
+  invoke<void>("download_speedup_file", { modelId });
+export const forgetUnreadableSpeedupFile = (modelId: number) =>
+  invoke<void>("forget_unreadable_speedup_file", { modelId });
+
+// 0.6.0 (D5.3a): Measure a model across every usable graphics engine in turn.
+export const testEngineSpeeds = (path: string) =>
+  invoke<import("./types").EngineSpeedReport>("test_engine_speeds", { path });
+export const stopEngineSpeedTest = () => invoke<void>("stop_engine_speed_test");
+export function onEngineSpeedProgress(
+  handler: (p: import("./types").EngineSpeedProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").EngineSpeedProgress>("engine-speed-progress", (e) => handler(e.payload));
+}

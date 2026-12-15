@@ -35,6 +35,8 @@ pub(crate) use page::{FILE_CHECK_WAIT, RATE_LIMIT, RateLimit};
 pub(crate) use page::{page_kind, template_flags};
 // 0.0.7 (P2): which image file a load uses, ones that could not be read, downloading one.
 pub mod image_file;
+// 0.6.0 (D1.4b–D1.4c): MTP speed-up files (mtp-*.gguf), unreadable stamps, downloading one.
+pub mod speedup_file;
 
 const HF_TOKEN_KEY: &str = "hf-token";
 const SETTING_MODELS_DIR: &str = "modelsDir";
@@ -665,6 +667,7 @@ async fn start_group(
     catalog_id: Option<String>,
     facts: Option<(crate::dto::HubFacts, Option<u64>)>,
     image_files: Option<Vec<models::RepoFile>>,
+    speedup_files: Option<Vec<models::RepoFile>>,
 ) -> AppResult<String> {
     let dir = models_dir(app).await;
     std::fs::create_dir_all(&dir).map_err(|e| {
@@ -703,7 +706,9 @@ async fn start_group(
         parameters: facts.as_ref().and_then(|(_, p)| *p),
         hub: facts.map(|(h, _)| h),
         image_file_for: None,
+        speedup_file_for: None,
         image_files,
+        speedup_files,
         generator: None,
         file_only: false,
         lora: None,
@@ -769,6 +774,9 @@ pub async fn download_start(
     // 0.0.7 (P2 review M2): the repository's image files, saved with the model so Installed
     // can offer one later without asking Hugging Face.
     let image_files = Some(classified.projectors.clone());
+    // 0.6.0 (D1.4b): save the repository's mtp- speed-up files for offline offering (never
+    // downloaded automatically, OD-35).
+    let speedup_files = (!classified.speedups.is_empty()).then_some(classified.speedups.clone());
     start_group(
         &app,
         &detail.id,
@@ -779,6 +787,7 @@ pub async fn download_start(
         None,
         Some(facts),
         image_files,
+        speedup_files,
     )
     .await
 }
@@ -797,6 +806,8 @@ pub async fn download_catalog_entry(app: AppHandle, entry_id: String) -> AppResu
     let facts = compare::catalog_download_facts(&live, entry).await;
     // 0.0.7 (P2 review M2): the catalog names the image file that goes with the model.
     let image_files = Some(entry.mmproj.iter().cloned().collect());
+    // 0.6.0 (D1.4b): save the catalog entry's offered speed-up file without downloading it.
+    let speedup_files = entry.speedup.clone().map(|s| vec![s]);
     start_group(
         &app,
         &entry.repo,
@@ -807,6 +818,7 @@ pub async fn download_catalog_entry(app: AppHandle, entry_id: String) -> AppResu
         Some(entry_id),
         facts,
         image_files,
+        speedup_files,
     )
     .await
 }
@@ -842,7 +854,7 @@ pub async fn list_downloads(
 /// The app's JSON stored in `models.gguf_summary`.
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct StoredSummary {
+pub(super) struct StoredSummary {
     #[serde(default)]
     architecture: Option<String>,
     #[serde(default)]
@@ -871,7 +883,7 @@ struct StoredSummary {
     parameters: Option<u64>,
     /// The catalog entry it was downloaded from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    catalog_id: Option<String>,
+    pub(super) catalog_id: Option<String>,
     /// The file's path in its Hugging Face repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repo_file: Option<String>,
@@ -917,6 +929,28 @@ struct StoredSummary {
     /// downloading it again could help when it cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     projector_sha256: Option<String>,
+    /// 0.6.0 (D1.4b): the repository's `mtp-*.gguf` speed-up files saved at download time,
+    /// offered offline when a person switches Faster replies on.
+    #[serde(
+        default,
+        deserialize_with = "lenient_vec_files",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(super) speedup: Vec<models::RepoFile>,
+    /// 0.6.0 (D1.4c): speed-up files that could not be read with this model, skipped on
+    /// later loads until they change or the user forgets the stamp.
+    #[serde(
+        default,
+        deserialize_with = "lenient_stamps",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(super) unreadable_speedups: Vec<image_file::FileStamp>,
+    /// 0.6.0 (D1.4b): the speed-up file the app downloaded for this model itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) downloaded_speedup: Option<String>,
+    /// 0.6.0 (D1.4b): the SHA-256 published for the downloaded speed-up file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) speedup_sha256: Option<String>,
 }
 
 /// Reads the saved image files of a repository leniently (see [`lenient_hub`]).
@@ -926,6 +960,16 @@ where
 {
     let v = <Option<serde_json::Value> as serde::Deserialize>::deserialize(d)?;
     Ok(v.and_then(|v| serde_json::from_value(v).ok()))
+}
+
+/// Reads a saved list of `RepoFile` entries leniently, falling back to an empty list.
+fn lenient_vec_files<'de, D>(d: D) -> Result<Vec<models::RepoFile>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = <Option<serde_json::Value> as serde::Deserialize>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default())
 }
 
 /// Reads the image files remembered as unreadable leniently (see [`lenient_hub`]).
@@ -961,6 +1005,8 @@ pub struct SavedFacts {
     pub image_files: Option<Vec<models::RepoFile>>,
     /// 0.0.7 (P2 review M1): the SHA-256 published for the image file downloaded with it.
     pub projector_sha256: Option<String>,
+    /// 0.6.0 (D1.4b): the repository's `mtp-*.gguf` speed-up files when it was downloaded.
+    pub speedup_files: Option<Vec<models::RepoFile>>,
 }
 
 impl SavedFacts {
@@ -971,6 +1017,7 @@ impl SavedFacts {
             && self.parameters.is_none()
             && self.image_files.is_none()
             && self.projector_sha256.is_none()
+            && self.speedup_files.is_none()
     }
 }
 
@@ -1048,6 +1095,12 @@ async fn register_installed_in(
         .as_ref()
         .map(|b| b.unreadable_projectors.clone())
         .unwrap_or_default();
+    let unreadable_speedups = before
+        .as_ref()
+        .map(|b| b.unreadable_speedups.clone())
+        .unwrap_or_default();
+    let downloaded_speedup = before.as_ref().and_then(|b| b.downloaded_speedup.clone());
+    let speedup_sha256 = before.as_ref().and_then(|b| b.speedup_sha256.clone());
     let before_projector = before.as_ref().and_then(|b| b.projector.clone());
     let saved = match before {
         Some(before) => SavedFacts {
@@ -1057,6 +1110,7 @@ async fn register_installed_in(
             parameters: before.parameters,
             image_files: before.repo_image_files,
             projector_sha256: before.projector_sha256,
+            speedup_files: (!before.speedup.is_empty()).then_some(before.speedup),
         },
         None => saved,
     };
@@ -1100,6 +1154,10 @@ async fn register_installed_in(
         embedding_length,
         repo_image_files: saved.image_files,
         projector_sha256,
+        speedup: saved.speedup_files.unwrap_or_default(),
+        unreadable_speedups,
+        downloaded_speedup,
+        speedup_sha256,
     };
     let id = store
         .upsert_model(ModelInput {
@@ -1167,6 +1225,17 @@ pub struct InstalledModelDto {
     /// file, and how many files it leaves because another installed model uses them.
     pub only_image_outside: bool,
     pub kept_in_use: usize,
+    /// 0.6.0 (D1.4b): usable speed-up file (`mtp-*.gguf`) on disk beside this model, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speedup_path: Option<String>,
+    /// 0.6.0 (D1.4b): offered `mtp-*.gguf` speed-up file from saved listing or catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speedup_offer: Option<speedup_file::SpeedupOffer>,
+    /// 0.6.0 (D1.4c): true when the model's speed-up file on disk is remembered as unreadable.
+    pub speedup_unreadable: bool,
+    /// 0.6.0 (D5.2a): measured reply and prompt speeds per engine on this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_speed: Option<crate::model_speed::MeasuredSpeedDto>,
 }
 
 #[tauri::command]
@@ -1185,6 +1254,11 @@ pub async fn list_installed_models(
     let models_dir = models_dir(&app).await;
     let in_use = InUse::of(&all);
     let gen_files = app_model_files(&state.store, &models_dir).await?;
+    let catalog = current_catalog(&app).await;
+    let defaults = crate::load_settings::read_defaults(&state.store)
+        .await
+        .settings;
+    let probed = state.runtime.probed_backends();
     // 0.3.0 (F7): what each file's own first bytes say about its kind and layout, read once
     // in a session and off this thread; the list never waits for a slow disk.
     let kinds = file_check::local_kinds(
@@ -1212,6 +1286,18 @@ pub async fn list_installed_models(
             ModelSource::Import => DeletePreview::default(),
         };
         let image = image_file::choice_of_row(&m.path, &stored);
+        let cat_speedup =
+            speedup_file::catalog_entry_for(&catalog, &m, &stored).and_then(|e| e.speedup.as_ref());
+        let speedup = speedup_file::choice_of_row(&m.path, &m.file_name, &stored, cat_speedup);
+        let measured_speed = crate::model_speed::read_for_model(
+            &state.store,
+            &m.file_name,
+            m.size_bytes,
+            &defaults,
+            probed.as_deref(),
+            speedup.path.is_some(),
+        )
+        .await;
         out.push(InstalledModelDto {
             id: m.id.0,
             path: m.path.clone(),
@@ -1238,6 +1324,10 @@ pub async fn list_installed_models(
             kept_outside: preview.outside,
             only_image_outside: preview.only_image_outside,
             kept_in_use: preview.in_use,
+            speedup_path: speedup.path,
+            speedup_offer: speedup.offer,
+            speedup_unreadable: speedup.unreadable,
+            measured_speed,
         });
     }
     Ok(out)
@@ -1663,6 +1753,7 @@ fn removal_plan_with(
         ..Removal::default()
     };
     files.extend(out.image.clone());
+    files.extend(stored.downloaded_speedup.map(PathBuf::from));
     for file in files {
         let Ok(real) = dunce::canonicalize(&file) else {
             continue;
@@ -1850,6 +1941,7 @@ fn files_used(m: &store::ModelRecord) -> Vec<PathBuf> {
     let stored: StoredSummary = serde_json::from_value(m.gguf_summary.clone()).unwrap_or_default();
     let mut files = shard_siblings(model);
     files.extend(stored.projector.map(PathBuf::from));
+    files.extend(stored.downloaded_speedup.map(PathBuf::from));
     files.extend(image_file::beside(model));
     files
 }
@@ -2922,6 +3014,29 @@ mod tests {
         // Unknown facts are left out of what is saved.
         let json = serde_json::to_value(&old).unwrap();
         for key in ["hub", "catalogId", "repoFile", "parameters", "expertCount"] {
+            assert!(json.get(key).is_none(), "{key}");
+        }
+    }
+
+    /// [0.6.0 D1.4b] A row saved before 0.6.0 reads with empty speed-up fields and omits them.
+    #[test]
+    fn old_stored_summary_reads_with_no_speedup() {
+        let old: StoredSummary = serde_json::from_value(serde_json::json!({
+            "architecture": "qwen3", "quantization": "Q4_K_M", "contextLength": 40960,
+            "templateTools": true, "isMoe": false, "projector": null
+        }))
+        .unwrap();
+        assert!(old.speedup.is_empty());
+        assert!(old.unreadable_speedups.is_empty());
+        assert!(old.downloaded_speedup.is_none());
+        assert!(old.speedup_sha256.is_none());
+        let json = serde_json::to_value(&old).unwrap();
+        for key in [
+            "speedup",
+            "unreadableSpeedups",
+            "downloadedSpeedup",
+            "speedupSha256",
+        ] {
             assert!(json.get(key).is_none(), "{key}");
         }
     }

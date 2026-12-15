@@ -5176,7 +5176,9 @@ dependencies = [
 name = "runtime"
 version = "0.5.2"
 dependencies = [
+ "base64 0.22.1",
  "futures-util",
+ "http",
  "libc",
  "net",
  "process-wrap",
@@ -5188,6 +5190,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "tokio-util",
  "tracing",
  "voice",

@@ -1507,7 +1507,20 @@ class DictationDocs(unittest.TestCase):
 
     def test_the_five_commands_are_listed_and_granted_to_the_main_window(self):
         listed = [line.strip() for line in read("src-tauri/commands.list").splitlines() if line.strip().startswith("dictate_")]
-        self.assertEqual(listed, ["dictate_status", "dictate_download", "dictate_remove", "dictate_transcribe", "dictate_cancel"])
+        self.assertEqual(
+            listed,
+            [
+                "dictate_status",
+                "dictate_download",
+                "dictate_remove",
+                "dictate_transcribe",
+                "dictate_cancel",
+                "dictate_live_start",
+                "dictate_live_append",
+                "dictate_live_commit",
+                "dictate_live_cancel",
+            ],
+        )
         main = read("src-tauri/capabilities/main.json")
         text = self.part("ARCHITECTURE.md")
         for command in listed:
@@ -2308,6 +2321,32 @@ class MeasurementsSheet(unittest.TestCase):
                 for row in rows:
                     cell = [part.strip() for part in row.strip().strip("|").split("|")][setting]
                     self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
+
+    def test_the_sheet_has_the_after_tables(self):
+        """0.6.0 F8.4: the measurements sheet has the three after-blocks (D1 step 2, D2, D8)
+        below the baseline tables, with the same run columns and owner commands."""
+        sections = self.sections(read(self.PATH))
+        required_blocks = (
+            ("After D1 step 2", ("spec_speed", "SPEC_MODE=mtp", "M-A", "M-C")),
+            ("After D2", ("D2.5", "old build", "M-A", "M-D")),
+            ("After D8", ("voice_speed", "M-E", "M-F", "Diagnostics")),
+        )
+        for prefix, tokens in required_blocks:
+            with self.subTest(prefix):
+                matches = [h for h in sections if h.startswith(f"## {prefix}")]
+                self.assertEqual(len(matches), 1, f"{self.PATH}: expected one heading starting '## {prefix}'")
+                lines = sections[matches[0]]
+                body = flat("\n".join(lines))
+                for tok in tokens:
+                    self.assertIn(tok, body, f"{prefix}: must mention {tok}")
+                headers = [line for line in lines if line.startswith("|") and self.RUNS[0] in line]
+                self.assertTrue(headers, f"{prefix}: needs at least one measurement table with {self.RUNS}")
+                for header in headers:
+                    cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                    start = cells.index(self.RUNS[0])
+                    self.assertEqual(cells[start : start + len(self.RUNS)], list(self.RUNS))
+                    for column in self.COLUMNS:
+                        self.assertIn(column, cells, f"{prefix}: table missing {column}")
 
 
 COMMENT_OR_LITERAL = re.compile(r"//|/\*|[\"']")

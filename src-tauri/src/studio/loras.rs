@@ -434,7 +434,9 @@ pub(crate) async fn prepare_lora_download(
         hub: None,
         parameters: None,
         image_file_for: None,
+        speedup_file_for: None,
         image_files: None,
+        speedup_files: None,
         generator: None,
         file_only: false,
         lora: Some(LoraGroup {

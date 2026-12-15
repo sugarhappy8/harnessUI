@@ -533,4 +533,40 @@ describe("ModelPicker: facts, fit cache and fixed width (0.6.0 B11)", () => {
     expect(drawn.textContent).toMatch(/Q5_K_M\.gguf$/);
     expect(cut.querySelector(".sr-only")?.textContent).toBe(longName);
   });
+
+  it("D5.2b: shows measured speed on local models (single engine and multi-engine)", async () => {
+    ipcMock.modelLoadInfo.mockResolvedValue(fitResponse("green"));
+    useApp.setState({
+      modelOptions: [
+        {
+          ref: "local:/models/one.gguf",
+          label: "one.gguf",
+          source: "local",
+          contextLength: null,
+          measuredSpeed: {
+            entries: [{ backend: "vulkan", replyTps: 30, promptTps: 200, stale: false }],
+            stale: false,
+          },
+        },
+        {
+          ref: "local:/models/two.gguf",
+          label: "two.gguf",
+          source: "local",
+          contextLength: null,
+          measuredSpeed: {
+            entries: [
+              { backend: "rocm", replyTps: 56, promptTps: 500, stale: false },
+              { backend: "vulkan", replyTps: 48, promptTps: 400, stale: false },
+            ],
+            stale: false,
+          },
+        },
+      ],
+    });
+    await openMenu();
+    const menu = screen.getByRole("menu");
+    expect(menu.textContent).toContain("on this computer");
+    expect(menu.textContent).toContain("with ROCm");
+    expect(menu.textContent).toContain("with Vulkan");
+  });
 });

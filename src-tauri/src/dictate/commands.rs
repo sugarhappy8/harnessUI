@@ -137,6 +137,87 @@ pub async fn dictate_cancel(
     Ok(())
 }
 
+/// Resolves the installed speech model (refreshing from disk if it finished downloading recently).
+async fn resolve_speech_model(
+    app: &AppHandle,
+    state: &AppState,
+) -> AppResult<models::InstalledModel> {
+    match models::installed(&state.store).await? {
+        Some(model) => Ok(model),
+        None => {
+            let catalog = crate::hub::current_catalog(app).await;
+            let models_dir = crate::hub::models_dir(app).await;
+            let offered = models::offered(&catalog);
+            models::refresh_installed(&state.store, &models_dir, offered.as_ref())
+                .await?
+                .ok_or_else(errors::no_model)
+        }
+    }
+}
+
+/// [0.6.0 D7.2] Opens a live WebSocket transcription session `id` against the local speech engine.
+#[tauri::command]
+pub async fn dictate_live_start(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<DictateEngine>>,
+    live: State<'_, super::live::LiveSessions>,
+    id: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    if !transcribe::valid_request_id(&id) {
+        return Err(transcribe::bad_header("request id"));
+    }
+    let model = resolve_speech_model(&app, &state).await?;
+    live.start(&app, &engine, &model.files(), id).await
+}
+
+/// [0.6.0 D7.2] Appends one 16 kHz mono 16-bit PCM chunk (at most 64 KiB) to live session `id`.
+#[tauri::command]
+pub async fn dictate_live_append(
+    window: tauri::WebviewWindow,
+    live: State<'_, super::live::LiveSessions>,
+    id: String,
+    pcm: Vec<u8>,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    if !transcribe::valid_request_id(&id) {
+        return Err(transcribe::bad_header("request id"));
+    }
+    live.append(&id, &pcm)
+}
+
+/// [0.6.0 D7.2] Commits live session `id` and returns the cleaned final transcript.
+#[tauri::command]
+pub async fn dictate_live_commit(
+    window: tauri::WebviewWindow,
+    live: State<'_, super::live::LiveSessions>,
+    id: String,
+) -> AppResult<DictateText> {
+    only_main_window(window.label())?;
+    if !transcribe::valid_request_id(&id) {
+        return Err(transcribe::bad_header("request id"));
+    }
+    let text = live.commit(&id).await?;
+    Ok(DictateText { text })
+}
+
+/// [0.6.0 D7.2] Cancels live session `id` and closes its loopback WebSocket.
+#[tauri::command]
+pub async fn dictate_live_cancel(
+    window: tauri::WebviewWindow,
+    live: State<'_, super::live::LiveSessions>,
+    id: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    if !transcribe::valid_request_id(&id) {
+        return Err(transcribe::bad_header("request id"));
+    }
+    live.cancel(&id);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     /// Every dictation command.
@@ -146,6 +227,10 @@ mod tests {
         "dictate_remove",
         "dictate_transcribe",
         "dictate_cancel",
+        "dictate_live_start",
+        "dictate_live_append",
+        "dictate_live_commit",
+        "dictate_live_cancel",
     ];
 
     /// The names of the `#[tauri::command]` functions in `source`'s product code.

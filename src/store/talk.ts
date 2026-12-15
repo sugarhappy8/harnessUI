@@ -99,6 +99,8 @@ export interface TalkState {
   level: number;
   /** The panel's one line: what it is doing, or why it paused. */
   line: string;
+  /** [0.6.0 D7.3] Partial words heard so far during a live speech session (memory only). */
+  liveWords: string;
   /** Shown in place of `line` while set (A8.1): "I didn't catch that" for `NOTICE_MS` after words
    *  the engine made up from a short sound were dropped. Shown, never spoken; `null` otherwise. */
   notice: string | null;
@@ -134,12 +136,24 @@ export const TURNING_TIMEOUT_MS = 60_000;
 /** "I didn't catch that" stays this long after words are dropped as made up (A8.1). */
 export const NOTICE_MS = 2_500;
 
+/** [0.6.0 D7.3] An in-flight live WebSocket speech session for the utterance being heard. */
+interface LiveUtterance {
+  id: string;
+  ready: Promise<boolean>;
+  failed: boolean;
+  ended: boolean;
+}
+
 /** Counts Talks begun, paused and ended: an answer for an earlier count acts on nothing. */
 let epoch = 0;
 let ctrl: AbortController | null = null;
 let listener: Listener | null = null;
 /** The transcription on its way, for `cancel`. */
 let request: string | null = null;
+/** [0.6.0 D7.3] Active live session being fed chunks while hearing. */
+let live: LiveUtterance | null = null;
+/** [0.6.0 D7.3] Live session id currently committing during `turning`, for cancel. */
+let committingLiveId: string | null = null;
 let lastId = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let turningTimer: ReturnType<typeof setTimeout> | null = null;
@@ -292,6 +306,22 @@ function hear(on: boolean): void {
   listener?.pauseHearing(!on);
 }
 
+/** [0.6.0 D7.3] Detaches and returns the active live utterance, if any. */
+function detachLive(): LiveUtterance | null {
+  const cur = live;
+  live = null;
+  if (cur) cur.ended = true;
+  return cur;
+}
+
+/** [0.6.0 D7.3] Cancels the active live session, if any. */
+function cancelLive(): void {
+  const cur = detachLive();
+  if (cur && !cur.failed) {
+    void dictateCommands().liveCancel?.(cur.id).catch(() => undefined);
+  }
+}
+
 /** Lets the microphone go, cancels the transcription, clears the timers. */
 function letGo(): void {
   clearIdle();
@@ -301,6 +331,7 @@ function letGo(): void {
   ctrl = null;
   listener?.close();
   listener = null;
+  cancelLive();
   cancelTurning();
   quietStop?.();
   before = null;
@@ -317,6 +348,8 @@ function cancelTurning(): void {
   turningTimer = null;
   if (request !== null) void dictateCommands().cancel(request).catch(() => undefined);
   request = null;
+  if (committingLiveId !== null) void dictateCommands().liveCancel?.(committingLiveId).catch(() => undefined);
+  committingLiveId = null;
 }
 
 /** The transcription on its way answered: nothing left to cancel or to time out. */
@@ -324,6 +357,7 @@ function turned(): void {
   if (turningTimer !== null) clearTimeout(turningTimer);
   turningTimer = null;
   request = null;
+  committingLiveId = null;
 }
 
 /** The speech engine's answer for a sound with no words in it (src-tauri/src/dictate/errors.rs). */
@@ -431,7 +465,15 @@ export const useTalk = create<TalkState>()((set, get) => {
     }
     const notice = phase === "listening" ? get().notice : null;
     if (notice === null) clearNotice();
-    set({ phase, pausedBy: null, pauseFix: null, line: line ?? lineOf(phase), notice });
+    const keepLive = phase === "hearing" || phase === "turning";
+    set({
+      phase,
+      pausedBy: null,
+      pauseFix: null,
+      line: line ?? lineOf(phase),
+      notice,
+      ...(keepLive ? {} : { liveWords: "" }),
+    });
   }
 
   /** Shows `text` in place of the line for `NOTICE_MS`, on screen only (A8.1). */
@@ -479,7 +521,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     // Off first, so the reading stopped here is not taken for the turn's end.
     talkFollow(false);
     if (phase !== "needs" && phase !== "checking") useReadAloud.getState().stop();
-    set({ phase: "paused", pausedBy: by, pauseFix: fix, line, level: 0, notice: null });
+    set({ phase: "paused", pausedBy: by, pauseFix: fix, line, liveWords: "", level: 0, notice: null });
   }
 
   /** Listening again (or, under an approval card, once it is answered). */
@@ -502,6 +544,7 @@ export const useTalk = create<TalkState>()((set, get) => {
   function interrupt(to: "hearing" | "listening"): void {
     const chatId = get().chatId;
     utter += 1;
+    cancelLive();
     cancelTurning();
     // The reply stopped here is not waited for any more: its end says nothing.
     turn = null;
@@ -521,11 +564,62 @@ export const useTalk = create<TalkState>()((set, get) => {
     const phase = get().phase;
     if (phase !== "listening" && phase !== "hearing" && phase !== "turning") return;
     utter += 1;
+    cancelLive();
     cancelTurning();
     turn = newTurn(since);
     go("thinking");
     // Pausing during an utterance cancels it (the phase is set first).
     hear(false);
+  }
+
+  /** [0.6.0 D7.3] Opens a live loopback WebSocket transcription session for the utterance starting now. */
+  function beginLive(mine: number): void {
+    cancelLive();
+    set({ liveWords: "" });
+    const cmds = dictateCommands();
+    if (!cmds.liveStart || !cmds.liveAppend || !cmds.liveCommit) return;
+    lastId += 1;
+    const id = `talk-live-${Date.now().toString(36)}-${lastId}`;
+    const session: LiveUtterance = {
+      id,
+      ready: Promise.resolve(false),
+      failed: false,
+      ended: false,
+    };
+    live = session;
+    session.ready = cmds
+      .liveStart(id)
+      .then(() => {
+        if (epoch !== mine || session.ended || live !== session) {
+          void cmds.liveCancel?.(id).catch(() => undefined);
+          return false;
+        }
+        return true;
+      })
+      .catch(() => {
+        session.failed = true;
+        if (live === session) set({ liveWords: "" });
+        return false;
+      });
+  }
+
+  /** [0.6.0 D7.3] Streams one 16 kHz mono Int16 chunk to the active live session (memory only). */
+  function pushLiveChunk(pcm: Int16Array): void {
+    const session = live;
+    const cmds = dictateCommands();
+    if (!session || session.failed || session.ended || !cmds.liveAppend) return;
+    const copy = new Uint8Array(pcm.byteLength);
+    copy.set(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+    void session.ready.then((ok) => {
+      if (!ok || session.failed || session.ended || live !== session) return;
+      return cmds.liveAppend!(session.id, copy).catch(() => {
+        session.failed = true;
+        if (live === session) {
+          void cmds.liveCancel?.(session.id).catch(() => undefined);
+          set({ liveWords: "" });
+        }
+      });
+    });
   }
 
   /** Decides what follows Talk's reply once it is no longer written: a failure pauses; else,
@@ -567,7 +661,7 @@ export const useTalk = create<TalkState>()((set, get) => {
   /** Opens the microphone and listens. */
   async function open(mine: number): Promise<void> {
     stopNeedWatch();
-    set({ phase: "checking", pausedBy: null, pauseFix: null, line: TALK.checking, needs: [] });
+    set({ phase: "checking", pausedBy: null, pauseFix: null, line: TALK.checking, liveWords: "", needs: [] });
     talkFollow(true);
     const c = new AbortController();
     ctrl = c;
@@ -586,6 +680,9 @@ export const useTalk = create<TalkState>()((set, get) => {
         signal: c.signal,
         onLost: (err) => {
           if (epoch === mine) pause(TALK.micFailed(micWords(err)), "failure", "retry");
+        },
+        onSpeechChunk: (pcm) => {
+          if (epoch === mine) pushLiveChunk(pcm);
         },
       });
     } catch (err) {
@@ -616,21 +713,31 @@ export const useTalk = create<TalkState>()((set, get) => {
         return;
       case "start":
         strictStart = strictOn;
-        if (phase === "listening") go("hearing");
-        else if (phase === "speaking") interrupt("hearing");
+        if (phase === "listening") {
+          go("hearing");
+          beginLive(mine);
+        } else if (phase === "speaking") {
+          interrupt("hearing");
+          beginLive(mine);
+        }
         return;
       case "cancel":
+        cancelLive();
+        set({ liveWords: "" });
         if (phase === "hearing") go("listening");
         else if (phase === "waiting" && before === "hearing") before = "listening";
         return;
       case "end":
-      case "limit":
-        if (phase === "hearing" || phase === "listening") void transcribe(mine, e.audio);
+      case "limit": {
+        const liveSession = detachLive();
+        if (phase === "hearing" || phase === "listening") void transcribe(mine, e.audio, liveSession);
+        else if (liveSession && !liveSession.failed) void dictateCommands().liveCancel?.(liveSession.id).catch(() => undefined);
         return;
+      }
     }
   }
 
-  async function transcribe(mine: number, audio: Int16Array): Promise<void> {
+  async function transcribe(mine: number, audio: Int16Array, liveSession: LiveUtterance | null): Promise<void> {
     go("turning");
     hear(false);
     utter += 1;
@@ -643,26 +750,52 @@ export const useTalk = create<TalkState>()((set, get) => {
       turningTimer = null;
       if (current()) pause(TALK.turningTimeout, "timeout", "retry");
     }, TURNING_TIMEOUT_MS);
-    let text: string;
-    try {
-      const bytes = new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength);
-      ({ text } = await dictateCommands().transcribe(bytes, "pcm16k", id));
-    } catch (err) {
-      if (!current()) return;
-      // A sound with no words in it (a cough, a laugh, a door): the engine answers that it heard
-      // none, as `dictate_nothing_heard`. That is no failure: as for no words, back to listening.
-      if (toErrorInfo(err).code === NOTHING_HEARD) {
-        turned();
-        toListening();
-        approvalsChanged();
+    let text: string | null = null;
+    // [0.6.0 D7.3] Prefer committing the live session; on any live error fall back cleanly to
+    // one-shot `transcribe` using the audio VAD already holds in memory.
+    const cmds = dictateCommands();
+    if (liveSession && !liveSession.failed && cmds.liveCommit) {
+      try {
+        const ok = await liveSession.ready;
+        if (!current()) {
+          if (ok) void cmds.liveCancel?.(liveSession.id).catch(() => undefined);
+          return;
+        }
+        if (ok && !liveSession.failed) {
+          committingLiveId = liveSession.id;
+          const res = await cmds.liveCommit(liveSession.id);
+          committingLiveId = null;
+          if (!current()) return;
+          text = res.text;
+        }
+      } catch {
+        committingLiveId = null;
+        liveSession.failed = true;
+        void cmds.liveCancel?.(liveSession.id).catch(() => undefined);
+      }
+    }
+    if (text === null) {
+      try {
+        const bytes = new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength);
+        ({ text } = await cmds.transcribe(bytes, "pcm16k", id));
+      } catch (err) {
+        if (!current()) return;
+        // A sound with no words in it (a cough, a laugh, a door): the engine answers that it heard
+        // none, as `dictate_nothing_heard`. That is no failure: as for no words, back to listening.
+        if (toErrorInfo(err).code === NOTHING_HEARD) {
+          turned();
+          toListening();
+          approvalsChanged();
+          return;
+        }
+        cancelTurning();
+        pause(TALK.heardFailed(noticeText(err) ?? ""), "failure", "retry");
         return;
       }
-      cancelTurning();
-      pause(TALK.heardFailed(noticeText(err) ?? ""), "failure", "retry");
-      return;
     }
     if (!current()) return;
     turned();
+    set({ liveWords: "" });
     const ms = (audio.length / SAMPLE_RATE) * 1000;
     const drop = dropReason(text, ms, strictStart);
     if (drop !== null) {
@@ -884,6 +1017,27 @@ export const useTalk = create<TalkState>()((set, get) => {
       onReadingStarted(readingStarted),
       onReadingEnded(readingEnded),
     ];
+    // [0.6.0 D7.3] Subscribe to partial live speech words for the whole Talk session.
+    const cmds = dictateCommands();
+    if (cmds.onLiveDelta) {
+      let alive = true;
+      let stopDelta: (() => void) | null = null;
+      void cmds
+        .onLiveDelta((delta) => {
+          if (!alive || !live || live.failed || live.id !== delta.id) return;
+          const next = delta.text.trim();
+          if (next) set({ liveWords: next });
+        })
+        .then((unlisten) => {
+          if (alive) stopDelta = unlisten;
+          else unlisten();
+        })
+        .catch(() => undefined);
+      watching.push(() => {
+        alive = false;
+        stopDelta?.();
+      });
+    }
   }
 
   return {
@@ -892,6 +1046,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     pauseFix: null,
     level: 0,
     line: "",
+    liveWords: "",
     notice: null,
     needs: [],
     chatId: null,
@@ -906,7 +1061,17 @@ export const useTalk = create<TalkState>()((set, get) => {
       const mine = epoch;
       letGo();
       stopNeedWatch();
-      set({ phase: "checking", pausedBy: null, pauseFix: null, line: TALK.checking, needs: [], level: 0, notice: null, chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId });
+      set({
+        phase: "checking",
+        pausedBy: null,
+        pauseFix: null,
+        line: TALK.checking,
+        liveWords: "",
+        needs: [],
+        level: 0,
+        notice: null,
+        chatId: phase === "off" ? useApp.getState().activeChatId : get().chatId,
+      });
       const voice = useVoice.getState();
       /** The voice models, read after Settings → Voice when Voice has not read it yet, so the
        *  model the store chooses as it reads them is the saved default (and a model that arrives
@@ -922,7 +1087,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       if (epoch !== mine || get().phase !== "checking") return;
       const needs = currentNeeds();
       if (needs.length > 0) {
-        set({ phase: "needs", line: TALK.needs, needs });
+        set({ phase: "needs", line: TALK.needs, liveWords: "", needs });
         watchNeeds();
         return;
       }
@@ -938,7 +1103,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       stopWatching();
       talkFollow(false);
       if (phase !== "needs" && phase !== "checking" && phase !== "paused") useReadAloud.getState().stop();
-      set({ phase: "off", pausedBy: null, pauseFix: null, level: 0, line: "", notice: null, needs: [], chatId: null });
+      set({ phase: "off", pausedBy: null, pauseFix: null, level: 0, line: "", liveWords: "", notice: null, needs: [], chatId: null });
     },
 
     tap() {

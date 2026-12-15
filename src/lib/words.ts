@@ -37,6 +37,7 @@ import type {
   GpuUse,
   LoadFailure,
   LoadStage,
+  MeasuredSpeed,
   MemoryBar,
   ModelBusy,
   OffloadPreview,
@@ -60,6 +61,20 @@ export const BACKEND_WORDS: Record<BackendKind, string> = {
   metal: "Apple graphics (Metal)",
   cpu: "Processor only (slower)",
 };
+
+/** Short backend names for speed comparisons and verdicts (0.6.0 D5). */
+const BACKEND_SHORT: Record<BackendKind, string> = {
+  vulkan: "Vulkan",
+  cuda: "CUDA",
+  rocm: "ROCm",
+  metal: "Metal",
+  cpu: "Processor",
+};
+
+/** Short display name for a backend kind ("Vulkan", "ROCm", "CUDA", "Metal", "Processor"). */
+export function backendShortWords(kind: string): string {
+  return (BACKEND_SHORT as Record<string, string | undefined>)[kind] ?? kind;
+}
 
 /** A backend name as the runtime reports it (`vulkan`), in plain words; null is Auto. */
 export function backendWords(kind: string | null): string {
@@ -130,6 +145,8 @@ export const LOAD_FAILURE_WORDS: Record<LoadFailure["code"], string> = {
   context_too_large: "ran out of memory",
   // [0.0.7 P2] Never a reason to step down; listed so every failure has words.
   image_file_invalid: "could not read the image file",
+  // [0.6.0 D1.4c] Never a reason to step down; listed so every failure has words.
+  speedup_file_invalid: "could not read the speed-up file",
   unknown: "stopped while loading",
 };
 
@@ -181,6 +198,8 @@ export function loadStageWords(stage: LoadStage): string {
       return "Reading the model file";
     case "readingImageReader":
       return "Loading the image reader";
+    case "readingSpeedUp":
+      return "Reading the speed-up file";
     case "loading":
       return "Getting ready";
     case "restarting":
@@ -197,6 +216,8 @@ export function loadStageWords(stage: LoadStage): string {
       return "Trying again without Fast attention";
     case "retryingWithoutImageFile":
       return "Trying again without the image file";
+    case "retryingWithoutSpeedUp":
+      return "Trying again without the speed-up file";
   }
 }
 
@@ -209,6 +230,7 @@ export function adjustmentWords(stage: LoadStage): string | null {
     case "starting":
     case "readingModel":
     case "readingImageReader":
+    case "readingSpeedUp":
     case "loading":
       return null;
     case "restarting":
@@ -244,6 +266,8 @@ export function adjustmentWords(stage: LoadStage): string | null {
       return "Fast attention doesn't work with this graphics card, so it was turned off for this load.";
     case "retryingWithoutImageFile":
       return stage.memory ? IMAGE_FILE_WORDS.loadedWithoutMemory : IMAGE_FILE_WORDS.loadedWithout;
+    case "retryingWithoutSpeedUp":
+      return SPEEDUP_WORDS.loadedWithout;
   }
 }
 
@@ -577,6 +601,68 @@ export const HELP = {
 
 // [0.5.0 D1.1] Faster replies: the row's label in Settings for this model (help line: HELP.fasterReplies).
 export const FASTER_REPLIES_LABEL = "Faster replies";
+
+// [0.6.0 D1.5] Faster replies with a model's own `mtp-*.gguf` speed-up file.
+export const SPEEDUP_WORDS = {
+  loadedWithout: "The model loaded without its speed-up file, which could not be read.",
+  installedAvailable: "This model has a speed-up file for Faster replies",
+  helpWithFile:
+    "Lets the model draft several words at once with its speed-up file and keep the ones it agrees with, so every reply can come sooner. Changing it reloads the model.",
+  downloadSize: (size: string) =>
+    `This model has a ${size} speed-up file; it is downloaded when you switch this on.`,
+  memorySize: (size: string) =>
+    `The speed-up file adds about ${size} to the memory this model needs.`,
+  speedCompare: (withTps: number, withoutTps: number) =>
+    `${capitalise(wordsPerSecond(withTps))} with Faster replies, ${wordsPerSecond(withoutTps)} without it.`,
+  unreadableNotice:
+    "The speed-up file did not work last time, so this model now loads without it.",
+  useAgain: "Use the speed-up file again",
+} as const;
+
+// [0.6.0 D5.2b] Measured reply speed shown before loading a model (ModelPicker & Installed).
+export const MODEL_SPEED = {
+  onThisComputer: (tps: number) => `${capitalise(wordsPerSecond(tps))} on this computer`,
+  withEngine: (tps: number, engine: string) => `${capitalise(wordsPerSecond(tps))} with ${engine}`,
+  stale: "Measured before a settings change",
+} as const;
+
+/** Formats a model's measured reply speed for ModelPicker and Installed rows (0.6.0 D5.2b). */
+export function measuredSpeedLine(
+  speed: MeasuredSpeed | null | undefined,
+): { text: string; stale: boolean } | null {
+  if (!speed || speed.entries.length === 0) return null;
+  if (speed.entries.length === 1) {
+    const only = speed.entries[0]!;
+    return { text: MODEL_SPEED.onThisComputer(only.replyTps), stale: speed.stale || only.stale };
+  }
+  const text = speed.entries
+    .map((e) => MODEL_SPEED.withEngine(e.replyTps, backendShortWords(e.backend)))
+    .join(" · ");
+  return { text, stale: speed.stale };
+}
+
+// [0.6.0 D5.3b] Measuring a model across multiple graphics engines in Settings → Local models.
+export const ENGINE_SPEED = {
+  button: "Measure each engine",
+  help: "Loads the model on each graphics engine in turn and times it. It takes a few minutes, and nothing changes unless you choose.",
+  progress: (engine: string, step: number, total: number) =>
+    `Measuring ${engine} (${step} of ${total})…`,
+  stop: "Stop",
+  repliesFaster: (engine: string, percent: number) => `Replies: ${engine} is ${percent}% faster.`,
+  readingFaster: (engine: string, percent: number) =>
+    `Reading long prompts: ${engine} is ${percent}% faster.`,
+  close: (what: string) => `${what}: about the same on both.`,
+  repliesLabel: "Replies",
+  readingLabel: "Reading long prompts",
+  switchToEngine: (engine: string) => `Use ${engine}`,
+  keepEngine: (engine: string) => `Keep ${engine}`,
+  failed: (engine: string) => `${engine} could not load this model.`,
+  busy: "Finish the reply, Talk or the Studio picture first.",
+  pickModel: "Model to measure",
+  noModel: "Install a chat model first to measure each engine.",
+  replySpeed: (tps: number) => `Replies: ${wordsPerSecond(tps)}`,
+  promptSpeed: (tps: number) => `Reading long prompts: ${wordsPerSecond(tps)}`,
+} as const;
 
 /** The label of the graphics setting; Macs say "Use Apple graphics" (D4). */
 export function gpuLabel(apple: boolean): string {
@@ -4327,6 +4413,8 @@ export const TALK = {
   allowAllWarning: "Allow all is on: what Talk hears can change files and run most commands without asking.",
   /** [0.5.0 A10] The button beside either warning: puts this chat back in Ask first. */
   askFirstHere: "Ask first for this chat",
+  /** [0.6.0 D7.3] Screen-reader label for the partial live words shown under the circle. */
+  liveWordsLabel: "Words heard so far",
 } as const;
 
 /** [0.5.0 B1] The chat header in a narrow window: one row, the rest in More. */
