@@ -13,7 +13,9 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
-vi.mock("./RuntimeIndicator", () => ({ RuntimeIndicator: () => null }));
+vi.mock("./RuntimeIndicator", () => ({
+  RuntimeIndicator: (p: { quiet?: boolean }) => <span data-testid="runtime" data-quiet={p.quiet ? "1" : "0"} />,
+}));
 // The Tools panel says what the chat tells it about the model.
 vi.mock("./ToolsPanel", () => ({
   ToolsPanel: (p: { nCtx: number | null; unsupported?: boolean }) => (
@@ -150,14 +152,40 @@ const ANSWERED: MessageDto[] = [1, 2].map((id) => ({
 describe("the message box after Unload to free memory", () => {
   afterEach(cleanup);
 
-  it("says the model was unloaded and how to load it again", () => {
-    expect(show(stopped("/models/a.gguf"))).toBe(
-      "The model was unloaded to free memory. Choose Load at the top to load it again.",
-    );
+  it("B3: the box says Load a model to continue. after Unload to free memory", () => {
+    expect(show(stopped("/models/a.gguf"))).toBe("Load a model to continue.");
   });
 
-  it("keeps the plain not-loaded text when nothing was unloaded by the user", () => {
-    expect(show(stopped(null))).toBe("The model is not loaded. Pick it again from the list above.");
+  it("B3: the box says Load a model to continue. when nothing was loaded", () => {
+    expect(show(stopped(null))).toBe("Load a model to continue.");
+  });
+
+  it("B3: while a model unloads, no card shows and the box keeps Pick it again from the list above.", () => {
+    expect(show({ ...holding("ready", A), state: "stopping" })).toBe(
+      "The model is not loaded. Pick it again from the list above.",
+    );
+    expect(document.querySelector("[data-model-gate]")).toBeNull();
+  });
+
+  it("B3: the header is quiet exactly while the card shows", () => {
+    const check = (rt: RuntimeStatus, ref: string | null, expectQuiet: boolean) => {
+      show(rt, ref);
+      expect(screen.getByTestId("runtime").getAttribute("data-quiet")).toBe(expectQuiet ? "1" : "0");
+      expect(document.querySelector("[data-model-gate]") !== null).toBe(expectQuiet);
+      cleanup();
+    };
+    check(holding("ready", A), `local:${B}`, true);
+    check(holding("starting", A), `local:${B}`, true);
+    check(holding("failed", A), `local:${B}`, true);
+    check(stopped(null), `local:${B}`, true);
+    check(holding("ready", B), `local:${B}`, false);
+    check(holding("starting", B), `local:${B}`, false);
+    check(holding("ready", A), "remote:1:m", false);
+    useApp.setState({
+      modelOptions: [{ ref: `local:${B}`, label: "b.gguf", source: "local", contextLength: null, cantOpen: true }],
+    });
+    check(holding("ready", A), `local:${B}`, false);
+    useApp.setState({ modelOptions: [] });
   });
 });
 
@@ -183,9 +211,10 @@ describe("the message box of a chat whose model can't be used", () => {
     expect(show(holding("ready", A), `local:${B}`)).toBe(words);
   });
 
+  // B3: retargeted to Load a model to continue.
   it("leaves every other chat's words as they were", () => {
     dim(`local:${B}`);
-    expect(show(stopped(null))).toBe("The model is not loaded. Pick it again from the list above.");
+    expect(show(stopped(null))).toBe("Load a model to continue.");
   });
 });
 
@@ -228,10 +257,11 @@ describe("the message box after the chat's own model failed to load", () => {
 describe("the message box in a chat whose model is not the one loaded", () => {
   afterEach(cleanup);
 
+  // B3: retargeted to Load a model to continue. (the card above names the model).
   it.each(["ready", "starting", "failed"] as const)(
-    "names the chat's model and points at Load while another model is %s",
+    "asks to load a model while another model is %s",
     (state) => {
-      expect(show(holding(state, A), `local:${B}`)).toBe("b.gguf is not loaded. Use a button above.");
+      expect(show(holding(state, A), `local:${B}`)).toBe("Load a model to continue.");
     },
   );
 
@@ -241,12 +271,13 @@ describe("the message box in a chat whose model is not the one loaded", () => {
     expect(show(holding("starting", B), `local:${B}`)).toBe("The model is still loading…");
   });
 
-  it("names the model by its file name, with hidden characters as codes", () => {
-    expect(show(holding("ready", A), "local:C:\\models\\b.gguf")).toBe("b.gguf is not loaded. Use a button above.");
+  // B3: retargeted — the model's name and hidden characters now show in the card above the box.
+  it("names the model in the card above the box, with hidden characters as codes", () => {
+    expect(show(holding("ready", A), "local:C:\\models\\b.gguf")).toBe("Load a model to continue.");
+    expect(document.querySelector("[data-model-gate]")?.textContent).toContain("b.gguf");
     cleanup();
-    expect(show(holding("ready", A), "local:/models/b\u202Egnp.gguf")).toBe(
-      "b\\u{202E}gnp.gguf is not loaded. Use a button above.",
-    );
+    expect(show(holding("ready", A), "local:/models/b\u202Egnp.gguf")).toBe("Load a model to continue.");
+    expect(document.querySelector("[data-model-gate]")?.textContent).toContain("b\\u{202E}gnp.gguf");
   });
 
   it("leaves a chat on an endpoint as it was, whatever the local model does", () => {
@@ -356,9 +387,10 @@ describe("the message box while a switch to the chat's model runs", () => {
     expect(ipcMock.modelBusy).not.toHaveBeenCalled();
   });
 
-  it("still names the chat's model as not loaded when the switch loads another chat's model", async () => {
+  // B3: retargeted to Load a model to continue.
+  it("still asks to load a model when the switch loads another chat's model", async () => {
     useWaiting.setState({ change: null, kind: "switch", path: "/models/c.gguf" });
-    expect(await shown(holding("ready", A))).toBe("b.gguf is not loaded. Use a button above.");
+    expect(await shown(holding("ready", A))).toBe("Load a model to continue.");
   });
 
   it("says the model changes when the reply ends while the switch waits for it", async () => {
@@ -385,18 +417,15 @@ describe("the message box while a switch to the chat's model runs", () => {
     expect(await shown({ ...holding("ready", A), state: "stopping" })).toBe("The model is still loading…");
   });
 
+  // B3: retargeted to Load a model to continue.
   it("keeps the not-loaded words when the change that waits is not a switch to this chat's model", async () => {
     // A reload of the loaded model waits.
     useWaiting.setState({ change: "reload", kind: "reload", path: null });
-    expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe(
-      "b.gguf is not loaded. Use a button above.",
-    );
+    expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe("Load a model to continue.");
     cleanup();
     // A switch to another chat's model waits.
     useWaiting.setState({ change: "switch", kind: "switch", path: "/models/c.gguf" });
-    expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe(
-      "b.gguf is not loaded. Use a button above.",
-    );
+    expect(await shown({ ...holding("ready", A), reloadWaiting: true })).toBe("Load a model to continue.");
   });
 });
 

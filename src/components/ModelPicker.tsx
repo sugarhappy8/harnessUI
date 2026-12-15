@@ -9,6 +9,7 @@ import { localModelName, modelRefName } from "../lib/modelName";
 import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
+import { CutName, useCutNames } from "./studio/CutName";
 import { FOCUS_RING } from "./ui/styles";
 
 /** The header button's words and its tooltip (the file name, when a catalog name stands for it). */
@@ -85,6 +86,8 @@ export function ModelPicker() {
   const named = loaded ?? labelFor(current, modelOptions);
   const shownName = visiblePath(named.text);
   const shownTitle = visiblePath(named.title);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [chipCut = shownName] = useCutNames(buttonRef, "chip", [shownName], 40);
   // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
   // loaded and ready on this computer, grey while it is not (also while it loads: the line
   // beside the chip says so), and the accent for an endpoint's model, which nothing here loads.
@@ -114,6 +117,7 @@ export function ModelPicker() {
     >
       <DropdownMenu.Trigger asChild>
         <button
+          ref={buttonRef}
           type="button"
           className={
             // [0.0.6 header-layout] Gives way to the ready line beside it only down to 12
@@ -137,9 +141,7 @@ export function ModelPicker() {
           title={shownTitle}
         >
           {dot && <span data-model-dot aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />}
-          <span data-model-name className="line-clamp-1 break-all">
-            {shownName}
-          </span>
+          <CutName mark="chip" full={shownName} shown={chipCut} title={shownTitle} data-model-name />
           <ChevronDown size={12} className="shrink-0 text-fg-muted" aria-hidden />
         </button>
       </DropdownMenu.Trigger>

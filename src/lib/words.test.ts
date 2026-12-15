@@ -2190,19 +2190,26 @@ describe("[0.4.0 A3] no dead ends in chat", () => {
     const { CHAT_WORDS } = await import("./words");
     const g = CHAT_WORDS.modelGate;
     const all = [
-      g.notLoaded("b.gguf"),
-      g.load("b.gguf"),
+      g.uses("b.gguf"),
+      g.useInstead("a.gguf"),
       g.loadHint("b.gguf"),
-      g.continueWith("a.gguf"),
+      g.loadHintFree("b.gguf"),
       g.continueHint("a.gguf"),
-      CHAT_WORDS.notLoadedBox("b.gguf"),
     ];
     for (const text of all) {
       expect(text).toMatch(/[ab]\.gguf/);
       expect(text).not.toMatch(/context|LLM|!/i);
     }
-    expect(g.load("b.gguf")).toBe("Load b.gguf");
-    expect(g.continueWith("a.gguf")).toBe("Continue with a.gguf");
+    expect(g.uses("b.gguf")).toBe("This chat uses b.gguf.");
+    expect(g.useInstead("a.gguf")).toBe("Use a.gguf instead");
+  });
+
+  it("B3: the card's button and the box's placeholder never point above or to the top", async () => {
+    const { CHAT_WORDS } = await import("./words");
+    expect(CHAT_WORDS.modelGate.loadIt).toBe("Load it");
+    expect(CHAT_WORDS.loadToContinue).toBe("Load a model to continue.");
+    expect(CHAT_WORDS.modelGate.loadIt).not.toMatch(/above|at the top/i);
+    expect(CHAT_WORDS.loadToContinue).not.toMatch(/above|at the top/i);
   });
 
   it("the too-long actions are the words the roadmap names", async () => {

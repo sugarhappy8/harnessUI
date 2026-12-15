@@ -1490,4 +1490,63 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     expect(document.querySelector("[data-header-status='ready']")).toBeTruthy();
     expect(document.querySelector("[data-header-status='readyNote']")).toBeNull();
   });
+
+  it("B3: quiet, the not-loaded line shows no words and no Load, keeps its title, and keeps the Model menu", async () => {
+    useApp.setState({ runtime: status(), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator quiet />);
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    const quietEl = document.querySelector("[data-header-quiet]") as HTMLElement;
+    expect(quietEl).toBeTruthy();
+    expect(quietEl.getAttribute("title")).toBe("Not loaded");
+    // Only sr-only text, no visible words.
+    const srOnly = quietEl.querySelector(".sr-only");
+    expect(srOnly?.textContent).toBe("Not loaded");
+    const menuBtn = screen.getByRole("button", { name: "Model menu" });
+    expect(menuBtn.textContent?.trim()).toBe("");
+    await openMenu();
+    const unloadItem = screen.getByRole("menuitem", { name: /Unload a\.gguf to free memory/ });
+    await click(unloadItem);
+    expect(ipcMock.unloadModel).toHaveBeenCalledWith(true);
+
+    // Nothing loaded: no button at all.
+    cleanup();
+    useApp.setState({
+      runtime: status({ state: "stopped", modelPath: null, modelName: null, nCtx: null }),
+      detail: chat(B),
+      modelOptions: [],
+    });
+    render(<RuntimeIndicator quiet />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(document.querySelector("[title='Not loaded']")).toBeTruthy();
+  });
+
+  it("B3: quiet with a change waiting keeps the waiting line and its Cancel", async () => {
+    useWaiting.setState({ change: "switch", kind: "switch" });
+    useApp.setState({ runtime: status({ reloadWaiting: true }), detail: chat(B), modelOptions: [] });
+    await act(async () => {
+      render(<RuntimeIndicator quiet />);
+    });
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Changes the model when the reply ends");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("B3: compact and quiet, the header draws the quiet line in place of the status chip; a waiting change keeps the Waiting chip", async () => {
+    useApp.setState({ runtime: status(), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator compact quiet />);
+    expect(document.querySelector("[data-header-status]")).toBeNull();
+    expect(document.querySelector("[data-header-quiet]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Model menu" })).toBeTruthy();
+    cleanup();
+
+    // Waiting change keeps the Waiting chip, whose popover renders Status quiet + waiting line.
+    useWaiting.setState({ change: "switch", kind: "switch" });
+    useApp.setState({ runtime: status({ reloadWaiting: true }), detail: chat(B), modelOptions: [] });
+    render(<RuntimeIndicator compact quiet />);
+    const chip = screen.getByRole("button", { name: "Waiting" });
+    expect(chip.getAttribute("data-header-status")).toBe("waiting");
+    await click(chip);
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
 });

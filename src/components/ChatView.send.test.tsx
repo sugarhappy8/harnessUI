@@ -482,7 +482,8 @@ describe("a picture attached for a model that can't read pictures", () => {
     show(chat(1, `local:${B}`), ready(A, { vision: false }));
     attach();
     expect(screen.queryByText(REASON)).toBeNull();
-    expect(box().placeholder).toBe("b.gguf is not loaded. Use a button above.");
+    // B3: retargeted to Load a model to continue.
+    expect(box().placeholder).toBe("Load a model to continue.");
     expect(sendButton().disabled).toBe(true);
     cleanup();
     // The chat's own model is still loading: what it reads is not known yet.

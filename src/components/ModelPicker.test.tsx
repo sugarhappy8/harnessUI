@@ -91,6 +91,7 @@ describe("ModelPicker: a gear on each local model", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  // B3.2: retargeted to middle-cut CutName (room 40 in jsdom).
   it("keeps room for about 12 characters of the model's name, with the whole name as its tooltip (header-layout)", async () => {
     const name = "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf";
     useApp.setState({
@@ -114,17 +115,72 @@ describe("ModelPicker: a gear on each local model", () => {
       render(<ModelPicker />);
     });
     const button = screen.getByRole("button", { name: "Model for this chat" });
-    // The button's text is the name alone (the menu has it whole too); its tooltip says it whole.
-    expect(button.textContent).toBe(name);
     expect(button.title).toBe(name);
-    // A crowded header never squeezes it below 12 characters and the ellipsis (jsdom has no
-    // layout: the e2e scenario header-layout measures it, also with the Panel open). A longer
-    // name ends in an ellipsis on one line, and the header wraps its buttons onto a second row
-    // before it shrinks the name further.
     expect(button.className.split(" ")).toContain("min-w-[9.75rem]");
     const shown = button.querySelector("[data-model-name]") as HTMLElement;
-    expect(shown.textContent).toBe(name);
-    for (const c of ["line-clamp-1", "break-all"]) expect(shown.className.split(" ")).toContain(c);
+    expect(shown.getAttribute("data-cut")).toBe("chip");
+    expect(shown.getAttribute("title")).toBe(name);
+    const drawn = shown.querySelector('[aria-hidden="true"]:not([data-cut-sizer])') as HTMLElement;
+    expect(drawn.textContent).toMatch(/^Qwen3-Coder/);
+    expect(drawn.textContent).toMatch(/\.gguf$/);
+    expect(drawn.textContent).toContain("…");
+  });
+
+  it("B3: the chip cuts a long name in its middle, whole in its tooltip", async () => {
+    const name = "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf";
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:/models/${name}`,
+          systemPrompt: null,
+          leafMessageId: null,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [],
+        summary: null,
+      },
+    });
+    await act(async () => {
+      render(<ModelPicker />);
+    });
+    const shown = document.querySelector("[data-model-name]") as HTMLElement;
+    const drawn = shown.querySelector('[aria-hidden="true"]:not([data-cut-sizer])') as HTMLElement;
+    expect(drawn.textContent).toContain("…");
+    expect(drawn.textContent).toMatch(/Q5_K_M\.gguf$/);
+    expect(shown.getAttribute("title")).toBe(name);
+  });
+
+  it("B3: over a catalog model's name, the tooltip is still the file's name", async () => {
+    useApp.setState({
+      modelOptions: [
+        { ref: "local:/models/a.gguf", label: "a.gguf", source: "local", contextLength: null, friendlyName: "Fancy 4B" },
+      ],
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: "local:/models/a.gguf",
+          systemPrompt: null,
+          leafMessageId: null,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [],
+        summary: null,
+      },
+    });
+    await act(async () => {
+      render(<ModelPicker />);
+    });
+    const drawn = screen.getByText("Fancy 4B");
+    expect(drawn.closest("[title]")?.getAttribute("title")).toBe("a.gguf");
   });
 
   it("still picks a model by its name", async () => {

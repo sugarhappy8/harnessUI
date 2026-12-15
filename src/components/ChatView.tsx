@@ -14,7 +14,7 @@ import { CloudMark } from "./CloudMark";
 import { RuntimeIndicator } from "./RuntimeIndicator";
 import { UsageLine } from "./UsageLine";
 import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./MemoryErrorActions";
-import { ModelGate, modelLabel } from "./ModelGate";
+import { ModelGate, gateShows } from "./ModelGate";
 import { ToolsRefusedLine } from "./ToolsRefusedLine";
 import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ErrorBanner } from "./ErrorBanner";
@@ -468,6 +468,9 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
     !!runtime &&
     !mine &&
     (runtime.state === "ready" || runtime.state === "starting" || runtime.state === "failed");
+  // [0.5.0 B3.1] Shared show predicate: while ModelGate shows above the box, the header goes quiet,
+  // the box asks to load a model, and Load it takes the single main button slot (B3.4).
+  const gate = detail !== null && gateShows(modelRef, runtime, cantOpen, switching);
   let disabledReason: string | null = null;
   // [0.4.0 A3] A model that is loading holds Send back instead of refusing it: the message
   // waits in the box and goes out when the model is ready (Composer).
@@ -486,24 +489,16 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
   } else if (!modelRef) {
     disabledReason = "Choose a model above to start chatting";
     talkChatFix = "choose";
-  }
-  else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
+  } else if (switchWaits) disabledReason = switchWaitingReason(busyCounts);
   else if (switching) holdReason = STILL_LOADING;
   // [0.3.0 F7] A file this version cannot open: the header offers another model, not Load.
   else if (cantOpen && !(mine && runtime?.state === "ready")) {
     disabledReason = CANT_OPEN.messageBox;
     talkChatFix = "choose";
-  }
-  else if (otherModel) {
-    // The model as the header names it: its catalog name, else its file name.
-    const name = modelLabel(localPath, modelOptions);
-    disabledReason = CHAT_WORDS.notLoadedBox(name);
-    talkChatFix = "load";
+  } else if (gate) {
+    disabledReason = CHAT_WORDS.loadToContinue;
+    talkChatFix = otherModel || runtime?.unloadedPath ? "load" : "chooseOrLoad";
   } else if (modelRef.startsWith("local:") && runtime?.state === "starting") holdReason = STILL_LOADING;
-  else if (modelRef.startsWith("local:") && runtime?.state === "stopped" && runtime.unloadedPath) {
-    disabledReason = "The model was unloaded to free memory. Choose Load at the top to load it again.";
-    talkChatFix = "load";
-  }
   // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
   // own, else what the header offers (RuntimeIndicator: no Try again when it cannot work).
   else if (mine && runtime?.state === "failed") {
@@ -696,6 +691,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                 <CloudMark host={detail.chat.cloudHost} />
                 <RuntimeIndicator
                   compact
+                  quiet={gate}
                   extra={compactExtra}
                   used={used}
                   nCtx={nCtx}
@@ -791,7 +787,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
           >
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />
-            <RuntimeIndicator />
+            <RuntimeIndicator quiet={gate} />
           </div>
           {/* The usage line's row below @2xl; from @2xl its two parts are the grid's own, and
               the usage line fills its row without widening a column (`w-0 min-w-full`). */}
@@ -942,6 +938,7 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                         chatId={detail.chat.id}
                         localPath={localPath}
                         newest={m.id === lastAssistantId}
+                        main={!gate}
                       />
                     ) : undefined
                   }
@@ -1101,6 +1098,10 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
                       label: CHAT_WORDS.continue,
                       onClick: () => void continueTurn(detail.chat.id),
                       delayMs: INPUT_DELAY_MS,
+                      secondary:
+                        gate ||
+                        lastAssistant?.error?.code === "context_full" ||
+                        lastAssistant?.error?.code === "context_overflow",
                     }
               }
             />

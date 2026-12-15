@@ -2044,18 +2044,24 @@ export const CHAT_WORDS = {
    *  name and tooltip, with the shortcut that does the same (written as the sidebar's are).
    *  [0.5.0 B20.3] A function of the computer: "Show chats (Ctrl+B)", "Show chats (⌘B)" on a Mac. */
   showChatsFor: (mac: boolean) => `Show chats (${shortcut("Mod+B", mac)})`,
-  /** [0.4.0 A3] Above the message box when the chat's model is not the one loaded. */
+  /** [0.5.0 B3] Above the message box when the chat's model is not loaded. */
   modelGate: {
     group: "Model for this chat",
-    notLoaded: (name: string) => `${name} is not loaded.`,
-    load: (name: string) => `Load ${name}`,
+    /** [0.5.0 B3] The card's sentence: which model this chat uses. */
+    uses: (name: string) => `This chat uses ${name}.`,
+    /** [0.5.0 B3] The card's main button: loads the chat's own model. */
+    loadIt: "Load it",
     loadHint: (name: string) =>
       `Loads ${name} for this chat. The model that is loaded now is unloaded to make room.`,
-    continueWith: (name: string) => `Continue with ${name}`,
+    /** [0.5.0 B3] The tooltip of Load it when no other model is loaded or loading. */
+    loadHintFree: (name: string) => `Loads ${name} for this chat.`,
+    /** [0.5.0 B3] The card's link: switch this chat to the model that is loaded. */
+    useInstead: (name: string) => `Use ${name} instead`,
     continueHint: (name: string) => `Switches this chat to ${name} from now on. Nothing is loaded.`,
   },
-  /** [0.4.0 A3] The box's placeholder for the same state (the buttons above are the way out). */
-  notLoadedBox: (name: string) => `${name} is not loaded. Use a button above.`,
+  /** [0.5.0 B3] The box's placeholder while the card above it shows: the card says which model
+   *  and has Load it. */
+  loadToContinue: "Load a model to continue.",
   /** [0.4.0 A3] The visible word on the Regenerate button. */
   regenerate: "Regenerate",
   /** [0.5.0 A3.2] The visible word on the Continue button under the newest reply that was cut off

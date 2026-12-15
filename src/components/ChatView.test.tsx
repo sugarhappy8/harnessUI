@@ -1448,4 +1448,108 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
     // Nothing is stretched or hidden: the sentence is not left out of the picture, as the gate's is.
     expect(classes).not.toContain(`${short}:sr-only`);
   });
+
+  it("B3: the chat column never shows two main buttons at once", () => {
+    const mainButtons = () =>
+      [...document.querySelectorAll("main .btn-primary")].filter(
+        (b) => b.getAttribute("aria-label") !== "Send" && !(b.getAttribute("type") === "submit" && b.closest("form")),
+      );
+    const stepCap = {
+      code: "stepCap",
+      message: "The model reached the step limit for one turn.",
+      nextStep: "Choose Continue.",
+      details: "",
+    };
+    const A = "/models/a.gguf";
+    const B = "/models/b.gguf";
+    const readyA = { state: "ready", modelPath: A, modelName: "a.gguf" } as RuntimeStatus;
+
+    // Card + too-long newest reply + stopped turn -> only "Load it" is primary.
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${B}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "", tooLong)],
+        summary: null,
+      },
+      runtime: readyA,
+      stoppedTurns: { 1: stepCap },
+      generation: null,
+      runningTurn: null,
+      error: null,
+      approvals: [],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(mainButtons().map((b) => b.textContent?.trim())).toEqual(["Load it"]);
+    cleanup();
+
+    // Chat moved to A (no card), still too-long + stopped turn -> only "Summarise and continue in a new chat" is primary.
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${A}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "", tooLong)],
+        summary: null,
+      },
+      runtime: readyA,
+      stoppedTurns: { 1: stepCap },
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(mainButtons().map((b) => b.textContent?.trim())).toEqual(["Summarise and continue in a new chat"]);
+    cleanup();
+
+    // No error, only stopped turn -> only "Continue" is primary.
+    useApp.setState({
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: `local:${A}`,
+          systemPrompt: null,
+          leafMessageId: 2,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [message(1, "user", "hi"), message(2, "assistant", "done")],
+        summary: null,
+      },
+      runtime: readyA,
+      stoppedTurns: { 1: stepCap },
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(mainButtons().map((b) => b.textContent?.trim())).toEqual(["Continue"]);
+    useApp.setState({ stoppedTurns: {} });
+  });
 });

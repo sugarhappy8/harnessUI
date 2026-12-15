@@ -292,13 +292,14 @@ describe("ChatView header (0.5.0 B1.1)", () => {
   });
 
   it("B1: the status chip opens the model line with Load, Try again and Model settings…", async () => {
-    // Not loaded -> Load
+    // [0.5.0 B3.1] When another model is loaded and the card shows, the compact header is quiet
+    // (Model menu dots in place of the Not loaded chip) while the card has Load it; a waiting
+    // switch keeps the status chip popover with Load.
     useApp.setState({ detail: chatDetail({ modelRef: B_MODEL }) });
     await renderChat();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Not loaded" }));
-    });
-    expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+    expect(document.querySelector("[data-header-quiet]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Model menu" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load it" })).toBeTruthy();
 
     // Failed -> Try again and Model settings…
     cleanup();

@@ -276,6 +276,8 @@ function useClearRestartNoteAfterReply(): void {
 export function RuntimeIndicator(props: {
   /** [0.5.0 B1.1] Compact header: renders one slim chip opening the full status in a popover. */
   compact?: boolean;
+  /** [0.5.0 B3.1] Quiet not-loaded line while the ModelGate card shows above the message box. */
+  quiet?: boolean;
   /** [0.5.0 B1.1] Extra content drawn inside the compact popover (context meter and speed). */
   extra?: ReactNode;
   /** [0.5.0 B1.1] Used tokens for the compact chip's meter bar. */
@@ -290,13 +292,14 @@ export function RuntimeIndicator(props: {
     <>
       {props.compact ? (
         <StatusChip
+          quiet={props.quiet}
           extra={props.extra}
           used={props.used ?? null}
           nCtx={props.nCtx ?? null}
           meterTitle={props.meterTitle ?? null}
         />
       ) : (
-        <Status />
+        <Status quiet={props.quiet} />
       )}
       <ModelSettingsHost />
       <QuestionHost />
@@ -307,6 +310,7 @@ export function RuntimeIndicator(props: {
 /** [0.5.0 B1.1] Compact status chip: dot, optional short word, and mini bar or Gauge icon; opens a
  *  popover containing the full `Status` line plus `extra` (meter and speed). */
 function StatusChip(props: {
+  quiet?: boolean;
   extra?: ReactNode;
   used: number | null;
   nCtx: number | null;
@@ -335,6 +339,12 @@ function StatusChip(props: {
     hasExtra: Boolean(props.extra),
   });
   if (!status) return null;
+  // [0.5.0 B3.1] When quiet and not loaded, draw the quiet line (just the 24x24 Model menu dots
+  // or nothing visible) inline in place of the "Not loaded" status chip; a waiting change keeps
+  // the Waiting chip and passes `quiet` to its popover's Status.
+  if (props.quiet && status.kind === "notLoaded") {
+    return <Status quiet />;
+  }
   const meter = chipMeter(props.used, props.nCtx);
   const showMeter = status.word === null || meter.kind === "bar";
   const tipTitle = props.meterTitle ?? status.label;
@@ -373,7 +383,7 @@ function StatusChip(props: {
           className="enter z-50 rounded-xl border border-border bg-surface p-2 text-sm shadow-pop"
         >
           <div className="@container w-[36rem] max-w-[calc(100vw-2rem)] space-y-2">
-            {isLocal && <Status />}
+            {isLocal && <Status quiet={props.quiet} />}
             {props.extra}
           </div>
         </Popover.Content>
@@ -442,7 +452,7 @@ function WaitingLine(props: { words: string; onError: (err: unknown) => void }) 
   );
 }
 
-function Status() {
+function Status(props: { quiet?: boolean } = {}) {
   const runtime = useApp((s) => s.runtime);
   const modelOptions = useApp((s) => s.modelOptions);
   const detail = useApp((s) => s.detail);
@@ -785,7 +795,39 @@ function Status() {
       ? "Unloaded to free memory"
       : "Not loaded";
   const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
-  const notLoaded = (
+  const quiet = props.quiet === true && !cantOpen;
+  const quietMoreButton = `flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
+  const notLoaded = quiet ? (
+    // [0.5.0 B3.1] While the not-loaded card shows above the box, the header goes quiet: keep
+    // the title and sr-only words for screen readers and probes, and keep the 24x24 Model menu
+    // dots when another model is ready so its memory can still be freed from here.
+    <span
+      data-header-quiet
+      className="flex min-h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted"
+      title={stateWords}
+    >
+      <span className="sr-only">{stateWords}</span>
+      {runtime.state === "ready" && (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button type="button" aria-label="Model menu" className={quietMoreButton}>
+              <Ellipsis size={14} className="shrink-0" aria-hidden />
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
+              <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
+                <PowerOff size={14} aria-hidden />
+                <span className="min-w-0 wrap-anywhere">
+                  Unload <bdi dir="ltr">{visiblePath(runtimeModelText(runtime, modelOptions))}</bdi> to free memory
+                </span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      )}
+    </span>
+  ) : (
     // [0.3.0 C4] Never squeezed (`shrink-0`): the model's name beside it gives way first, so
     // the menu's button keeps its box and Load stays inside the header. [0.3.0 P1] As high as
     // the menu's button (`min-h-6`) with or without it, so a waiting line under it can put
