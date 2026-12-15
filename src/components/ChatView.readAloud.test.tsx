@@ -29,7 +29,10 @@ vi.mock("./ToolsPanel", () => ({ ToolsPanel: () => null }));
 vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null }));
 vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
 vi.mock("./UsageLine", () => ({ UsageLine: () => null }));
-vi.mock("./FolderChip", () => ({ FolderChip: () => null }));
+vi.mock("./FolderChip", async (original) => ({
+  ...(await original<typeof import("./FolderChip")>()),
+  FolderChip: () => null,
+}));
 vi.mock("./MessageItem", () => ({
   MessageItem: (p: { message: MessageDto }) => <div data-message={p.message.id}>{p.message.text}</div>,
 }));

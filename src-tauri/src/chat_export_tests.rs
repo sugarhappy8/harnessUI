@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::json;
-use store::{ArtifactAuthor, MessageId, MessageStatus, NewArtifact, NewAttachment, NewChat, NewMessage, NewSource};
+use store::{
+    ArtifactAuthor, MessageId, MessageStatus, NewArtifact, NewAttachment, NewChat, NewMessage,
+    NewSource,
+};
 
 struct TempDir(PathBuf);
 
@@ -110,8 +113,21 @@ fn web_source(url: &str, title: &str, site: &str) -> NewSource {
 #[tokio::test]
 async fn markdown_has_title_date_model_and_messages_in_order() {
     let store = Store::open_in_memory().unwrap();
-    let chat_id = make_chat(&store, "Trip plans", Some("local:/models/Qwen3-8B-Q4_K_M.gguf")).await;
-    let m1 = add_msg(&store, chat_id, None, Role::User, text_json("Plan Lisbon."), None).await;
+    let chat_id = make_chat(
+        &store,
+        "Trip plans",
+        Some("local:/models/Qwen3-8B-Q4_K_M.gguf"),
+    )
+    .await;
+    let m1 = add_msg(
+        &store,
+        chat_id,
+        None,
+        Role::User,
+        text_json("Plan Lisbon."),
+        None,
+    )
+    .await;
     let _m2 = add_msg(
         &store,
         chat_id,
@@ -127,9 +143,18 @@ async fn markdown_has_title_date_model_and_messages_in_order() {
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Markdown, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Markdown,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let md = to_markdown(&chat, &path, &parts, &opts, &words);
 
     assert!(md.starts_with("# Trip plans\n\nStarted "));
@@ -148,9 +173,33 @@ async fn markdown_has_title_date_model_and_messages_in_order() {
 async fn markdown_follows_the_shown_branch_only() {
     let store = Store::open_in_memory().unwrap();
     let chat_id = make_chat(&store, "Branch test", None).await;
-    let root = add_msg(&store, chat_id, None, Role::User, text_json("Question"), None).await;
-    let _old = add_msg(&store, chat_id, Some(root), Role::Assistant, text_json("Old branch answer"), None).await;
-    let active = add_msg(&store, chat_id, Some(root), Role::Assistant, text_json("Shown branch answer"), None).await;
+    let root = add_msg(
+        &store,
+        chat_id,
+        None,
+        Role::User,
+        text_json("Question"),
+        None,
+    )
+    .await;
+    let _old = add_msg(
+        &store,
+        chat_id,
+        Some(root),
+        Role::Assistant,
+        text_json("Old branch answer"),
+        None,
+    )
+    .await;
+    let active = add_msg(
+        &store,
+        chat_id,
+        Some(root),
+        Role::Assistant,
+        text_json("Shown branch answer"),
+        None,
+    )
+    .await;
     store.set_leaf(chat_id, active).await.unwrap();
 
     let chat = store.get_chat(chat_id).await.unwrap().unwrap();
@@ -158,9 +207,18 @@ async fn markdown_follows_the_shown_branch_only() {
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Markdown, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Markdown,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let md = to_markdown(&chat, &path, &parts, &opts, &words);
 
     assert!(md.contains("Shown branch answer"));
@@ -217,14 +275,26 @@ async fn markdown_links_attachments_by_relative_path() {
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    export_chat_to(&store, &[], &tz, chat_id.0, ExportFormat::Markdown, &opts, &words, &target)
-        .await
-        .unwrap();
+    export_chat_to(
+        &store,
+        &[],
+        &tz,
+        chat_id.0,
+        ExportFormat::Markdown,
+        &opts,
+        &words,
+        &target,
+    )
+    .await
+    .unwrap();
 
     let md = std::fs::read_to_string(&target).unwrap();
     assert!(md.contains("[beach photo.png](<Trip plans files/beach photo.png>)"));
     assert!(md.contains("[beach photo.png](<Trip plans files/beach photo (2).png>)"));
-    assert_eq!(std::fs::read(out_dir.join("Trip plans files/beach photo.png")).unwrap(), b"png-one");
+    assert_eq!(
+        std::fs::read(out_dir.join("Trip plans files/beach photo.png")).unwrap(),
+        b"png-one"
+    );
     assert_eq!(
         std::fs::read(out_dir.join("Trip plans files/beach photo (2).png")).unwrap(),
         b"png-two"
@@ -236,7 +306,15 @@ async fn markdown_links_attachments_by_relative_path() {
 async fn thinking_and_tool_lines_appear_only_when_chosen() {
     let store = Store::open_in_memory().unwrap();
     let chat_id = make_chat(&store, "Tools and thinking", None).await;
-    let m1 = add_msg(&store, chat_id, None, Role::User, text_json("Check files"), None).await;
+    let m1 = add_msg(
+        &store,
+        chat_id,
+        None,
+        Role::User,
+        text_json("Check files"),
+        None,
+    )
+    .await;
     let m2 = add_msg(
         &store,
         chat_id,
@@ -273,17 +351,36 @@ async fn thinking_and_tool_lines_appear_only_when_chosen() {
     let path = store.current_path(chat_id).await.unwrap();
     let tz = jiff::tz::TimeZone::UTC;
     let mut words = ExportWords::for_tests();
-    words.tool_names.insert("read_file".into(), "Read a file".into());
+    words
+        .tool_names
+        .insert("read_file".into(), "Read a file".into());
 
-    let off = ExportOptions { attachments: false, reasoning: false, tools: false };
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Markdown, &off, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let off = ExportOptions {
+        attachments: false,
+        reasoning: false,
+        tools: false,
+    };
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Markdown,
+        &off,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let md_off = to_markdown(&chat, &path, &parts, &off, &words);
     assert!(!md_off.contains("Let me think carefully."));
     assert!(!md_off.contains("Read a file"));
 
-    let on = ExportOptions { attachments: false, reasoning: true, tools: true };
+    let on = ExportOptions {
+        attachments: false,
+        reasoning: true,
+        tools: true,
+    };
     let md_on = to_markdown(&chat, &path, &parts, &on, &words);
     assert!(md_on.contains("> **Thinking**\n> Let me think carefully."));
     assert!(md_on.contains("Tool: Read a file - First real line"));
@@ -300,41 +397,12 @@ async fn html_escapes_raw_html() {
     let store = Store::open_in_memory().unwrap();
     let chat_id = make_chat(&store, "XSS test", None).await;
     let body = "Inline <script>alert(1)</script> and <img src=x onerror=alert(1)>.\n\n<div>one</div>\n<div>two</div>\n";
-    let _m1 = add_msg(&store, chat_id, None, Role::Assistant, text_json(body), None).await;
-
-    let chat = store.get_chat(chat_id).await.unwrap().unwrap();
-    let path = store.current_path(chat_id).await.unwrap();
-    let tz = jiff::tz::TimeZone::UTC;
-    let opts = default_opts();
-    let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Html, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
-    let html = to_html(&chat, &path, &parts, &opts, &words);
-
-    assert!(!html.contains("<script"));
-    assert!(!html.contains("<img"));
-    assert!(!Regex::new(r"<[^>]*\bonerror=").unwrap().is_match(&html));
-    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
-    assert!(html.contains("&lt;img src=x onerror=alert(1)&gt;"));
-    assert!(html.contains("<pre class=\"raw\">&lt;div&gt;one&lt;/div&gt;\n&lt;div&gt;two&lt;/div&gt;\n</pre>"));
-}
-
-// 6
-#[tokio::test]
-async fn html_has_the_csp_meta_and_no_external_url_in_src_or_href_attributes_except_http_links() {
-    let store = Store::open_in_memory().unwrap();
-    let chat_id = make_chat(&store, "CSP check", None).await;
-    let _ = store
-        .record_sources(chat_id, "q".into(), vec![web_source("https://example.org/doc", "Docs", "example.org")])
-        .await
-        .unwrap();
     let _m1 = add_msg(
         &store,
         chat_id,
         None,
         Role::Assistant,
-        text_json("See [docs](https://example.org/doc) [1] and ![pic](https://evil.test/track.png)."),
+        text_json(body),
         None,
     )
     .await;
@@ -344,9 +412,72 @@ async fn html_has_the_csp_meta_and_no_external_url_in_src_or_href_attributes_exc
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Html, &opts, PAGE_PICTURES_MAX, None)
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Html,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
+    let html = to_html(&chat, &path, &parts, &opts, &words);
+
+    assert!(!html.contains("<script"));
+    assert!(!html.contains("<img"));
+    assert!(!Regex::new(r"<[^>]*\bonerror=").unwrap().is_match(&html));
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(html.contains("&lt;img src=x onerror=alert(1)&gt;"));
+    assert!(html.contains(
+        "<pre class=\"raw\">&lt;div&gt;one&lt;/div&gt;\n&lt;div&gt;two&lt;/div&gt;\n</pre>"
+    ));
+}
+
+// 6
+#[tokio::test]
+async fn html_has_the_csp_meta_and_no_external_url_in_src_or_href_attributes_except_http_links() {
+    let store = Store::open_in_memory().unwrap();
+    let chat_id = make_chat(&store, "CSP check", None).await;
+    let _ = store
+        .record_sources(
+            chat_id,
+            "q".into(),
+            vec![web_source("https://example.org/doc", "Docs", "example.org")],
+        )
         .await
         .unwrap();
+    let _m1 = add_msg(
+        &store,
+        chat_id,
+        None,
+        Role::Assistant,
+        text_json(
+            "See [docs](https://example.org/doc) [1] and ![pic](https://evil.test/track.png).",
+        ),
+        None,
+    )
+    .await;
+
+    let chat = store.get_chat(chat_id).await.unwrap().unwrap();
+    let path = store.current_path(chat_id).await.unwrap();
+    let tz = jiff::tz::TimeZone::UTC;
+    let opts = default_opts();
+    let words = ExportWords::for_tests();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Html,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let html = to_html(&chat, &path, &parts, &opts, &words);
 
     assert!(html.starts_with(PAGE_HEAD));
@@ -386,9 +517,18 @@ async fn html_keeps_only_http_and_https_links() {
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Html, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Html,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let html = to_html(&chat, &path, &parts, &opts, &words);
 
     assert!(!html.contains("javascript:"));
@@ -396,7 +536,9 @@ async fn html_keeps_only_http_and_https_links() {
     assert!(!html.contains("<img"));
     assert!(html.contains("js"));
     assert!(html.contains("rel"));
-    assert!(html.contains("<a href=\"https://ex.com/a.png\" rel=\"noopener noreferrer\">remote</a>"));
+    assert!(
+        html.contains("<a href=\"https://ex.com/a.png\" rel=\"noopener noreferrer\">remote</a>")
+    );
     assert!(html.contains("&quot;onmouseover=&quot;"));
     assert!(html.contains("&quot;&gt;&#39;onfocus=1"));
     assert!(!html.contains(" onmouseover="));
@@ -478,12 +620,24 @@ async fn html_embeds_pictures_as_data_urls() {
     let opts = default_opts();
     let words = ExportWords::for_tests();
 
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Html, &opts, PRINT_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Html,
+        &opts,
+        PRINT_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let html = to_html(&chat, &path, &parts, &opts, &words);
 
-    assert!(html.contains(&format!("data:image/png;base64,{}", BASE64.encode(b"tiny-png"))));
+    assert!(html.contains(&format!(
+        "data:image/png;base64,{}",
+        BASE64.encode(b"tiny-png")
+    )));
     assert!(html.contains("alt=\"big1.png\""));
     assert!(html.contains("Picture left out (too big): big2.png"));
 }
@@ -519,9 +673,18 @@ async fn citations_link_to_the_source_list() {
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Html, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Html,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let html = to_html(&chat, &path, &parts, &opts, &words);
 
     assert!(html.contains("<a class=\"cite\" href=\"#source-2\">[2]</a>"));
@@ -535,7 +698,10 @@ async fn citations_link_to_the_source_list() {
 // 10
 #[test]
 fn file_names_drop_forbidden_characters_and_number_clashes() {
-    assert_eq!(file_stem("Trip: <Lisbon>/2026?*", "Chat"), "Trip Lisbon 2026");
+    assert_eq!(
+        file_stem("Trip: <Lisbon>/2026?*", "Chat"),
+        "Trip Lisbon 2026"
+    );
     assert_eq!(file_stem("CON", "Chat"), "CON_");
     assert_eq!(file_stem("con", "Chat"), "con_");
     assert_eq!(file_stem("", "Chat"), "Chat");
@@ -577,11 +743,12 @@ fn export_folder_refuses_the_apps_own_folders() {
     std::fs::create_dir_all(&ok_dir).unwrap();
     std::fs::write(&a_file, "hi").unwrap();
 
-    assert!(export_folder("relative/path", &[forbidden.clone()]).is_err());
-    assert!(export_folder(&tmp.path().join("missing").display().to_string(), &[forbidden.clone()]).is_err());
-    assert!(export_folder(&a_file.display().to_string(), &[forbidden.clone()]).is_err());
-    assert!(export_folder(&forbidden.display().to_string(), &[forbidden.clone()]).is_err());
-    assert!(export_folder(&inside.display().to_string(), &[forbidden.clone()]).is_err());
+    let forb = std::slice::from_ref(&forbidden);
+    assert!(export_folder("relative/path", forb).is_err());
+    assert!(export_folder(&tmp.path().join("missing").display().to_string(), forb).is_err());
+    assert!(export_folder(&a_file.display().to_string(), forb).is_err());
+    assert!(export_folder(&forbidden.display().to_string(), forb).is_err());
+    assert!(export_folder(&inside.display().to_string(), forb).is_err());
     assert!(export_folder(&ok_dir.display().to_string(), &[forbidden]).is_ok());
 }
 
@@ -705,7 +872,11 @@ async fn no_export_contains_a_secret() {
     let chat = store.get_chat(chat_id).await.unwrap().unwrap();
     let path = store.current_path(chat_id).await.unwrap();
     let tz = jiff::tz::TimeZone::UTC;
-    let opts = ExportOptions { attachments: false, reasoning: false, tools: true };
+    let opts = ExportOptions {
+        attachments: false,
+        reasoning: false,
+        tools: true,
+    };
     let words = ExportWords::for_tests();
     let parts = load_parts(
         &store,
@@ -792,13 +963,30 @@ async fn tool_lines_use_the_plain_names_the_window_sent() {
     let chat = store.get_chat(chat_id).await.unwrap().unwrap();
     let path = store.current_path(chat_id).await.unwrap();
     let tz = jiff::tz::TimeZone::UTC;
-    let opts = ExportOptions { attachments: false, reasoning: false, tools: true };
+    let opts = ExportOptions {
+        attachments: false,
+        reasoning: false,
+        tools: true,
+    };
     let mut words = ExportWords::for_tests();
-    words.tool_names.insert("read_file".into(), "Read a file".into());
-    words.tool_names.insert("mcp_search".into(), "Docs search".into());
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Markdown, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    words
+        .tool_names
+        .insert("read_file".into(), "Read a file".into());
+    words
+        .tool_names
+        .insert("mcp_search".into(), "Docs search".into());
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Markdown,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let md = to_markdown(&chat, &path, &parts, &opts, &words);
 
     assert!(md.contains("Tool: Read a file - ok1"));
@@ -853,9 +1041,18 @@ async fn a_source_that_is_not_a_web_page_shows_title_and_site_only() {
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Markdown, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Markdown,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
 
     let md = to_markdown(&chat, &path, &parts, &opts, &words);
     assert!(
@@ -884,12 +1081,20 @@ fn the_print_folder_is_never_inside_an_app_folder() {
 
     // Mac-like layout: cache outside forbidden -> <cache>/exports
     assert_eq!(
-        print_page_folder(Some(&mac_cache), &temp_dir, std::slice::from_ref(&local_data)),
+        print_page_folder(
+            Some(&mac_cache),
+            &temp_dir,
+            std::slice::from_ref(&local_data)
+        ),
         mac_cache.join("exports")
     );
     // Windows-like layout: cache equals local_data -> <temp>/harnessui-export
     assert_eq!(
-        print_page_folder(Some(&local_data), &temp_dir, std::slice::from_ref(&local_data)),
+        print_page_folder(
+            Some(&local_data),
+            &temp_dir,
+            std::slice::from_ref(&local_data)
+        ),
         temp_dir.join("harnessui-export")
     );
     // No cache dir -> <temp>/harnessui-export
@@ -934,7 +1139,15 @@ fn clearing_print_pages_deletes_only_chat_pages() {
 async fn artifacts_render_safely_in_html() {
     let store = Store::open_in_memory().unwrap();
     let chat_id = make_chat(&store, "Artifacts", None).await;
-    add_msg(&store, chat_id, None, Role::User, text_json("Make an artifact"), None).await;
+    add_msg(
+        &store,
+        chat_id,
+        None,
+        Role::User,
+        text_json("Make an artifact"),
+        None,
+    )
+    .await;
     store
         .create_artifact(NewArtifact {
             chat_id,
@@ -963,9 +1176,18 @@ async fn artifacts_render_safely_in_html() {
     let tz = jiff::tz::TimeZone::UTC;
     let opts = default_opts();
     let words = ExportWords::for_tests();
-    let parts = load_parts(&store, &[], &tz, &chat, ExportFormat::Html, &opts, PAGE_PICTURES_MAX, None)
-        .await
-        .unwrap();
+    let parts = load_parts(
+        &store,
+        &[],
+        &tz,
+        &chat,
+        ExportFormat::Html,
+        &opts,
+        PAGE_PICTURES_MAX,
+        None,
+    )
+    .await
+    .unwrap();
     let html = to_html(&chat, &path, &parts, &opts, &words);
 
     assert!(!html.contains("<script>"));

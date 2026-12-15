@@ -397,7 +397,10 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     useApp.setState({ runtime: runtimeReady({ thinking: true }), detail: chatDetail({ thinking: true }) });
     await renderChat();
     let menu = await openMore();
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent?.trim())).toEqual(["System prompt…"]);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent?.trim())).toEqual([
+      "System prompt…",
+      "Export chat…",
+    ]);
     const panelItem = within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" });
     expect(panelItem.getAttribute("aria-checked")).toBe("false");
     expect(within(menu).queryByRole("menuitem", { name: /Tools|Folder|Choose a folder/ })).toBeNull();

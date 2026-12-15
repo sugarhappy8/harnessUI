@@ -2,6 +2,30 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.5.2 (2026-12-15)
+
+Completes the remaining 0.5.0 polish and export items: chat export (Markdown, offline web page, PDF and Export all chats), calmer narrow and wide chat headers, an in-column *Not loaded* card, labelled message-box buttons with a first-use tip, a Text size setting (90–150%), month groups in the chat list, a clearer Talk pause screen and headphones tip, plainer first-run wording, preview fake data for four Settings pages, and the speculative-decoding speed benchmark.
+
+### Added
+- **Export a chat, and export all chats.** *More → Export chat…* in any chat exports the shown branch as **Markdown** (with a `<name> files` folder holding attached files and the newest version of each artifact when *Include attached files and artifacts* is ticked), a **Web page** (one self-contained offline `.html` file with embedded `data:` pictures, light/dark styling, language labels on code blocks, numbered source links, strict `default-src 'none'` CSP and escaped HTML), or **PDF** (printed from a hidden sandboxed iframe through the `harnessui-export-print` Trusted Types policy on Windows and Linux, falling back to your browser; opening your browser directly on macOS). Optional switches include the model's thinking and one-line tool summaries. *Settings → General → Your chats and data → Export all chats…* exports every chat (archived chats included) into a dated folder (`harnessUI chats YYYY-MM-DD`) with live progress and a summary of any chat that could not be saved. Nothing is sent over the network.
+- **Text size setting (90–150%).** *Settings → General → Text size* scales the app's text between 90%, 100%, 110%, 125% and 150%, applied before the first paint so the window never flashes at the wrong size. Every font size in the interface scales with it.
+- **First-use tips for Dictate, Talk and headphones.** Opening the chat for the first time shows a dismissible tip explaining *Dictate* and *Talk* (remembered once dismissed). Starting Talk for the first time shows a quiet one-time tip that headphones keep the microphone from hearing the reply.
+- **Month groups in the chat list.** Chats older than *Previous 7 days* now group under *Earlier this month* and each earlier month's name (with the year when from an earlier year), instead of one flat *Older* bucket.
+- **Speculative decoding benchmark (`crates/runtime/tests/spec_speed.rs`).** Adds an ignored hardware benchmark and a ~1,500-word prose fixture (`crates/runtime/tests/fixtures/spec_passage.txt`) plus commands, empty results tables and the +15% decision rule in `docs/dev/0.5.0/d1-faster-replies.md` for measuring `ngram-mod` on the owner's RX 9070 XT and M5.
+
+### Changed
+- **Calmer chat headers at narrow and wide widths.** Below `56rem` the chat header switches to a single compact row with a *More* menu (*Tools*, *Folder*, *Thinking*, *System prompt…*, *Panel beside the chat*, *Export chat…*, and usage) and a compact status chip, while keeping *Allow all*, *Full access*, *Whole computer* and the *Cloud* mark always visible. At wide widths *System prompt…*, *Panel beside the chat* and *Export chat…* sit inside *More*, *Tools* drops the `"(0)"` count when zero, the non-quiet *Load* button uses a bordered style, and the usage line stays readable at 12 px. Below 800 px the chat list folds by default, and Studio's top bar keeps to one row at 720 px.
+- **Not-loaded card and one main button in the chat column.** When a chat's local model is not loaded, an inline card above the message box offers *Load <model>* as the single main button and quiets the header's duplicate load control. Long model names cut cleanly in the middle with the full name in their tooltip.
+- **Labelled message-box chips and comfortable reading width.** Chat messages and the composer use a `45rem` reading column with 13.5 px (`0.84375rem`) code blocks. From `44rem` the message box shows *Attach*, *Dictate* and *Talk* beside their icons, and from `36rem` shows a single-line send hint.
+- **Clearer Talk panel.** Paused Talk states now show a calm heading, plain sentence and one-click fix button (*Load model*, *Choose a model*, or *Try again*); *End* sits at bottom centre during active phases; and in short windows (< 600 px) Talk shrinks its circle to 64 px and shows a two-line caption of the last exchange.
+- **Plainer first-run screen and Show chats tip.** First run now says *Use a model file from this computer*, moves quantization under the chosen model's *Details* fold, trims redundant lines, and styles *Skip for now* as a secondary button. When *Show chats* will close the Panel to make room, its tooltip and accessible description say so.
+- **Preview fake data for four Settings pages.** `e2e/preview/mock/ipc.ts` now returns realistic data for *Settings → Local models*, *MCP servers*, *Diagnostics* and *Computer use* (`i3`–`i6` screens in `e2e/preview/shoot.mjs`), and `e2e/scripted_agent.py` updates `p_header_layout` for *Panel beside the chat* in *More* and narrow folding.
+
+### Known limits
+- **Printing to PDF on Windows and macOS was checked by unit tests only.** The iframe print path (`printPage.ts` and its `harnessui-export-print` Trusted Types policy) and the macOS browser fallback (`open_export_in_browser`) were verified with Vitest and Rust unit tests on Linux, not in a live WebView2 print dialog on Windows or Safari/Chrome on macOS.
+- **Tool details in exports are one line each, and tool images are omitted.** Exported Markdown and web pages summarise each tool call on one line when *Include tool details* is ticked, and do not embed screenshots returned by tools.
+- **Real-window, hardware and screen-reader checks still wait on the owner.** Compact/wide headers, Text size, first run, Talk short-window captions, headphones tip, VoiceOver/NVDA announcements, the Linux WebDriver probe (`e2e/scripted_agent.py`), and the D1.2 `spec_speed.rs` measurements on the RX 9070 XT and M5 were verified through automated unit/integration suites and preview harnesses rather than interactive sessions on Windows or macOS hardware.
+
 ## 0.5.1 (2026-12-12)
 
 ### Fixed

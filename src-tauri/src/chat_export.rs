@@ -355,7 +355,7 @@ fn clean_stem_raw(raw: &str) -> String {
     let folded = one_line(&mapped);
     let trimmed = folded.trim_matches(|c: char| c == '.' || c == ' ');
     let cut: String = trimmed.chars().take(80).collect();
-    let cut = cut.trim_end_matches(|c: char| c == '.' || c == ' ');
+    let cut = cut.trim_end_matches(['.', ' ']);
     if cut.is_empty() {
         return String::new();
     }
@@ -395,9 +395,7 @@ fn safe_attachment_parts(file_name: &str, fallback_stem: &str) -> (String, Strin
         })
         .unwrap_or_default();
     let raw_stem = if !raw_ext.is_empty() {
-        p.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(file_name)
+        p.file_stem().and_then(|s| s.to_str()).unwrap_or(file_name)
     } else {
         file_name
     };
@@ -724,11 +722,11 @@ fn message_attachment_parts(content: &serde_json::Value) -> Vec<(i64, Option<Str
         let Some(kind) = p.get("type").and_then(|t| t.as_str()) else {
             continue;
         };
-        if kind == "image" || kind == "document" {
-            if let Some(id) = p.get("attachment_id").and_then(|v| v.as_i64()) {
-                let name = p.get("name").and_then(|v| v.as_str()).map(str::to_owned);
-                out.push((id, name, kind == "image"));
-            }
+        if (kind == "image" || kind == "document")
+            && let Some(id) = p.get("attachment_id").and_then(|v| v.as_i64())
+        {
+            let name = p.get("name").and_then(|v| v.as_str()).map(str::to_owned);
+            out.push((id, name, kind == "image"));
         }
     }
     out
@@ -861,7 +859,10 @@ pub async fn load_parts(
             let meta = tokio::fs::metadata(&src).await.map_err(|e| {
                 AppError::new(
                     "export_failed",
-                    format!("A file attached to this chat could not be read: {}.", att.file_name),
+                    format!(
+                        "A file attached to this chat could not be read: {}.",
+                        att.file_name
+                    ),
                     "Turn off Include attached files and artifacts, then export again.",
                     e.to_string(),
                 )
@@ -1031,7 +1032,10 @@ pub fn to_markdown(
     let date = format_date(chat.created_at, &parts.tz);
     if let Some(model) = model_display_name(chat, path) {
         let model = scrub(&model, parts, words);
-        out.push_str(&format!("{} {} · {} {}\n", words.started, date, words.model, model));
+        out.push_str(&format!(
+            "{} {} · {} {}\n",
+            words.started, date, words.model, model
+        ));
     } else {
         out.push_str(&format!("{} {}\n", words.started, date));
     }
@@ -1049,7 +1053,7 @@ pub fn to_markdown(
                 }
                 if let Some(res) = message_tool_result(&msg.content) {
                     let line = tool_line_for_result(&res, &call_names, parts, words);
-                    out.push_str("\n");
+                    out.push('\n');
                     out.push_str(&line);
                     out.push('\n');
                 }
@@ -1163,7 +1167,11 @@ pub fn to_markdown(
 /// Renders Markdown to safe HTML: raw HTML is escaped (HTML blocks inside `<pre class="raw">`),
 /// only `http://` / `https://` links are kept, model images never become `<img>`, fenced code
 /// blocks carry their language caption, and citations link to `#source-n`.
-fn render_safe_markdown(md: &str, known_sources: &HashSet<u32>, cited: &mut BTreeSet<u32>) -> String {
+fn render_safe_markdown(
+    md: &str,
+    known_sources: &HashSet<u32>,
+    cited: &mut BTreeSet<u32>,
+) -> String {
     let mut md_opts = Options::empty();
     md_opts.insert(Options::ENABLE_TABLES);
     md_opts.insert(Options::ENABLE_STRIKETHROUGH);
@@ -1272,7 +1280,9 @@ fn render_safe_markdown(md: &str, known_sources: &HashSet<u32>, cited: &mut BTre
                     for piece in pieces {
                         match piece {
                             CitePiece::Text(t) => {
-                                filtered.push(Event::Text(CowStr::Boxed(t.to_owned().into_boxed_str())));
+                                filtered.push(Event::Text(CowStr::Boxed(
+                                    t.to_owned().into_boxed_str(),
+                                )));
                             }
                             CitePiece::Cite(n) => {
                                 cited.insert(n);
@@ -1321,7 +1331,10 @@ pub fn to_html(
     } else {
         format!("{} {}", words.started, date)
     };
-    out.push_str(&format!("<p class=\"meta\">{}</p>\n</header>\n", attr(&meta)));
+    out.push_str(&format!(
+        "<p class=\"meta\">{}</p>\n</header>\n",
+        attr(&meta)
+    ));
 
     let known_sources = known_source_numbers(parts);
     let mut cited = BTreeSet::new();
@@ -1414,7 +1427,10 @@ pub fn to_html(
                     continue;
                 }
                 out.push_str("<article class=\"msg assistant\">\n");
-                out.push_str(&format!("<p class=\"role\">{}</p>\n", attr(&words.assistant)));
+                out.push_str(&format!(
+                    "<p class=\"role\">{}</p>\n",
+                    attr(&words.assistant)
+                ));
                 if let Some(r) = reasoning {
                     out.push_str(&format!(
                         "<details class=\"thinking\" open><summary>{}</summary>\n<div class=\"content\">\n",
@@ -1555,47 +1571,50 @@ pub async fn export_chat_to(
     let mut seen_att = HashSet::new();
     for msg in &path {
         for (att_id, _, _) in message_attachment_parts(&msg.content) {
-            if seen_att.insert(att_id) {
-                if let Some(pf) = parts.attachments.get(&att_id) {
-                    referenced_atts.push(pf);
-                }
+            if seen_att.insert(att_id)
+                && let Some(pf) = parts.attachments.get(&att_id)
+            {
+                referenced_atts.push(pf);
             }
         }
     }
 
-    if let Some(files_dir) = &files_dir_path {
-        if !referenced_atts.is_empty() || !parts.artifacts.is_empty() {
-            tokio::fs::create_dir_all(files_dir).await.map_err(|e| {
+    if let Some(files_dir) = &files_dir_path
+        && (!referenced_atts.is_empty() || !parts.artifacts.is_empty())
+    {
+        tokio::fs::create_dir_all(files_dir).await.map_err(|e| {
+            AppError::new(
+                "export_failed",
+                "The export folder could not be created.",
+                "Choose another folder.",
+                e.to_string(),
+            )
+        })?;
+        for pf in &referenced_atts {
+            let dst = files_dir.join(&pf.link);
+            tokio::fs::copy(&pf.src, &dst).await.map_err(|e| {
                 AppError::new(
                     "export_failed",
-                    "The export folder could not be created.",
+                    format!(
+                        "A file attached to this chat could not be read: {}.",
+                        pf.name
+                    ),
+                    "Turn off Include attached files and artifacts, then export again.",
+                    e.to_string(),
+                )
+            })?;
+        }
+        for art in &parts.artifacts {
+            let dst = files_dir.join(&art.link);
+            let content = scrub(&art.content, &parts, words);
+            tokio::fs::write(&dst, content).await.map_err(|e| {
+                AppError::new(
+                    "export_failed",
+                    "An artifact could not be saved.",
                     "Choose another folder.",
                     e.to_string(),
                 )
             })?;
-            for pf in &referenced_atts {
-                let dst = files_dir.join(&pf.link);
-                tokio::fs::copy(&pf.src, &dst).await.map_err(|e| {
-                    AppError::new(
-                        "export_failed",
-                        format!("A file attached to this chat could not be read: {}.", pf.name),
-                        "Turn off Include attached files and artifacts, then export again.",
-                        e.to_string(),
-                    )
-                })?;
-            }
-            for art in &parts.artifacts {
-                let dst = files_dir.join(&art.link);
-                let content = scrub(&art.content, &parts, words);
-                tokio::fs::write(&dst, content).await.map_err(|e| {
-                    AppError::new(
-                        "export_failed",
-                        "An artifact could not be saved.",
-                        "Choose another folder.",
-                        e.to_string(),
-                    )
-                })?;
-            }
         }
     }
 
@@ -1639,7 +1658,10 @@ pub async fn export_all_to(
         })
         .await?;
 
-    let today = jiff::Timestamp::now().to_zoned(tz.clone()).date().to_string();
+    let today = jiff::Timestamp::now()
+        .to_zoned(tz.clone())
+        .date()
+        .to_string();
     let folder_prefix = file_stem(&words.all_folder, "harnessUI chats");
     let dated_stem = format!("{folder_prefix} {today}");
     let out_dir = unique_name(folder, &dated_stem, "");
@@ -1679,14 +1701,7 @@ pub async fn export_all_to(
         let target = unique_name(&out_dir, &base_stem, format.ext());
 
         match export_chat_to(
-            store,
-            forbidden,
-            tz,
-            chat.id.0,
-            format,
-            opts,
-            words,
-            &target,
+            store, forbidden, tz, chat.id.0, format, opts, words, &target,
         )
         .await
         {

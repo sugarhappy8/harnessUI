@@ -69,7 +69,9 @@ fn parse_backend_kind(raw: &str) -> BackendKind {
         "metal" => BackendKind::Metal,
         "rocm" => BackendKind::Rocm,
         "cuda" => BackendKind::Cuda,
-        other => panic!("unsupported SPEC_BACKEND={other:?}; use cpu, vulkan, metal, rocm, or cuda"),
+        other => {
+            panic!("unsupported SPEC_BACKEND={other:?}; use cpu, vulkan, metal, rocm, or cuda")
+        }
     }
 }
 
@@ -199,7 +201,10 @@ async fn run_one(
     };
     let server = match start(spec, tx).await {
         Ok(s) => s,
-        Err(err) => panic!("llama-server failed to start: {err}\n{}", err.stderr_tail().join("\n")),
+        Err(err) => panic!(
+            "llama-server failed to start: {err}\n{}",
+            err.stderr_tail().join("\n")
+        ),
     };
 
     let client = loopback_client_builder()
@@ -284,10 +289,21 @@ async fn measure_ngram_speculation_speed() {
     let plain_body = plain_prompt_body(max_tokens);
     let rewrite_body = rewrite_prompt_body(max_tokens);
 
-    let plain_off = measure_workload(&backend, &gguf, gpu, Speculation::None, &plain_body, runs).await;
-    let plain_on = measure_workload(&backend, &gguf, gpu, Speculation::Ngram, &plain_body, runs).await;
-    let rewrite_off = measure_workload(&backend, &gguf, gpu, Speculation::None, &rewrite_body, runs).await;
-    let rewrite_on = measure_workload(&backend, &gguf, gpu, Speculation::Ngram, &rewrite_body, runs).await;
+    let plain_off =
+        measure_workload(&backend, &gguf, gpu, Speculation::None, &plain_body, runs).await;
+    let plain_on =
+        measure_workload(&backend, &gguf, gpu, Speculation::Ngram, &plain_body, runs).await;
+    let rewrite_off =
+        measure_workload(&backend, &gguf, gpu, Speculation::None, &rewrite_body, runs).await;
+    let rewrite_on = measure_workload(
+        &backend,
+        &gguf,
+        gpu,
+        Speculation::Ngram,
+        &rewrite_body,
+        runs,
+    )
+    .await;
 
     let plain_delta = speedup_pct(plain_off.tokens_per_sec, plain_on.tokens_per_sec);
     let rewrite_delta = speedup_pct(rewrite_off.tokens_per_sec, rewrite_on.tokens_per_sec);
@@ -306,9 +322,14 @@ async fn measure_ngram_speculation_speed() {
     };
 
     println!();
-    println!("### Speculative decoding benchmark (`{model_name}`, backend `{}`, {runs} independent runs/cell, max_tokens={max_tokens})", backend.kind);
+    println!(
+        "### Speculative decoding benchmark (`{model_name}`, backend `{}`, {runs} independent runs/cell, max_tokens={max_tokens})",
+        backend.kind
+    );
     println!();
-    println!("| Workload | Plain (tok/s) | `ngram-mod` (tok/s) | Speedup | Predicted (plain / ngram) | Draft acceptance (`ngram-mod`) |");
+    println!(
+        "| Workload | Plain (tok/s) | `ngram-mod` (tok/s) | Speedup | Predicted (plain / ngram) | Draft acceptance (`ngram-mod`) |"
+    );
     println!("|---|---:|---:|---:|---:|---:|");
     println!(
         "| Plain prompt | {:.1} | {:.1} | {:+.1}% | {} / {} | {} |",
@@ -332,7 +353,11 @@ async fn measure_ngram_speculation_speed() {
     let meets_rule = rewrite_delta >= 15.0 && plain_delta >= 0.0;
     println!(
         "Decision-rule check on this machine (>= +15.0% on rewrite, >= 0.0% on plain): **{}**",
-        if meets_rule { "PASS" } else { "DOES NOT MEET DEFAULT-ON BAR" }
+        if meets_rule {
+            "PASS"
+        } else {
+            "DOES NOT MEET DEFAULT-ON BAR"
+        }
     );
 }
 
