@@ -534,7 +534,7 @@ export function ToolsPanel(props: {
                           </span>
                           {usable(t) && !props.unsupported && (
                             <span
-                              className={`ml-1.5 rounded px-1 text-[10px] ${t.shown ? "bg-bg-muted text-fg-muted" : "text-fg-muted"}`}
+                              className={`ml-1.5 rounded px-1 text-xs ${t.shown ? "bg-bg-muted text-fg-muted" : "text-fg-muted"}`}
                               title={(t.shown ? MARK.shown : MARK.onRequest).title}
                             >
                               {(t.shown ? MARK.shown : MARK.onRequest).text}

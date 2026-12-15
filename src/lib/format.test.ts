@@ -22,16 +22,24 @@ describe("format", () => {
 });
 
 describe("dayGroup", () => {
-  const now = new Date(2026, 10, 11, 15, 30).getTime();
+  const now = new Date(2026, 10, 11, 15, 30).getTime(); // Nov 11, 2026
   const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).getTime();
-  it("puts a chat under the day it was last used", () => {
+
+  it("keeps the first week as it was", () => {
     expect(dayGroup(at(2026, 10, 11, 0), now)).toBe("Today");
     expect(dayGroup(now, now)).toBe("Today");
     expect(dayGroup(at(2026, 10, 10, 23), now)).toBe("Yesterday");
     expect(dayGroup(at(2026, 10, 10, 0), now)).toBe("Yesterday");
     expect(dayGroup(at(2026, 10, 9, 23), now)).toBe("This week");
     expect(dayGroup(at(2026, 10, 5, 1), now)).toBe("This week");
-    expect(dayGroup(at(2026, 10, 4, 23), now)).toBe("Earlier");
-    expect(dayGroup(0, now)).toBe("Earlier");
+  });
+
+  it("groups older chats by month", () => {
+    expect(dayGroup(at(2026, 10, 4, 23), now)).toBe("Earlier this month");
+    expect(dayGroup(at(2026, 10, 1, 0), now)).toBe("Earlier this month");
+    expect(dayGroup(at(2026, 9, 31, 23), now)).toBe("October");
+    expect(dayGroup(at(2026, 0, 15, 12), now)).toBe("January");
+    expect(dayGroup(at(2025, 11, 20, 12), now)).toBe("December 2025");
+    expect(dayGroup(at(2024, 2, 3, 12), now)).toBe("March 2024");
   });
 });

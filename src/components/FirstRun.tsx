@@ -13,6 +13,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { BrandMark } from "./Brand";
 import { QuestionHost } from "./ModelSettings";
 import { Outside } from "./models/Compare";
+import { SECONDARY_BUTTON } from "./studio/styles";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 
 function hardwareLine(info: FirstRunInfo): string {
@@ -144,35 +145,50 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
         {info && (
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-medium">Suggested models</legend>
-            {list.map((s) => (
-              <label
-                key={s.id}
-                className={
-                  "flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2 text-sm " +
-                  (selected === s.id ? "border-accent" : "border-border")
-                }
-              >
-                <input
-                  type="radio"
-                  name="first-run-model"
-                  className="mt-1 accent-[var(--accent)]"
-                  checked={selected === s.id}
-                  onChange={() => setSelected(s.id)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="font-medium">{s.name}</span>
-                  <span className="block text-sm">{firstRunLead(s.goodAt, s.totalBytes)}</span>
-                  <span className="mt-0.5 block text-xs text-fg-muted">
-                    {firstRunDetails(s)}
-                    {anyTested && !s.tested && ` · ${FIRST_RUN.untestedRow}`}
-                  </span>
-                </span>
-              </label>
-            ))}
+            {list.map((s) => {
+              const isChosen = selected === s.id;
+              return (
+                <div
+                  key={s.id}
+                  className={
+                    "rounded-md border px-3 py-2 text-sm " + (isChosen ? "border-accent" : "border-border")
+                  }
+                >
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input
+                      type="radio"
+                      name="first-run-model"
+                      className="mt-1 accent-[var(--accent)]"
+                      checked={isChosen}
+                      onChange={() => setSelected(s.id)}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="font-medium">{s.name}</span>
+                      <span className="block text-sm">{firstRunLead(s.goodAt, s.totalBytes)}</span>
+                      <span className="mt-0.5 block text-xs text-fg-muted">
+                        {firstRunDetails(s)}
+                        {anyTested && !s.tested && ` · ${FIRST_RUN.untestedRow}`}
+                      </span>
+                    </span>
+                  </label>
+                  {/* [0.5.0 B18.3] Quantization and repository stay out of the main row, under Details
+                      for the chosen model. */}
+                  {isChosen && (
+                    <details className="mt-1.5 pl-6 text-xs text-fg-muted">
+                      <summary className="cursor-pointer select-none hover:text-fg">{FIRST_RUN.details}</summary>
+                      <p className="mt-1 font-mono">
+                        {s.quant}
+                        {s.repo ? ` · ${s.repo}` : ""}
+                      </p>
+                    </details>
+                  )}
+                </div>
+              );
+            })}
             {list.length === 0 && (
               <p className="text-sm text-fg-muted">
                 None of the suggested models fits the free memory on this computer. You can still
-                pick one from the full list, import a smaller GGUF, or connect an endpoint.
+                pick one from the full list, use a smaller model file from this computer, or connect an endpoint.
               </p>
             )}
             <button type="button" className="text-xs underline" onClick={() => setShowAll((v) => !v)}>
@@ -212,7 +228,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             onClick={() => void importFile()}
             className="flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm hover:bg-bg-muted"
           >
-            <FileUp size={14} aria-hidden /> I have a GGUF file
+            <FileUp size={14} aria-hidden /> {FIRST_RUN.fileButton}
           </button>
           <button
             type="button"
@@ -222,25 +238,16 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
           >
             <Globe size={14} aria-hidden /> Use Ollama, LM Studio or another server
           </button>
+          <button
+            type="button"
+            disabled={busy}
+            className={`${SECONDARY_BUTTON} px-4 py-2`}
+            onClick={() => void finish(async () => undefined)}
+          >
+            Skip for now
+          </button>
         </div>
-        <section aria-labelledby="first-run-after" className="rounded-lg border border-border bg-bg-subtle p-3 text-xs">
-          <h2 id="first-run-after" className="text-sm font-medium">
-            {FIRST_RUN.afterTitle}
-          </h2>
-          <ul className="mt-1 space-y-0.5 text-fg-muted">
-            <li>{FIRST_RUN.afterChat}</li>
-            <li>{FIRST_RUN.afterStudio}</li>
-            <li>{FIRST_RUN.afterVoice}</li>
-          </ul>
-          <p className="mt-1 text-fg-muted">{FIRST_RUN.afterModels}</p>
-        </section>
-        <button
-          type="button"
-          className="text-xs text-fg-muted underline"
-          onClick={() => void finish(async () => undefined)}
-        >
-          Skip for now
-        </button>
+        <p className="text-xs text-fg-muted">{FIRST_RUN.afterLine}</p>
       </div>
       <QuestionHost />
     </div>

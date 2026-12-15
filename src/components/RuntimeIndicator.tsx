@@ -412,7 +412,7 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
   );
   return (
     <div
-      className={`flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning${props.under ? "" : " leading-4"}`}
+      className={`flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning${props.under ? "" : " leading-4"}`}
       role="status"
     >
       <Tip content={STUDIO_CHAT_WAIT.waiting} side="bottom">
@@ -439,7 +439,7 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
 /** The D3 waiting line: a change waits for the loaded model to be free, and Cancel drops it. */
 function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
   return (
-    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-[11px] text-warning" role="status">
+    <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-xs text-warning" role="status">
       <span className="truncate" title={props.words}>
         {props.words}
       </span>
@@ -685,7 +685,7 @@ function Status(props: { quiet?: boolean } = {}) {
           <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
         ) : (
           top && (
-            <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-warning" role="status">
+            <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning" role="status">
               <span className="line-clamp-2 min-w-0" title={top.text}>
                 {top.text}
               </span>
@@ -744,7 +744,7 @@ function Status(props: { quiet?: boolean } = {}) {
           </button>
         </span>
         {(why || runtime.modelPath) && (
-          <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-[11px] text-fg-muted">
+          <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-fg-muted">
             {why && (
               <span
                 className="line-clamp-2 min-w-0 wrap-anywhere"

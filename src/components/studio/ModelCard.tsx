@@ -419,7 +419,7 @@ export function CatalogCard(props: { entry: LocalEntry; tokenSaved: boolean | nu
     <article aria-label={entry.name} data-catalog-card={entry.id} className={MODEL_CARD}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h3 id={nameId} className="text-[15px] leading-snug font-semibold">
+          <h3 id={nameId} className="text-[0.9375rem] leading-snug font-semibold">
             {entry.name}
           </h3>
           <p className="text-meta">{entry.publisher}</p>
@@ -503,7 +503,7 @@ export function ResultCard(props: { hit: LocalSearchHit; onOpen(): void }) {
         <VerdictBadge verdict={verdict} exact={exact} />
       </div>
       <div className="min-w-0">
-        <h3 className="text-[15px] leading-snug font-semibold">
+        <h3 className="text-[0.9375rem] leading-snug font-semibold">
           {/* The whole card opens the result: the button's area covers it. */}
           <button
             type="button"
@@ -639,7 +639,7 @@ export function InstalledCard(props: { row: InstalledLocal; apart?: string | nul
   return (
     <article aria-label={name} data-installed-card={row.id} className={MODEL_CARD}>
       <div className="min-w-0">
-        <h3 className="text-[15px] leading-snug font-semibold">
+        <h3 className="text-[0.9375rem] leading-snug font-semibold">
           {/* Two lines for a long name, so that its end shows: names of one repository differ
               there ("… (BF16)", "… (Q8_0)"). */}
           <span className="line-clamp-2 break-words">
@@ -688,7 +688,7 @@ export function LoraCard(props: { lora: Lora; onError: (e: unknown) => void }) {
   return (
     <article aria-label={name} data-lora-card={lora.id} className={MODEL_CARD}>
       <div className="min-w-0">
-        <h3 className="truncate text-[15px] leading-snug font-semibold">
+        <h3 className="truncate text-[0.9375rem] leading-snug font-semibold">
           <bdi dir="ltr">{name}</bdi>
         </h3>
         <p className="text-meta">{type}</p>

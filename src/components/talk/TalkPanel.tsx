@@ -208,7 +208,7 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
       {inNeeds ? (
         <div className="flex flex-col gap-2.5 px-1 pt-0.5">
           <div className="flex items-center gap-3">
-            <p data-talk-line className="min-w-0 flex-1 px-0.5 text-[15px] font-medium text-fg">
+            <p data-talk-line className="min-w-0 flex-1 px-0.5 text-[0.9375rem] font-medium text-fg">
               {line}
             </p>
             {end}
@@ -229,7 +229,7 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
               </h3>
             )}
             {/* The notice (A8.1) takes the line's place on screen only; the live region above is not changed. */}
-            <p data-talk-line className="max-w-full text-center text-[15px] leading-snug text-balance break-words text-fg">
+            <p data-talk-line className="max-w-full text-center text-[0.9375rem] leading-snug text-balance break-words text-fg">
               {notice ?? line}
             </p>
             {tip === "shown" && (

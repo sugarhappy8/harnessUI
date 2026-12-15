@@ -259,7 +259,9 @@ const busyDelay = () => 1500;
 
 /** The chat. `chatListFolded`: the chat list is folded away (Ctrl/⌘ B, or by the Panel in a narrow
  *  window), so the top bar starts with Show chats, which calls `onShowChatList` (Task WW5). */
-export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () => void } = {}) {
+export function ChatView(
+  props: { chatListFolded?: boolean; onShowChatList?: () => void; showingClosesPanel?: boolean } = {},
+) {
   const {
     detail,
     generation,
@@ -657,12 +659,16 @@ export function ChatView(props: { chatListFolded?: boolean; onShowChatList?: () 
       </div>
     ) : null;
 
+  const showChatsTip = props.showingClosesPanel
+    ? CHAT_WORDS.showChatsClosesPanel(isMac)
+    : CHAT_WORDS.showChatsFor(isMac);
   const showChatsButton = props.chatListFolded && (
-    <Tip content={CHAT_WORDS.showChatsFor(isMac)} side="bottom">
+    <Tip content={showChatsTip} side="bottom">
       <button
         type="button"
         data-show-chats
         aria-label={CHAT_WORDS.showChatsFor(isMac)}
+        aria-description={props.showingClosesPanel ? CHAT_WORDS.closesPanel : undefined}
         onClick={props.onShowChatList}
         className={SHOW_CHATS_BUTTON}
       >

@@ -9,7 +9,7 @@ export function Badge(props: { children: React.ReactNode; title?: string; tone?:
       title={props.title}
       data-tone={props.tone}
       className={clsx(
-        "rounded border px-1.5 py-0.5 text-[11px]",
+        "rounded border px-1.5 py-0.5 text-xs",
         props.tone === "danger" ? "border-danger/40 bg-danger/10 text-danger" : "border-border text-fg-muted",
       )}
     >

@@ -73,7 +73,7 @@ function Bar(props: {
           />
         )}
       </div>
-      <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-fg-muted tabular-nums">
+      <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-fg-muted tabular-nums">
         {legend.map((i) => (
           <li key={i.part} className="flex items-center gap-1">
             <span
@@ -84,7 +84,7 @@ function Bar(props: {
           </li>
         ))}
       </ul>
-      {marker !== null && <p className="text-[11px] text-fg-muted">{appleLimitWords(marker)}</p>}
+      {marker !== null && <p className="text-xs text-fg-muted">{appleLimitWords(marker)}</p>}
       <p className="text-xs text-fg-muted">{needsWords(bar, unknown)}</p>
     </div>
   );

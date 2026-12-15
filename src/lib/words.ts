@@ -2056,6 +2056,10 @@ export const CHAT_WORDS = {
    *  name and tooltip, with the shortcut that does the same (written as the sidebar's are).
    *  [0.5.0 B20.3] A function of the computer: "Show chats (Ctrl+B)", "Show chats (⌘B)" on a Mac. */
   showChatsFor: (mac: boolean) => `Show chats (${shortcut("Mod+B", mac)})`,
+  /** [0.5.0 B21.1] Added to the Show chats tooltip and aria-description when showing the list
+   *  closes the open Panel to make room. */
+  closesPanel: "The Panel closes to make room.",
+  showChatsClosesPanel: (mac: boolean) => `Show chats (${shortcut("Mod+B", mac)}). The Panel closes to make room.`,
   /** [0.5.0 B3] Above the message box when the chat's model is not loaded. */
   modelGate: {
     group: "Model for this chat",
@@ -2489,11 +2493,19 @@ export const SHORTCUT_WORDS = {
 // The sheet writes the keys themselves with shortcutKeys() (src/lib/shortcut.ts), so none of
 // these holds one.
 export const TEXT_SIZE = {
+  label: "Text size",
+  choice: (pct: number) => `${pct}%`,
   keys: {
     bigger: "Make text bigger",
     smaller: "Make text smaller",
     normal: "Normal text size",
   },
+} as const;
+
+/** [0.5.0 B13.1] Month headings for older chats in the sidebar list. */
+export const CHAT_GROUP_WORDS = {
+  earlierThisMonth: "Earlier this month",
+  month: (name: string, year?: number) => (year !== undefined ? `${name} ${year}` : name),
 } as const;
 
 /** Settings → Studio (Task B10): the local block first, then the gallery, cloud spending and
@@ -3879,13 +3891,12 @@ export const FIRST_RUN = {
     "No suggestion has passed the tool-calling test on real hardware yet, so none is preselected automatically. Choose one above to download it.",
   /** The caption under the selected row's quote. */
   publisherQuote: "From the model's publisher",
-  /** The closing card: what the app offers after this screen. */
-  afterTitle: "After this",
-  afterChat: `${SECTION_TABS.chat} is where you talk to a model and let it use tools.`,
-  afterStudio: `${STUDIO_NAV.name} makes pictures and video.`,
-  afterVoice: `${VOICE_NAV.name} reads your text aloud and makes voices.`,
-  afterModels:
-    "Studio and Voice have their own Get models pages. Chat models are in the Models button in the sidebar, any time.",
+  /** [0.5.0 B18.3] File import button, technical Details fold on the chosen row, and one-line
+   *  closing note under the buttons. */
+  fileButton: "Use a model file from this computer",
+  details: "Details",
+  afterLine:
+    "Next: chat in Chat, make pictures in Studio, make speech in Voice. Models are always under the Models button.",
 } as const;
 
 /** A first-run row's lead: what the model is good for, then its download size
@@ -3896,16 +3907,16 @@ export function firstRunLead(goodAt: readonly string[], totalBytes: number): str
   return `${first} · ${formatBytes(totalBytes)} download`;
 }
 
-/** A first-run row's details line: file type, licence in words, and whether it fits. */
+/** A first-run row's details line (0.5.0 B18.3): licence in words and whether it fits
+ *  (quantization moved into the chosen row's Details fold). */
 export function firstRunDetails(s: {
-  quant: string;
+  quant?: string;
   license: string;
   fits: boolean;
   memoryNeeded: number;
   installed: boolean;
 }): string {
   const parts = [
-    s.quant,
     licenseWords(s.license),
     s.fits ? "fits this computer" : `needs about ${formatBytes(s.memoryNeeded)} of memory`,
   ];

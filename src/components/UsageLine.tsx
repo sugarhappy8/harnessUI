@@ -110,7 +110,7 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
         <Row text={memText} why={whyOf(m, "memory", apple)} />
         {placement && <Row text={`Where the model went: ${placementWords(placement, apple)}`} />}
       </div>
-      <p className="px-2.5 py-1 text-[11px] text-fg-muted">{USAGE_MENU.privacy}</p>
+      <p className="px-2.5 py-1 text-xs text-fg-muted">{USAGE_MENU.privacy}</p>
       {localPath !== null && (
         <>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />

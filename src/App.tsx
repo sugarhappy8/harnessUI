@@ -110,6 +110,15 @@ export default function App() {
   // [0.5.0 E1.1] The chat under a Panel that covers it (a page under 680 px) is inert (below).
   const panelCovers = usePanelCovers();
   const chatCovered = panelOpen && panelCovers;
+  // [0.5.0 B21.1] Whether the window can hold both the chat list and the Panel beside a 360 px
+  // column. Kept current by its own resize listener so Show chats can warn when the Panel will
+  // close to make room (the existing resize effect below returns early while the list is folded).
+  const [listBeside, setListBeside] = useState(() => listFitsBesidePanel(window.innerWidth));
+  useEffect(() => {
+    const onResize = () => setListBeside(listFitsBesidePanel(window.innerWidth));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [panelWas, setPanelWas] = useState(panelShown);
   const [foldedForPanel, setFoldedForPanel] = useState(false);
   const [movedBesidePanel, setMovedBesidePanel] = useState(false);
@@ -499,7 +508,11 @@ export default function App() {
                   the page before it gives the focus back. */}
               <div className="contents" inert={chatCovered}>
                 <PanelBoundary where="chat" fill resetKeys={[activeChatId]}>
-                  <ChatView chatListFolded={!sidebarOpen} onShowChatList={showList} />
+                  <ChatView
+                    chatListFolded={!sidebarOpen}
+                    onShowChatList={showList}
+                    showingClosesPanel={panelShown && !listBeside}
+                  />
                 </PanelBoundary>
               </div>
               {/* The workbench has its boundary inside, around the tab it shows. */}

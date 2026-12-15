@@ -156,7 +156,7 @@ export function ResultCard(props: { result: VoiceSearchResult; tokenSaved: boole
         <VerdictBadge verdict={verdict} />
       </div>
       <div className="min-w-0">
-        <h3 className="text-[15px] leading-snug font-semibold">
+        <h3 className="text-[0.9375rem] leading-snug font-semibold">
           {/* The whole card opens the result: the button's area covers it. */}
           <button
             type="button"

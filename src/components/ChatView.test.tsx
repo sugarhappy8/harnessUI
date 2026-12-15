@@ -1562,4 +1562,29 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
     expect(col).toBeTruthy();
     expect(col!.className.split(/\s+/)).toContain("max-w-[45rem]");
   });
+
+  it("B21.1: Show chats warns that the Panel closes to make room when showingClosesPanel is true", () => {
+    const { rerender } = render(
+      <UiProviders>
+        <ChatView chatListFolded showingClosesPanel={false} />
+      </UiProviders>,
+    );
+    const btn = screen.getByRole("button", { name: /Show chats/ });
+    expect(btn.getAttribute("aria-description")).toBeNull();
+    fireEvent.focus(btn);
+    expect(screen.getAllByRole("tooltip")[0]!.textContent).toBe("Show chats (Ctrl+B)");
+    fireEvent.blur(btn);
+
+    rerender(
+      <UiProviders>
+        <ChatView chatListFolded showingClosesPanel />
+      </UiProviders>,
+    );
+    const btn2 = screen.getByRole("button", { name: /Show chats/ });
+    expect(btn2.getAttribute("aria-description")).toBe("The Panel closes to make room.");
+    fireEvent.focus(btn2);
+    expect(screen.getAllByRole("tooltip")[0]!.textContent).toBe(
+      "Show chats (Ctrl+B). The Panel closes to make room.",
+    );
+  });
 });

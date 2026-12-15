@@ -28,7 +28,7 @@ export function StatusChip(props: { status: TaskStatus }) {
 
 /** Marks text the user wrote, so it can be told apart from what the model wrote. */
 export function ByYou() {
-  return <span className="ml-1.5 rounded bg-bg-muted px-1 text-[11px] text-fg-muted">written by you</span>;
+  return <span className="ml-1.5 rounded bg-bg-muted px-1 text-xs text-fg-muted">written by you</span>;
 }
 
 export const STEP_MARK: Record<StepStatus, string> = {

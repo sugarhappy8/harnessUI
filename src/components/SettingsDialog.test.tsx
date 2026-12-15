@@ -204,4 +204,21 @@ describe("Settings: opening on a section shows its row in the list", () => {
     expect(list.scrollTop).toBe(0);
     expect(shown(list, "General")).toBe(true);
   });
+
+  it("General → Text size keeps the choice and sets the root size (0.5.0 E1.2)", async () => {
+    window.localStorage.removeItem("textSize");
+    document.documentElement.style.fontSize = "";
+    try {
+      const dialog = await open("general");
+      const group = within(dialog).getByRole("radiogroup", { name: "Text size" });
+      expect(within(group).getByRole("radio", { name: "100%" }).getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(within(group).getByRole("radio", { name: "125%" }));
+      expect(within(group).getByRole("radio", { name: "125%" }).getAttribute("aria-checked")).toBe("true");
+      expect(document.documentElement.style.fontSize).toBe("125%");
+      expect(window.localStorage.getItem("textSize")).toBe("125");
+    } finally {
+      window.localStorage.removeItem("textSize");
+      document.documentElement.style.fontSize = "";
+    }
+  });
 });

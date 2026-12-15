@@ -19,7 +19,7 @@ export function ProblemList(props: { title: string; id: number; version: number;
         <AlertTriangle size={13} aria-hidden />
         {problems.length === 1 ? "The preview reported a problem" : `The preview reported ${problems.length} problems`}
       </div>
-      <ul className="mb-2 max-h-28 space-y-0.5 overflow-y-auto font-mono text-[11px] text-fg-muted">
+      <ul className="mb-2 max-h-28 space-y-0.5 overflow-y-auto font-mono text-xs text-fg-muted">
         {problems.map((p, i) => (
           <li key={i} className="break-words whitespace-pre-wrap">
             {problemLine(p)}

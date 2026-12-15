@@ -38,7 +38,7 @@ export function SystemPromptDialog(props: {
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={12}
-            className="min-h-20 w-full rounded-md border border-border bg-bg-subtle p-3 font-mono text-[13px]"
+            className="min-h-20 w-full rounded-md border border-border bg-bg-subtle p-3 font-mono text-[0.8125rem]"
           />
           <div className="mt-3 flex shrink-0 justify-end gap-2">
             <Dialog.Close className="rounded-md border border-border px-3 py-1.5 text-sm">Cancel</Dialog.Close>

@@ -1116,6 +1116,8 @@ export const CHATS: ChatSummary[] = [
   { id: 4, title: "Regex for nginx access logs", updatedAt: now - 30 * 3600_000, snippet: null },
   { id: 3, title: "Summarise the release notes", updatedAt: now - 4 * 24 * 3600_000, snippet: "0.1.2 expands Studio's Hugging Face downloads" },
   { id: 2, title: "Sourdough schedule", updatedAt: now - 9 * 24 * 3600_000, snippet: null },
+  { id: 1, title: "Autumn trip packing list", updatedAt: now - 40 * 24 * 3600_000, snippet: null },
+  { id: 0, title: "Home router VLAN notes", updatedAt: now - 400 * 24 * 3600_000, snippet: null },
 ];
 
 /** [0.5.0 A6] `?chats=734`: that many chats in all. The six above come first; the rest are made-up

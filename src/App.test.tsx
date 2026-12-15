@@ -59,8 +59,8 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./components/Sidebar", () => ({ Sidebar: () => <nav data-testid="chat-list" /> }));
 // The chat's top bar offers Show chats while the chat list is folded (Task WW5, Q-1).
 vi.mock("./components/ChatView", () => ({
-  ChatView: (p: { chatListFolded?: boolean; onShowChatList?: () => void }) => (
-    <div data-testid="chat-view">
+  ChatView: (p: { chatListFolded?: boolean; onShowChatList?: () => void; showingClosesPanel?: boolean }) => (
+    <div data-testid="chat-view" data-closes-panel={String(Boolean(p.showingClosesPanel))}>
       {p.chatListFolded && (
         <button type="button" onClick={p.onShowChatList}>
           Show chats
@@ -505,6 +505,25 @@ describe("Studio", () => {
       } finally {
         window.removeEventListener("app:focus-search", onAsk);
       }
+    });
+
+    it("B21.1: tells the chat when showing the list would close the Panel", async () => {
+      at(1024);
+      await renderApp();
+      const chat = () => screen.getByTestId("chat-view");
+      expect(chat().getAttribute("data-closes-panel")).toBe("false");
+      openPanel();
+      expect(chat().getAttribute("data-closes-panel")).toBe("true");
+      // Widening enough for list + Panel + 360 px column updates listBeside even while list is folded.
+      at(1300);
+      fireEvent(window, new Event("resize"));
+      expect(chat().getAttribute("data-closes-panel")).toBe("false");
+      // Narrowing again warns once more.
+      at(900);
+      fireEvent(window, new Event("resize"));
+      expect(chat().getAttribute("data-closes-panel")).toBe("true");
+      closePanel();
+      expect(chat().getAttribute("data-closes-panel")).toBe("false");
     });
 
     // Task WW6 (R-1): Show chats (or Ctrl/⌘ B or K) beside the open Panel in a 720 px window

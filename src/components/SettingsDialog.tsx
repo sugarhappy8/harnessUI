@@ -3,11 +3,12 @@ import { Dialog, Tabs } from "radix-ui";
 import { X, RefreshCw } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { applyTheme, loadTheme, type ThemeChoice } from "../lib/theme";
+import { applyTextSize, loadTextSize, TEXT_SIZES, type TextSize } from "../lib/textSize";
 import * as ipc from "../lib/ipc";
 import type { AppInfo } from "../lib/ipc";
 import type { FirstRunInfo, UpdateStatus } from "../lib/types";
 import { APP_NAME } from "../lib/app";
-import { STUDIO_NAV, updateLine, VOICE_NAV } from "../lib/words";
+import { STUDIO_NAV, TEXT_SIZE, updateLine, VOICE_NAV } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { listenInEffect } from "../lib/listen";
 import { PanelBoundary } from "./CrashNotice";
@@ -60,6 +61,7 @@ function showChosenSection(list: HTMLDivElement | null) {
 
 function General() {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
+  const [textSize, setTextSize] = useState<TextSize>(loadTextSize);
   const [info, setInfo] = useState<AppInfo | null>(null);
   useEffect(() => {
     if (ipc.isTauri()) ipc.appInfo().then(setInfo).catch(() => setInfo(null));
@@ -87,6 +89,31 @@ function General() {
               }
             >
               {t.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend className="mb-2 text-sm font-medium">{TEXT_SIZE.label}</legend>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={TEXT_SIZE.label}>
+          {TEXT_SIZES.map((pct) => (
+            <button
+              key={pct}
+              type="button"
+              role="radio"
+              aria-checked={textSize === pct}
+              onClick={() => {
+                setTextSize(pct);
+                applyTextSize(pct);
+              }}
+              className={
+                "rounded-md border px-3 py-1.5 text-sm tabular-nums " +
+                (textSize === pct
+                  ? "border-accent bg-accent text-accent-fg"
+                  : "border-border hover:bg-bg-muted")
+              }
+            >
+              {TEXT_SIZE.choice(pct)}
             </button>
           ))}
         </div>

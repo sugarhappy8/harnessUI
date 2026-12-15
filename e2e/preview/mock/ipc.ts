@@ -1330,7 +1330,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "complete_first_run":
       return null;
     case "list_chats": {
-      const found = a.query ? CHATS.filter((c) => c.title.toLowerCase().includes(String(a.query).toLowerCase())) : CHATS;
+      const q = a.query ? String(a.query).toLowerCase() : "";
+      const found = q
+        ? CHATS.filter((c) => c.title.toLowerCase().includes(q))
+        : CHATS.map((c) => ({ ...c, snippet: null }));
       // [0.5.0 A6] As the app answers: the most recent `limit` chats, 500 when none is given.
       return found.slice(0, typeof a.limit === "number" ? a.limit : 500);
     }

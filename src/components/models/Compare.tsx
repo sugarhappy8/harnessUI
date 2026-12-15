@@ -514,7 +514,7 @@ export function CompareTabLabel() {
       Compare
       {n > 0 && (
         <>
-          <span aria-hidden className="ml-1.5 rounded-full bg-accent px-1.5 text-[11px] text-accent-fg tabular-nums">
+          <span aria-hidden className="ml-1.5 rounded-full bg-accent px-1.5 text-xs text-accent-fg tabular-nums">
             {n}
           </span>
           <span className="sr-only"> ({n} chosen)</span>
@@ -887,7 +887,7 @@ function Cell(props: { column: Column; answer: Answer | null }) {
   return (
     <>
       <div>{answer.node}</div>
-      {answer.source && <p className="mt-0.5 text-[11px] text-fg-muted">{answer.source}</p>}
+      {answer.source && <p className="mt-0.5 text-xs text-fg-muted">{answer.source}</p>}
     </>
   );
 }

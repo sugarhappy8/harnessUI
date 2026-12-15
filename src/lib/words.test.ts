@@ -2018,33 +2018,31 @@ describe("the first-run screen's words", () => {
     plain(firstRunLead([], 5e9));
   });
 
-  it("put file type, licence and memory on a details line", async () => {
+  it("put licence and memory on a details line without quantization (0.5.0 B18.3)", async () => {
     const { firstRunDetails } = await import("./words");
     const s = { quant: "Q4_K_M", license: "apache-2.0", fits: true, memoryNeeded: 20e9, installed: false };
-    expect(firstRunDetails(s)).toBe("Q4_K_M · Apache 2.0 · fits this computer");
-    expect(firstRunDetails({ ...s, fits: false })).toBe("Q4_K_M · Apache 2.0 · needs about 20.0 GB of memory");
-    expect(firstRunDetails({ ...s, installed: true })).toBe("Q4_K_M · Apache 2.0 · fits this computer · already downloaded");
+    expect(firstRunDetails(s)).toBe("Apache 2.0 · fits this computer");
+    expect(firstRunDetails({ ...s, fits: false })).toBe("Apache 2.0 · needs about 20.0 GB of memory");
+    expect(firstRunDetails({ ...s, installed: true })).toBe("Apache 2.0 · fits this computer · already downloaded");
   });
 
-  it("pin the notices and the closing card", async () => {
+  it("pin the notices, file button, Details label and closing line (0.5.0 B18.3)", async () => {
     const { FIRST_RUN } = await import("./words");
     expect(FIRST_RUN.untestedRow).toBe("not yet tested on real hardware");
     expect(FIRST_RUN.untestedAll).toMatch(/none is preselected automatically/);
     expect(FIRST_RUN.publisherQuote).toBe("From the model's publisher");
-    expect(FIRST_RUN.afterTitle).toBe("After this");
-    expect(FIRST_RUN.afterChat).toBe("Chat is where you talk to a model and let it use tools.");
-    expect(FIRST_RUN.afterStudio).toBe("Studio makes pictures and video.");
-    expect(FIRST_RUN.afterVoice).toBe("Voice reads your text aloud and makes voices.");
-    expect(FIRST_RUN.afterModels).toContain("Models button");
+    expect(FIRST_RUN.fileButton).toBe("Use a model file from this computer");
+    expect(FIRST_RUN.details).toBe("Details");
+    expect(FIRST_RUN.afterLine).toBe(
+      "Next: chat in Chat, make pictures in Studio, make speech in Voice. Models are always under the Models button.",
+    );
     for (const words of [
       FIRST_RUN.untestedRow,
       FIRST_RUN.untestedAll,
       FIRST_RUN.publisherQuote,
-      FIRST_RUN.afterTitle,
-      FIRST_RUN.afterChat,
-      FIRST_RUN.afterStudio,
-      FIRST_RUN.afterVoice,
-      FIRST_RUN.afterModels,
+      FIRST_RUN.fileButton,
+      FIRST_RUN.details,
+      FIRST_RUN.afterLine,
     ])
       plain(words);
   });
@@ -2447,5 +2445,28 @@ describe("the message box's words (0.5.0 B4)", () => {
     const { COMPOSER_WORDS } = await import("./words");
     expect(COMPOSER_WORDS.sendHint).toBe("Enter to send · Shift+Enter for a new line");
     plain(COMPOSER_WORDS.sendHint);
+  });
+
+  it("E1.2, B13.1, B21.1: Text size, chat month groups, and Show chats Panel tip are plain", async () => {
+    const { CHAT_GROUP_WORDS, CHAT_WORDS, TEXT_SIZE } = await import("./words");
+    expect(TEXT_SIZE.label).toBe("Text size");
+    expect(TEXT_SIZE.choice(125)).toBe("125%");
+    expect(CHAT_GROUP_WORDS.earlierThisMonth).toBe("Earlier this month");
+    expect(CHAT_GROUP_WORDS.month("October")).toBe("October");
+    expect(CHAT_GROUP_WORDS.month("December", 2025)).toBe("December 2025");
+    expect(CHAT_WORDS.closesPanel).toBe("The Panel closes to make room.");
+    expect(CHAT_WORDS.showChatsClosesPanel(false)).toBe("Show chats (Ctrl+B). The Panel closes to make room.");
+    expect(CHAT_WORDS.showChatsClosesPanel(true)).toBe("Show chats (⌘B). The Panel closes to make room.");
+    for (const text of [
+      TEXT_SIZE.label,
+      TEXT_SIZE.choice(100),
+      CHAT_GROUP_WORDS.earlierThisMonth,
+      CHAT_GROUP_WORDS.month("October"),
+      CHAT_GROUP_WORDS.month("December", 2025),
+      CHAT_WORDS.closesPanel,
+      CHAT_WORDS.showChatsClosesPanel(true),
+    ]) {
+      plain(text);
+    }
   });
 });

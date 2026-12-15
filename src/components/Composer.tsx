@@ -700,7 +700,7 @@ export function Composer(props: {
               // a row for each line written.
               rows={Math.min(8, Math.max(1, text.split("\n").length))}
               placeholder={props.disabledReason ?? props.holdReason ?? messagePlaceholder(workingFolderName)}
-              className="field-sizing-content max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed outline-none placeholder:text-fg-muted"
+              className="field-sizing-content max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-[0.9375rem] leading-relaxed outline-none placeholder:text-fg-muted"
             />
             {dropped.notes.length > 0 && (
               <div className="flex items-start gap-2 px-1.5 text-xs text-fg-muted" aria-live="polite">
