@@ -874,7 +874,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let listing = include_str!("../tests/fixtures/sd_win_pack_listing.txt");
         let names: Vec<&str> = listing.lines().filter(|l| !l.is_empty()).collect();
-        assert_eq!(names.len(), 23, "the pinned zip holds 23 files");
+        assert_eq!(names.len(), 27, "the pinned zip holds 27 files");
         let zip = tmp.path().join("pack.zip");
         let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, n.as_bytes())).collect();
         make_zip(&zip, &entries);
@@ -906,8 +906,8 @@ mod tests {
         let lock = crate::sd::lock::embedded();
         InstallSpec {
             id: "studio-vulkan",
-            build: "master-1106-532d2c1",
-            dir: "sd-1106",
+            build: "master-1247-bb5af6a",
+            dir: "sd-1247",
             files: &f.files,
             keep: &lock.keep_files,
             keep_all: false,
@@ -924,13 +924,14 @@ mod tests {
         let dir = install_files(&sd_spec(&f), root, &CancellationToken::new(), &|_| {})
             .await
             .unwrap();
-        assert_eq!(dir, root.join("sd-1106"));
+        assert_eq!(dir, root.join("sd-1247"));
         for kept in [
             "sd-cli.exe",
             "stable-diffusion.dll",
             "ggml-vulkan.dll",
             "ggml-cpu-haswell.dll",
             "libwebp.dll",
+            "libwebpdemux.dll",
             "libwebpmux.dll",
             "libsharpyuv.dll",
             "webm.dll",
@@ -947,7 +948,7 @@ mod tests {
         for left in ["sd-server.exe", "start-server.bat", "start-server.sh"] {
             assert!(!dir.join(left).exists(), "{left}");
         }
-        assert!(!root.join(".tmp-sd-1106").exists());
+        assert!(!root.join(".tmp-sd-1247").exists());
         assert!(!downloads_dir(root).join(part_name(&f.files[0])).exists());
     }
 
@@ -959,7 +960,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, PackError::ChecksumMismatch { .. }), "{err}");
-        assert!(!root.join("sd-1106").exists());
+        assert!(!root.join("sd-1247").exists());
     }
 
     #[test]

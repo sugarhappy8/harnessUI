@@ -285,4 +285,20 @@ mod tests {
     fn current_platform_is_known_on_ci_targets() {
         assert_ne!(current_platform(), "unsupported");
     }
+
+    #[test]
+    fn the_help_fixture_names_the_locked_build() {
+        let lock = embedded();
+        let help = include_str!("../../tests/fixtures/llama_server_help.txt");
+        let expected = format!(
+            "# llama-server --help, build {} ({})",
+            lock.llama_cpp.tag,
+            &lock.llama_cpp.commit[..9]
+        );
+        let first = help.lines().next().unwrap_or("");
+        assert!(
+            first.starts_with(&expected),
+            "expected llama_server_help.txt line 1 to start with {expected:?}, got {first:?}"
+        );
+    }
 }

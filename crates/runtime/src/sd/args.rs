@@ -578,13 +578,10 @@ pub const FLAGS: &[&str] = &[
     "--guidance",
     "--img-cfg-scale",
     "--flow-shift",
-    "--timestep-shift",
     "--sampling-method",
     "--scheduler",
     "--sigmas",
     "--high-noise-steps",
-    "--high-noise-cfg-scale",
-    "--high-noise-sampling-method",
     "--moe-boundary",
     "--strength",
     "--seed",
@@ -612,10 +609,10 @@ pub const FLAGS: &[&str] = &[
 /// 1. the parts (one fixed flag each), `-M vid_gen` for a video, `--prompt-file` and
 ///    `--negative-prompt-file` (when there is a negative prompt);
 /// 2. `-W`, `-H`, `--steps`, `--cfg-scale`;
-/// 3. `--guidance`, `--img-cfg-scale`, `--flow-shift`, `--timestep-shift`,
+/// 3. `--guidance`, `--img-cfg-scale`, `--flow-shift`,
 ///    `--sampling-method` and `--scheduler`, each when set;
-/// 4. `--sigmas` (comma-joined), `--high-noise-steps`, `--high-noise-cfg-scale`,
-///    `--high-noise-sampling-method`, `--moe-boundary` and `--strength`, each when set;
+/// 4. `--sigmas` (comma-joined), `--high-noise-steps`, `--moe-boundary` and `--strength`,
+///    each when set;
 /// 5. `--seed`, `--batch-count`, then `--video-frames`, `--fps`, `-i`, `--end-img`, `--mask`,
 ///    `--control-image` and each `-r`, each when set;
 /// 6. `--vae-format`, `--model-args` and `--lora-model-dir`, each when set;
@@ -705,9 +702,8 @@ pub fn build_args(job: &SdJob) -> Result<Vec<OsString>, ArgsError> {
     if let Some(shift) = job.flow_shift {
         push("--flow-shift", shift.to_string());
     }
-    if let Some(shift) = job.timestep_shift {
-        push("--timestep-shift", shift.to_string());
-    }
+    // Note: stable-diffusion.cpp master-1247-bb5af6a removed `--timestep-shift`,
+    // `--high-noise-cfg-scale` and `--high-noise-sampling-method`.
     if let Some(sampler) = job.sampler {
         push("--sampling-method", sampler.as_str().to_owned());
     }
@@ -720,10 +716,6 @@ pub fn build_args(job: &SdJob) -> Result<Vec<OsString>, ArgsError> {
     }
     if let Some(high) = &job.high_noise {
         push("--high-noise-steps", high.steps.to_string());
-        push("--high-noise-cfg-scale", high.cfg.to_string());
-        if let Some(sampler) = high.sampler {
-            push("--high-noise-sampling-method", sampler.as_str().to_owned());
-        }
     }
     if let Some(boundary) = job.moe_boundary {
         push("--moe-boundary", boundary.to_string());
@@ -2013,14 +2005,9 @@ mod tests {
                 && index(&a, "--moe-boundary") < index(&a, "--seed")
         );
         assert_eq!(after(&a, "-M"), "vid_gen");
-        assert_eq!(
-            (
-                after(&a, "--high-noise-cfg-scale"),
-                after(&a, "--high-noise-sampling-method"),
-                after(&a, "--moe-boundary"),
-            ),
-            ("4", "euler", "0.875")
-        );
+        assert_eq!(after(&a, "--moe-boundary"), "0.875");
+        assert!(!a.contains(&"--high-noise-cfg-scale".to_owned()));
+        assert!(!a.contains(&"--high-noise-sampling-method".to_owned()));
         assert_eq!(
             (after(&a, "--vae-format"), after(&a, "--model-args")),
             ("wan", "qwen_image_zero_cond_t=true")
@@ -2113,10 +2100,6 @@ mod tests {
         // 21, in the engine's order
         assert_eq!(
             Sampler::ALL.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-            choices("--sampling-method")
-        );
-        assert_eq!(
-            choices("--high-noise-sampling-method"),
             choices("--sampling-method")
         );
         // 17

@@ -21,21 +21,17 @@ on Linux, Windows (NSIS installer) and macOS (dmg); release workflow with signin
 placeholders; cargo-deny.
 
 **Builds:** Windows 10 and 11, x64: one NSIS installer (it downloads WebView2 on a PC that
-does not have it). macOS 13.3 or later: one universal disk image for Apple silicon and
-Intel Macs. The app and the two llama.cpp programs are each built for both processors and
-joined; CI checks every program in the bundle has both parts and links only system
-libraries, then runs the Intel part on an Intel Mac runner (the app's binary, the
-llama.cpp programs, and a short generation on the CPU).
+does not have it). macOS 13.3 or later: Apple silicon disk image (M1 or newer; Intel Macs were
+dropped in 0.6.0, with 0.5.2 as the last version for Intel Macs). CI checks every program in the
+bundle targets arm64 and links only system libraries.
 
 **Manual test (both machines):**
-1. Install the build. Windows: SmartScreen → *More info → Run anyway*. Mac: right-click → *Open*. The same `.dmg` is used on an Apple silicon Mac and on an Intel Mac.
+1. Install the build. Windows: SmartScreen → *More info → Run anyway*. Mac: right-click → *Open*.
 2. The window opens with the sidebar and an empty chat. *Settings* (gear, or Ctrl+, / Cmd+,) opens; switch Light / Dark / System and check the whole UI follows.
 3. Close and reopen: a second launch focuses the first window instead of opening another.
 
-**Known issues:** builds are unsigned (SmartScreen, Gatekeeper). The Intel half of the
-Mac build has only been run on a CI runner, not on a real Intel Mac with a screen; an Intel
-Mac that is patched to run a newer macOS than Apple supports and lacks AVX2 cannot run the
-bundled llama.cpp.
+**Known issues:** builds are unsigned (SmartScreen, Gatekeeper). Intel Macs are no longer built
+from 0.6.0 onward (last version: 0.5.2).
 
 **Dependencies:** the workspace set of ARCHITECTURE.md section 18 (Tauri 2.12 and its
 plugins: dialog, opener, clipboard-manager, global-shortcut, single-instance).

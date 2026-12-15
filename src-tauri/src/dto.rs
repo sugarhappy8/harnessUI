@@ -1282,7 +1282,7 @@ pub struct EngineStatusDto {
     /// "builtIn" (macOS, or a development engine), "notInstalled", "partial", "downloading",
     /// "installed" (the Windows pack) or "unavailable" (no engine for this computer).
     pub state: String,
-    /// The pinned stable-diffusion.cpp build, as its release tag (`master-1106-532d2c1`).
+    /// The pinned stable-diffusion.cpp build, as its release tag (`master-1247-bb5af6a`).
     pub build: String,
     /// The Windows pack's download size; 0 when the engine is built in or unavailable.
     pub download_bytes: u64,

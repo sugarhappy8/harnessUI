@@ -1556,7 +1556,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         {
           kind: "vulkan",
           source: "bundled",
-          build: "b12774",
+          build: "b12977",
           available: true,
           devices: [
             { name: "Vulkan0", description: "AMD Radeon RX 7600", totalMib: 8192, freeMib: 7420 },
@@ -1566,7 +1566,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         {
           kind: "cpu",
           source: "bundled",
-          build: "b12774",
+          build: "b12977",
           available: true,
           devices: [
             { name: "CPU", description: "AMD Ryzen 7 7800X3D (16 threads)", totalMib: 32768, freeMib: 21504 },
@@ -1835,7 +1835,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     case "run_diagnostics":
       return {
-        text: "Backends found:\n- vulkan (bundled b12774): Vulkan0 — AMD Radeon RX 7600 (8,192 MiB)\n- cpu (bundled b12774): 16 threads\n\nTimed generation (Qwen3-8B-Q4_K_M.gguf):\n- vulkan: 68.4 tokens/s\n- cpu: 11.2 tokens/s\n",
+        text: "Backends found:\n- vulkan (bundled b12977): Vulkan0 — AMD Radeon RX 7600 (8,192 MiB)\n- cpu (bundled b12977): 16 threads\n\nTimed generation (Qwen3-8B-Q4_K_M.gguf):\n- vulkan: 68.4 tokens/s\n- cpu: 11.2 tokens/s\n",
         savedTo: "/home/me/.local/share/harnessUI/logs/diagnostics-2026-12-15.txt",
       };
     case "open_logs_folder":

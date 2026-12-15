@@ -2702,6 +2702,8 @@ export const VERSION_NAME: Record<SdVersion, string> = {
   chroma: "Chroma",
   "p-h3-image": "P-H3 Image",
   "minimax-h3-image": "MiniMax H3 Image",
+  "nucleus-image": "Nucleus Image",
+  "ideogram4.6": "Ideogram 4.6",
 };
 
 /** The model type of the recipes whose type is not their version's name. */

@@ -207,7 +207,7 @@ describe("Settings → Studio", () => {
 
   it("removing the Windows engine asks first, then reads the engine again", async () => {
     await show(withEngine({ state: "installed" }));
-    screen.getByText("Studio engine: installed · build master-1106-532d2c1");
+    screen.getByText("Studio engine: installed · build master-1247-bb5af6a");
     vi.mocked(api.studioEngineRemove).mockResolvedValue(undefined);
     vi.mocked(api.studioEngineStatus).mockResolvedValue(engine({ state: "notInstalled" }));
     await click(button("Remove"));
@@ -238,7 +238,7 @@ describe("Settings → Studio", () => {
     await flush();
     screen.getByText("The Studio engine is working on a local job.");
     expect(api.studioEngineStatus).toHaveBeenCalledTimes(1);
-    screen.getByText("Studio engine: installed · build master-1106-532d2c1");
+    screen.getByText("Studio engine: installed · build master-1247-bb5af6a");
   });
 
   it("Cancel keeps the engine", async () => {
@@ -268,7 +268,7 @@ describe("Settings → Studio", () => {
     vi.mocked(api.studioEngineStatus).mockResolvedValue(engine({ state: "installed" }));
     await act(async () => progress?.({ done: PACK, total: PACK, unpacking: false, finished: true, error: null }));
     await flush();
-    screen.getByText("Studio engine: installed · build master-1106-532d2c1");
+    screen.getByText("Studio engine: installed · build master-1247-bb5af6a");
   });
 
   it("a partly downloaded engine is offered again; with no model it comes with the first one", async () => {

@@ -494,7 +494,7 @@ mod tests {
         }
     }
 
-    /// What an install leaves in `<engines>/sd-1106`: every DLL the lock records the engine
+    /// What an install leaves in `<engines>/sd-1247`: every DLL the lock records the engine
     /// importing that the pack keeps, the Visual C++ runtime files, the program and the
     /// marker.
     fn install_pack(lock: &SdLock, engines_dir: &Path) {
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(s.state, "builtIn");
         assert_eq!(s.download_bytes, 0);
         assert_eq!(s.bytes_done, None);
-        assert_eq!(s.build, "master-1106-532d2c1");
+        assert_eq!(s.build, "master-1247-bb5af6a");
         // the engine's licence, the same whatever its source
         assert_eq!(s.license_name, embedded().packs[0].license_name);
         // without the bundled program, a Mac has no engine and nothing to download
@@ -545,16 +545,16 @@ mod tests {
     }
 
     #[test]
-    fn windows_without_the_pack_offers_its_29_mb_download() {
+    fn windows_without_the_pack_offers_its_download() {
         let s = status_from(embedded(), &empty_layout(), "windows-x86_64", None);
         assert_eq!(s.state, "notInstalled");
         assert_eq!(s.download_bytes, embedded().packs[0].download_size());
-        assert_eq!(s.build, "master-1106-532d2c1");
+        assert_eq!(s.build, "master-1247-bb5af6a");
         assert_eq!(s.bytes_done, None);
         assert_eq!(s.license_name, embedded().packs[0].license_name);
         assert_eq!(s.license_url, embedded().packs[0].license_url);
-        // about 29 MB, as the download button says
-        assert_eq!(s.download_bytes.div_ceil(1024 * 1024), 29);
+        // about 32 MiB (33 MB decimal), as the download button says
+        assert_eq!(s.download_bytes.div_ceil(1024 * 1024), 32);
     }
 
     #[test]

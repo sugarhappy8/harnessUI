@@ -1435,10 +1435,10 @@ export const LOCAL: LocalModels = {
   },
   "engine": {
     "state": "builtIn",
-    "build": "master-1106-532d2c1",
+    "build": "master-1247-bb5af6a",
     "downloadBytes": 0,
     "licenseName": "stable-diffusion.cpp MIT; ggml MIT; libwebp and libwebm BSD-3-Clause",
-    "licenseUrl": "https://github.com/leejet/stable-diffusion.cpp/blob/532d2c15c430a785a712b2d94281f04e733008a4/LICENSE",
+    "licenseUrl": "https://github.com/leejet/stable-diffusion.cpp/blob/bb5af6a8ae0eb55b76586a1b0874e11dfdd701b3/LICENSE",
     "bytesDone": null
   },
   "installed": [

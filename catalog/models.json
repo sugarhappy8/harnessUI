@@ -1708,6 +1708,7 @@
           "moss-image",
           "sefi-image",
           "ideogram4",
+          "ideogram4.6",
           "llada-image"
         ],
         "repo": "Comfy-Org/Flux-2-Klein-4B",
@@ -1723,7 +1724,8 @@
         "versions": [
           "qwen-image",
           "qwen-image-layered",
-          "anima"
+          "anima",
+          "nucleus-image"
         ],
         "repo": "Comfy-Org/Qwen-Image",
         "revision": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
@@ -1952,7 +1954,9 @@
         "versions": [
           "qwen-image-2.1",
           "boogu-image",
-          "ideogram4"
+          "ideogram4",
+          "ideogram4.6",
+          "nucleus-image"
         ],
         "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
         "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
@@ -1967,7 +1971,9 @@
         "versions": [
           "qwen-image-2.1",
           "boogu-image",
-          "ideogram4"
+          "ideogram4",
+          "ideogram4.6",
+          "nucleus-image"
         ],
         "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
         "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
@@ -2738,6 +2744,14 @@
       },
       "ideogram4": {
         "vae": "flux2-vae",
+        "llm": "qwen3-vl-8b-q8"
+      },
+      "ideogram4.6": {
+        "vae": "flux2-vae",
+        "llm": "qwen3-vl-8b-q8"
+      },
+      "nucleus-image": {
+        "vae": "qwen-image-vae",
         "llm": "qwen3-vl-8b-q8"
       },
       "llada-image": {

@@ -315,11 +315,11 @@ mod tests {
     fn the_recipes_name_the_pinned_engine_commit() {
         let lock: Value = serde_json::from_str(include_str!("../../../../sd.lock.json")).unwrap();
         assert_eq!(sd_commit(), lock["sd_cpp"]["commit"].as_str().unwrap());
-        assert_eq!(sd_commit(), "532d2c15c430a785a712b2d94281f04e733008a4");
+        assert_eq!(sd_commit(), "bb5af6a8ae0eb55b76586a1b0874e11dfdd701b3");
     }
     #[test]
     fn every_recipe_parses_with_known_fields() {
-        assert_eq!(recipes().len(), 112);
+        assert_eq!(recipes().len(), 108);
         assert!(recipes().iter().all(|r| r.schema_version == 1));
         assert!(recipes().iter().all(|r| {
             r.slots
@@ -373,7 +373,7 @@ mod tests {
             Some(VideoRule {
                 frame_step: 4,
                 frame_offset: 1,
-                rounding: FrameRounding::Floor,
+                rounding: FrameRounding::Ceil,
                 min_frames: 1,
                 max_frames: 4096,
                 fixed_fps: None
@@ -387,7 +387,7 @@ mod tests {
                 .fixed_fps,
             Some(24)
         );
-        assert_eq!(recipes().iter().filter(|r| r.is_video()).count(), 20);
+        assert_eq!(recipes().iter().filter(|r| r.is_video()).count(), 19);
         assert!(recipe("flux1-dev").unwrap().video().is_none());
     }
     #[test]

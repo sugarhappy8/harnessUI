@@ -1722,7 +1722,7 @@ mod tests {
             .filter(|v| ![Svd, Wan22S2v, Pid, SensenovaU15].contains(v))
             .map(SdVersion::lora_family)
             .collect();
-        assert_eq!(in_scope.len(), 36);
+        assert_eq!(in_scope.len(), 37);
         let sd_rows = [Sd1, Sd2, Sdxl, Sd3];
         let by_names: BTreeSet<SdVersion> = families().iter().filter_map(|f| f.base).collect();
         // Their LoRAs carry another family's names, and nothing the engine fixes tells them
@@ -1735,6 +1735,7 @@ mod tests {
             MinimaxH3,
             MinimaxH3Image,
             PH3Image,
+            NucleusImage,
         ];
         for family in in_scope {
             let ways = [

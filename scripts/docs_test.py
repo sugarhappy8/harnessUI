@@ -765,9 +765,9 @@ class Studio0_2_0Docs(unittest.TestCase):
         self.assertIn(f"`{lock['tag'].rsplit('-', 1)[1]}`", text)
         vendored = json.loads(read("catalog/sd-recipes.json"))
         self.assertEqual(vendored["sdCommit"], lock["commit"])
-        # 94 run in Studio and 18 do not: the engine's 112.
-        self.assertEqual(len(vendored["recipes"]), 112)
-        for words in ("94 of the engine's 112 recipes", "the other 18"):
+        # 95 run in Studio and 13 do not: the engine's 108.
+        self.assertEqual(len(vendored["recipes"]), 108)
+        for words in ("95 of the engine's 108 recipes", "the other 13"):
             self.assertIn(words, text)
 
     def test_7_10_reads_one_header_per_group_of_quantisations(self):
@@ -2088,14 +2088,15 @@ class MacEntitlements(unittest.TestCase):
 
 
 class IntelKnownLimit(unittest.TestCase):
-    """0.5.0 F7.3: OD-34 is unanswered, so the Intel half of the Mac build is kept and its Known
-    limit stands. README.md's macOS line says Intel Macs are not tested on real hardware, and the
-    0.5.0 CHANGELOG entry carries the same limit under its Known limits."""
+    """0.6.0 F7.1b (OD-34 = drop): README.md's macOS line says Apple silicon only and that Intel
+    Macs were dropped in 0.6.0 (last version 0.5.2), while the historical 0.5.0 CHANGELOG entry
+    still carries its Known limit."""
 
-    def test_the_readme_says_intel_is_untested(self):
+    def test_the_readme_says_intel_was_dropped(self):
         line = paragraph(read("README.md").splitlines(), "- **macOS:** macOS 13.3")
-        self.assertIn("Intel", line)
-        self.assertIn("not tested", line)
+        self.assertIn("Apple silicon", line)
+        self.assertIn("Intel Macs were dropped in 0.6.0", line)
+        self.assertIn("0.5.2", line)
 
     def test_the_0_5_0_changelog_carries_the_intel_known_limit(self):
         heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]

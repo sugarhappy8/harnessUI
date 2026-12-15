@@ -18,7 +18,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "THIRD-PARTY-NOTICES.md"
-TARGETS = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"]
+TARGETS = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
 LICENSE_FILES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
 
 
@@ -107,15 +107,16 @@ def render() -> str:
     ]
     # The build comes from the lock, so a pin change cannot leave the old one here.
     llama_tag = json.loads((ROOT / "llama.lock.json").read_text())["llama_cpp"]["tag"]
+    sd_tag = json.loads((ROOT / "sd.lock.json").read_text())["sd_cpp"]["tag"]
     for title, f, note in [
         ("llama.cpp (llama-server, llama-fit-params) — MIT", "llama.cpp-LICENSE",
          f"Pinned build {llama_tag}; see llama.lock.json."),
         ("stable-diffusion.cpp (the Studio engine, sd-cli) — MIT", "stable-diffusion.cpp-LICENSE",
-         "Pinned build master-1106-532d2c1; see sd.lock.json. On macOS sd-cli is built into the app from the pinned commit with "
+         f"Pinned build {sd_tag}; see sd.lock.json. On Apple silicon macOS sd-cli is built into the app from the pinned commit with "
          "its ggml, libwebp and libwebm submodules. On Windows the Studio engine is the upstream Vulkan build of the same commit "
          "(sd-cli.exe, stable-diffusion.dll, the ggml, libwebp, libsharpyuv and webm DLLs), downloaded with your first local "
-         "model; its zip carries only the ggml and stable-diffusion.cpp licence texts. Both builds include the components "
-         "in the entries that follow, whose texts are taken from the pinned commit's tree. "
+         "model; its zip carries licence texts for ggml, stable-diffusion.cpp, libwebp, libwebm and boringssl. Both builds include "
+         "the components in the entries that follow, whose texts are taken from the pinned commit's tree. "
          "catalog/sd-recipes.json is copied from stable-diffusion.cpp (MIT) at the pinned commit."),
         ("ggml (built into the Studio engine) — MIT", "ggml-LICENSE", ""),
         ("libwebp, with its sharpyuv library (built into the Studio engine) — BSD-3-Clause", "libwebp-COPYING", ""),

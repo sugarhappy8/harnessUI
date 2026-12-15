@@ -82,7 +82,7 @@ class VendorTest(unittest.TestCase):
         with open(ROOT / "sd.lock.json", encoding="utf-8") as f:
             lock = json.load(f)
         self.assertEqual(vendored["sdCommit"], lock["sd_cpp"]["commit"])
-        self.assertEqual(len(vendored["recipes"]), 112)
+        self.assertEqual(len(vendored["recipes"]), 108)
 
 
 if __name__ == "__main__":

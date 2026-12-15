@@ -2038,14 +2038,12 @@ mod tests {
         );
     }
 
-    /// The bundled runtime serves both backends on either kind of Mac. Without the Intel
-    /// entry in the lock file an Intel Mac would be offered the CPU only, and Metal could
-    /// not be picked.
+    /// The bundled runtime serves Metal and CPU on Apple silicon Macs; Intel Macs were
+    /// dropped in 0.6.0 (F7).
     #[test]
-    fn the_lock_file_offers_cpu_and_metal_on_both_kinds_of_mac() {
+    fn the_lock_file_offers_metal_and_cpu_on_apple_silicon() {
         let installer = &runtime::llama::lock::embedded().installer;
-        let intel = installer.get("macos-x86_64").expect("Intel Mac entry");
-        assert_eq!(intel.backends, vec![BackendKind::Cpu, BackendKind::Metal]);
+        assert!(installer.get("macos-x86_64").is_none());
         let arm = installer.get("macos-aarch64").expect("Apple silicon entry");
         assert_eq!(arm.backends, vec![BackendKind::Metal, BackendKind::Cpu]);
     }

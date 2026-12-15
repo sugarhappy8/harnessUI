@@ -1688,7 +1688,7 @@ pub(crate) mod tests {
     fn engine_built_in() -> EngineStatusDto {
         EngineStatusDto {
             state: "builtIn".into(),
-            build: "master-1106-532d2c1".into(),
+            build: "master-1247-bb5af6a".into(),
             download_bytes: 0,
             license_name: "MIT".into(),
             license_url: "https://example.com/licence".into(),

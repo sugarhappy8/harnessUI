@@ -157,7 +157,7 @@ mod tests {
         let l = embedded();
         assert_eq!(
             (l.sd_cpp.tag.as_str(), l.sd_cpp.build),
-            ("master-1106-532d2c1", 1106)
+            ("master-1247-bb5af6a", 1247)
         );
         assert!(
             l.sd_cpp.commit.len() == 40
@@ -177,11 +177,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             (p.platform.as_str(), p.dir.as_str(), p.backend),
-            ("windows-x86_64", "sd-1106", BackendKind::Vulkan)
+            ("windows-x86_64", "sd-1247", BackendKind::Vulkan)
         );
         for f in &p.files {
             assert!(f.url.starts_with(
-                "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1106-532d2c1/"
+                "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1247-bb5af6a/"
             ));
             assert!(
                 f.size > 0 && f.sha256.len() == 64,
@@ -298,20 +298,23 @@ mod tests {
     }
 
     #[test]
-    fn both_macos_slices_build_sd_cli_from_the_pin() {
-        for key in ["macos-aarch64", "macos-x86_64"] {
-            let b = embedded().installer[key]
-                .build_from_source
-                .as_ref()
-                .unwrap();
-            assert_eq!(
-                (b.targets.as_slice(), b.commit.as_str()),
-                (
-                    ["sd-cli".to_string()].as_slice(),
-                    embedded().sd_cpp.commit.as_str()
-                )
-            );
-        }
+    fn macos_slice_builds_sd_cli_from_the_pin() {
+        let l = embedded();
+        assert!(
+            !l.installer.contains_key("macos-x86_64"),
+            "Intel Mac builds were dropped in 0.6.0 (F7)"
+        );
+        let b = l.installer["macos-aarch64"]
+            .build_from_source
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (b.targets.as_slice(), b.commit.as_str()),
+            (
+                ["sd-cli".to_string()].as_slice(),
+                l.sd_cpp.commit.as_str()
+            )
+        );
     }
 
     #[test]

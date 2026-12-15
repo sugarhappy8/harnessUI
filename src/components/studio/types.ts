@@ -589,7 +589,9 @@ export type SdVersion =
   | "fibo2"
   | "chroma"
   | "p-h3-image"
-  | "minimax-h3-image";
+  | "minimax-h3-image"
+  | "nucleus-image"
+  | "ideogram4.6";
 
 /** The slot a file fills in a model's set-up (`SLOT_LABEL` words it). */
 export type PartRole =

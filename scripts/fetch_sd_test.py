@@ -75,49 +75,31 @@ def submodule_status(lock: dict, **changed: str) -> str:
 
 
 class Plan(unittest.TestCase):
-    def test_the_plan_builds_sd_cli_for_both_processors(self):
+    def test_the_plan_builds_sd_cli_for_apple_silicon(self):
         plan = fetch_llama.macos_plan(fetch_sd.LOCK, pin_key="sd_cpp")
         self.assertEqual(plan["targets"], ["sd-cli"])
-        self.assertEqual([s["arch"] for s in plan["slices"]], ["arm64", "x86_64"])
-        self.assertEqual([s["triple"] for s in plan["slices"]], ["aarch64-apple-darwin", "x86_64-apple-darwin"])
+        self.assertEqual([s["arch"] for s in plan["slices"]], ["arm64"])
+        self.assertEqual([s["triple"] for s in plan["slices"]], ["aarch64-apple-darwin"])
         self.assertEqual(plan["commit"], fetch_sd.LOCK["sd_cpp"]["commit"])
         self.assertEqual(plan["git"], fetch_sd.LOCK["sd_cpp"]["repository"])
+        self.assertNotIn("macos-x86_64", fetch_sd.LOCK["installer"])
 
     def test_a_slice_on_another_commit_stops_the_build(self):
         lock = copy.deepcopy(fetch_sd.LOCK)
-        lock["installer"]["macos-x86_64"]["build_from_source"]["commit"] = "0" * 40
-        with self.assertRaises(SystemExit):
-            fetch_llama.macos_plan(lock, pin_key="sd_cpp")
-        both = copy.deepcopy(fetch_sd.LOCK)
-        for key in ("macos-aarch64", "macos-x86_64"):
-            both["installer"][key]["build_from_source"]["commit"] = "1" * 40
+        lock["installer"]["macos-aarch64"]["build_from_source"]["commit"] = "1" * 40
         with self.assertRaises(SystemExit) as raised:
-            fetch_llama.macos_plan(both, pin_key="sd_cpp")
+            fetch_llama.macos_plan(lock, pin_key="sd_cpp")
         self.assertIn("pinned", str(raised.exception))
 
     def test_the_flags_keep_the_app_rules(self):
         plan = fetch_llama.macos_plan(fetch_sd.LOCK, pin_key="sd_cpp")
-        arm, intel = (s["cmake_flags"] for s in plan["slices"])
-        for flags in (arm, intel):
-            for flag in ("-DBUILD_SHARED_LIBS=OFF", "-DSD_BUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF",
-                         "-DSD_METAL=ON", "-DGGML_METAL=ON", "-DGGML_METAL_EMBED_LIBRARY=ON",
-                         "-DSD_WEBP=ON", "-DSD_WEBM=ON", "-DSD_SERVER_BUILD_FRONTEND=OFF",
-                         "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3", "-DCMAKE_BUILD_TYPE=Release"):
-                self.assertIn(flag, flags)
-        self.assertIn("-DCMAKE_OSX_ARCHITECTURES=arm64", arm)
-        self.assertIn("-DCMAKE_OSX_ARCHITECTURES=x86_64", intel)
-        # llama.cpp's Intel instruction sets, named one by one, so both engines run on the
-        # same Intel Macs; nothing newer.
-        llama_intel = fetch_llama.LOCK["installer"]["macos-x86_64"]["build_from_source"]["cmake_flags"]
-        x86 = ("-DGGML_SSE42=ON", "-DGGML_AVX=ON", "-DGGML_AVX2=ON", "-DGGML_FMA=ON", "-DGGML_F16C=ON",
-               "-DGGML_BMI2=ON", "-DGGML_AVX512=OFF")
-        for flag in x86:
-            self.assertIn(flag, intel)
-            self.assertIn(flag, llama_intel)
-            self.assertNotIn(flag, arm)
-        # The two builds differ only in the processor and its instruction sets.
-        common = lambda flags: sorted(f for f in flags if f not in x86 and not f.startswith("-DCMAKE_OSX_ARCHITECTURES="))  # noqa: E731
-        self.assertEqual(common(arm), common(intel))
+        arm = plan["slices"][0]["cmake_flags"]
+        for flag in ("-DBUILD_SHARED_LIBS=OFF", "-DSD_BUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF",
+                     "-DSD_METAL=ON", "-DGGML_METAL=ON", "-DGGML_METAL_EMBED_LIBRARY=ON",
+                     "-DSD_WEBP=ON", "-DSD_WEBM=ON", "-DSD_SERVER_BUILD_FRONTEND=OFF",
+                     "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3", "-DCMAKE_BUILD_TYPE=Release",
+                     "-DCMAKE_OSX_ARCHITECTURES=arm64"):
+            self.assertIn(flag, arm)
 
     def test_the_dev_build_is_the_pin_on_the_processor_only(self):
         dev = fetch_sd.LOCK["dev"]["linux-x86_64"]
@@ -169,7 +151,7 @@ class DryRun(unittest.TestCase):
         tools = self.root / "tools"
         tools.mkdir()
         stand_ins = (("git", FAKE_GIT), ("cmake", FAKE_CMAKE), ("lipo", fetch_llama_test.FAKE_LIPO),
-                     ("otool", fetch_llama_test.FAKE_OTOOL), ("arch", fetch_llama_test.FAKE_ARCH))
+                     ("otool", fetch_llama_test.FAKE_OTOOL))
         for name, text in stand_ins:
             tool = tools / name
             tool.write_text(text, encoding="utf-8")
@@ -184,7 +166,7 @@ class DryRun(unittest.TestCase):
         os.environ.pop("SystemRoot", None)
         fetch_sd.ROOT = self.root
         fetch_sd.CACHE = self.root / "cache" / "sd"
-        fetch_llama.platform.machine = lambda: "x86_64"
+        fetch_llama.platform.machine = lambda: "arm64"
 
     def tearDown(self):
         env, fetch_sd.ROOT, fetch_sd.CACHE, fetch_sd.run, fetch_sd.download, fetch_llama.platform.machine = self.saved
@@ -195,32 +177,23 @@ class DryRun(unittest.TestCase):
     def commands(self):
         return self.log.read_text(encoding="utf-8").splitlines()
 
-    def test_macos_joins_both_parts_into_the_universal_sd_cli(self):
+    def test_macos_builds_apple_silicon_sd_cli(self):
         fetch_sd.macos()
         out = self.root / "src-tauri" / "binaries"
         self.assertEqual(
             sorted(p.name for p in out.iterdir()),
-            ["sd-cli-aarch64-apple-darwin", "sd-cli-universal-apple-darwin", "sd-cli-x86_64-apple-darwin"],
+            ["sd-cli-aarch64-apple-darwin"],
         )
         self.assertEqual(fetch_llama.macos_archs(out / "sd-cli-aarch64-apple-darwin"), ["arm64"])
-        self.assertEqual(fetch_llama.macos_archs(out / "sd-cli-x86_64-apple-darwin"), ["x86_64"])
-        self.assertEqual(fetch_llama.macos_archs(out / "sd-cli-universal-apple-darwin"), ["arm64", "x86_64"])
-        self.assertTrue(os.access(out / "sd-cli-universal-apple-darwin", os.X_OK))
+        self.assertTrue(os.access(out / "sd-cli-aarch64-apple-darwin", os.X_OK))
         commands = self.commands()
         configures = [c for c in commands if c.startswith("cmake -S")]
-        self.assertEqual(len(configures), 2)
+        self.assertEqual(len(configures), 1)
         self.assertIn("-DCMAKE_OSX_ARCHITECTURES=arm64", configures[0])
-        self.assertIn("-DCMAKE_OSX_ARCHITECTURES=x86_64", configures[1])
         self.assertTrue(all(c.endswith("--target sd-cli") for c in commands if c.startswith("cmake --build")))
-        joins = [c for c in commands if c.startswith("lipo -create")]
-        self.assertEqual(
-            joins,
-            [f"lipo -create -output {out / 'sd-cli-universal-apple-darwin'} "
-             f"{out / 'sd-cli-aarch64-apple-darwin'} {out / 'sd-cli-x86_64-apple-darwin'}"],
-        )
-        # Each part and both parts of the universal file had their libraries and minimum
-        # macOS read (-L and -l), as for llama.cpp's sidecars.
-        self.assertEqual(len([c for c in commands if c.startswith("otool -arch")]), 8)
+        self.assertEqual([c for c in commands if c.startswith("lipo -create")], [])
+        # arm64 had its libraries and minimum macOS read (-L and -l), as for llama.cpp's sidecars.
+        self.assertEqual(len([c for c in commands if c.startswith("otool -arch")]), 2)
 
     def test_the_mac_build_fetches_its_three_submodules(self):
         fetch_sd.macos()
@@ -308,7 +281,7 @@ class DryRun(unittest.TestCase):
 
     def test_windows_check_runs_the_kept_files_with_a_bare_path(self):
         archive, names = self.windows_pack()
-        self.assertEqual(len(names), 23)
+        self.assertEqual(len(names), 27)
         runs = self.run_windows_check(archive)
         self.assertEqual([r[0][1:] for r in runs], [["--version"], ["--list-devices"]])
         cmd, cwd, env, files = runs[0]
@@ -321,7 +294,7 @@ class DryRun(unittest.TestCase):
         self.assertEqual(files, sorted(kept + fetch_sd.LOCK["vc_runtime_files"]))
         for dropped in ("sd-server.exe", "start-server.bat", "start-server.sh"):
             self.assertNotIn(dropped, files)
-        self.assertEqual(len(kept), 20)
+        self.assertEqual(len(kept), 21)
         self.assertFalse(folder.exists(), "the check works in a temporary folder")
 
     def test_windows_check_keeps_a_file_whatever_its_case(self):
@@ -333,7 +306,7 @@ class DryRun(unittest.TestCase):
         for name in ("GGML-VULKAN.DLL", "GGML-BASE.DLL", "STABLE-DIFFUSION.DLL", "LIBSHARPYUV.DLL", "WEBM.DLL"):
             self.assertIn(name, files)
         self.assertNotIn("sd-server.exe", files)
-        self.assertEqual(len(files), 20 + len(fetch_sd.LOCK["vc_runtime_files"]))
+        self.assertEqual(len(files), 21 + len(fetch_sd.LOCK["vc_runtime_files"]))
 
     def test_windows_check_needs_llamas_runtime_folder(self):
         archive, _ = self.windows_pack()
