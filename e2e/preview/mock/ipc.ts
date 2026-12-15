@@ -1493,8 +1493,30 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "tools_refusal_forget":
       if (refused.delete(String(a.modelRef))) void emit("tools-refusal-changed", refusedList());
       return null;
+    // [0.5.0 E10.2] Preview fake data for Settings → Local models, MCP servers, Diagnostics, and Computer use.
     case "list_backends":
-      return [];
+      return [
+        {
+          kind: "vulkan",
+          source: "bundled",
+          build: "b12774",
+          available: true,
+          devices: [
+            { name: "Vulkan0", description: "AMD Radeon RX 7600", totalMib: 8192, freeMib: 7420 },
+          ],
+          error: null,
+        },
+        {
+          kind: "cpu",
+          source: "bundled",
+          build: "b12774",
+          available: true,
+          devices: [
+            { name: "CPU", description: "AMD Ryzen 7 7800X3D (16 threads)", totalMib: 32768, freeMib: 21504 },
+          ],
+          error: null,
+        },
+      ];
     // [0.5.0 D5.1] The downloads list under Settings → Local models (see PACK_OFFERS above).
     case "list_packs":
       return PACK_OFFERS;
@@ -1513,8 +1535,272 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         thinkingLimit: "noLimit",
         fasterReplies: false,
       };
+    case "set_local_model_settings":
+      return a.settings ?? null;
     case "get_model_profile":
       return { available: true, reason: null, label: "Qwen3-8B-Q4_K_M.gguf", key: "modelProfile:0123456789abcdef", profile: null };
+    case "start_capability_check":
+    case "forget_model_profile":
+    case "cancel_eval":
+      return null;
+    case "list_mcp_servers":
+      return [
+        {
+          id: null,
+          name: "files",
+          kind: "builtin",
+          state: { type: "ready" },
+          enabled: true,
+          builtin: true,
+          summary: "Built-in files tools",
+          protocolVersion: "2025-03-26",
+          stderrTail: [],
+          toolCount: 8,
+        },
+        {
+          id: 1,
+          name: "github",
+          kind: "stdio",
+          state: { type: "ready" },
+          enabled: true,
+          builtin: false,
+          summary: "npx -y @modelcontextprotocol/server-github",
+          protocolVersion: "2025-03-26",
+          stderrTail: [],
+          toolCount: 3,
+        },
+        {
+          id: 2,
+          name: "docs",
+          kind: "http",
+          state: { type: "stopped" },
+          enabled: false,
+          builtin: false,
+          summary: "https://docs.example.test/mcp",
+          protocolVersion: null,
+          stderrTail: [],
+          toolCount: 0,
+        },
+      ];
+    case "list_server_tools":
+      if (a.server === "github") {
+        return [
+          {
+            exposed: "mcp__github__list_issues",
+            server: "github",
+            original: "list_issues",
+            description: "List open issues in a repository.",
+            builtin: false,
+            enabledInChat: true,
+            available: true,
+            changed: false,
+            allowAnyArgs: false,
+            alwaysAsk: false,
+            destructive: false,
+            ready: true,
+            schemaError: null,
+            tokenEstimate: 140,
+            companion: false,
+            shown: true,
+          },
+          {
+            exposed: "mcp__github__get_pull_request",
+            server: "github",
+            original: "get_pull_request",
+            description: "Read details and diff summary for a pull request.",
+            builtin: false,
+            enabledInChat: true,
+            available: true,
+            changed: false,
+            allowAnyArgs: false,
+            alwaysAsk: false,
+            destructive: false,
+            ready: true,
+            schemaError: null,
+            tokenEstimate: 165,
+            companion: false,
+            shown: true,
+          },
+          {
+            exposed: "mcp__github__create_issue",
+            server: "github",
+            original: "create_issue",
+            description: "Open a new issue in a repository.",
+            builtin: false,
+            enabledInChat: false,
+            available: true,
+            changed: false,
+            allowAnyArgs: false,
+            alwaysAsk: true,
+            destructive: true,
+            ready: true,
+            schemaError: null,
+            tokenEstimate: 180,
+            companion: false,
+            shown: false,
+          },
+        ];
+      }
+      return [];
+    case "preview_mcp_config":
+      return [
+        {
+          name: "filesystem",
+          kind: "stdio",
+          summary: "npx -y @modelcontextprotocol/server-filesystem",
+          exists: false,
+          findings: [],
+          envKeys: [],
+          headerKeys: [],
+        },
+      ];
+    case "add_mcp_servers":
+    case "set_mcp_server_enabled":
+    case "restart_mcp_server":
+    case "remove_mcp_server":
+    case "set_mcp_tool_pref":
+      return null;
+    case "list_bench_tasks":
+      return [
+        { name: "fix_off_by_one", title: "Fix off-by-one pagination", kind: "python", needs: "python3", runnable: true },
+        { name: "parse_csv_quotes", title: "Parse quoted CSV fields", kind: "python", needs: "python3", runnable: true },
+        { name: "sort_semver", title: "Sort semantic versions", kind: "node", needs: "node", runnable: true },
+        { name: "debounce_timer", title: "Fix debounce cancellation", kind: "node", needs: "node", runnable: true },
+        { name: "rust_ring_buffer", title: "Ring buffer wrap-around", kind: "rust", needs: "cargo", runnable: true },
+      ];
+    case "list_bench_runs":
+      return [
+        {
+          id: "bench-2026-12-10-01",
+          startedAt: Date.UTC(2026, 11, 10, 14, 20),
+          model: "Qwen3-8B-Q4_K_M.gguf",
+          cancelled: false,
+          totals: {
+            tasks: 5,
+            ran: 5,
+            completed: 4,
+            skipped: 0,
+            brokenEdits: 0,
+            toolFailures: 1,
+            failedCommands: 1,
+            blocked: 0,
+            steps: 19,
+            tokens: 18420,
+            timeMs: 42800,
+          },
+        },
+      ];
+    case "get_bench_run":
+      return {
+        id: String(a.id ?? "bench-2026-12-10-01"),
+        startedAt: Date.UTC(2026, 11, 10, 14, 20),
+        finishedAt: Date.UTC(2026, 11, 10, 14, 21),
+        model: "Qwen3-8B-Q4_K_M.gguf",
+        modelRef: "local:/models/Qwen3-8B-Q4_K_M.gguf",
+        settings: { thinkingOff: false, temperature: 0.2 },
+        toolchains: ["python3", "node", "cargo"],
+        cancelled: false,
+        tasks: [
+          {
+            name: "fix_off_by_one",
+            title: "Fix off-by-one pagination",
+            kind: "python",
+            status: "passed",
+            note: "",
+            checks: [{ check: "pytest", passed: true, detail: "4 passed" }],
+            failedEdits: 0,
+            unparsable: [],
+            brokenEdits: 0,
+            toolFailures: 0,
+            failedCommands: 0,
+            blocked: 0,
+            steps: 3,
+            promptTokens: 2800,
+            completionTokens: 420,
+            timeMs: 6400,
+            arrival: "native",
+            runStatus: "done",
+          },
+          {
+            name: "parse_csv_quotes",
+            title: "Parse quoted CSV fields",
+            kind: "python",
+            status: "passed",
+            note: "",
+            checks: [{ check: "pytest", passed: true, detail: "6 passed" }],
+            failedEdits: 0,
+            unparsable: [],
+            brokenEdits: 0,
+            toolFailures: 0,
+            failedCommands: 0,
+            blocked: 0,
+            steps: 4,
+            promptTokens: 3200,
+            completionTokens: 510,
+            timeMs: 8100,
+            arrival: "native",
+            runStatus: "done",
+          },
+          {
+            name: "rust_ring_buffer",
+            title: "Ring buffer wrap-around",
+            kind: "rust",
+            status: "failed",
+            note: "test wrap_around failed",
+            checks: [{ check: "cargo test", passed: false, detail: "1 failed" }],
+            failedEdits: 0,
+            unparsable: [],
+            brokenEdits: 0,
+            toolFailures: 1,
+            failedCommands: 1,
+            blocked: 0,
+            steps: 5,
+            promptTokens: 4100,
+            completionTokens: 890,
+            timeMs: 12100,
+            arrival: "native",
+            runStatus: "done",
+          },
+        ],
+        totals: {
+          tasks: 5,
+          ran: 5,
+          completed: 4,
+          skipped: 0,
+          brokenEdits: 0,
+          toolFailures: 1,
+          failedCommands: 1,
+          blocked: 0,
+          steps: 19,
+          tokens: 18420,
+          timeMs: 42800,
+        },
+      };
+    case "run_diagnostics":
+      return {
+        text: "Backends found:\n- vulkan (bundled b12774): Vulkan0 — AMD Radeon RX 7600 (8,192 MiB)\n- cpu (bundled b12774): 16 threads\n\nTimed generation (Qwen3-8B-Q4_K_M.gguf):\n- vulkan: 68.4 tokens/s\n- cpu: 11.2 tokens/s\n",
+        savedTo: "/home/me/.local/share/harnessUI/logs/diagnostics-2026-12-15.txt",
+      };
+    case "open_logs_folder":
+      return null;
+    case "computer_status":
+      return {
+        available: true,
+        screenRecording: true,
+        accessibility: true,
+        screenRecordingUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        accessibilityUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        profile: a.model
+          ? {
+              convention: "grid1000",
+              automatic: true,
+              autoConvention: "grid1000",
+              autoGuess: false,
+            }
+          : null,
+      };
+    case "set_computer_profile":
+      return null;
     case "list_chat_tools":
     case "list_tool_titles":
       return [];

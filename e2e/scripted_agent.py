@@ -6887,12 +6887,25 @@ def p_header_layout(c, notes):
             time.sleep(0.6)
 
     def panel(on):
-        """Opens or closes the Panel beside the chat with its header button."""
-        pressed = s.execute(
-            "const b = document.querySelector('main header button[aria-label=\"Panel\"]'); return b ? b.getAttribute('aria-pressed') : null;")
-        if pressed is not None and (pressed == "true") != on:
-            s.execute("document.querySelector('main header button[aria-label=\"Panel\"]').click();")
+        """[0.5.0 B1.1/B2.1] Opens or closes the Panel beside the chat via its header button or
+        More → 'Panel beside the chat'."""
+        is_open = s.execute("return !!document.querySelector('aside[aria-label]');")
+        if bool(is_open) == on:
+            return
+        direct = s.execute(
+            "const b = document.querySelector('main header button[aria-label=\"Panel\"]');"
+            " if (b) { b.click(); return true; } return false;")
+        if direct:
             time.sleep(0.8)
+            return
+        # [0.5.0 B1.1/B2.1] Panel beside the chat lives inside the header's More menu.
+        s.execute("document.querySelector('main header [data-header-more]').click();")
+        time.sleep(0.3)
+        s.execute(
+            "const item = [...document.querySelectorAll('[role=\"menuitemcheckbox\"], [role=\"menuitem\"]')]"
+            ".find(el => el.textContent && el.textContent.includes('Panel beside the chat'));"
+            " if (item) item.click();")
+        time.sleep(0.8)
 
     problems = []
     # [WW6 R-3] The header's height at 720 with the chat list shown, by state: with the list
@@ -6931,7 +6944,7 @@ def p_header_layout(c, notes):
         if r["list"]:
             need(sc is None, f"Show chats beside the chat list: {sc}")
         else:
-            need(sc and sc["first"] and sc["shown"] and sc["focusable"] and sc["label"] == "Show chats (Ctrl+B)",
+            need(sc and sc["first"] and sc["shown"] and sc["focusable"] and sc["label"].startswith("Show chats (Ctrl+B)"),
                  f"Show chats is not first, in sight and reachable: {sc}")
         if not with_panel and not folded and r["inner"] in HEADER_FOLDED_WIDTHS:
             with_list[state] = r["height"]
@@ -6945,7 +6958,7 @@ def p_header_layout(c, notes):
                  f"the chat's buttons went under the model (top {r['controls']['top']}, the name's row {r['line'][1]})")
         tall = state.startswith(("note", "failed"))
         if not with_panel and not tall:
-            # Two rows at most: the model with its lines, then the buttons, on one row.
+            # Two rows at most in wide headers (<= 112 px); compact headers stay <= 50 px (<= 90 px in Full access).
             need(r["height"] <= 112, f"the header is {r['height']} px high")
             if r["controls"]:
                 need(r["controls"]["height"] <= 40, f"the chat's buttons take {r['controls']['height']} px (more than one row)")
@@ -6957,8 +6970,8 @@ def p_header_layout(c, notes):
         if mode == "fullAccess":
             need(r["chip"] and r["chip"]["text"] == "Whole computer", f"the chip does not say Whole computer: {r['chip']}")
             need(r["mode"] and r["mode"]["text"] == "Full access", f"the mode does not say Full access: {r['mode']}")
-        else:
-            need(r["chip"] and r["chip"]["text"].startswith(folder) and not r["chip"]["cut"],
+        elif r["chip"] is not None:
+            need(r["chip"]["text"].startswith(folder) and not r["chip"]["cut"],
                  f"the chip does not show the folder's name: {r['chip']}")
         if r["meter"] is not None:
             need(not r["meter"]["cut"], f"the meter is cut: {r['meter']}")
@@ -6970,7 +6983,7 @@ def p_header_layout(c, notes):
             if r["content"] >= 1024 and r["meter"] is None:
                 need(r["thinking"]["text"] == f"Thinking {word}", f"Thinking is short in a wide header: {r['thinking']}")
         if r["prompt"] is not None and r["content"] >= 1024:
-            # [r2] System prompt in words in a wide header (from 64rem).
+            # [r2] System prompt in words if rendered outside More.
             need(r["prompt"] == "System prompt", f"System prompt is not in words: {r['prompt']!r}")
         if not local:
             need(rd is None and lo is None, f"a local model's line in an endpoint chat: {rd} {lo}")
@@ -7027,6 +7040,9 @@ def p_header_layout(c, notes):
                 time.sleep(1.0)
                 if folded:
                     fold(True)
+                else:
+                    # [0.5.0 B1.2] Resizing under 800 px folds an app-placed list; show it as a person would.
+                    fold(False)
                 if with_panel:
                     panel(True)
                 if before:

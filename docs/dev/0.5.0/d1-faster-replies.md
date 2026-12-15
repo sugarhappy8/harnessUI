@@ -84,3 +84,51 @@ What a parser can rely on:
 
 - Started is not on. Two cases run without speculation and only log it: a main context that has no memory or fails the engine's two-token probe (`common_context_can_seq_rm`, `common/common.cpp:1589-1620`), which logs the warning "speculative decoding not supported by this context" (`server-context.cpp:1499-1501`), and a failed set-up, which logs the error "failed to initialize speculative decoding context" (`:1517-1526`). With the app's flags the server stays up in both. Only a synthetic-acceptance option, an upstream test aid that the app never passes, turns them into a failed start (`:1522-1524` and `:1540-1543`). A context that can only remove a whole sequence is not excluded either: it speculates by saving checkpoints (`:1503-1505`; read, not run on such a model). Nothing at the default verbosity says that speculation is on, so a test proves it with `timings.draft_n` or the acceptance line.
 - The n-gram table is shared by all requests of one server process. `begin()` adds the prompt's n-grams without clearing the table first, and generated text is added as it grows. The table is cleared only when it is more than a quarter full (checked at the end of `begin()`) or after five low-acceptance checks in a row (`common/speculative.cpp:2602-2628`, `:2648-2654` and `:2704-2729`). Ran: Qwen3 0.6B, temperature 0, `cache_prompt: false`, the same story request three times on one server: the first had no drafts, the second 64 accepted of 128 proposed, the third 90 of 176. So the second and third run of a prompt are not independent of the first, which matters for a median of three on one server.
+
+## 2. Measuring n-gram speed (D1.2)
+
+The ignored benchmark [`crates/runtime/tests/spec_speed.rs`](../../../crates/runtime/tests/spec_speed.rs) compares plain `llama-server` (`Speculation::None`) against `--spec-type ngram-mod` (`Speculation::Ngram`) on two workloads: a plain fresh-writing prompt and a rewrite of the ~1,500-word fixture [`crates/runtime/tests/fixtures/spec_passage.txt`](../../../crates/runtime/tests/fixtures/spec_passage.txt). Because `ngram-mod` keeps its n-gram table across requests inside one server process (section 1), `spec_speed.rs` starts a fresh `llama-server` for every measured run and reports the median of 3 independent runs (`SPEC_RUNS=3`, `SPEC_MAX_TOKENS=256`, `temperature=0`, `cache_prompt=false`).
+
+### Commands
+
+**Windows PC (RX 9070 XT, Vulkan) — PowerShell:**
+
+```powershell
+$env:LLAMA_SERVER_BIN = "$PWD\src-tauri\resources\llama\main\llama-server.exe"
+$env:TEST_GGUF        = "$HOME\harnessUI\models\<your-model>.gguf"
+$env:SPEC_BACKEND     = "vulkan"
+cargo test -p runtime --test spec_speed -- --ignored --nocapture
+```
+
+**Mac (Apple Silicon M5, Metal) — zsh:**
+
+```bash
+LLAMA_SERVER_BIN=".cache/llama-mac/llama-server" \
+TEST_GGUF="$HOME/harnessUI/models/<your-model>.gguf" \
+SPEC_BACKEND=metal \
+cargo test -p runtime --test spec_speed -- --ignored --nocapture
+```
+
+Optional overrides: `SPEC_RUNS=3`, `SPEC_MAX_TOKENS=256`, `SPEC_CTX=8192`, `SPEC_GPU_USE=all|off`.
+
+### Owner results (to be pasted after running on quiet hardware)
+
+**Windows PC — RX 9070 XT (Vulkan), model: _TBD_**
+
+| Workload | Plain (tok/s) | `ngram-mod` (tok/s) | Speedup | Predicted (plain / ngram) | Draft acceptance (`ngram-mod`) |
+|---|---:|---:|---:|---:|---:|
+| Plain prompt | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Rewrite 1,500-word passage | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+
+**Mac — M5 (Metal), model: _TBD_**
+
+| Workload | Plain (tok/s) | `ngram-mod` (tok/s) | Speedup | Predicted (plain / ngram) | Draft acceptance (`ngram-mod`) |
+|---|---:|---:|---:|---:|---:|
+| Plain prompt | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Rewrite 1,500-word passage | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+
+### Decision rule (OD-35)
+
+- **Default On** only if `ngram-mod` is **at least +15% faster** on the 1,500-word rewrite workload on **both** the RX 9070 XT (Vulkan) and the M5 (Metal), **and never slower** (`>= 0.0%`) on the plain prompt on either machine.
+- **Otherwise:** keep *Faster replies* **Off by default** (or leave it out) and record the measured numbers in `CHANGELOG.md`.
+

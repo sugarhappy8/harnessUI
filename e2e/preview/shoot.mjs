@@ -55,7 +55,7 @@ const ZOOM = Number(opt("zoom", "1"));
 if (!(ZOOM >= 0.25 && ZOOM <= 5)) throw new Error(`--zoom ${opt("zoom", "")}: a factor from 0.25 to 5, as 1.5 for 150%`);
 const PROMPT = "A paper boat on a rain puddle, macro photo, shallow depth of field";
 /** Screens that are not Studio's own (Settings, the chat screen): no body-share rule. */
-const NOT_STUDIO = new Set(["i", "i2", "x1", "x2", "x3"]);
+const NOT_STUDIO = new Set(["i", "i2", "i3", "i4", "i5", "i6", "x1", "x2", "x3"]);
 
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -555,6 +555,51 @@ const SCREENS = [
         el.scrollTop = el.scrollHeight;
       });
       await settle(page, 300);
+    },
+  },
+  // [0.5.0 E10.2] Settings → Local models, MCP servers, Diagnostics, and Computer use with realistic mock data.
+  {
+    id: "i3",
+    name: "i3-settings-local-models",
+    run: async (page) => {
+      await open(page, "");
+      await openAppSettings(page);
+      await settle(page, 400);
+      await page.getByRole("tab", { name: "Local models" }).click();
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "i4",
+    name: "i4-settings-mcp",
+    run: async (page) => {
+      await open(page, "");
+      await openAppSettings(page);
+      await settle(page, 400);
+      await page.getByRole("tab", { name: "MCP servers" }).click();
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "i5",
+    name: "i5-settings-diagnostics",
+    run: async (page) => {
+      await open(page, "");
+      await openAppSettings(page);
+      await settle(page, 400);
+      await page.getByRole("tab", { name: "Diagnostics" }).click();
+      await settle(page, 600);
+    },
+  },
+  {
+    id: "i6",
+    name: "i6-settings-computer",
+    run: async (page) => {
+      await open(page, "");
+      await openAppSettings(page);
+      await settle(page, 400);
+      await page.getByRole("tab", { name: "Computer use" }).click();
+      await settle(page, 600);
     },
   },
   {
@@ -2145,6 +2190,13 @@ const measure = (page) =>
         colorScheme: theme,
         reducedMotion: screen.motion ? "no-preference" : "reduce",
       });
+      // [0.5.0 A8.3, B4.2] Suppress first-use tips on unrelated preview screens unless a screen sets `freshTips: true`.
+      if (!screen.freshTips) {
+        await context.addInitScript(() => {
+          window.localStorage.setItem("harnessui.composerTipSeen", "1");
+          window.localStorage.setItem("harnessui.talkTipSeen", "1");
+        });
+      }
       // A screen drawn as another computer would draw it (see y20-shortcuts above).
       if (screen.platform) {
         await context.addInitScript((value) => {

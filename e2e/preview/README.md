@@ -465,7 +465,7 @@ open, listing a model downloading, a LoRA downloading and a model ready to use (
 LoRAs button with two LoRAs added to SDXL, one of them for another model type (Task U8) · `mf`
 (file `m-model-files`) the side panel's Files for the untested model (flux-dev-copy, set up as
 SDXL), with Z-Image picked as its type: the plan of what that downloads, before it starts · `g` gallery grid (top) · `g2` grid as it opens · `g3` the grid's Select mode with two tiles ticked and its bar of actions (Task U9) · `g4` a tile's actions and prompt, shown as the keyboard reaches it (Task U9) · `h` viewer · `i`, `i2`
-Settings -> Studio · `j` main view at 900x650 · `k` Video tab · `o` the SDXL inpainting model
+Settings -> Studio · `i3` (`i3-settings-local-models`) Settings -> Local models, `i4` (`i4-settings-mcp`) Settings -> MCP servers, `i5` (`i5-settings-diagnostics`) Settings -> Diagnostics, `i6` (`i6-settings-computer`) Settings -> Computer use (0.5.0 E10.2) · `j` main view at 900x650 · `k` Video tab · `o` the SDXL inpainting model
 chosen, with its Picture to change and Mask zones · `n` *Add a model file*, from the model
 sheet's foot, with the file read · `q` the model sheet at 900x650 (a full-height sheet) ·
 `z1`, `z2` first use (empty, the model sheet) · `z3` no model on this computer and none that fits
