@@ -26,6 +26,8 @@ class RunSetTests(unittest.TestCase):
                 (ROOT / "e2e" / script).is_file(),
                 f"e2e/{script} must exist",
             )
+        self.assertIn("http://localhost:1420/", rs.DEV_URLS)
+        self.assertIn("http://127.0.0.1:1420/", rs.DEV_URLS)
 
     def test_unknown_set_is_refused(self):
         err = io.StringIO()

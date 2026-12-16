@@ -92,6 +92,22 @@ class SmokeWindowsTests(unittest.TestCase):
             wd.native_driver(env={"EDGEWEBDRIVER": "C:\\EdgeDriver"}, platform="win32", which=lambda _: None),
             str(pathlib.Path("C:\\EdgeDriver") / "msedgedriver.exe"),
         )
+        self.assertEqual(
+            wd.edge_attach_capabilities("127.0.0.1:9222"),
+            {
+                "browserName": "webview2",
+                "ms:edgeChromium": True,
+                "ms:edgeOptions": {"debuggerAddress": "127.0.0.1:9222"},
+            },
+        )
+        self.assertEqual(
+            sw.with_remote_debugging_port(None, 9222),
+            "--remote-debugging-port=9222",
+        )
+        self.assertEqual(
+            sw.with_remote_debugging_port("--disable-gpu --remote-debugging-port=1111", 9222),
+            "--disable-gpu --remote-debugging-port=9222",
+        )
 
     def test_refuses_existing_data_without_the_flag(self):
         with tempfile.TemporaryDirectory() as td:

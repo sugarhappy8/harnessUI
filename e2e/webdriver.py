@@ -68,6 +68,15 @@ def tauri_capabilities(
     return {"tauri:options": {"application": application or app_path(env=env, root=root, platform=platform)}}
 
 
+def edge_attach_capabilities(debugger_address: str) -> dict:
+    """Builds Edge WebDriver capabilities to attach to an already-launched WebView2 app."""
+    return {
+        "browserName": "webview2",
+        "ms:edgeChromium": True,
+        "ms:edgeOptions": {"debuggerAddress": debugger_address},
+    }
+
+
 def start_driver(
     port: int,
     env: dict[str, str],
@@ -122,6 +131,15 @@ class Session:
             self._req("DELETE", self._s(""))
         except Exception:
             pass
+
+    def window_handles(self) -> list[str]:
+        return list(self._req("GET", self._s("/window/handles")) or [])
+
+    def switch_to_window(self, handle: str) -> None:
+        self._req("POST", self._s("/window"), {"handle": handle})
+
+    def current_url(self) -> str:
+        return str(self._req("GET", self._s("/url")) or "")
 
     def execute(self, script: str, *args):
         return self._req("POST", self._s("/execute/sync"), {"script": script, "args": list(args)})

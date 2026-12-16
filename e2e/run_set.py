@@ -23,7 +23,8 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_E2E_DIR = ROOT / "e2e"
-DEV_URL = "http://127.0.0.1:1420/"
+DEV_URL = "http://localhost:1420/"
+DEV_URLS = ("http://localhost:1420/", "http://127.0.0.1:1420/")
 
 SETS: dict[str, tuple[str, ...]] = {
     "pr": (
@@ -36,20 +37,22 @@ SETS: dict[str, tuple[str, ...]] = {
 PASSTHROUGH_VARS = ("APP_BIN", "TEST_GGUF", "APP_DEV_LLAMA_DIR")
 
 
-def wait_for_url(url: str, timeout: float = 60.0) -> bool:
-    """Polls `url` bypassing any proxy until it answers with HTTP < 500 or times out."""
+def wait_for_url(url: str | tuple[str, ...], timeout: float = 60.0) -> bool:
+    """Polls `url` (or candidate URLs) bypassing any proxy until one answers HTTP < 500."""
+    urls = (url,) if isinstance(url, str) else tuple(url)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            with opener.open(url, timeout=2.0) as resp:
-                if resp.status < 500:
+        for candidate in urls:
+            try:
+                with opener.open(candidate, timeout=2.0) as resp:
+                    if resp.status < 500:
+                        return True
+            except urllib.error.HTTPError as exc:
+                if exc.code < 500:
                     return True
-        except urllib.error.HTTPError as exc:
-            if exc.code < 500:
-                return True
-        except Exception:
-            pass
+            except Exception:
+                pass
         time.sleep(0.5)
     return False
 
@@ -111,7 +114,7 @@ def run_set(
         if start_dev:
             log_path = out_dir / "vite.log"
             dev_proc, dev_log = start_dev_server(root, log_path)
-            if not wait_for_url(DEV_URL, timeout=dev_timeout):
+            if not wait_for_url(DEV_URLS, timeout=dev_timeout):
                 print(f"Dev server did not answer on {DEV_URL}; see {log_path}", file=sys.stderr)
                 return 1, []
 

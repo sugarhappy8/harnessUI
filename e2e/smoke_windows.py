@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Windows smoke test (0.6.0, E7.2): drives the real app window via tauri-driver + msedgedriver.
+"""Windows smoke test (0.6.0, E7.2): drives the real app window via msedgedriver (WebView2 attach).
 
 Checks:
 1. Refuses to start (exit 2) when `%LOCALAPPDATA%\\io.github.sugarhappy8.harnessui`
    already exists unless `--i-have-a-backup` is passed (Windows ignores HOME/XDG).
-2. Starts tauri-driver with the Edge driver and opens the app.
+2. Launches the app with WebView2 remote debugging and attaches `msedgedriver.exe` to
+   the main window (avoiding EdgeDriver's launch-mode `DevToolsActivePort` race).
 3. Takes a screenshot and verifies the window is not blank (all pixels one colour or
    `#root` has no children) — aimed at WebView2 blank-window regressions.
-4. Skips first run, loads TEST_GGUF on the processor, starts a new chat, sends "Say hi",
-   and waits for a non-empty reply.
+4. Skips first run, loads TEST_GGUF on the processor, starts a new chat, picks the model,
+   sends "Say hi /no_think", and waits for a non-empty reply.
 5. Opens Settings and closes it.
 
 Standard library only. See e2e/README.md ("Windows smoke test").
@@ -16,13 +17,17 @@ Standard library only. See e2e/README.md ("Windows smoke test").
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
+import re
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -30,11 +35,12 @@ sys.path.insert(0, str(ROOT / "e2e"))
 
 from webdriver import (  # noqa: E402
     Session,
+    WebDriverError,
     app_path,
     close_settings,
+    edge_attach_capabilities,
+    native_driver,
     settings_tab,
-    start_driver,
-    tauri_capabilities,
 )
 
 APP_DATA_FOLDER_NAME = "io.github.sugarhappy8.harnessui"
@@ -179,6 +185,92 @@ def step(name: str) -> None:
     print(f"--- {name}", flush=True)
 
 
+def with_remote_debugging_port(existing: str | None, port: int) -> str:
+    """Returns WebView2 browser args with `--remote-debugging-port=<port>` set cleanly."""
+    cleaned = re.sub(r"(?:^|\s)--remote-debugging-port(?:=|\s+)\S+", " ", existing or "").strip()
+    flag = f"--remote-debugging-port={port}"
+    return f"{cleaned} {flag}".strip() if cleaned else flag
+
+
+def wait_for_devtools(debugger_address: str, proc: subprocess.Popen, timeout: float = 60.0) -> dict:
+    """Polls WebView2's CDP `/json/version` until ready or `proc` exits."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    url = f"http://{debugger_address}/json/version"
+    deadline = time.monotonic() + timeout
+    last_err = "not ready"
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"app exited before WebView2 DevTools became ready (exit {proc.returncode})")
+        try:
+            with opener.open(url, timeout=1.0) as resp:
+                data = json.loads(resp.read().decode("utf-8") or "{}")
+            if data.get("webSocketDebuggerUrl"):
+                return data
+            last_err = f"missing webSocketDebuggerUrl in {data!r}"
+        except Exception as exc:
+            last_err = str(exc)
+        time.sleep(0.2)
+    raise RuntimeError(f"WebView2 DevTools did not answer at {url}: {last_err}")
+
+
+def wait_for_driver_status(port: int, proc: subprocess.Popen, timeout: float = 30.0) -> None:
+    """Polls msedgedriver's `/status` endpoint until it accepts WebDriver commands."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    url = f"http://127.0.0.1:{port}/status"
+    deadline = time.monotonic() + timeout
+    last_err = "not ready"
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"msedgedriver exited early (exit {proc.returncode})")
+        try:
+            with opener.open(url, timeout=1.0) as resp:
+                if resp.status < 500:
+                    return
+        except Exception as exc:
+            last_err = str(exc)
+        time.sleep(0.2)
+    raise RuntimeError(f"msedgedriver did not answer at {url}: {last_err}")
+
+
+def select_main_window(session: Session, timeout: float = 30.0) -> None:
+    """Switches the WebDriver session to harnessUI's main window (ignoring hidden overlay/indicator)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for handle in session.window_handles():
+            try:
+                session.switch_to_window(handle)
+                url = session.current_url()
+                if "overlay.html" in url or "indicator.html" in url:
+                    continue
+                if session.execute("return !!document.querySelector('#root');"):
+                    return
+            except WebDriverError:
+                continue
+        time.sleep(0.25)
+    raise AssertionError("could not find main window handle with #root")
+
+
+def stop_process_tree(proc: subprocess.Popen | None) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    if sys.platform.startswith("win"):
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=10)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def run_smoke(allow_existing: bool = False) -> int:
     refusal = check_existing_data_guard(allow_existing=allow_existing)
     if refusal is not None:
@@ -201,15 +293,43 @@ def run_smoke(allow_existing: bool = False) -> int:
     env.setdefault("APP_DEV_LLAMA_DIR", str(default_llama))
     env.setdefault("RUST_LOG", "info")
 
+    debug_port = free_port()
+    debugger_address = f"127.0.0.1:{debug_port}"
+    app_env = dict(env)
+    app_env["TAURI_AUTOMATION"] = "true"
+    app_env["TAURI_WEBVIEW_AUTOMATION"] = "true"
+    app_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = with_remote_debugging_port(
+        env.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"),
+        debug_port,
+    )
+
     driver_port = free_port()
-    log_path = out / "tauri-driver.log"
-    driver_log = log_path.open("w", encoding="utf-8")
-    driver = start_driver(driver_port, env, driver_log)
+    app_log = (out / "app.log").open("w", encoding="utf-8")
+    driver_log = (out / "msedgedriver.log").open("w", encoding="utf-8")
+    app_proc: subprocess.Popen | None = None
+    driver: subprocess.Popen | None = None
     session: Session | None = None
     try:
-        time.sleep(2.0)
-        caps = tauri_capabilities(app_path(env=env), env=env)
+        step(f"launch app with WebView2 remote debugging on {debugger_address}")
+        app_proc = subprocess.Popen(
+            [app_path(env=app_env)],
+            env=app_env,
+            stdout=app_log,
+            stderr=subprocess.STDOUT,
+        )
+        wait_for_devtools(debugger_address, app_proc, timeout=60.0)
+
+        step("start msedgedriver and attach to WebView2")
+        driver = subprocess.Popen(
+            [native_driver(env), f"--port={driver_port}"],
+            env=env,
+            stdout=driver_log,
+            stderr=subprocess.STDOUT,
+        )
+        wait_for_driver_status(driver_port, driver, timeout=30.0)
+        caps = edge_attach_capabilities(debugger_address)
         session = Session(f"http://127.0.0.1:{driver_port}", caps)
+        select_main_window(session, timeout=30.0)
 
         step("wait for window content and verify not blank")
         has_root = session.wait_for(
@@ -240,25 +360,32 @@ def run_smoke(allow_existing: bool = False) -> int:
         if status.get("state") != "ready":
             raise AssertionError(f"model not ready: {status}")
 
-        step("new chat, send Say hi, wait for reply")
+        step("new chat, pick model, send Say hi, wait for reply")
         session.click_button("New chat")
+        time.sleep(0.5)
+        session.click_button("Model for this chat")
+        session.click_menu_item(os.path.basename(model))
+        session.wait_for(lambda: "still loading" not in session.page_text(), 60, "composer enabled")
         box = session.wait_for(
             lambda: session.find("textarea"),
             timeout=20,
             what="message composer",
         )
-        session.type(box, "Say hi")
+        session.type(box, "Say hi /no_think")
         session.click_button("Send")
-        session.wait_for(
-            lambda: session.execute(
-                """
-                const replies = [...document.querySelectorAll('[data-role="assistant"], article')];
-                return replies.some(el => (el.innerText || '').trim().length > 0);
-                """
-            ),
-            timeout=120,
-            what="non-empty model reply",
-        )
+
+        def completed_reply() -> str:
+            chats = session.invoke("list_chats", {"query": None})
+            if not chats:
+                return ""
+            detail = session.invoke("get_chat", {"chatId": chats[0]["id"]})
+            msgs = detail.get("messages") or []
+            if len(msgs) >= 2 and msgs[-1].get("role") == "assistant" and msgs[-1].get("status") == "complete":
+                return (msgs[-1].get("text") or "").strip()
+            return ""
+
+        reply_text = session.wait_for(completed_reply, timeout=180, what="non-empty model reply")
+        print(f"    reply: {reply_text[:80]!r}", flush=True)
         session.screenshot(str(out / "chat.png"))
 
         step("open and close Settings")
@@ -271,15 +398,10 @@ def run_smoke(allow_existing: bool = False) -> int:
     finally:
         if session is not None:
             session.quit()
-        try:
-            driver.terminate()
-            driver.wait(timeout=10)
-        except Exception:
-            try:
-                driver.kill()
-            except Exception:
-                pass
+        stop_process_tree(driver)
+        stop_process_tree(app_proc)
         driver_log.close()
+        app_log.close()
 
 
 def main(argv: list[str] | None = None) -> int:

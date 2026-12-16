@@ -159,16 +159,6 @@ jobs:
           cache: npm
       - if: steps.guard.outputs.present == 'true'
         run: npm ci
-      - name: Cache tauri-driver
-        id: tauri-driver
-        if: steps.guard.outputs.present == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/tauri-driver.exe
-          key: tauri-driver-windows-1
-      - name: Build tauri-driver
-        if: steps.guard.outputs.present == 'true' && steps.tauri-driver.outputs.cache-hit != 'true'
-        run: cargo install tauri-driver --locked
       - name: Cache the llama.cpp download and the test model
         if: steps.guard.outputs.present == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
