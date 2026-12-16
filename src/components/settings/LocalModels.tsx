@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import * as ipc from "../../lib/ipc";
-import type { BackendInfo, ErrorInfo, GpuUse, LocalModelSettings, ThinkingLimit } from "../../lib/types";
+import type {
+  BackendInfo,
+  EngineSpeedProgress,
+  EngineSpeedReport,
+  ErrorInfo,
+  GpuUse,
+  InstalledModel,
+  LocalModelSettings,
+  SpeedVerdict,
+  ThinkingLimit,
+} from "../../lib/types";
 import {
+  backendShortWords,
   backendWords,
   deviceLabel,
+  ENGINE_SPEED,
   gpuHelp,
   gpuLabel,
   GPU_USE_WORDS,
@@ -14,7 +26,7 @@ import {
   tokensWithWords,
   upgradeNoteWords,
 } from "../../lib/words";
-import { toErrorInfo } from "../../store/app";
+import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { BackendDownloads } from "../BackendDownloads";
 import { Field, type Option } from "../ModelSettings";
@@ -24,6 +36,20 @@ const SIZES = [2048, 4096, 8192, 16_384, 32_768, 65_536];
 
 /** The backend Automatic tries first among graphics backends (runtime_manager `auto_choice`). */
 const AUTO_ORDER = ["metal", "vulkan"];
+
+/** Formats one engine speed verdict (replies or reading long prompts) in plain words. */
+function verdictSentence(verdict: SpeedVerdict, kind: "replies" | "reading"): string | null {
+  if (verdict.kind === "faster") {
+    const name = backendShortWords(verdict.engine);
+    return kind === "replies"
+      ? ENGINE_SPEED.repliesFaster(name, verdict.percent)
+      : ENGINE_SPEED.readingFaster(name, verdict.percent);
+  }
+  if (verdict.kind === "same") {
+    return ENGINE_SPEED.close(kind === "replies" ? ENGINE_SPEED.repliesLabel : ENGINE_SPEED.readingLabel);
+  }
+  return null;
+}
 
 /**
  * Settings → Local models: the defaults for all models (0.0.6 D4; the tab keeps its
@@ -35,6 +61,13 @@ export function LocalModels() {
   const [settings, setSettings] = useState<LocalModelSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // [0.6.0 D5.3b] Measure each engine (only shown when 2+ usable graphics engines exist).
+  const [installed, setInstalled] = useState<InstalledModel[]>([]);
+  const [pickedPath, setPickedPath] = useState<string>("");
+  const [measuring, setMeasuring] = useState(false);
+  const [progress, setProgress] = useState<EngineSpeedProgress | null>(null);
+  const [report, setReport] = useState<EngineSpeedReport | null>(null);
+  const loadedModelPath = useApp((s) => s.runtime?.modelPath ?? null);
 
   const load = useCallback(async (reprobe: boolean) => {
     setBusy(true);
@@ -63,6 +96,73 @@ export function LocalModels() {
     };
   }, []);
 
+  const apple = isAppleComputer() || (backends ?? []).some((b) => b.kind === "metal" && b.available);
+  // "Which graphics card": the devices of the chosen backend, or of the one Automatic uses.
+  const usable = (backends ?? []).filter((b) => b.available && b.kind !== "cpu");
+  const canCompareEngines = usable.length >= 2;
+
+  useEffect(() => {
+    if (!canCompareEngines) return;
+    let alive = true;
+    ipc
+      .listInstalledModels()
+      .then((list) => {
+        if (!alive) return;
+        const runnable = list.filter((m) => m.architectureSupported !== false);
+        setInstalled(runnable);
+        setPickedPath((prev) => {
+          if (prev && runnable.some((m) => m.path === prev)) return prev;
+          if (loadedModelPath && runnable.some((m) => m.path === loadedModelPath)) return loadedModelPath;
+          return runnable[0]?.path ?? "";
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [canCompareEngines, loadedModelPath]);
+
+  useEffect(() => {
+    if (!measuring) return;
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void ipc.onEngineSpeedProgress((p) => {
+      if (alive) setProgress(p);
+    }).then((fn) => {
+      if (alive) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [measuring]);
+
+  async function runSpeedTest() {
+    if (!pickedPath || measuring) return;
+    setError(null);
+    setReport(null);
+    setProgress(null);
+    setMeasuring(true);
+    try {
+      const next = await ipc.testEngineSpeeds(pickedPath);
+      setReport(next);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    } finally {
+      setMeasuring(false);
+      setProgress(null);
+    }
+  }
+
+  async function stopSpeedTest() {
+    try {
+      await ipc.stopEngineSpeedTest();
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
+  }
+
   async function save(patch: Partial<LocalModelSettings>) {
     if (!settings) return;
     // The upgrade note is shown once; any change hides it (and it is never stored).
@@ -76,14 +176,12 @@ export function LocalModels() {
     }
   }
 
-  const apple = isAppleComputer() || (backends ?? []).some((b) => b.kind === "metal" && b.available);
-  // "Which graphics card": the devices of the chosen backend, or of the one Automatic uses.
-  const usable = (backends ?? []).filter((b) => b.available && b.kind !== "cpu");
   const deviceBackend =
     settings?.backend != null
       ? usable.find((b) => b.kind === settings.backend)
       : AUTO_ORDER.map((k) => usable.find((b) => b.kind === k)).find((b) => b !== undefined);
   const devices = deviceBackend?.devices ?? [];
+  const activeGraphicsBackend = settings?.backend ?? deviceBackend?.kind ?? usable[0]?.kind ?? null;
 
   const backendOptions: Option[] = [
     { value: "auto", label: "Automatic (recommended)" },
@@ -115,6 +213,16 @@ export function LocalModels() {
     { value: "on", label: "On" },
   ];
 
+  const repliesLine = report ? verdictSentence(report.repliesVerdict, "replies") : null;
+  const readingLine = report ? verdictSentence(report.readingVerdict, "reading") : null;
+  const winnerBackend =
+    report?.repliesVerdict.kind === "faster"
+      ? report.repliesVerdict.engine
+      : report?.readingVerdict.kind === "faster"
+        ? report.readingVerdict.engine
+        : null;
+  const succeededBackends = (report?.results ?? []).filter((r) => !r.error && r.replyTps != null);
+
   return (
     <div className="space-y-5">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
@@ -135,6 +243,138 @@ export function LocalModels() {
               options={backendOptions}
               onChange={(v) => void save({ backend: v === "auto" ? null : v })}
             />
+            {canCompareEngines && (
+              <div
+                data-engine-speed
+                className="space-y-2.5 rounded-lg border border-border bg-bg-subtle/60 px-3 py-2.5 text-xs"
+              >
+                <p className="text-fg-muted">{ENGINE_SPEED.help}</p>
+                {installed.length > 1 && (
+                  <div className="space-y-1">
+                    <label htmlFor="engine-speed-model" className="block font-medium text-fg">
+                      {ENGINE_SPEED.pickModel}
+                    </label>
+                    <select
+                      id="engine-speed-model"
+                      value={pickedPath}
+                      disabled={measuring}
+                      onChange={(e) => setPickedPath(e.target.value)}
+                      className="w-full rounded-md border border-border bg-bg px-2 py-1 text-xs disabled:opacity-60"
+                    >
+                      {installed.map((m) => (
+                        <option key={m.path} value={m.path}>
+                          {m.fileName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {installed.length === 0 ? (
+                  <p className="text-fg-muted">{ENGINE_SPEED.noModel}</p>
+                ) : measuring ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2" role="status">
+                    <span data-engine-speed-progress className="text-fg">
+                      {progress
+                        ? ENGINE_SPEED.progress(backendShortWords(progress.backend), progress.step, progress.total)
+                        : ENGINE_SPEED.progress(backendShortWords(usable[0]!.kind), 1, usable.length)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void stopSpeedTest()}
+                      className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                    >
+                      {ENGINE_SPEED.stop}
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void runSpeedTest()}
+                      className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-bg-muted"
+                    >
+                      {ENGINE_SPEED.button}
+                    </button>
+                  </div>
+                )}
+                {report && (
+                  <div data-engine-speed-report className="space-y-2 border-t border-border pt-2">
+                    <ul className="space-y-1">
+                      {report.results.map((r) => {
+                        const name = backendShortWords(r.backend);
+                        return (
+                          <li key={r.backend} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                            <span className="font-medium text-fg">{name}</span>
+                            {r.error ? (
+                              <span className="text-warning">{ENGINE_SPEED.failed(name)}</span>
+                            ) : (
+                              <span className="text-fg-muted">
+                                {r.replyTps != null && ENGINE_SPEED.replySpeed(r.replyTps)}
+                                {r.promptTps != null && <> · {ENGINE_SPEED.promptSpeed(r.promptTps)}</>}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {(repliesLine || readingLine) && (
+                      <div data-engine-speed-verdict className="space-y-0.5 font-medium text-fg">
+                        {repliesLine && <p>{repliesLine}</p>}
+                        {readingLine && <p>{readingLine}</p>}
+                      </div>
+                    )}
+                    {succeededBackends.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        {winnerBackend && winnerBackend !== activeGraphicsBackend ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void save({ backend: winnerBackend })}
+                              className="btn-primary rounded-md px-2.5 py-1 text-xs font-medium"
+                            >
+                              {ENGINE_SPEED.switchToEngine(backendShortWords(winnerBackend))}
+                            </button>
+                            {activeGraphicsBackend && (
+                              <button
+                                type="button"
+                                onClick={() => setReport(null)}
+                                className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                              >
+                                {ENGINE_SPEED.keepEngine(backendShortWords(activeGraphicsBackend))}
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {activeGraphicsBackend && (
+                              <button
+                                type="button"
+                                onClick={() => setReport(null)}
+                                className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                              >
+                                {ENGINE_SPEED.keepEngine(backendShortWords(activeGraphicsBackend))}
+                              </button>
+                            )}
+                            {succeededBackends
+                              .filter((r) => r.backend !== activeGraphicsBackend)
+                              .map((r) => (
+                                <button
+                                  key={r.backend}
+                                  type="button"
+                                  onClick={() => void save({ backend: r.backend })}
+                                  className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                                >
+                                  {ENGINE_SPEED.switchToEngine(backendShortWords(r.backend))}
+                                </button>
+                              ))}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <Field
               id="defaults-context"
               label="How much it can remember"

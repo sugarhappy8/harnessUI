@@ -12,7 +12,8 @@ import { ArrowUp, AtSign, FileText, Loader2, Paperclip, Square, X } from "lucide
 import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib/types";
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
 import { resolveMentions, searchMentions } from "../lib/ipc";
-import { COMPOSER_WORDS, DICTATE } from "../lib/words";
+import { CHAT_WORDS, COMPOSER_WORDS, DICTATE } from "../lib/words";
+import { useLoadEta } from "../lib/useLoadEta";
 import { useDictate } from "../store/dictate";
 import { useTalk } from "../store/talk";
 import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
@@ -230,6 +231,7 @@ export function Composer(props: {
   // `fired`: the hold has ended and the message is being sent (see the effect below).
   const [queued, setQueued] = useState<{ chatId: number | null; fired: boolean } | null>(null);
   const [unsent, setUnsent] = useState(false);
+  const loadLeft = useLoadEta();
   // [0.4.0 B2] Words heard (the microphone, an attached audio file) go in at the caret. They are
   // for the person to check, so a message still waiting for the model to load does not go with
   // them unseen: the wait is called off (Send again sends it), and the "did not send" line goes.
@@ -609,6 +611,12 @@ export function Composer(props: {
                 </span>
               )}
             </div>
+            {/* [0.6.0 B6.1] Outside the polite live region so 5-second updates are not re-read. */}
+            {queued !== null && loadLeft !== null && (
+              <p data-load-left className="px-1 text-xs text-fg-muted">
+                {CHAT_WORDS.wait.left(loadLeft)}
+              </p>
+            )}
             {chips.length > 0 && (
               <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
                 {chips.map((c) => (

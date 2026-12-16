@@ -8,13 +8,12 @@ Usage:
   python3 scripts/fetch_llama.py windows          # Windows: unpack the Vulkan+CPU build into
                                                   # src-tauri/resources/llama/main/
   python3 scripts/fetch_llama.py macos            # macOS: build llama-server and llama-fit-params
-                                                  # from the pinned commit for Apple silicon and
-                                                  # for Intel, and join them into universal files
-                                                  # in src-tauri/binaries/
+                                                  # from the pinned commit for Apple silicon in
+                                                  # src-tauri/binaries/
   python3 scripts/fetch_llama.py check-macos-app <App.app>
                                                   # macOS: every program in a built app bundle (with
                                                   # llama.cpp's sidecars and the Studio engine's
-                                                  # sd-cli) has both processor parts and links
+                                                  # sd-cli) is built for arm64 and links
                                                   # system libraries only, and the app is signed
                                                   # with the entitlements of
                                                   # src-tauri/entitlements.plist
@@ -207,35 +206,26 @@ def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = No
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
-# macOS: one build per processor, joined into universal files (ARCHITECTURE.md 7.1).
+# macOS: Apple silicon only (Intel Macs were dropped in 0.6.0, F7; ARCHITECTURE.md 7.1).
 # Each row: the lock-file platform key, the processor's name for clang, lipo and otool,
 # and the Rust target triple.
 MACOS_SLICES = (
     ("macos-aarch64", "arm64", "aarch64-apple-darwin"),
-    ("macos-x86_64", "x86_64", "x86_64-apple-darwin"),
 )
 MACOS_ARCHS = tuple(arch for _, arch, _ in MACOS_SLICES)
-# `tauri build --target universal-apple-darwin` bundles `<name>-universal-apple-darwin`.
-MACOS_UNIVERSAL_TRIPLE = "universal-apple-darwin"
 MACOS_MIN_OS = "13.3"
 
 
 def sidecar_name(program: str, triple: str) -> str:
-    """The file name Tauri looks for in src-tauri/binaries/ for an externalBin entry.
-
-    The universal build needs three files per program: one per processor, because the app
-    is compiled once for each and its build script copies that processor's file, and the
-    universal one, which is what goes into the app bundle.
-    """
+    """The file name Tauri looks for in src-tauri/binaries/ for an externalBin entry."""
     return f"{program}-{triple}"
 
 
 def macos_plan(lock: dict, pin_key: str = "llama_cpp") -> dict:
-    """What to build on macOS, from the lock file's two macOS entries.
+    """What to build on macOS, from the lock file's Apple silicon entry.
 
-    Both must build the same programs from the commit pinned in `lock[pin_key]`
-    (`llama_cpp` in llama.lock.json, `sd_cpp` in sd.lock.json), as static binaries for
-    macOS 13.3, each for its own processor.
+    Must build the targets from the commit pinned in `lock[pin_key]` (`llama_cpp` in
+    llama.lock.json, `sd_cpp` in sd.lock.json), as static arm64 binaries for macOS 13.3.
     """
     slices = []
     for platform_key, arch, triple in MACOS_SLICES:
@@ -273,10 +263,6 @@ def cmake_build_command(build: Path, targets: Sequence[str], jobs: int) -> list[
     return ["cmake", "--build", str(build), "--config", "Release", "-j", str(jobs), "--target", *targets]
 
 
-def lipo_create_command(parts: Sequence[Path], output: Path) -> list[str]:
-    return ["lipo", "-create", "-output", str(output), *(str(p) for p in parts)]
-
-
 def linked_libraries(otool_libraries: str) -> list[str]:
     """Library paths from `otool -L` output. Header lines (the file name, with or without
     an architecture) start at the first column; library lines are indented."""
@@ -310,12 +296,9 @@ def minimum_os_versions(otool_load_commands: str) -> list[str]:
 
 def version_command(path: Path, arch: str, host_arch: str) -> tuple[list[str], bool] | None:
     """How to run one processor's part of `path` on this Mac: the command, and whether it
-    runs natively. An Apple silicon Mac can try the Intel part through Rosetta; an Intel
-    Mac cannot run the Apple silicon part at all (None)."""
+    runs natively."""
     if arch == host_arch:
         return [str(path), "--version"], True
-    if host_arch == "arm64" and arch == "x86_64":
-        return ["arch", "-x86_64", str(path), "--version"], False
     return None
 
 
@@ -357,16 +340,8 @@ def check_macos_binary(path: Path, archs: Sequence[str]) -> None:
         if command is None:
             log(f"not run here: the {arch} part of {path.name} (this Mac is {host})")
             continue
-        cmd, native = command
-        if native:
-            run(cmd)
-            continue
-        # Rosetta may be missing, and before macOS 15 it has no AVX. The Intel Mac job in
-        # CI runs this part on a real Intel processor.
-        log("$ " + " ".join(cmd))
-        code = subprocess.run(cmd, check=False).returncode
-        if code != 0:
-            log(f"warning: the {arch} part of {path.name} did not run through Rosetta (exit {code})")
+        cmd, _native = command
+        run(cmd)
 
 
 def checkout_commit(src: Path, git: str, commit: str) -> None:
@@ -384,14 +359,13 @@ def checkout_commit(src: Path, git: str, commit: str) -> None:
 
 
 def build_macos_sidecars(plan: dict, src: Path, out_dir: Path) -> None:
-    """Build every target of a `macos_plan` from the checkout in `src` once per processor,
-    copy each part into `out_dir` under Tauri's sidecar name and check it, then join the
-    parts of each target into its universal file and check that. Both engines (llama.cpp
-    here, stable-diffusion.cpp in fetch_sd.py) build their Mac sidecars only through this,
-    so the rules check_macos_app enforces on the bundle are met the same way for both."""
+    """Build every target of a `macos_plan` from the checkout in `src` for Apple silicon,
+    copy each binary into `out_dir` under Tauri's sidecar name (`<name>-aarch64-apple-darwin`)
+    and check it. Both engines (llama.cpp here, stable-diffusion.cpp in fetch_sd.py) build
+    their Mac sidecars only through this, so the rules check_macos_app enforces on the bundle
+    are met the same way for both."""
     jobs = os.cpu_count() or 4
     out_dir.mkdir(parents=True, exist_ok=True)
-    parts: dict[str, list[Path]] = {name: [] for name in plan["targets"]}
     for piece in plan["slices"]:
         build = src / f"build-app-{piece['arch']}"
         run(cmake_configure_command(src, build, piece["cmake_flags"]))
@@ -404,13 +378,6 @@ def build_macos_sidecars(plan: dict, src: Path, out_dir: Path) -> None:
             shutil.copy2(built, dest)
             os.chmod(dest, 0o755)
             check_macos_binary(dest, [piece["arch"]])
-            parts[name].append(dest)
-    for name, files in parts.items():
-        dest = out_dir / sidecar_name(name, MACOS_UNIVERSAL_TRIPLE)
-        dest.unlink(missing_ok=True)
-        run(lipo_create_command(files, dest))
-        os.chmod(dest, 0o755)
-        check_macos_binary(dest, MACOS_ARCHS)
 
 
 def macos() -> None:
@@ -448,8 +415,8 @@ def check_macos_entitlements(app: Path) -> None:
 
 
 def check_macos_app(app: Path) -> None:
-    """Every program in a built universal app bundle (the app itself, the llama.cpp
-    sidecars and the Studio engine's sd-cli) must have both processor parts and link only
+    """Every program in a built Apple silicon app bundle (the app itself, the llama.cpp
+    sidecars and the Studio engine's sd-cli) must be built for arm64 and link only
     system libraries: libgit2's OpenSSL must be built in, never loaded from Homebrew
     (ARCHITECTURE.md 9.3). The app's own program must carry the entitlements the Mac build
     signs with, so that macOS may ask for the microphone (ARCHITECTURE.md 7.12)."""

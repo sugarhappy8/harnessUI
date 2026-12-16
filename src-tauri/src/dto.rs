@@ -41,6 +41,9 @@ pub struct ChatDto {
     pub updated_at: i64,
     /// Thinking is on for this chat (when the model can think).
     pub thinking: bool,
+    /// [0.6.0 C18] Per-chat thinking level (`short`, `medium`, `long`); `None` follows the
+    /// model's own setting (or is Off when `thinking` is false).
+    pub thinking_level: Option<ThinkingLimit>,
     /// The folder the user chose for relative paths; `None` means the first approved
     /// folder. A turn uses it only while it is still approved for the chat.
     pub working_folder: Option<String>,
@@ -54,6 +57,21 @@ pub struct ChatDto {
     /// [0.0.7 P5] ...but the model's thinking cannot stop, so "off" asks it to think little
     /// (the header says "Low").
     pub endpoint_thinking_low: bool,
+    /// [0.6.0 E4.2] Whether this chat uses the saved browser profile instead of its own
+    /// memory-only browser context.
+    pub browser_keep_signins: bool,
+    /// [0.6.0 CN1.8b] Paired computer mark when this chat's model runs on another of the
+    /// owner's computers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<ChatComputerMarkDto>,
+}
+
+/// [0.6.0 CN1.8b] The paired computer running a chat's model (for the chat header chip).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatComputerMarkDto {
+    pub name: String,
+    pub route: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +82,9 @@ pub struct MessageDto {
     pub role: String,
     pub text: String,
     pub reasoning: Option<String>,
+    /// [0.6.0 C18] How long the model thought before answering, in ms (`None` for older
+    /// replies or replies without reasoning).
+    pub thinking_ms: Option<i64>,
     pub status: String,
     pub model_ref: Option<String>,
     pub prompt_tokens: Option<u64>,
@@ -412,12 +433,18 @@ pub struct ModelBusy {
     pub model_checks: u32,
     /// Requests from other apps being answered (WP5a).
     pub other_apps: u32,
+    /// [0.6.0 CN1.7] Requests from the owner's paired computers being answered.
+    #[serde(default)]
+    pub paired_computers: u32,
 }
 
 impl ModelBusy {
     /// Nothing is using the model.
     pub fn is_idle(&self) -> bool {
-        self.chat_turns == 0 && self.model_checks == 0 && self.other_apps == 0
+        self.chat_turns == 0
+            && self.model_checks == 0
+            && self.other_apps == 0
+            && self.paired_computers == 0
     }
 }
 
@@ -434,6 +461,8 @@ pub struct ProviderDto {
     pub cloud: bool,
     /// [0.0.7 P5] The context size chosen for this endpoint; `None` is Automatic.
     pub context_length: Option<u32>,
+    /// [0.6.0 CN1.8b] Managed by Settings → My computers; read-only in Settings → Endpoints.
+    pub computer: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1273,7 +1302,7 @@ pub struct EngineStatusDto {
     /// "builtIn" (macOS, or a development engine), "notInstalled", "partial", "downloading",
     /// "installed" (the Windows pack) or "unavailable" (no engine for this computer).
     pub state: String,
-    /// The pinned stable-diffusion.cpp build, as its release tag (`master-1106-532d2c1`).
+    /// The pinned stable-diffusion.cpp build, as its release tag (`master-1247-bb5af6a`).
     pub build: String,
     /// The Windows pack's download size; 0 when the engine is built in or unavailable.
     pub download_bytes: u64,
@@ -1974,12 +2003,13 @@ mod tests {
             chat_turns: 1,
             model_checks: 0,
             other_apps: 2,
+            paired_computers: 1,
         };
         assert!(!b.is_idle());
         assert!(ModelBusy::default().is_idle());
         assert_eq!(
             serde_json::to_value(b).unwrap(),
-            json!({"chatTurns": 1, "modelChecks": 0, "otherApps": 2})
+            json!({"chatTurns": 1, "modelChecks": 0, "otherApps": 2, "pairedComputers": 1})
         );
     }
 

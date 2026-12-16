@@ -131,6 +131,10 @@ impl browser::NavigationApprover for AppNavigationApprover {
 
 /// Creates the browser server from the saved settings (it starts a browser on first use).
 pub async fn build(app: &AppHandle, store: &store::Store) -> Arc<browser::BrowserServer> {
+    if let Ok(data_dir) = app.path().app_local_data_dir() {
+        let _ = tauri::async_runtime::spawn_blocking(move || cleanup_clearing_profiles(&data_dir))
+            .await;
+    }
     let settings: BrowserSettings = store
         .get_setting(SETTINGS)
         .await
@@ -506,6 +510,202 @@ pub async fn choose_browser_path(
     Ok(settings.path)
 }
 
+/// Name of the saved browser profile folder inside the app's local data directory.
+const PROFILE_DIR_NAME: &str = "browser-profile";
+/// Prefix of temporary renamed profile folders being cleared (cleaned up on startup too).
+const CLEARING_PREFIX: &str = "browser-profile.clearing-";
+
+/// [0.6.0 E4.2] Turns "Keep sign-ins for this chat" on or off, persisting the chat's
+/// choice and updating the running browser server immediately for the next browser step.
+#[tauri::command]
+pub async fn set_chat_browser_keep_signins(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    handle: State<'_, BrowserHandle>,
+    chat_id: store::ChatId,
+    keep: bool,
+) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    crate::mcp_cmd::change_chat_prefs(&state, chat_id, |prefs| {
+        prefs.browser_keep_signins = keep;
+    })
+    .await?;
+    handle.0.set_keep_signins(chat_id.0, keep);
+    Ok(())
+}
+
+/// [0.6.0 E4.2] Stops the agent's browser if it is running, waits for the process to exit,
+/// renames `browser-profile` to `browser-profile.clearing-<time>` inside the app's local
+/// data folder, and removes it. Refuses symbolic links and anything outside the app's own
+/// profile folder.
+#[tauri::command]
+pub async fn clear_browser_signins(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    handle: State<'_, BrowserHandle>,
+) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    // Stop the running browser first and wait for it to exit so Windows does not hold
+    // open file locks inside the profile directory.
+    handle.0.shutdown().await;
+    let data_dir = app.path().app_local_data_dir().map_err(|e| {
+        AppError::internal(format!("the app's data folder could not be found: {e}"))
+    })?;
+    tauri::async_runtime::spawn_blocking(move || clear_profile_folder(&data_dir))
+        .await
+        .map_err(AppError::internal)?
+        .map_err(AppError::bad_request)?;
+    Ok(())
+}
+
+/// Removes a directory tree without following symbolic links, retrying after clearing
+/// read-only flags if needed (Windows).
+fn remove_dir_tree(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => {
+            make_tree_writable(path);
+            match std::fs::remove_dir_all(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+fn make_tree_writable(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if kind.is_dir() {
+            make_tree_writable(&path);
+            continue;
+        }
+        #[cfg(windows)]
+        if let Ok(meta) = entry.metadata() {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                #[allow(clippy::permissions_set_readonly_false)]
+                perms.set_readonly(false);
+                let _ = std::fs::set_permissions(&path, perms);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = path;
+    }
+}
+
+/// Checks through the shared path sandbox (`policy::path::PathSandbox`) that `target` is a
+/// real directory directly inside `data_dir` with expected name predicate `name_ok`, and is
+/// not a symbolic link.
+fn verify_own_subdir(
+    data_dir: &Path,
+    target: &Path,
+    name_ok: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(target)
+        .map_err(|e| format!("could not inspect the browser profile folder: {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err("The browser profile folder is a symbolic link, so it was not cleared.".into());
+    }
+    if !meta.is_dir() {
+        return Err("The browser profile path is not a folder, so it was not cleared.".into());
+    }
+    let data_str = data_dir
+        .to_str()
+        .ok_or_else(|| "the app data path is not valid UTF-8".to_string())?;
+    let target_str = target
+        .to_str()
+        .ok_or_else(|| "the browser profile path is not valid UTF-8".to_string())?;
+    let (sandbox, _) = policy::path::PathSandbox::new(
+        policy::path::Flavor::native(),
+        &[data_str.to_string()],
+        &[],
+        &policy::path::RealFs,
+        &policy::path::volume_case,
+    );
+    let checked = sandbox
+        .check(target_str, None, &policy::path::RealFs)
+        .map_err(|e| format!("the browser profile path failed safety checks: {e}"))?;
+    if checked.was_symlink {
+        return Err("The browser profile folder is a symbolic link, so it was not cleared.".into());
+    }
+    let Some(root) = sandbox.roots().get(checked.root) else {
+        return Err("The path is not the app's own browser profile folder.".into());
+    };
+    let canon_parent = PathBuf::from(root.canonical.to_string());
+    let canon_target = PathBuf::from(&checked.canonical);
+    let ok_name = canon_target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(name_ok);
+    if !ok_name || canon_target.parent() != Some(canon_parent.as_path()) {
+        return Err("The path is not the app's own browser profile folder.".into());
+    }
+    Ok(())
+}
+
+/// Renames `<data_dir>/browser-profile` to `<data_dir>/browser-profile.clearing-<time>` and
+/// removes it. Leaves everything else in `data_dir` untouched, and never follows symlinks.
+pub(crate) fn clear_profile_folder(data_dir: &Path) -> Result<(), String> {
+    let profile = data_dir.join(PROFILE_DIR_NAME);
+    match std::fs::symlink_metadata(&profile) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("could not inspect the browser profile folder: {e}")),
+        Ok(_) => {}
+    }
+    verify_own_subdir(data_dir, &profile, |n| n == PROFILE_DIR_NAME)?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let clearing = data_dir.join(format!("{CLEARING_PREFIX}{ts}-{}", std::process::id()));
+    std::fs::rename(&profile, &clearing)
+        .map_err(|e| format!("could not move the browser profile folder aside: {e}"))?;
+    remove_dir_tree(&clearing)
+        .map_err(|e| format!("could not remove the browser profile folder: {e}"))?;
+    Ok(())
+}
+
+/// Start-up sweep: removes any leftover `browser-profile.clearing-*` directories inside
+/// `data_dir` (for example after a crash halfway through clearing). Never follows symlinks.
+pub(crate) fn cleanup_clearing_profiles(data_dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(data_dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with(CLEARING_PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        if verify_own_subdir(data_dir, &path, |n| n.starts_with(CLEARING_PREFIX)).is_ok()
+            && remove_dir_tree(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,5 +825,104 @@ mod tests {
             message: "the link \"a\" points outside the archive".into(),
         });
         assert_eq!(e.code, "agent_browser_failed");
+    }
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "harnessui-browser-cmd-test-{}-{}-{n}",
+                label,
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn clearing_removes_only_the_profile_folder() {
+        let root = TempDir::new("clear");
+        let profile = root.path().join(PROFILE_DIR_NAME);
+        std::fs::create_dir_all(profile.join("Default")).unwrap();
+        std::fs::write(profile.join("Default/Cookies"), b"secret").unwrap();
+        // Sibling app files must stay untouched.
+        std::fs::write(root.path().join("app.db"), b"keep-db").unwrap();
+        let sibling_dir = root.path().join("agent-browser");
+        std::fs::create_dir_all(&sibling_dir).unwrap();
+        std::fs::write(sibling_dir.join("chrome"), b"keep-bin").unwrap();
+
+        clear_profile_folder(root.path()).unwrap();
+
+        assert!(!profile.exists(), "browser-profile must be gone");
+        let leftovers: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(CLEARING_PREFIX))
+            .collect();
+        assert!(leftovers.is_empty(), "clearing folder must be gone too");
+        assert_eq!(
+            std::fs::read(root.path().join("app.db")).unwrap(),
+            b"keep-db"
+        );
+        assert_eq!(
+            std::fs::read(sibling_dir.join("chrome")).unwrap(),
+            b"keep-bin"
+        );
+        // Clearing when already absent is a no-op.
+        clear_profile_folder(root.path()).unwrap();
+    }
+
+    #[test]
+    fn a_leftover_clearing_folder_is_removed_at_start() {
+        let root = TempDir::new("leftover");
+        let leftover = root.path().join("browser-profile.clearing-1700000000");
+        std::fs::create_dir_all(&leftover).unwrap();
+        std::fs::write(leftover.join("Cookies"), b"old").unwrap();
+        let live_profile = root.path().join(PROFILE_DIR_NAME);
+        std::fs::create_dir_all(&live_profile).unwrap();
+        std::fs::write(live_profile.join("Cookies"), b"live").unwrap();
+        std::fs::write(root.path().join("keep.txt"), b"ok").unwrap();
+
+        let removed = cleanup_clearing_profiles(root.path());
+        assert_eq!(removed, 1);
+        assert!(!leftover.exists());
+        assert!(live_profile.join("Cookies").exists());
+        assert!(root.path().join("keep.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_profile_folder_is_not_followed() {
+        let root = TempDir::new("symlink-root");
+        let outside = TempDir::new("symlink-out");
+        let precious = outside.path().join("important.txt");
+        std::fs::write(&precious, b"do not delete").unwrap();
+
+        let link = root.path().join(PROFILE_DIR_NAME);
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        let err = clear_profile_folder(root.path()).unwrap_err();
+        assert!(err.contains("symbolic link"), "{err}");
+        assert!(precious.exists(), "symlink target must never be deleted");
+
+        // Startup cleanup must also refuse a symlinked clearing folder.
+        let clearing_link = root.path().join("browser-profile.clearing-999");
+        std::os::unix::fs::symlink(outside.path(), &clearing_link).unwrap();
+        assert_eq!(cleanup_clearing_profiles(root.path()), 0);
+        assert!(
+            precious.exists(),
+            "clearing symlink target must never be deleted"
+        );
     }
 }

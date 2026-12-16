@@ -137,12 +137,22 @@ pub struct GroupMeta {
     /// model. Absent in every other group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_file_for: Option<String>,
+    /// [0.6.0 D1.4b] This group is only the `mtp-*.gguf` speed-up file of the installed
+    /// model at this path (`download_speedup_file`; `model_files` is empty). When finished,
+    /// it is recorded on that model's row and reloads the model if loaded with Faster replies on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speedup_file_for: Option<String>,
     /// 0.0.7 (P2 review M2): the image files of the model's repository when the download
     /// started (Browse's listing, or the catalog's image file), saved with the model so
     /// Installed can offer one later without asking Hugging Face. Absent in groups saved
     /// before, and in a group that is only an image file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_files: Option<Vec<models::RepoFile>>,
+    /// [0.6.0 D1.4b] The `mtp-*.gguf` speed-up files of the model's repository when the
+    /// download started (never downloaded automatically; saved so Installed and ModelSettings
+    /// can offer one offline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speedup_files: Option<Vec<models::RepoFile>>,
     /// 0.1.0 Studio: the picture or video model this group downloads (`model_files` is
     /// empty, and `repo` and `commit` are its diffusion part's). When it is done it joins
     /// Studio's installed models ([`register_gen_model`]). Absent in every other group.
@@ -966,6 +976,7 @@ fn saved_facts(meta: &GroupMeta) -> crate::hub::SavedFacts {
         parameters: meta.parameters,
         image_files: meta.image_files.clone(),
         projector_sha256: None,
+        speedup_files: meta.speedup_files.clone(),
     }
 }
 
@@ -1309,6 +1320,7 @@ fn plan_start(
     let same_kind = meta_of(group).is_some_and(|m| {
         m.file_only == new.file_only
             && m.image_file_for == new.image_file_for
+            && m.speedup_file_for == new.speedup_file_for
             && generator_id(&m) == generator_id(new)
             && lora_id(&m) == lora_id(new)
             && voice_id(&m) == voice_id(new)
@@ -1348,11 +1360,12 @@ fn voice_id(meta: &GroupMeta) -> Option<&str> {
 }
 
 /// What a download fetches, for the words of its refusals: a model's files, the image file
-/// for an installed model, or (0.2.0, ruling S10-lora-words) a LoRA's file.
+/// or speed-up file for an installed model, or (0.2.0, ruling S10-lora-words) a LoRA's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fetching {
     Model,
     ImageFile,
+    SpeedupFile,
     Lora,
 }
 
@@ -1363,6 +1376,8 @@ impl Fetching {
             Fetching::Lora
         } else if meta.image_file_for.is_some() {
             Fetching::ImageFile
+        } else if meta.speedup_file_for.is_some() {
+            Fetching::SpeedupFile
         } else {
             Fetching::Model
         }
@@ -1381,6 +1396,14 @@ fn busy_error(what: Fetching, running: bool) -> AppError {
         ),
         (Fetching::ImageFile, false) => (
             "This image file is part of another model's download, which has stopped. This model uses it too once that download is done.",
+            "Resume that download in Models → Downloads, or cancel it there and try again.",
+        ),
+        (Fetching::SpeedupFile, true) => (
+            "This speed-up file is already being downloaded for another model. This model uses it too once that download is done.",
+            "See Models → Downloads.",
+        ),
+        (Fetching::SpeedupFile, false) => (
+            "This speed-up file is part of another download, which has stopped.",
             "Resume that download in Models → Downloads, or cancel it there and try again.",
         ),
         (Fetching::Model, true) => (
@@ -1408,6 +1431,9 @@ fn busy_error(what: Fetching, running: bool) -> AppError {
 fn cancelling_error(what: Fetching) -> AppError {
     let message = match what {
         Fetching::ImageFile => "This image file is part of a download that is being cancelled.",
+        Fetching::SpeedupFile => {
+            "This speed-up file is part of a download that is being cancelled."
+        }
         Fetching::Model => {
             "One of this model's files is part of a download that is being cancelled."
         }
@@ -1504,6 +1530,8 @@ pub(crate) async fn forget_finished_group(store: &store::Store, group: &str) -> 
 fn last_step_error(meta: &GroupMeta, e: &AppError) -> AppError {
     let what = if meta.image_file_for.is_some() {
         "The image file was downloaded, but it could not be added to its model."
+    } else if meta.speedup_file_for.is_some() {
+        "The speed-up file was downloaded, but it could not be added to its model."
     } else if meta.generator.is_some() {
         "The model was downloaded, but it could not be added to Studio."
     } else if meta.lora.is_some() {
@@ -1668,7 +1696,11 @@ async fn clean_up(
             models::download::discard_partial(Path::new(&row.dest_path)).await;
         }
     }
-    let root = match meta.as_ref().and_then(|m| m.image_file_for.as_deref()) {
+    let root = match meta.as_ref().and_then(|m| {
+        m.image_file_for
+            .as_deref()
+            .or(m.speedup_file_for.as_deref())
+    }) {
         Some(model) => Path::new(model).parent().map(Path::to_path_buf),
         None => Some(models_dir.to_path_buf()),
     };
@@ -2347,7 +2379,25 @@ impl DownloadManager {
             .get_setting(&meta_key(group))
             .await?
             .ok_or_else(|| AppError::internal("download group without metadata"))?;
-        let client = crate::hub::hf_client(app).await?;
+        let catalog = crate::hub::current_catalog(app).await;
+        let reason = if meta.generator.is_some() || meta.lora.is_some() {
+            net::Reason::StudioOnThisComputer
+        } else if meta.voice.is_some() {
+            net::Reason::Voice
+        } else if meta.file_only {
+            if models::dictate::dictate_catalog(&catalog)
+                .entries
+                .iter()
+                .any(|e| e.repo == meta.repo)
+            {
+                net::Reason::SpeechModel
+            } else {
+                net::Reason::StudioOnThisComputer
+            }
+        } else {
+            net::Reason::ModelSearchAndDownload
+        };
+        let client = crate::hub::hf_client_for(app, reason).await?;
         let rows = state.store.list_downloads(Some(group.to_string())).await?;
         for row in rows {
             if file_done(&row, file_whole(Path::new(&row.dest_path), row.size_bytes)) {
@@ -2442,10 +2492,14 @@ impl DownloadManager {
         if token.is_cancelled() {
             return Ok(());
         }
-        let added = match meta.image_file_for.as_deref() {
-            None if meta.file_only => Ok(()),
-            Some(model) => self.attach_image_file(app, group, &meta, model).await,
-            None => self.register_model(app, group, &meta).await,
+        let added = if let Some(model) = meta.image_file_for.as_deref() {
+            self.attach_image_file(app, group, &meta, model).await
+        } else if let Some(model) = meta.speedup_file_for.as_deref() {
+            self.attach_speedup_file(app, group, &meta, model).await
+        } else if meta.file_only {
+            Ok(())
+        } else {
+            self.register_model(app, group, &meta).await
         };
         if let Err(e) = added {
             // 0.0.7 (P6): the group says why it stopped instead of staying "downloading"
@@ -2651,6 +2705,33 @@ impl DownloadManager {
         Ok(())
     }
 
+    /// [0.6.0 D1.4b] Records a finished `mtp-*.gguf` speed-up file on the installed model it
+    /// was downloaded for (`GroupMeta::speedup_file_for`) and reloads the model cleanly if it
+    /// is currently loaded with Faster replies on.
+    async fn attach_speedup_file(
+        &self,
+        app: &AppHandle,
+        group: &str,
+        meta: &GroupMeta,
+        model: &str,
+    ) -> AppResult<()> {
+        let state = app.state::<AppState>();
+        let rows = state.store.list_downloads(Some(group.to_string())).await?;
+        let Some(row) = meta
+            .projector
+            .as_deref()
+            .and_then(|file| rows.iter().find(|r| r.file == file))
+        else {
+            return Err(AppError::internal("finished download has no speed-up file"));
+        };
+        let speedup = PathBuf::from(&row.dest_path);
+        let sha256 = (!row.sha256.is_empty()).then(|| row.sha256.clone());
+        crate::hub::speedup_file::attach(&state.store, model, &speedup, sha256).await?;
+        crate::models_cmd::reload_after_speedup_download(app.clone(), model.to_owned());
+        tracing::info!(repo = %meta.repo, "speed-up file downloaded");
+        Ok(())
+    }
+
     pub fn pause(&self, group: &str) {
         if let Ok(mut r) = self.running.lock()
             && let Some(running) = r.get_mut(group)
@@ -2833,9 +2914,9 @@ impl DownloadManager {
         Ok(())
     }
 
-    /// 0.0.7 (P6b review m1): cancels the downloads of an image file for the installed model
-    /// at `model` (Delete of that model), so none finishes after the model is gone and leaves
-    /// its file behind.
+    /// 0.0.7 (P6b review m1): cancels the downloads of an image file or speed-up file for the
+    /// installed model at `model` (Delete of that model), so none finishes after the model is
+    /// gone and leaves its file behind.
     pub async fn cancel_image_files_for(&self, app: &AppHandle, model: &str) -> AppResult<()> {
         let state = app.state::<AppState>();
         let models_dir = crate::hub::models_dir(app).await;
@@ -2864,8 +2945,8 @@ fn stopping_error() -> AppError {
     )
 }
 
-/// The groups still downloading an image file for the installed model at `model` (P6b
-/// review m1: Delete cancels them first).
+/// The groups still downloading an image file or speed-up file for the installed model at
+/// `model` (P6b review m1: Delete cancels them first).
 async fn image_file_downloads_for(store: &store::Store, model: &str) -> AppResult<Vec<String>> {
     let mut unfinished: Vec<String> = Vec::new();
     for r in store.list_downloads(None).await? {
@@ -2876,10 +2957,14 @@ async fn image_file_downloads_for(store: &store::Store, model: &str) -> AppResul
     let mut out = Vec::new();
     for group in unfinished {
         let meta: Option<GroupMeta> = store.get_setting(&meta_key(&group)).await.ok().flatten();
-        if meta
-            .and_then(|m| m.image_file_for)
-            .is_some_and(|m| crate::model_options::same_file(&m, model))
-        {
+        if meta.as_ref().is_some_and(|m| {
+            m.image_file_for
+                .as_deref()
+                .is_some_and(|p| crate::model_options::same_file(p, model))
+                || m.speedup_file_for
+                    .as_deref()
+                    .is_some_and(|p| crate::model_options::same_file(p, model))
+        }) {
             out.push(group);
         }
     }
@@ -3380,7 +3465,9 @@ mod tests {
             hub: None,
             parameters: None,
             image_file_for: image_file_for.map(|p| p.display().to_string()),
+            speedup_file_for: None,
             image_files: None,
+            speedup_files: None,
             generator: None,
             file_only: false,
             lora: None,

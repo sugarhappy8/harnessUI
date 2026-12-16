@@ -1,8 +1,8 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HardDrive } from "lucide-react";
 import { useApp } from "../store/app";
 import { holdsModel } from "../store/modelChange";
-import { CHAT_WORDS } from "../lib/words";
+import { CHAT_WORDS, loadStageWords } from "../lib/words";
 import { LINK_BUTTON, NOTICE_CARD, PRIMARY_BUTTON } from "./studio/styles";
 import { CutName, useCutNames } from "./studio/CutName";
 import { CHAT_COLUMN } from "./chatStyles";
@@ -37,32 +37,129 @@ export function gateShows(
 }
 
 /**
- * [0.5.0 B3.1, B3.2] One card above the message box when the chat's local model is not loaded:
- * names the model (middle-cut when long), offers Load it as the main button, and when another
- * model is ready or loading offers "Use <other> instead" as an underlined link.
+ * [0.5.0 B3.1, B3.2; 0.6.0 B6.2] One card above the message box when the chat's local model is
+ * not loaded: names the model (middle-cut when long), offers Load it as the main button, and when
+ * another model is ready or loading offers "Use <other> instead" as an underlined link. After
+ * Load it is pressed in this card, the card stays in a loading form with a progress bar, stage
+ * and percent until the model is ready, fails, or another chat opens.
  */
 export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; switching: boolean }) {
   const runtime = useApp((s) => s.runtime);
+  const activeChatId = useApp((s) => s.activeChatId);
   const pickModel = useApp((s) => s.pickModel);
   const options = useApp((s) => s.modelOptions);
   const cardRef = useRef<HTMLDivElement>(null);
+  // [0.6.0 B6.2] Set only when Load it in this card is pressed; a load started elsewhere never
+  // brings this card back.
+  const [pressed, setPressed] = useState<{ chatId: number | null; modelRef: string } | null>(null);
   const { modelRef } = props;
-  const show = gateShows(modelRef, runtime, props.cantOpen, props.switching);
-  const path = show && modelRef ? modelRef.slice(6) : null;
+  const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
+  const pressedHere = pressed !== null && pressed.chatId === activeChatId && pressed.modelRef === modelRef;
+  const startingHere =
+    pressedHere &&
+    localPath !== null &&
+    !props.cantOpen &&
+    (props.switching || (runtime?.state === "starting" && holdsModel(runtime, localPath)));
+  const showGate = gateShows(modelRef, runtime, props.cantOpen, props.switching);
+  const visible = showGate || startingHere;
+
+  // Clear `pressed` once the load finishes (ready/failed/stopped after starting) or the chat/model changes.
+  useEffect(() => {
+    if (!pressed) return;
+    let sawStarting = false;
+    const rtNow = useApp.getState().runtime;
+    const targetPath = pressed.modelRef.startsWith("local:") ? pressed.modelRef.slice(6) : null;
+    if (rtNow?.state === "starting" && targetPath !== null && holdsModel(rtNow, targetPath)) {
+      sawStarting = true;
+    }
+    return useApp.subscribe((state, prev) => {
+      if (state.activeChatId !== pressed.chatId) {
+        setPressed(null);
+        return;
+      }
+      if (state.runtime === prev.runtime) return;
+      const rt = state.runtime;
+      if (!rt || targetPath === null) {
+        setPressed(null);
+        return;
+      }
+      const holds = holdsModel(rt, targetPath);
+      if (holds && rt.state === "starting") {
+        sawStarting = true;
+        return;
+      }
+      if ((holds && (rt.state === "ready" || rt.state === "failed")) || (sawStarting && rt.state === "stopped")) {
+        setPressed(null);
+      }
+    });
+  }, [pressed]);
+
+  const path = visible && localPath ? localPath : null;
   const name = path ? modelLabel(path, options) : "";
   const otherModel =
-    show && runtime !== null && runtime.state !== "stopped" && path !== null && !holdsModel(runtime, path);
+    showGate && runtime !== null && runtime.state !== "stopped" && path !== null && !holdsModel(runtime, path);
   const keep =
     otherModel && runtime !== null && (runtime.state === "ready" || runtime.state === "starting")
       ? runtime.modelPath
       : null;
   const keepName = keep ? modelLabel(keep, options) : "";
-  const [cut = name] = useCutNames(cardRef, "gate", show ? [name] : [], 40);
+  const [cut = name] = useCutNames(cardRef, "gate", visible ? [name] : [], 40);
   const [keepCut = keepName] = useCutNames(cardRef, "gate-other", keep ? [keepName] : [], 40);
 
-  if (!show || !modelRef) return null;
+  if (!visible || !modelRef) return null;
 
   const g = CHAT_WORDS.modelGate;
+
+  if (startingHere) {
+    const mine = localPath !== null && holdsModel(runtime, localPath) && runtime?.state === "starting";
+    const pct = mine && runtime.progress != null ? Math.round(runtime.progress * 100) : null;
+    const stage = mine && runtime.loadStage ? loadStageWords(runtime.loadStage) : null;
+    const [loadBefore = "", loadAfter = ""] = g.loadingTitle("\u0000").split("\u0000");
+
+    return (
+      <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
+        <div
+          ref={cardRef}
+          role="group"
+          aria-label={g.group}
+          data-model-gate
+          data-gate-loading
+          className={`${NOTICE_CARD} space-y-2`}
+        >
+          <div className="flex items-center gap-3">
+            <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
+              <HardDrive size={16} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="flex min-w-0 items-baseline text-sm">
+                <span className="shrink-0 whitespace-pre">{loadBefore}</span>
+                <CutName mark="gate" full={name} shown={cut} className="font-medium" />
+                <span className="shrink-0 whitespace-pre">{loadAfter}</span>
+              </p>
+              {(stage !== null || pct !== null) && (
+                <p data-gate-stage className="text-meta tabular-nums">
+                  {stage}
+                  {stage && pct !== null ? " · " : ""}
+                  {pct !== null ? g.loadingPct(pct) : ""}
+                </p>
+              )}
+            </div>
+          </div>
+          {pct !== null ? (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+              <div
+                className="brand-gradient h-full rounded-full transition-[width] duration-300 ease-out"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          ) : (
+            <div className="progress-indeterminate h-1.5 w-full rounded-full bg-bg-muted" aria-hidden />
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const [usesBefore = "", usesAfter = ""] = g.uses("\u0000").split("\u0000");
   const [insteadBefore = "", insteadAfter = ""] = g.useInstead("\u0000").split("\u0000");
 
@@ -88,7 +185,10 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
             type="button"
             className={`${PRIMARY_BUTTON} shrink-0`}
             title={keep ? g.loadHint(name) : g.loadHintFree(name)}
-            onClick={() => void pickModel(modelRef)}
+            onClick={() => {
+              setPressed({ chatId: activeChatId, modelRef });
+              void pickModel(modelRef);
+            }}
           >
             {g.loadIt}
           </button>

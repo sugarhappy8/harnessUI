@@ -11,9 +11,15 @@
 //! - **Proxy:** the system proxy, as for all non-loopback traffic.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::Duration;
 
 use http::{HeaderName, HeaderValue};
+use rmcp::model::ClientJsonRpcMessage;
+use rmcp::transport::common::client_side_sse::BoxedSseResponse;
+use rmcp::transport::streamable_http_client::{
+    StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
+};
 
 use crate::error::HostError;
 use crate::secrets;
@@ -27,39 +33,150 @@ pub const MAX_SSE_EVENT_BYTES: usize = 8 * 1024 * 1024;
 /// Most redirects followed for one request.
 const MAX_REDIRECTS: usize = 5;
 
+/// Wraps a `reqwest::Client` obtained from [`net::NetClient::library_parts`] so every
+/// request rmcp's Streamable HTTP transport makes is noted in the contact list first.
+#[derive(Clone)]
+pub(crate) struct NotingHttpClient {
+    inner: reqwest::Client,
+    noter: net::Noter,
+}
+
+impl NotingHttpClient {
+    pub(crate) fn from_net(client: &net::NetClient) -> Self {
+        let (inner, noter) = client.library_parts();
+        Self { inner, noter }
+    }
+
+    fn note_uri(&self, uri: &str) {
+        if let Ok(url) = url::Url::parse(uri) {
+            self.noter.note(&url);
+        }
+    }
+}
+
+impl StreamableHttpClient for NotingHttpClient {
+    type Error = reqwest::Error;
+
+    async fn post_message(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session_id: Option<Arc<str>>,
+        auth_header: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+    ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
+        self.note_uri(&uri);
+        self.inner
+            .post_message(uri, message, session_id, auth_header, custom_headers)
+            .await
+    }
+
+    async fn post_message_with_max_sse_event_size(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session_id: Option<Arc<str>>,
+        auth_header: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+        max_sse_event_size: usize,
+    ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
+        self.note_uri(&uri);
+        self.inner
+            .post_message_with_max_sse_event_size(
+                uri,
+                message,
+                session_id,
+                auth_header,
+                custom_headers,
+                max_sse_event_size,
+            )
+            .await
+    }
+
+    async fn delete_session(
+        &self,
+        uri: Arc<str>,
+        session_id: Arc<str>,
+        auth_header: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+    ) -> Result<(), StreamableHttpError<Self::Error>> {
+        self.note_uri(&uri);
+        self.inner
+            .delete_session(uri, session_id, auth_header, custom_headers)
+            .await
+    }
+
+    async fn get_stream(
+        &self,
+        uri: Arc<str>,
+        session_id: Option<Arc<str>>,
+        last_event_id: Option<String>,
+        auth_header: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+    ) -> Result<BoxedSseResponse, StreamableHttpError<Self::Error>> {
+        self.note_uri(&uri);
+        self.inner
+            .get_stream(uri, session_id, last_event_id, auth_header, custom_headers)
+            .await
+    }
+
+    async fn get_stream_with_max_sse_event_size(
+        &self,
+        uri: Arc<str>,
+        session_id: Option<Arc<str>>,
+        last_event_id: Option<String>,
+        auth_header: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+        max_sse_event_size: usize,
+    ) -> Result<BoxedSseResponse, StreamableHttpError<Self::Error>> {
+        self.note_uri(&uri);
+        self.inner
+            .get_stream_with_max_sse_event_size(
+                uri,
+                session_id,
+                last_event_id,
+                auth_header,
+                custom_headers,
+                max_sse_event_size,
+            )
+            .await
+    }
+}
+
 /// Builds the client used for every remote server.
 pub(crate) fn build_client(
     call_timeout: Duration,
     user_agent: &str,
-) -> Result<reqwest::Client, HostError> {
-    reqwest::Client::builder()
+) -> Result<NotingHttpClient, HostError> {
+    let client = net::client(net::Reason::RemoteMcpServer)
         .redirect(same_origin_redirects())
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(call_timeout + Duration::from_secs(30))
         .pool_max_idle_per_host(0)
         .user_agent(user_agent)
         .build()
-        .map_err(|e| HostError::Http(e.without_url().to_string()))
+        .map_err(|e| HostError::Http(e.without_url().to_string()))?;
+    Ok(NotingHttpClient::from_net(&client))
 }
 
 /// Follows only same-origin 307 and 308 redirects, at most [`MAX_REDIRECTS`] hops.
 /// Anything else is handed back to rmcp as the redirect response, which fails the request.
-fn same_origin_redirects() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
+fn same_origin_redirects() -> net::Redirect {
+    net::Redirect::custom(|hop| {
         let keeps_body = matches!(
-            attempt.status(),
+            hop.status(),
             reqwest::StatusCode::TEMPORARY_REDIRECT | reqwest::StatusCode::PERMANENT_REDIRECT
         );
-        let same_origin = attempt
+        let same_origin = hop
             .previous()
             .first()
-            .is_some_and(|first| first.origin() == attempt.url().origin());
+            .is_some_and(|first| first.origin() == hop.url().origin());
         if !keeps_body || !same_origin {
-            attempt.stop()
-        } else if attempt.previous().len() > MAX_REDIRECTS {
-            attempt.error(format!("more than {MAX_REDIRECTS} redirects"))
+            net::HopDecision::Stop
+        } else if hop.previous().len() > MAX_REDIRECTS {
+            net::HopDecision::Error(format!("more than {MAX_REDIRECTS} redirects"))
         } else {
-            attempt.follow()
+            net::HopDecision::Follow
         }
     })
 }
@@ -179,7 +296,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_same_origin_body_preserving_redirects_are_followed() {
-        let client = reqwest::Client::builder()
+        let client = net::client(net::Reason::RemoteMcpServer)
             .redirect(same_origin_redirects())
             .no_proxy()
             .build()
@@ -198,6 +315,68 @@ mod tests {
         let same = tiny_server(307, "/again".into()).await;
         let error = client.post(format!("{same}/mcp")).send().await.unwrap_err();
         assert!(error.is_redirect(), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_mcp_post_through_the_wrapper_is_noted() {
+        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+        struct ToLoopback;
+        impl reqwest::dns::Resolve for ToLoopback {
+            fn resolve(&self, _name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                let addrs: reqwest::dns::Addrs = Box::new(std::iter::once(SocketAddr::new(
+                    IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    0,
+                )));
+                Box::pin(std::future::ready(Ok(addrs)))
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            if let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 4096];
+                let _ = s.read(&mut buf).await;
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+
+        let log = Arc::new(net::ContactLog::new());
+        let net_client = net::client_with_log(net::Reason::RemoteMcpServer, log.clone())
+            .no_proxy()
+            .dns_resolver(Arc::new(ToLoopback))
+            .build()
+            .unwrap();
+        let wrapped = NotingHttpClient::from_net(&net_client);
+        let msg: ClientJsonRpcMessage = serde_json::from_value(serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .unwrap();
+        let _ = wrapped
+            .post_message(
+                Arc::from(format!("http://mcp.noted.test:{port}/mcp?token=secret")),
+                msg,
+                None,
+                None,
+                HashMap::new(),
+            )
+            .await;
+
+        let contacts = log.contacts();
+        assert_eq!(contacts.len(), 1, "{contacts:?}");
+        assert_eq!(contacts[0].reason, net::Reason::RemoteMcpServer);
+        assert_eq!(contacts[0].scheme, "http");
+        assert_eq!(contacts[0].host, "mcp.noted.test");
+        assert_eq!(contacts[0].port, port);
+        let debug = format!("{:?}", contacts[0]);
+        assert!(!debug.contains("secret"), "{debug}");
     }
 
     #[test]

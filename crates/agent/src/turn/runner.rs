@@ -645,6 +645,8 @@ impl<'a> Turn<'a> {
             request.thinking = Some(!off);
             if off {
                 disable_thinking(&mut request, self.deps.client.config().kind);
+            } else if self.input.thinking_limit != crate::ThinkingLimit::NoLimit {
+                request.thinking_level = Some(self.input.thinking_limit);
             }
         }
         self.mark_failed_results(&mut request.messages);
@@ -2146,6 +2148,7 @@ fn failed(code: &str, message: impl Into<String>) -> TurnStatus {
 fn provider_failure(err: &ProviderError) -> TurnStatus {
     let code = match err {
         ProviderError::Http { .. } => "http",
+        ProviderError::PlainHttp { code, .. } => code.as_deref().unwrap_or("http"),
         ProviderError::ContextOverflow { .. } => "context_overflow",
         ProviderError::Unauthorized => "unauthorized",
         ProviderError::ServerParseError(_) => "model_output_unparseable",

@@ -40,6 +40,7 @@ const ipcMock = vi.hoisted(() => ({
   modelLoadInfo: vi.fn(async () => new Promise(() => undefined)),
   setChatModel: vi.fn(async () => undefined),
   setChatThinking: vi.fn(async () => undefined),
+  setChatThinkingLevel: vi.fn(async () => undefined),
   getChat: vi.fn(async (id: number) => ({ chat: { id, modelRef: "local:/models/a.gguf" }, messages: [] })),
   listModelOptions: vi.fn(async () => MODELS),
   listChats: vi.fn(async () => []),
@@ -252,8 +253,8 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     useApp.setState({ runtime: runtimeReady({ thinking: true }), detail: chatDetail({ thinking: true }) });
     await renderChat();
     menu = await openMore();
-    const thinking = within(menu).getByRole("menuitemcheckbox", { name: "Thinking on" });
-    expect(thinking.getAttribute("aria-checked")).toBe("true");
+    const thinking = within(menu).getByRole("menuitem", { name: "Thinking: Model's setting" });
+    expect(thinking).toBeTruthy();
   });
 
   it("B1: More leaves the folder out in Full access, where the folder chip is in the row", async () => {
@@ -328,10 +329,16 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     expect(useApp.getState().workbench.open).toBe(true);
 
     menu = await openMore();
+    const trigger = within(menu).getByRole("menuitem", { name: "Thinking: Off" });
     await act(async () => {
-      fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Thinking off" }));
+      fireEvent.pointerMove(trigger);
+      fireEvent.keyDown(trigger, { key: "ArrowRight" });
     });
-    expect(ipcMock.setChatThinking).toHaveBeenCalledWith(1, true);
+    const mediumItem = await screen.findByRole("menuitemradio", { name: "Medium" });
+    await act(async () => {
+      fireEvent.click(mediumItem);
+    });
+    expect(ipcMock.setChatThinkingLevel).toHaveBeenCalledWith(1, "medium");
   });
 
   it("B1: at 56rem and wider the header is the wide one: the Tools trigger and More, no status chip", async () => {
@@ -380,7 +387,7 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     const buttons = [...controls.querySelectorAll("button")];
     expect(buttons.map((b) => b.getAttribute("data-folder-chip") !== null ? "folder" : b.getAttribute("title") === "Tools for this chat" ? "tools" : b.getAttribute("data-header-more") !== null ? "more" : b.getAttribute("aria-label"))).toEqual([
       "folder",
-      "Thinking on",
+      "Thinking: Model's setting",
       "Ask first",
       "tools",
       "more",

@@ -103,7 +103,13 @@ pub(crate) fn messages_body(
         );
     }
     body.insert("messages".into(), Value::Array(messages));
-    let mut thinking = thinking_param(req.thinking, modes, max_tokens, converted.unreplayed);
+    let mut thinking = thinking_param(
+        req.thinking,
+        req.thinking_level,
+        modes,
+        max_tokens,
+        converted.unreplayed,
+    );
     let thinking_on = thinking
         .as_ref()
         .and_then(|t| t.get("type"))
@@ -142,6 +148,11 @@ pub(crate) fn messages_body(
     }
     if lowered {
         body.insert("output_config".into(), json!({"effort": "low"}));
+    } else if thinking_on
+        && modes.adaptive
+        && let Some(effort) = req.thinking_level.and_then(crate::ThinkingLimit::effort)
+    {
+        body.insert("output_config".into(), json!({"effort": effort}));
     }
     body.insert("stream".into(), Value::Bool(true));
     for key in OPTIONAL_FIELDS {
@@ -234,6 +245,7 @@ fn system_text(messages: &[ChatMessage]) -> String {
 /// kept); off, `disabled`, else `between_tools`, else nothing (a model that always thinks).
 fn thinking_param(
     wanted: Option<bool>,
+    level: Option<crate::ThinkingLimit>,
     modes: ThinkingModes,
     max_tokens: u32,
     unreplayed: bool,
@@ -243,9 +255,10 @@ fn thinking_param(
             return Some(json!({"type": "adaptive", "display": "summarized"}));
         }
         if modes.enabled && max_tokens >= 2 * MIN_THINKING_BUDGET && !unreplayed {
-            let budget = (max_tokens / 2)
-                .max(MIN_THINKING_BUDGET)
-                .min(max_tokens - 1);
+            let raw = level
+                .and_then(crate::ThinkingLimit::tokens)
+                .unwrap_or(max_tokens / 2);
+            let budget = raw.max(MIN_THINKING_BUDGET).min(max_tokens - 1);
             return Some(
                 json!({"type": "enabled", "budget_tokens": budget, "display": "summarized"}),
             );

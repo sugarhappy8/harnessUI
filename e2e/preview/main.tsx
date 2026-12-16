@@ -41,10 +41,14 @@ preview.useTalk = talkStore.useTalk;
 // sets the store as Talk would (its line, a level for the circle), with nothing listening. The
 // circle's tap and End act on the real store (End ends, as `end()` does from any phase).
 const { TALK } = words;
-const TALK_SHOWN: Record<string, { line: string; level?: number; notice?: string; pauseFix?: "load" | "choose" | "retry" | null }> = {
+const TALK_SHOWN: Record<
+  string,
+  { line: string; level?: number; notice?: string; liveWords?: string; pauseFix?: "load" | "choose" | "retry" | null }
+> = {
   checking: { line: TALK.checking },
   listening: { line: TALK.listening, level: 0.35 },
   hearing: { line: TALK.hearing, level: 0.86 },
+  hearingLive: { line: TALK.hearing, level: 0.86, liveWords: "Can you make the summary shorter and add" },
   turning: { line: TALK.turning },
   thinking: { line: TALK.thinking },
   speaking: { line: TALK.speaking },
@@ -67,10 +71,18 @@ preview.showTalk = async (phase: string, mode?: string) => {
     if (chatId === null) throw new Error("no chat is open to put in an approval mode");
     await approvalStore.useApprovalMode.getState().setMode(chatId, mode as never);
   }
-  const talkPhase = phase === "failed" || phase === "failedLoad" ? "paused" : phase === "notCaught" ? "listening" : phase;
+  const talkPhase =
+    phase === "failed" || phase === "failedLoad"
+      ? "paused"
+      : phase === "notCaught"
+        ? "listening"
+        : phase === "hearingLive"
+          ? "hearing"
+          : phase;
   talkStore.useTalk.setState({
     phase: talkPhase as never,
     line: shown.line,
+    liveWords: shown.liveWords ?? "",
     level: shown.level ?? 0,
     needs: [],
     notice: shown.notice ?? null,
@@ -83,6 +95,9 @@ preview.showTalk = async (phase: string, mode?: string) => {
 
 const params = new URLSearchParams(location.search);
 if (params.get("view") === "studio") studioStore.useStudio.getState().showStudio("image");
+if (params.get("talklive") === "1") {
+  void (preview.showTalk as (p: string) => Promise<void>)("hearingLive");
+}
 
 function Crash(): never {
   throw new TypeError("A deliberate error from the preview's ?crash=root");

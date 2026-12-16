@@ -1,3 +1,4 @@
+boringssl.txt
 ggml-base.dll
 ggml-cpu-alderlake.dll
 ggml-cpu-cannonlake.dll
@@ -12,7 +13,10 @@ ggml-vulkan.dll
 ggml.dll
 ggml.txt
 libsharpyuv.dll
+libwebm.txt
 libwebp.dll
+libwebp.txt
+libwebpdemux.dll
 libwebpmux.dll
 sd-cli.exe
 sd-server.exe

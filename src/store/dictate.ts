@@ -26,7 +26,7 @@ import { create } from "zustand";
 import * as api from "../lib/dictate/api";
 import { createRecorder, type Recorder, RecorderError, type RecorderFactory } from "../lib/dictate/recorder";
 import type { DownloadGroup } from "../lib/types";
-import type { DictateKind, DictateStatus, DictateText } from "../lib/dictate/types";
+import type { DictateKind, DictateLiveDelta, DictateStatus, DictateText } from "../lib/dictate/types";
 import { formatBytes } from "../lib/format";
 import { isMac } from "../lib/shortcut";
 import { DICTATE } from "../lib/words";
@@ -75,6 +75,12 @@ export interface DictateApi {
   transcribe(audio: Uint8Array, kind: DictateKind, requestId: string): Promise<DictateText>;
   cancel(requestId: string): Promise<void>;
   download(catalogId: string): Promise<string>;
+  /** [0.6.0 D7.3] Optional live streaming transcription methods (wired on `realApi`). */
+  liveStart?(id: string): Promise<void>;
+  liveAppend?(id: string, pcm: Uint8Array): Promise<void>;
+  liveCommit?(id: string): Promise<DictateText>;
+  liveCancel?(id: string): Promise<void>;
+  onLiveDelta?(handler: (delta: DictateLiveDelta) => void): Promise<() => void>;
 }
 
 const realApi: DictateApi = {
@@ -82,6 +88,11 @@ const realApi: DictateApi = {
   transcribe: api.dictateTranscribe,
   cancel: api.dictateCancel,
   download: api.dictateDownload,
+  liveStart: api.dictateLiveStart,
+  liveAppend: api.dictateLiveAppend,
+  liveCommit: api.dictateLiveCommit,
+  liveCancel: api.dictateLiveCancel,
+  onLiveDelta: api.onDictateLiveDelta,
 };
 
 let commands: DictateApi = realApi;

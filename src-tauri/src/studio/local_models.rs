@@ -757,7 +757,7 @@ pub async fn download_weight_file(
     commit: &str,
     file: &str,
 ) -> AppResult<String> {
-    let hf = crate::hub::hf_client(app).await?;
+    let hf = crate::hub::hf_client_for(app, net::Reason::StudioOnThisComputer).await?;
     let detail = hf
         .repo(repo, Some(commit))
         .await
@@ -785,7 +785,9 @@ pub async fn download_weight_file(
         parameters: None,
         hub: None,
         image_file_for: None,
+        speedup_file_for: None,
         image_files: None,
+        speedup_files: None,
         generator: None,
         lora: None,
         voice: None,
@@ -926,7 +928,9 @@ pub(crate) fn prepared_download(
         hub: None,
         parameters: None,
         image_file_for: None,
+        speedup_file_for: None,
         image_files: None,
+        speedup_files: None,
         file_only: false,
         generator: Some(gen_group(&plan.entry, catalog_id, origin, &plan.present)),
         lora: None,
@@ -959,7 +963,9 @@ pub async fn start_local_download(
     let state = app.state::<AppState>();
     let catalog = current_gen_catalog(app).await;
     let hf = match source {
-        LocalSource::Search { .. } => Some(crate::hub::hf_client(app).await?),
+        LocalSource::Search { .. } => {
+            Some(crate::hub::hf_client_for(app, net::Reason::StudioOnThisComputer).await?)
+        }
         LocalSource::Catalog { .. } | LocalSource::Installed { .. } | LocalSource::Disk { .. } => {
             None
         }

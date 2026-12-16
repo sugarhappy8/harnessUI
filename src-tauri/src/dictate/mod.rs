@@ -22,6 +22,7 @@ pub mod commands;
 pub mod dto;
 pub mod engine;
 pub mod errors;
+pub mod live;
 pub mod models;
 pub mod transcribe;
 
@@ -33,6 +34,9 @@ use engine::DictateEngine;
 
 /// Stops the dictation engine: when the app quits, and before an update is installed.
 pub async fn stop(app: &AppHandle) {
+    if let Some(sessions) = app.try_state::<live::LiveSessions>() {
+        sessions.cancel_all();
+    }
     if let Some(engine) = app.try_state::<Arc<DictateEngine>>() {
         engine.stop().await;
     }

@@ -54,6 +54,10 @@ pub struct RepoModels {
     pub variants: Vec<Variant>,
     /// Projector files; the preferred one first.
     pub projectors: Vec<RepoFile>,
+    /// [0.5.0 D1.4a] Multi-token prediction speed-up files (`mtp-*.gguf`), smallest first.
+    /// Never listed as variants; `dflash-`, `eagle3-` and `dspark-` stay hidden.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speedups: Vec<RepoFile>,
     /// Shard groups with a missing piece; listed so the UI can say why they're absent.
     pub incomplete: Vec<String>,
 }
@@ -84,6 +88,12 @@ fn file_name(path: &str) -> &str {
 
 fn is_projector(path: &str) -> bool {
     file_name(path).to_ascii_lowercase().contains("mmproj")
+}
+
+/// Whether `path` is a multi-token prediction speed-up file (`mtp-*.gguf`).
+pub fn is_speedup(path: &str) -> bool {
+    let name = file_name(path).to_ascii_lowercase();
+    name.starts_with("mtp-") && name.ends_with(".gguf")
 }
 
 fn is_helper(path: &str) -> bool {
@@ -193,6 +203,7 @@ pub fn projector_rank(path: &str) -> u8 {
 /// Classifies a repository's files.
 pub fn classify(files: &[RepoFile]) -> RepoModels {
     let mut projectors = Vec::new();
+    let mut speedups = Vec::new();
     let mut singles = Vec::new();
     let mut groups: BTreeMap<(String, u32), Vec<(u32, RepoFile)>> = BTreeMap::new();
     for f in files {
@@ -201,6 +212,10 @@ pub fn classify(files: &[RepoFile]) -> RepoModels {
         }
         if is_projector(&f.path) {
             projectors.push(f.clone());
+            continue;
+        }
+        if is_speedup(&f.path) {
+            speedups.push(f.clone());
             continue;
         }
         if is_helper(&f.path) {
@@ -275,9 +290,11 @@ pub fn classify(files: &[RepoFile]) -> RepoModels {
             .then(a.label.cmp(&b.label))
     });
     projectors.sort_by_key(|p| (projector_rank(&p.path), p.size));
+    speedups.sort_by(|a, b| a.size.cmp(&b.size).then(a.path.cmp(&b.path)));
     RepoModels {
         variants,
         projectors,
+        speedups,
         incomplete,
     }
 }
@@ -414,5 +431,25 @@ mod tests {
         let r = classify(&[f("tiny-model.gguf", 1)]);
         assert_eq!(r.variants[0].label, "tiny-model");
         assert_eq!(r.variants[0].bits, None);
+    }
+
+    #[test]
+    fn mtp_files_are_offered_but_never_a_variant() {
+        let files = vec![
+            f("Model-Q4_K_M.gguf", 16_000),
+            f("MTP/mtp-Model-Q8_0.gguf", 2_000),
+            f("MTP/mtp-Model-Q4_0.gguf", 1_000),
+            f("dflash-Model.gguf", 900),
+            f("eagle3-Model.gguf", 900),
+            f("dspark-Model.gguf", 900),
+        ];
+        let r = classify(&files);
+        assert_eq!(r.variants.len(), 1);
+        assert_eq!(r.variants[0].label, "Q4_K_M");
+        let paths: Vec<&str> = r.speedups.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec!["MTP/mtp-Model-Q4_0.gguf", "MTP/mtp-Model-Q8_0.gguf"]
+        );
     }
 }

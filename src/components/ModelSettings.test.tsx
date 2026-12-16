@@ -18,6 +18,8 @@ const ipcMock = vi.hoisted(() => ({
   getChat: vi.fn(async (id: number) => ({ chat: { id, modelRef: null }, messages: [] })),
   listModelOptions: vi.fn(async () => []),
   offloadMeasure: vi.fn<(path: string, o: ModelLoadSettings) => Promise<OffloadPreview>>(),
+  downloadSpeedupFile: vi.fn(async () => "speedup-group"),
+  forgetUnreadableSpeedupFile: vi.fn(async () => true),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
@@ -132,7 +134,7 @@ let opened: ModelLoadInfo = sample();
  */
 function answerFor(path: string, overrides: ModelLoadSettings): ModelLoadInfo {
   const launch = (Object.keys(overrides) as (keyof ModelLoadSettings)[]).some(
-    (k) => k !== "thinkingLimit" && overrides[k] !== "default",
+    (k) => k !== "thinkingLimit" && k !== "sampling" && overrides[k] !== "default",
   );
   return { ...sample(path), overrides, loaded: opened.loaded, olderSettingsLoaded: opened.loaded && launch };
 }
@@ -1041,3 +1043,147 @@ describe("ModelSettings: a model this version can't open yet", () => {
     }
   });
 });
+
+describe("ModelSettings: How it answers (0.6.0 C17)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.setModelLoadSettings.mockImplementation(async (path, overrides) => answerFor(path, overrides));
+    ipcMock.resetModelLoadSettings.mockImplementation(async (path) => sample(path));
+    ipcMock.previewModelLoadSettings.mockImplementation(async (path, overrides) => answerFor(path, overrides));
+    useApp.setState({ runtime: null, activeChatId: 3, detail: null, error: null });
+  });
+  afterEach(cleanup);
+
+  it("shows the maker's recommended value and starts the slider at the value in use", async () => {
+    await openPanel({
+      ...sample("/models/qwen.gguf"),
+      recommended: { temperature: 0.6, from: "maker" },
+      inEffect: { temperature: 0.9, from: "profile" },
+    });
+    const slider = screen.getByLabelText("Answer style") as HTMLInputElement;
+    expect(slider.value).toBe("0.9");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("How it answers");
+    expect(text).toContain("Precise");
+    expect(text).toContain("Creative");
+    expect(text).toContain("Recommended by the model's maker: 0.6");
+    expect(text).toContain("Set by Model check: 0.9");
+  });
+
+  it("says the default is used when nothing is known", async () => {
+    await openPanel({ ...sample("/models/plain.gguf"), recommended: null, inEffect: null });
+    const slider = screen.getByLabelText("Answer style") as HTMLInputElement;
+    expect(slider.value).toBe("0.8");
+    expect(document.body.textContent ?? "").toContain("Not set: the model's own default is used.");
+  });
+
+  it("Reset clears the choice", async () => {
+    await openPanel({
+      ...sample("/models/qwen.gguf"),
+      loaded: true,
+      recommended: { temperature: 0.6, from: "maker" },
+      inEffect: { temperature: 0.7, from: "profile" },
+      overrides: { ...DEFAULTS, sampling: { temperature: 1.2, avoidRepeating: true } },
+    });
+    const slider = screen.getByLabelText("Answer style") as HTMLInputElement;
+    expect(slider.value).toBe("1.2");
+    // Open More options so Testing Library sees the Reset button cleanly too.
+    const more = [...document.querySelectorAll("summary")].find((x) => x.textContent === "More options");
+    if (more) fireEvent.click(more);
+    await click("Reset");
+    expect((screen.getByLabelText("Answer style") as HTMLInputElement).value).toBe("0.7");
+    expect(document.body.textContent ?? "").toContain("Set by Model check: 0.7");
+    await click("Save");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/qwen.gguf", DEFAULTS);
+  });
+
+  it("shows no answer group for an endpoint model", async () => {
+    const info = sample("remote:1:gpt-4o");
+    opened = info;
+    ipcMock.modelLoadInfo.mockResolvedValue(info);
+    await act(async () => {
+      render(
+        <>
+          <ModelSettings path={info.path} endpoint onClose={vi.fn()} />
+          <QuestionHost />
+        </>,
+      );
+    });
+    expect(screen.queryByText("How it answers")).toBeNull();
+    expect(screen.queryByLabelText("Answer style")).toBeNull();
+  });
+});
+
+describe("ModelSettings: speed-up file for Faster replies (0.6.0 D1.5)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.setModelLoadSettings.mockImplementation(async (path, overrides) => ({
+      ...opened,
+      path,
+      overrides,
+    }));
+    ipcMock.previewModelLoadSettings.mockImplementation(async (path, overrides) => ({
+      ...opened,
+      path,
+      overrides,
+    }));
+    useApp.setState({ runtime: null, pickModel: vi.fn(async () => undefined) });
+  });
+  afterEach(cleanup);
+
+  it("shows download size when offered and starts download_speedup_file when switched on", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      modelId: 42,
+      speedupOffer: {
+        repoPath: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+        fileName: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+        size: 952_000_000,
+      },
+      speedupPath: null,
+      speedupBytes: 0,
+      speedupUnreadable: false,
+    };
+    await openPanel(info);
+    expect(document.body.textContent).toContain("draft several words at once with its speed-up file");
+    expect(document.body.textContent).toContain("it is downloaded when you switch this on.");
+    await choose("Faster replies", "on");
+    await click("Save");
+    expect(ipcMock.downloadSpeedupFile).toHaveBeenCalledWith(42);
+  });
+
+  it("shows memory size and before/after speed comparison when speed-up file is on disk", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      modelId: 42,
+      speedupPath: "/models/mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+      speedupBytes: 952_000_000,
+      speedupUnreadable: false,
+      measuredSpeed: {
+        entries: [{ backend: "vulkan", replyTps: 64, promptTps: 420, stale: false }],
+        stale: false,
+        fasterRepliesWith: 64,
+        fasterRepliesWithout: 48,
+      },
+    };
+    await openPanel(info);
+    expect(document.body.textContent).toContain("The speed-up file adds about");
+    expect(document.body.textContent).toContain("with Faster replies,");
+    expect(document.body.textContent).toContain("without it.");
+  });
+
+  it("shows unreadable notice and lets the user forget the stamp", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      modelId: 42,
+      speedupUnreadable: true,
+    };
+    await openPanel(info);
+    expect(document.body.textContent).toContain("The speed-up file did not work last time, so this model now loads without it.");
+    await click("Use the speed-up file again");
+    expect(ipcMock.forgetUnreadableSpeedupFile).toHaveBeenCalledWith(42);
+  });
+});
+

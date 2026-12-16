@@ -1,4 +1,4 @@
-# llama-server --help, build b12774 (171527522), recorded on macOS 26.6 arm64 (Apple M5)
+# llama-server --help, build b12977 (1579b0254), recorded on Ubuntu 24.04 x86_64
 ----- common params -----
 
 -h,    --help, --usage                  print usage and exit

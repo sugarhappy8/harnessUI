@@ -1235,3 +1235,53 @@ describe("what a screen reader hears of a message (0.5.0 A5)", () => {
     expect(screen.getAllByRole("heading")).toHaveLength(1);
   });
 });
+
+describe("how long it thought (0.6.0 C18.3)", () => {
+  afterEach(cleanup);
+
+  function renderReply(thinkingMs: number | null | undefined) {
+    const m = user({
+      id: 21,
+      parentId: 20,
+      role: "assistant",
+      text: "Done.",
+      reasoning: "Let me check step by step.",
+      thinkingMs,
+      siblingIds: [21],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+    });
+    return render(
+      <MessageItem
+        message={m}
+        isLastAssistant={true}
+        busy={false}
+        onRegenerate={() => undefined}
+        onEditResend={async () => true}
+        onSwitchBranch={() => undefined}
+      />,
+    );
+  }
+
+  it("says Thought for 12 seconds", () => {
+    renderReply(12_000);
+    expect(screen.getByText("Thought for 12 seconds")).toBeTruthy();
+  });
+
+  it("says Thought for a moment under one second", () => {
+    renderReply(400);
+    expect(screen.getByText("Thought for a moment")).toBeTruthy();
+  });
+
+  it("says Thought for 2 min 5 s from a minute up", () => {
+    renderReply(125_000);
+    expect(screen.getByText("Thought for 2 min 5 s")).toBeTruthy();
+  });
+
+  it("keeps Thinking for an old reply", () => {
+    renderReply(null);
+    expect(screen.getByText("Thinking")).toBeTruthy();
+  });
+});
+

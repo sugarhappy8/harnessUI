@@ -232,7 +232,7 @@ class TheWorkflow(unittest.TestCase):
         self.assertTrue("python3 -I scripts/fetch_test_voice_test.py" in self.job("checks"), "the Linux job does not run this test")
 
     def test_both_jobs_that_export_the_chat_test_model_export_the_voice_pair(self):
-        exports_chat = [name for name in ("checks", "ghidra-digest", "build", "intel-mac") if "TEST_GGUF=" in self.job(name)]
+        exports_chat = [name for name in ("checks", "ghidra-digest", "build") if "TEST_GGUF=" in self.job(name)]
         self.assertEqual(exports_chat, ["checks", "build"], "the jobs that run the contract tests")
         for name in exports_chat:
             job = self.job(name)

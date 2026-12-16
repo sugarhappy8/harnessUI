@@ -302,6 +302,9 @@ class OfflineCoverAsItIs(unittest.TestCase):
     def setUp(self):
         self.test = reverse_sentences()["13.6 test"]
         self.ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        e2e = WORKFLOWS / "e2e.yml"
+        if e2e.is_file():
+            self.ci += "\n" + e2e.read_text(encoding="utf-8")
 
     def test_n6_names_the_cover_that_exists(self):
         n6 = spec_bullet("docs/dev/0.0.6/item5-spec.md", "- **N6.")
@@ -765,9 +768,9 @@ class Studio0_2_0Docs(unittest.TestCase):
         self.assertIn(f"`{lock['tag'].rsplit('-', 1)[1]}`", text)
         vendored = json.loads(read("catalog/sd-recipes.json"))
         self.assertEqual(vendored["sdCommit"], lock["commit"])
-        # 94 run in Studio and 18 do not: the engine's 112.
-        self.assertEqual(len(vendored["recipes"]), 112)
-        for words in ("94 of the engine's 112 recipes", "the other 18"):
+        # 95 run in Studio and 13 do not: the engine's 108.
+        self.assertEqual(len(vendored["recipes"]), 108)
+        for words in ("95 of the engine's 108 recipes", "the other 13"):
             self.assertIn(words, text)
 
     def test_7_10_reads_one_header_per_group_of_quantisations(self):
@@ -1507,7 +1510,20 @@ class DictationDocs(unittest.TestCase):
 
     def test_the_five_commands_are_listed_and_granted_to_the_main_window(self):
         listed = [line.strip() for line in read("src-tauri/commands.list").splitlines() if line.strip().startswith("dictate_")]
-        self.assertEqual(listed, ["dictate_status", "dictate_download", "dictate_remove", "dictate_transcribe", "dictate_cancel"])
+        self.assertEqual(
+            listed,
+            [
+                "dictate_status",
+                "dictate_download",
+                "dictate_remove",
+                "dictate_transcribe",
+                "dictate_cancel",
+                "dictate_live_start",
+                "dictate_live_append",
+                "dictate_live_commit",
+                "dictate_live_cancel",
+            ],
+        )
         main = read("src-tauri/capabilities/main.json")
         text = self.part("ARCHITECTURE.md")
         for command in listed:
@@ -2011,6 +2027,7 @@ class MacEntitlements(unittest.TestCase):
     ENTITLEMENTS = "src-tauri/entitlements.plist"
     MAC_CONFIG = "src-tauri/tauri.macos.conf.json"
     MICROPHONE = "com.apple.security.device.audio-input"
+    CAMERA = "com.apple.security.device.camera"
     SIDECARS = ("binaries/llama-server", "binaries/llama-fit-params", "binaries/sd-cli")
 
     @staticmethod
@@ -2018,9 +2035,9 @@ class MacEntitlements(unittest.TestCase):
         with (ROOT / rel).open("rb") as f:
             return plistlib.load(f)
 
-    def test_the_entitlements_file_asks_for_the_microphone_only(self):
+    def test_the_entitlements_file_asks_for_the_microphone_and_camera_only(self):
         self.assertTrue((ROOT / self.ENTITLEMENTS).is_file(), f"{self.ENTITLEMENTS} is missing")
-        self.assertEqual(self.plist(self.ENTITLEMENTS), {self.MICROPHONE: True})
+        self.assertEqual(self.plist(self.ENTITLEMENTS), {self.MICROPHONE: True, self.CAMERA: True})
 
     def test_the_mac_config_points_at_it(self):
         bundle = json.loads(read(self.MAC_CONFIG)).get("bundle", {})
@@ -2088,14 +2105,15 @@ class MacEntitlements(unittest.TestCase):
 
 
 class IntelKnownLimit(unittest.TestCase):
-    """0.5.0 F7.3: OD-34 is unanswered, so the Intel half of the Mac build is kept and its Known
-    limit stands. README.md's macOS line says Intel Macs are not tested on real hardware, and the
-    0.5.0 CHANGELOG entry carries the same limit under its Known limits."""
+    """0.6.0 F7.1b (OD-34 = drop): README.md's macOS line says Apple silicon only and that Intel
+    Macs were dropped in 0.6.0 (last version 0.5.2), while the historical 0.5.0 CHANGELOG entry
+    still carries its Known limit."""
 
-    def test_the_readme_says_intel_is_untested(self):
+    def test_the_readme_says_intel_was_dropped(self):
         line = paragraph(read("README.md").splitlines(), "- **macOS:** macOS 13.3")
-        self.assertIn("Intel", line)
-        self.assertIn("not tested", line)
+        self.assertIn("Apple silicon", line)
+        self.assertIn("Intel Macs were dropped in 0.6.0", line)
+        self.assertIn("0.5.2", line)
 
     def test_the_0_5_0_changelog_carries_the_intel_known_limit(self):
         heading = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.5.0 (")]
@@ -2307,6 +2325,32 @@ class MeasurementsSheet(unittest.TestCase):
                 for row in rows:
                     cell = [part.strip() for part in row.strip().strip("|").split("|")][setting]
                     self.assertIn("thinking off", cell.lower(), f"{measurement}: a row's Setting must say thinking off: {row}")
+
+    def test_the_sheet_has_the_after_tables(self):
+        """0.6.0 F8.4: the measurements sheet has the three after-blocks (D1 step 2, D2, D8)
+        below the baseline tables, with the same run columns and owner commands."""
+        sections = self.sections(read(self.PATH))
+        required_blocks = (
+            ("After D1 step 2", ("spec_speed", "SPEC_MODE=mtp", "M-A", "M-C")),
+            ("After D2", ("D2.5", "old build", "M-A", "M-D")),
+            ("After D8", ("voice_speed", "M-E", "M-F", "Diagnostics")),
+        )
+        for prefix, tokens in required_blocks:
+            with self.subTest(prefix):
+                matches = [h for h in sections if h.startswith(f"## {prefix}")]
+                self.assertEqual(len(matches), 1, f"{self.PATH}: expected one heading starting '## {prefix}'")
+                lines = sections[matches[0]]
+                body = flat("\n".join(lines))
+                for tok in tokens:
+                    self.assertIn(tok, body, f"{prefix}: must mention {tok}")
+                headers = [line for line in lines if line.startswith("|") and self.RUNS[0] in line]
+                self.assertTrue(headers, f"{prefix}: needs at least one measurement table with {self.RUNS}")
+                for header in headers:
+                    cells = [cell.strip() for cell in header.strip().strip("|").split("|")]
+                    start = cells.index(self.RUNS[0])
+                    self.assertEqual(cells[start : start + len(self.RUNS)], list(self.RUNS))
+                    for column in self.COLUMNS:
+                        self.assertIn(column, cells, f"{prefix}: table missing {column}")
 
 
 COMMENT_OR_LITERAL = re.compile(r"//|/\*|[\"']")
@@ -2637,6 +2681,192 @@ class CiRunsTheSpeechTest(unittest.TestCase):
         known = entry.split("### Known limits", 1)[1]
         self.assertIn("listens to a tone, not to words", known)
         self.assertIn("clean_transcript", known)
+
+
+class ConnectDeps(unittest.TestCase):
+    """Connect Part 1 (CN1.1): ring-only iroh, no portmapper, no aws-lc-rs, no iroh metrics."""
+
+    def test_workspace_pins_iroh_without_metrics_or_portmapper(self):
+        cargo = read("Cargo.toml")
+        self.assertIn('"crates/connect"', cargo)
+        line = next((l for l in cargo.splitlines() if l.strip().startswith("iroh =")), "")
+        self.assertIn("default-features = false", line)
+        self.assertIn('"tls-ring"', line)
+        self.assertNotIn("portmapper", line)
+        self.assertNotIn("metrics", line)
+        self.assertNotIn("aws-lc", line)
+
+    def test_lock_has_no_portmapper_or_aws_lc_rs(self):
+        lock = read("Cargo.lock")
+        self.assertNotIn('name = "portmapper"', lock)
+        self.assertNotIn('name = "aws-lc-rs"', lock)
+        self.assertNotIn('name = "aws-lc-sys"', lock)
+        self.assertNotIn('name = "iroh-mdns-address-lookup"', lock)
+
+    def test_qr_crates_disable_default_features(self):
+        cargo = read("Cargo.toml")
+        for crate in ("qrcode", "rqrr"):
+            line = next((l for l in cargo.splitlines() if l.strip().startswith(f"{crate} =")), "")
+            self.assertIn("default-features = false", line, crate)
+
+    def test_src_tauri_wires_connect_client_and_windows_network_list(self):
+        cargo = read("src-tauri/Cargo.toml")
+        self.assertIn("connect = { workspace = true }", cargo)
+        self.assertIn("keepawake = { workspace = true }", cargo)
+        self.assertIn("gethostname = { workspace = true }", cargo)
+        hyper_line = next((l for l in cargo.splitlines() if l.strip().startswith("hyper =")), "")
+        self.assertIn('"client"', hyper_line)
+        self.assertIn("Win32_Networking_NetworkListManager", cargo)
+
+
+class ConnectPlist(unittest.TestCase):
+    """Connect Part 1 (CN1.14): macOS Info.plist carries Local Network, Camera, and Bonjour keys."""
+
+    def test_info_plist_has_local_network_camera_and_bonjour_keys(self):
+        with (ROOT / "src-tauri" / "Info.plist").open("rb") as f:
+            data = plistlib.load(f)
+        self.assertTrue(data.get("NSLocalNetworkUsageDescription", "").strip())
+        self.assertTrue(data.get("NSCameraUsageDescription", "").strip())
+        self.assertIn("_harnessui._udp", data.get("NSBonjourServices", []))
+
+
+class ConnectReadme(unittest.TestCase):
+    """Connect Part 1 (CN1.16a): README describes My computers honestly (same network only, off by default)."""
+
+    def test_readme_describes_my_computers(self):
+        text = doc_section("README.md", "## My computers: use a model on another computer")
+        for phrase in (
+            "Settings → My computers",
+            "Off by default",
+            "no relay",
+            "QUIC",
+            "Local Network",
+            "Private",
+        ):
+            with self.subTest(phrase):
+                self.assertIn(phrase, text)
+
+    def test_changelog_has_all_eight_connect_known_limit_leads(self):
+        heading = next(line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.6.0 ("))
+        entry = doc_section("CHANGELOG.md", heading)
+        known = entry.split("### Known limits", 1)[1]
+        for lead in (
+            "**Same network only.**",
+            "**One reply at a time on the sharing computer.**",
+            "**Thinking follows the sharing computer's setting.**",
+            "**macOS may ask again.**",
+            "**A Windows network marked Public hides the computer.**",
+            "**A sleeping computer can't be woken from the other one.**",
+            "**Only chat travels.**",
+            "**Not tried on two real computers yet.**",
+        ):
+            with self.subTest(lead):
+                self.assertIn(lead, known)
+
+
+class ConnectDocs(unittest.TestCase):
+    """Connect Part 1 (CN1.16b, CN1.19): ARCHITECTURE, SECURITY, SPEC, and security checklist record match code."""
+
+    def test_architecture_7_14_and_13_6_and_13_7_cover_connect(self):
+        sec714 = "\n".join(section("### 7.14 My computers: LAN pairing and encrypted sharing (0.6.0)"))
+        for phrase in (
+            "`crates/connect/`",
+            "`src-tauri/src/connect/`",
+            "`src-tauri/src/share/proxy.rs`",
+            "`com.apple.security.device.camera`",
+            "`_harnessui._udp`",
+            "`src/components/connect/contract.json`",
+        ):
+            with self.subTest(phrase):
+                self.assertIn(phrase, sec714)
+        sec136 = "\n".join(section("### 13.6 Network use"))
+        self.assertIn("| My computers (0.6.0) |", sec136)
+        sec137 = "\n".join(section("### 13.7 Audit log"))
+        self.assertIn("server `my-computers`", sec137)
+
+    def test_security_md_and_spec_cover_connect(self):
+        sec = doc_section("SECURITY.md", "## My computers (0.6.0)")
+        for phrase in (
+            "tls-ring",
+            "SPAKE2",
+            "127.0.0.1",
+            "ScanGate",
+            "Zeroizing",
+            "com.apple.security.device.camera",
+            "my-computers",
+        ):
+            with self.subTest(phrase):
+                self.assertIn(phrase, sec)
+        self.assertIn("Settings → My computers", read("docs/SPEC.md"))
+
+    def test_connect_security_checklist_covers_all_18_items_and_29_threats(self):
+        checklist = read("docs/dev/0.5.0/connect-security-checklist.md")
+        for i in range(1, 19):
+            self.assertIn(f"| {i} |", checklist, f"missing checklist row {i}")
+        for i in range(1, 30):
+            self.assertIn(f"\n{i}. ", checklist, f"missing threat row {i}")
+
+
+class E2eReadmeDocs(unittest.TestCase):
+    """0.6.0 (E7.1a): every scenario file in e2e/ is named in e2e/README.md."""
+
+    HELPERS = frozenset({"webdriver.py", "fake_rea.py", "dns_recorder.py", "run_set.py"})
+
+    def test_e2e_readme_names_every_scenario(self):
+        readme = read("e2e/README.md")
+        scenarios = sorted(
+            p.name
+            for p in (ROOT / "e2e").glob("*.py")
+            if p.name not in self.HELPERS and not p.name.endswith("_test.py")
+        )
+        self.assertTrue(scenarios, "e2e/ should contain scenario scripts")
+        for name in scenarios:
+            with self.subTest(name):
+                self.assertIn(name, readme, f"e2e/{name} is not named in e2e/README.md")
+
+
+class CiRunsConnectOffline(unittest.TestCase):
+    """0.6.0 (CN1.17-ci, E6.7, E7, E8, F7.1c): CI enforces net door, runs connect in a network namespace,
+    builds Apple silicon only on macOS, and wires e2e, catalog, and engine-coverage workflows."""
+
+    def test_ci_yml_runs_net_check_connect_namespace_and_apple_silicon(self):
+        ci = read(".github/workflows/ci.yml")
+        self.assertIn("bash scripts/check-net.sh", ci)
+        self.assertIn("python3 -I scripts/check_net_test.py", ci)
+        self.assertIn("ip link set lo multicast on", ci)
+        self.assertIn("cargo test -p connect -- --include-ignored", ci)
+        self.assertNotIn("intel-mac:", ci)
+        self.assertNotIn("universal-apple-darwin", ci)
+
+    def test_release_yml_uses_aarch64_dmg_while_keeping_stable_mac_name(self):
+        rel = read(".github/workflows/release.yml")
+        self.assertIn("STABLE_MAC: harnessUI-universal.dmg", rel)
+        self.assertIn("aarch64-apple-darwin", rel)
+        self.assertIn(r"_${v}_aarch64\.dmg$", rel)
+        self.assertNotIn("darwin-x86_64", rel)
+        self.assertNotIn("universal-apple-darwin", rel)
+
+    def test_e2e_catalog_and_engine_coverage_workflows_exist_and_pin_actions(self):
+        for wf in ("e2e.yml", "catalog.yml", "engine-coverage.yml"):
+            text = read(f".github/workflows/{wf}")
+            uses = re.findall(r"uses:\s*([^\s#]+)", text)
+            self.assertTrue(uses, f"{wf} should use pinned actions")
+            for ref in uses:
+                self.assertRegex(
+                    ref,
+                    r"@[0-9a-f]{40}$",
+                    f"{wf}: action {ref} must be pinned to a full 40-char commit SHA",
+                )
+        e2e = read(".github/workflows/e2e.yml")
+        self.assertIn("python3 -I e2e/run_set.py pr", e2e)
+        self.assertIn("unshare -rnm python3 -I e2e/m8_offline.py --namespace", e2e)
+        self.assertIn("python -I e2e/smoke_windows.py", e2e)
+        cat = read(".github/workflows/catalog.yml")
+        self.assertIn("scripts/catalog_test.py --shapes-only", cat)
+        cov = read(".github/workflows/engine-coverage.yml")
+        self.assertIn("issues: write", cov)
+        self.assertIn("actions: read", cov)
+        self.assertIn("scripts/engine_coverage.py", cov)
 
 
 if __name__ == "__main__":

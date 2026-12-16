@@ -1,16 +1,48 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Boxes, ChevronDown, FolderOpen, HardDrive, Globe, Settings2 } from "lucide-react";
+import { Boxes, ChevronDown, ChevronRight, Cloud, FolderOpen, HardDrive, Monitor, Network, Settings2 } from "lucide-react";
+import * as ipc from "../lib/ipc";
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
+import { useConnect } from "../store/connect";
 import { holdsModel } from "../store/modelChange";
-import type { ModelOption } from "../lib/types";
-import { CANT_OPEN, MODEL_PICKER, cantOpenReason } from "../lib/words";
+import type { ModelOption, Verdict } from "../lib/types";
+import {
+  CANT_OPEN,
+  CONNECT,
+  FIT_WORDS,
+  MODEL_MENU,
+  MODEL_PICKER,
+  MODEL_SPEED,
+  cantOpenReason,
+  measuredSpeedLine,
+} from "../lib/words";
+import { formatBytes } from "../lib/format";
 import { localModelName, modelRefName } from "../lib/modelName";
 import { openVoiceModels } from "../lib/openVoice";
+import { FitPip } from "./FitBadge";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
 import { CutName, useCutNames } from "./studio/CutName";
 import { FOCUS_RING } from "./ui/styles";
+
+/** [0.6.0 B11.2] Module-level fit cache so reopening the menu within 60 s reuses known fits. */
+const FIT_CACHE_MS = 60_000;
+const fitCache = new Map<string, { verdict: Verdict; at: number }>();
+
+/** Clears the cached model fits (for tests). */
+export function clearModelFitCache(): void {
+  fitCache.clear();
+}
+
+function freshFits(paths: readonly string[]): Record<string, Verdict> {
+  const now = Date.now();
+  const out: Record<string, Verdict> = {};
+  for (const path of paths) {
+    const hit = fitCache.get(path);
+    if (hit && now - hit.at < FIT_CACHE_MS) out[path] = hit.verdict;
+  }
+  return out;
+}
 
 /** The header button's words and its tooltip (the file name, when a catalog name stands for it). */
 function labelFor(ref: string | null, options: ModelOption[]): { text: string; title: string } {
@@ -33,14 +65,99 @@ export function ModelPicker() {
 
   // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
   const [open, setOpen] = useState(false);
+  const [fits, setFits] = useState<Record<string, Verdict>>({});
+
+  // [0.3.0 F7] A dimmed row's reason is its description for a screen reader: the ids hang on this.
+  const reasonId = useId();
+  const connectStatus = useConnect((s) => s.status);
+  const connectDevices = connectStatus?.devices ?? [];
+  const local = useMemo(() => modelOptions.filter((o) => o.source === "local"), [modelOptions]);
+  // [0.6.0 CN1.12] Paired computers sit in their own second group ("My computers"), never under
+  // "On your network" or "Online models".
+  const computers = useMemo(() => modelOptions.filter((o) => o.source === "computer"), [modelOptions]);
+  const friendly = (o: ModelOption) => {
+    const n = localModelName(o.ref.slice("local:".length), null, modelOptions);
+    return n && n.text !== n.title ? n.text : null;
+  };
+  const remote = useMemo(() => modelOptions.filter((o) => o.source === "provider"), [modelOptions]);
+  // [0.6.0 B11.1] Split endpoints by place: this computer / local network under "On your network",
+  // internet or unknown under "Online models (need the internet)" (the safe side).
+  const network = useMemo(
+    () => remote.filter((o) => o.place === "thisComputer" || o.place === "localNetwork"),
+    [remote],
+  );
+  const online = useMemo(
+    () => remote.filter((o) => o.place !== "thisComputer" && o.place !== "localNetwork"),
+    [remote],
+  );
+
+  const seedCachedFits = useCallback((list: readonly ModelOption[]) => {
+    const paths = list
+      .filter((o) => o.source === "local" && !o.cantOpen)
+      .map((o) => o.ref.slice("local:".length));
+    const cached = freshFits(paths);
+    if (Object.keys(cached).length > 0) setFits((prev) => ({ ...prev, ...cached }));
+  }, []);
+
   useEffect(() => {
     const onChoose = () => {
+      seedCachedFits(useApp.getState().modelOptions);
       setOpen(true);
       refreshModelOptions().catch(() => undefined);
     };
     window.addEventListener("app:choose-model", onChoose);
     return () => window.removeEventListener("app:choose-model", onChoose);
-  }, [refreshModelOptions]);
+  }, [refreshModelOptions, seedCachedFits]);
+
+  // [0.6.0 B11.2] When the menu opens, read fits in parallel for every local file this version can
+  // open whose fit is not already fresh in the 60 s cache. Failures are ignored individually.
+  useEffect(() => {
+    if (!open) return;
+    let readInfo: typeof ipc.modelLoadInfo | undefined;
+    try {
+      readInfo = ipc.modelLoadInfo;
+    } catch {
+      return;
+    }
+    if (typeof readInfo !== "function") return;
+    const now = Date.now();
+    const missing = local
+      .filter((o) => !o.cantOpen)
+      .map((o) => o.ref.slice("local:".length))
+      .filter((path) => {
+        const hit = fitCache.get(path);
+        return !hit || now - hit.at >= FIT_CACHE_MS;
+      });
+    if (missing.length === 0) return;
+    let alive = true;
+    const fetchInfo = readInfo;
+    void Promise.all(
+      missing.map(async (path) => {
+        try {
+          const info = await fetchInfo(path);
+          if (!info) return null;
+          const verdict: Verdict | null = info.tooLarge ? "red" : info.fit;
+          if (!verdict) return null;
+          fitCache.set(path, { verdict, at: Date.now() });
+          return [path, verdict] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (!alive) return;
+      const updates: Record<string, Verdict> = {};
+      for (const r of results) {
+        if (r) updates[r[0]] = r[1];
+      }
+      if (Object.keys(updates).length > 0) {
+        setFits((prev) => ({ ...prev, ...updates }));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open, local]);
 
   // The settings panel opens as the menu closes; the menu must not take the focus back.
   const openingSettings = useRef(false);
@@ -68,14 +185,6 @@ export function ModelPicker() {
     };
   }, []);
 
-  // [0.3.0 F7] A dimmed row's reason is its description for a screen reader: the ids hang on this.
-  const reasonId = useId();
-  const local = modelOptions.filter((o) => o.source === "local");
-  const friendly = (o: ModelOption) => {
-    const n = localModelName(o.ref.slice("local:".length), null, modelOptions);
-    return n && n.text !== n.title ? n.text : null;
-  };
-  const remote = modelOptions.filter((o) => o.source === "provider");
   // [0.4.0] With no chat open the button names the model loaded now (or loading), as the line
   // beside it does; "Choose a model" only when nothing is loaded. An open chat with no model
   // keeps "Choose a model": sending there fails until one is chosen.
@@ -87,7 +196,28 @@ export function ModelPicker() {
   const shownName = visiblePath(named.text);
   const shownTitle = visiblePath(named.title);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
+  const setMenuRef = useCallback((el: HTMLDivElement | null) => {
+    contentRef.current = el;
+    setContentEl(el);
+  }, []);
   const [chipCut = shownName] = useCutNames(buttonRef, "chip", [shownName], 40);
+
+  // [0.6.0 B11.3] Middle-cut names for every model row inside the fixed-width menu.
+  const localNames = local.map((o) => visiblePath(friendly(o) ?? o.label));
+  const computerNames = computers.map((o) => visiblePath(o.label));
+  const networkNames = network.map((o) => visiblePath(o.label));
+  const onlineNames = online.map((o) => visiblePath(o.label));
+  const allMenuNames = [...localNames, ...computerNames, ...networkNames, ...onlineNames];
+  const cutMenuNames = useCutNames(contentRef, "picker", open && contentEl ? allMenuNames : [], 34);
+  const localCuts = cutMenuNames.slice(0, localNames.length);
+  const computerStart = localNames.length;
+  const computerCuts = cutMenuNames.slice(computerStart, computerStart + computerNames.length);
+  const networkStart = computerStart + computerNames.length;
+  const networkCuts = cutMenuNames.slice(networkStart, networkStart + networkNames.length);
+  const onlineCuts = cutMenuNames.slice(networkStart + networkNames.length);
+
   // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
   // loaded and ready on this computer, grey while it is not (also while it loads: the line
   // beside the chip says so), and the accent for an endpoint's model, which nothing here loads.
@@ -111,6 +241,7 @@ export function ModelPicker() {
     <DropdownMenu.Root
       open={open}
       onOpenChange={(o) => {
+        if (o) seedCachedFits(modelOptions);
         setOpen(o);
         if (o) void refreshModelOptions();
       }}
@@ -147,12 +278,13 @@ export function ModelPicker() {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
+          ref={setMenuRef}
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          // [0.0.6 item 8] Every installed model is listed, so the menu can be taller than the
-          // window: it stops at the window's edge and scrolls.
-          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-64 overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-pop"
+          // [0.0.6 item 8; 0.6.0 B11.3] Fixed 360 px width (capped to viewport less 16 px) so long
+          // names cut cleanly in the middle instead of widening the menu; scrolls at window edge.
+          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] w-[22.5rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-pop"
           onCloseAutoFocus={(e) => {
             if (openingSettings.current) {
               openingSettings.current = false;
@@ -161,78 +293,228 @@ export function ModelPicker() {
           }}
         >
           {local.length > 0 && (
-            <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">On this computer</DropdownMenu.Label>
+            <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">{MODEL_MENU.local}</DropdownMenu.Label>
           )}
-          {local.map((o, i) => (
-            <div key={o.ref} className="flex items-center gap-0.5">
-              <DropdownMenu.Item
-                onSelect={() => void choose(o.ref)}
-                // A model this version cannot open is not picked: a pick would stop the model
-                // that works and fail. The reason is the sentence its page, the chat header and
-                // its Installed row say, as a tooltip and as the row's description.
-                disabled={o.cantOpen}
-                title={
-                  o.cantOpen
-                    ? cantOpenReason(o.cantOpenWhy)
-                    : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(o.ref.slice("local:".length))
-                }
-                aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
-                className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
-              >
-                <HardDrive size={14} aria-hidden /> <span className="truncate">{visiblePath(friendly(o) ?? o.label)}</span>
-                {o.cantOpen && (
-                  <>
-                    {" "}
-                    <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
-                  </>
-                )}
-                {o.hint && (
-                  <>
-                    {" "}
-                    <span className="max-w-[50%] shrink-0 truncate text-xs text-fg-muted">· {visiblePath(o.hint)}</span>
-                  </>
-                )}
-              </DropdownMenu.Item>
-              {o.cantOpen && (
-                <span id={`${reasonId}-${i}`} className="sr-only">
-                  {cantOpenReason(o.cantOpenWhy)}
-                </span>
-              )}
-              {/* 0.3.0 Voice: a voice model is not picked here; Voice gets it. */}
-              {o.cantOpen && o.cantOpenWhy === "voice" && (
+          {local.map((o, i) => {
+            const path = o.ref.slice("local:".length);
+            const fullName = localNames[i]!;
+            const cutName = localCuts[i] ?? fullName;
+            const verdict = !o.cantOpen ? (fits[path] ?? null) : null;
+            const headFacts = [o.quant, o.sizeBytes != null ? formatBytes(o.sizeBytes) : null].filter(
+              (p): p is string => Boolean(p),
+            );
+            const hintPart = o.hint ? visiblePath(o.hint) : null;
+            const hasSecondLine = headFacts.length > 0 || verdict !== null || hintPart !== null;
+            return (
+              <div key={o.ref} className="flex items-center gap-1">
                 <DropdownMenu.Item
-                  onSelect={openVoiceModels}
-                  aria-label={`${CANT_OPEN.openVoice}: ${entryWords(o)}`}
-                  className="shrink-0 cursor-default rounded-lg px-2 py-1.5 text-xs text-fg-muted underline outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                  onSelect={() => void choose(o.ref)}
+                  // A model this version cannot open is not picked: a pick would stop the model
+                  // that works and fail. The reason is the sentence its page, the chat header and
+                  // its Installed row say, as a tooltip and as the row's description.
+                  disabled={o.cantOpen}
+                  title={
+                    o.cantOpen
+                      ? cantOpenReason(o.cantOpenWhy)
+                      : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(path)
+                  }
+                  aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
+                  className="flex min-w-0 flex-1 cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
                 >
-                  {CANT_OPEN.openVoice}
+                  <HardDrive size={14} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-baseline gap-1">
+                      <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1 pr-2" />
+                      {o.cantOpen && (
+                        <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
+                      )}
+                    </span>
+                    {hasSecondLine && (
+                      <span
+                        data-model-facts
+                        className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-xs text-fg-muted"
+                      >
+                        {headFacts.length > 0 && <span className="shrink-0">{MODEL_MENU.facts(headFacts)}</span>}
+                        {verdict !== null && (
+                          <>
+                            {headFacts.length > 0 && <span aria-hidden>·</span>}
+                            <span className="inline-flex shrink-0 items-center gap-1">
+                              <FitPip verdict={verdict} silent />
+                              <span>{FIT_WORDS[verdict]}</span>
+                            </span>
+                          </>
+                        )}
+                        {hintPart !== null && (
+                          <>
+                            {(headFacts.length > 0 || verdict !== null) && <span aria-hidden>·</span>}
+                            <span className="min-w-0 truncate">{hintPart}</span>
+                          </>
+                        )}
+                      </span>
+                    )}
+                    {!o.cantOpen &&
+                      (() => {
+                        const measured = measuredSpeedLine(o.measuredSpeed);
+                        if (!measured) return null;
+                        return (
+                          <span
+                            data-measured-speed
+                            className="mt-0.5 truncate text-xs text-fg-muted"
+                            title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text}
+                          >
+                            {measured.text}
+                            {measured.stale && <> · {MODEL_SPEED.stale}</>}
+                          </span>
+                        );
+                      })()}
+                  </span>
                 </DropdownMenu.Item>
-              )}
-              <DropdownMenu.Item
-                onSelect={() => {
-                  openingSettings.current = true;
-                  openModelSettings(o.ref.slice("local:".length));
-                }}
-                aria-label={`Settings for this model: ${entryWords(o)}`}
-                title="Settings for this model"
-                className="shrink-0 cursor-default rounded-lg p-1.5 text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
-              >
-                <Settings2 size={14} aria-hidden />
-              </DropdownMenu.Item>
-            </div>
-          ))}
-          {remote.length > 0 && (
-            <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">Endpoints</DropdownMenu.Label>
+                {o.cantOpen && (
+                  <span id={`${reasonId}-${i}`} className="sr-only">
+                    {cantOpenReason(o.cantOpenWhy)}
+                  </span>
+                )}
+                {/* 0.3.0 Voice: a voice model is not picked here; Voice gets it. */}
+                {o.cantOpen && o.cantOpenWhy === "voice" && (
+                  <DropdownMenu.Item
+                    onSelect={openVoiceModels}
+                    aria-label={`${CANT_OPEN.openVoice}: ${entryWords(o)}`}
+                    className="shrink-0 cursor-default rounded-lg px-2 py-1.5 text-xs text-fg-muted underline outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                  >
+                    {CANT_OPEN.openVoice}
+                  </DropdownMenu.Item>
+                )}
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    openingSettings.current = true;
+                    openModelSettings(path);
+                  }}
+                  aria-label={`Settings for this model: ${entryWords(o)}`}
+                  title="Settings for this model"
+                  className="shrink-0 cursor-default rounded-lg p-1.5 text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                >
+                  <Settings2 size={14} aria-hidden />
+                </DropdownMenu.Item>
+              </div>
+            );
+          })}
+          {computers.length > 0 && (
+            <DropdownMenu.Label data-model-group="computer" className="px-2 pt-2 pb-1 text-xs text-fg-muted">
+              {MODEL_MENU.myComputers}
+            </DropdownMenu.Label>
           )}
-          {remote.map((o) => (
-            <DropdownMenu.Item
-              key={o.ref}
-              onSelect={() => void choose(o.ref)}
-              className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted"
-            >
-              <Globe size={14} aria-hidden /> <span className="truncate">{visiblePath(o.label)}</span>
-            </DropdownMenu.Item>
-          ))}
+          {computers.map((o, i) => {
+            const fullName = computerNames[i]!;
+            const cutName = computerCuts[i] ?? fullName;
+            const disabled = Boolean(o.disabledReason);
+            const device = o.deviceId ? connectDevices.find((d) => d.id === o.deviceId) : undefined;
+            const canLoad = device?.link.state === "connected" ? device.link.canLoad : undefined;
+            const hostName = o.computerName ?? device?.name ?? fullName;
+            return (
+              <div key={o.ref}>
+                <DropdownMenu.Item
+                  onSelect={() => void choose(o.ref)}
+                  disabled={disabled}
+                  title={o.disabledReason ?? fullName}
+                  aria-describedby={disabled ? `${reasonId}-computer-${i}` : undefined}
+                  className="flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
+                >
+                  <Monitor size={14} data-group-icon="computer" className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0" />
+                    {o.disabledReason && (
+                      <span className="mt-0.5 truncate text-xs text-fg-muted">{o.disabledReason}</span>
+                    )}
+                  </span>
+                </DropdownMenu.Item>
+                {o.disabledReason && (
+                  <span id={`${reasonId}-computer-${i}`} className="sr-only">
+                    {o.disabledReason}
+                  </span>
+                )}
+                {device && canLoad != null && (
+                  <DropdownMenu.Sub>
+                    <DropdownMenu.SubTrigger
+                      data-remote-load-trigger={device.id}
+                      className="flex cursor-default items-center justify-between gap-2 rounded-lg py-1 pr-2 pl-7 text-xs text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg data-[state=open]:bg-bg-muted"
+                    >
+                      <span className="truncate">{CONNECT.loadOnComputer(hostName)}</span>
+                      <ChevronRight size={12} className="shrink-0" aria-hidden />
+                    </DropdownMenu.SubTrigger>
+                    <DropdownMenu.Portal>
+                      <DropdownMenu.SubContent
+                        sideOffset={4}
+                        className="z-50 max-h-72 w-64 overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-pop"
+                      >
+                        <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">
+                          {CONNECT.loadOnComputerTitle(hostName)}
+                        </DropdownMenu.Label>
+                        {canLoad.length === 0 ? (
+                          <DropdownMenu.Item
+                            disabled
+                            className="rounded-lg px-2.5 py-1.5 text-xs text-fg-muted opacity-70 outline-none"
+                          >
+                            {CONNECT.loadOnComputerEmpty}
+                          </DropdownMenu.Item>
+                        ) : (
+                          canLoad.map((m) => (
+                            <DropdownMenu.Item
+                              key={m.key}
+                              onSelect={() => {
+                                void useConnect.getState().loadOn(device.id, m.key).catch(() => undefined);
+                              }}
+                              className="flex cursor-default items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs outline-none data-[highlighted]:bg-bg-muted"
+                            >
+                              <span className="min-w-0 truncate">{m.name}</span>
+                              <span className="shrink-0 tabular-nums text-fg-muted">{m.sizeGb.toFixed(1)} GB</span>
+                            </DropdownMenu.Item>
+                          ))
+                        )}
+                      </DropdownMenu.SubContent>
+                    </DropdownMenu.Portal>
+                  </DropdownMenu.Sub>
+                )}
+              </div>
+            );
+          })}
+          {network.length > 0 && (
+            <DropdownMenu.Label data-model-group="network" className="px-2 pt-2 pb-1 text-xs text-fg-muted">
+              {MODEL_MENU.network}
+            </DropdownMenu.Label>
+          )}
+          {network.map((o, i) => {
+            const fullName = networkNames[i]!;
+            const cutName = networkCuts[i] ?? fullName;
+            return (
+              <DropdownMenu.Item
+                key={o.ref}
+                onSelect={() => void choose(o.ref)}
+                className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted"
+              >
+                <Network size={14} data-group-icon="network" className="shrink-0 text-fg-muted" aria-hidden />
+                <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1" />
+              </DropdownMenu.Item>
+            );
+          })}
+          {online.length > 0 && (
+            <DropdownMenu.Label data-model-group="online" className="px-2 pt-2 pb-1 text-xs text-fg-muted">
+              {MODEL_MENU.online}
+            </DropdownMenu.Label>
+          )}
+          {online.map((o, i) => {
+            const fullName = onlineNames[i]!;
+            const cutName = onlineCuts[i] ?? fullName;
+            return (
+              <DropdownMenu.Item
+                key={o.ref}
+                onSelect={() => void choose(o.ref)}
+                className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted"
+              >
+                <Cloud size={14} data-group-icon="online" className="shrink-0 text-fg-muted" aria-hidden />
+                <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1" />
+              </DropdownMenu.Item>
+            );
+          })}
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
           <DropdownMenu.Item
             onSelect={() => void openFile()}

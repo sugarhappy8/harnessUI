@@ -94,11 +94,11 @@ fn url_host(url: &str) -> String {
 /// reachable; nothing is followed.
 async fn preflight(url: &reqwest::Url, cancel: &CancellationToken) -> Result<(), ReverseError> {
     let host = url.host_str().unwrap_or("?").to_string();
-    let client = reqwest::Client::builder()
+    let client = net::client(net::Reason::ReverseEngineeringDownload)
         .user_agent(concat!("app-reverse-download/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(net::Redirect::None)
         .build()
         .map_err(|e| ReverseError::Io {
             message: e.to_string(),
@@ -178,12 +178,19 @@ impl Fetch for NetFetch {
             preflight(&url, cancel).await?;
         }
         let got = AtomicBool::new(have > 0);
-        runtime::packs::download_verified(file, dest, hosts, cancel, &|n| {
-            if n > 0 {
-                got.store(true, Ordering::Relaxed);
-            }
-            on_bytes(n);
-        })
+        runtime::packs::download_verified(
+            net::Reason::ReverseEngineeringDownload,
+            file,
+            dest,
+            hosts,
+            cancel,
+            &|n| {
+                if n > 0 {
+                    got.store(true, Ordering::Relaxed);
+                }
+                on_bytes(n);
+            },
+        )
         .await
         .map_err(|e| from_pack_error(e, &file.name, &host, got.load(Ordering::Relaxed)))
     }

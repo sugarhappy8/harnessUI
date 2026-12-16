@@ -109,11 +109,7 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
         (
             &[Sdxl, SdxlVega, SdxlSsd1b],
             To("sdxl-checkpoint"),
-            &[
-                (&[Is(W("turbo"))], To("sdxl-turbo")),
-                // NitroFusion's files are `nitrosd-realism_unet`, `nitrosd-vibrant_unet`.
-                (&[Any(&[W("nitro"), W("nitrosd")])], To("nitrosd-realism")),
-            ],
+            &[(&[Is(W("turbo"))], To("sdxl-turbo"))],
         ),
         (&[SdxlPix2pix], To("cosxl-edit"), &[]),
         (
@@ -234,6 +230,8 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
         ),
         (&[HidreamO1], To("hidream-o1-dev"), &[]),
         (&[Ideogram4], To("ideogram4"), &[]),
+        (&[Ideogram46], To("ideogram4-6"), &[]),
+        (&[NucleusImage], To("nucleus-image"), &[]),
         (&[Iris], To("iris-3b"), &[]),
         (
             &[Krea2],
@@ -355,21 +353,13 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
     ]
 };
 
-/// The recipes Studio leaves out, and why: 18 of the engine's 112. Adapter files, upscalers
+/// The recipes Studio leaves out, and why: 13 of the engine's 108. Adapter files, upscalers
 /// and audio-driven video are out (design section 3); so is VACE, which needs a folder of
 /// control frames rather than a picture (a plan decision).
 const OUT_OF_SCOPE: &[(CannotRunReason, &[&str])] = &[
     (
         CannotRunReason::Adapter,
-        &[
-            "sd1-controlnet",
-            "sdxl-controlnet",
-            "sd1-ip-adapter",
-            "sdxl-ip-adapter",
-            "sdxl-photomaker",
-            "animatediff-sd15",
-            "flux1-pulid",
-        ],
+        &["sd1-controlnet", "sdxl-controlnet"],
     ),
     (CannotRunReason::NeedsControlFrames, &["wan21-vace"]),
     (CannotRunReason::NeedsAudio, &["wan22-s2v"]),
@@ -903,7 +893,7 @@ mod tests {
 
     #[test]
     fn every_in_scope_recipe_is_reachable_and_exists() {
-        assert_eq!(in_scope_recipes().len(), 94);
+        assert_eq!(in_scope_recipes().len(), 95);
         let reached: BTreeSet<_> = SdVersion::ALL
             .iter()
             .flat_map(|v| recipes_for(*v))
@@ -1052,7 +1042,6 @@ mod tests {
             (Sd2TinyUnet, "o/v/x", "sd2-768-checkpoint"),
             (SdxlVega, "o/r/x", "sdxl-checkpoint"),
             (Sdxl, "stabilityai/sdxl-turbo/x", "sdxl-turbo"),
-            (Sdxl, "o/SDXL-Nitro/x", "nitrosd-realism"),
             (SdxlPix2pix, "o/r/x", "cosxl-edit"),
             (Sd3, "o/r/x", "sd35-large"),
             (Sd3, "o/r/medium", "sd35-medium"),
@@ -1107,6 +1096,8 @@ mod tests {
             (Fibo2, "o/r-edit/x", "fibo2-edit-turbo"),
             (HidreamO1, "o/r/x", "hidream-o1-dev"),
             (Ideogram4, "o/r/x", "ideogram4"),
+            (Ideogram46, "o/r/x", "ideogram4-6"),
+            (NucleusImage, "o/r/x", "nucleus-image"),
             (Iris, "o/r/x", "iris-3b"),
             (Krea2, "o/r/x", "krea2-raw"),
             (Krea2, "o/r-edit-turbo/x", "krea2-turbo-edit"),
@@ -1318,23 +1309,6 @@ mod tests {
             noise_part("o/r/Wan2.2-T2V-A14B-HighNoise.gguf"),
             Some(NoisePart::High)
         );
-    }
-
-    #[test]
-    fn nitrosd_files_match_the_nitrosd_recipe() {
-        for name in [
-            "ChenDY/NitroFusion/nitrosd-realism_unet.safetensors",
-            "ChenDY/NitroFusion/nitrosd-realism_comfyui.safetensors",
-        ] {
-            assert_eq!(
-                m(SdVersion::Sdxl, name),
-                Match::Recipe {
-                    id: "nitrosd-realism",
-                    part: None
-                },
-                "{name}"
-            );
-        }
     }
 
     #[test]

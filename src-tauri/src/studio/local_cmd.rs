@@ -1133,7 +1133,7 @@ pub async fn studio_local_search(
     filter: SearchFilter,
 ) -> AppResult<LocalSearchPage> {
     only_main_window(window.label())?;
-    let hf = crate::hub::hf_client(&app).await?;
+    let hf = crate::hub::hf_client_for(&app, net::Reason::StudioOnThisComputer).await?;
     local_search(&hf, &detect, &text, filter).await
 }
 
@@ -1146,7 +1146,7 @@ pub async fn studio_local_repo(
     repo: String,
 ) -> AppResult<LocalRepoDto> {
     only_main_window(window.label())?;
-    let hf = crate::hub::hf_client(&app).await?;
+    let hf = crate::hub::hf_client_for(&app, net::Reason::StudioOnThisComputer).await?;
     local_repo(&app_deps(&app, &studio, Some(hf)).await, &repo).await
 }
 
@@ -1164,7 +1164,9 @@ pub async fn studio_local_fit(
 ) -> AppResult<LocalFitDto> {
     only_main_window(window.label())?;
     let hf = match source {
-        LocalSource::Search { .. } => Some(crate::hub::hf_client(&app).await?),
+        LocalSource::Search { .. } => {
+            Some(crate::hub::hf_client_for(&app, net::Reason::StudioOnThisComputer).await?)
+        }
         LocalSource::Catalog { .. } | LocalSource::Installed { .. } | LocalSource::Disk { .. } => {
             None
         }
@@ -1686,7 +1688,7 @@ pub(crate) mod tests {
     fn engine_built_in() -> EngineStatusDto {
         EngineStatusDto {
             state: "builtIn".into(),
-            build: "master-1106-532d2c1".into(),
+            build: "master-1247-bb5af6a".into(),
             download_bytes: 0,
             license_name: "MIT".into(),
             license_url: "https://example.com/licence".into(),

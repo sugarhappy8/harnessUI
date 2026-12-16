@@ -44,6 +44,8 @@ export interface ListenerOptions {
   signal?: AbortSignal;
   /** The microphone was lost while open: called once, everything already let go. */
   onLost?: (err: RecorderError) => void;
+  /** [0.6.0 D7.3] Streams 16 kHz mono Int16 chunks while VAD detects speech (in memory only). */
+  onSpeechChunk?: (pcm: Int16Array) => void;
 }
 
 /** Opens the microphone and hears it until `close`. Throws a `RecorderError` (the recorder's
@@ -63,10 +65,18 @@ export async function createListener(onEvent: (e: VadEvent) => void, opts: Liste
   const mic = await openMicrophone(
     (pcm) => {
       if (closed) return;
+      let streamed = false;
       for (const event of vad.push(pcm)) {
         if (closed) return;
         if (paused && event.type !== "level") continue;
+        if ((event.type === "end" || event.type === "limit") && speaking && !streamed) {
+          streamed = true;
+          opts.onSpeechChunk?.(pcm);
+        }
         deliver(event);
+      }
+      if (!closed && !paused && speaking && !streamed) {
+        opts.onSpeechChunk?.(pcm);
       }
     },
     {

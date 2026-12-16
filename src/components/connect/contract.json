@@ -1,0 +1,82 @@
+{
+  "commands": {
+    "connect_status": { "args": {}, "returns": "ConnectStatus" },
+    "set_connect_sharing": { "args": { "on": "boolean" }, "returns": "ConnectStatus" },
+    "set_connect_name": { "args": { "name": "string" }, "returns": "ConnectStatus" },
+    "set_connect_options": {
+      "args": {
+        "allowRemoteLoad?": "boolean",
+        "autoStopMinutes?": "number",
+        "keepAwake?": "boolean"
+      },
+      "returns": "ConnectStatus"
+    },
+    "connect_pair_open": { "args": {}, "returns": "PairWindowDto" },
+    "connect_pair_cancel": { "args": {}, "returns": "void" },
+    "connect_pair_answer": { "args": { "accept": "boolean" }, "returns": "void" },
+    "connect_pair_list_nearby": { "args": {}, "returns": "NearbyPairComputerDto[]" },
+    "connect_pair_with_code": {
+      "args": { "id": "string", "code": "string" },
+      "returns": "PairResultDto"
+    },
+    "connect_pair_with_qr": { "args": { "text": "string" }, "returns": "PairResultDto" },
+    "connect_scan_begin": { "args": {}, "returns": "void" },
+    "connect_scan_frame": { "args": { "raw": "bytes" }, "returns": "ScanFrameResult" },
+    "connect_scan_end": { "args": {}, "returns": "void" },
+    "connect_remove": { "args": { "id": "string" }, "returns": "ConnectStatus" },
+    "connect_set_device_allowed": {
+      "args": { "id": "string", "canUseMine?": "boolean", "iUseTheirs?": "boolean" },
+      "returns": "ConnectStatus"
+    },
+    "connect_stop_now": { "args": {}, "returns": "ConnectStatus" },
+    "connect_load_on": {
+      "args": { "id": "string", "key": "string" },
+      "returns": "LoadOnResult"
+    }
+  },
+  "events": {
+    "connect:status": "ConnectStatus",
+    "connect:pair-request": "PairRequestEvent",
+    "connect:pair-result": "PairResultDto"
+  },
+  "enums": {
+    "ConnectRoute": ["lan", "direct", "relay"],
+    "ConnectStateKind": ["off", "ready", "blocked"],
+    "ConnectBlockedReason": ["localNetwork", "publicProfile", "firewall"],
+    "ConnectLinkState": [
+      "off",
+      "connecting",
+      "connected",
+      "unreachable",
+      "notSharing",
+      "notAllowed",
+      "removed",
+      "newer",
+      "older"
+    ],
+    "ConnectPairReason": [
+      "expired",
+      "wrong",
+      "used",
+      "declined",
+      "timedOut",
+      "tooManyTries",
+      "tooManyCodes",
+      "notGenuine",
+      "unreachable",
+      "newerCode",
+      "tooManyComputers",
+      "keychain"
+    ]
+  },
+  "limits": {
+    "maxPairedDevices": 16,
+    "maxDeviceNameChars": 40,
+    "maxQrTextChars": 300,
+    "scanMaxWidth": 640,
+    "scanMaxHeight": 480,
+    "scanMaxFps": 8,
+    "pairWindowSecs": 300,
+    "defaultAutoStopMinutes": 1440
+  }
+}

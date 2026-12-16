@@ -9,7 +9,13 @@ import { HEADER_CONTROL } from "./ui/styles";
 // The header's own components talk to the backend; the chat's layout is what is tested here.
 // [0.5.0 A7] The one command the chat itself sends: *Try tools again*.
 const forgetRefusal = vi.hoisted(() => vi.fn());
-vi.mock("../lib/ipc", () => ({ isTauri: () => false, toolsRefusalForget: forgetRefusal }));
+const setChatThinkingLevel = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../lib/ipc", () => ({
+  isTauri: () => false,
+  toolsRefusalForget: forgetRefusal,
+  setChatThinkingLevel,
+  getChat: vi.fn(async () => null),
+}));
 // [0.5.0 B20.3] The one Mac check (src/lib/shortcut.ts), switched by a test.
 const platform = vi.hoisted(() => ({ mac: false }));
 vi.mock("../lib/shortcut", async (importOriginal) => {
@@ -328,28 +334,26 @@ describe("the header (header-layout)", () => {
     for (const c of ["ml-auto", "justify-end"]) expect(controls.className.split(" ")).not.toContain(c);
     // The meter stays with the model; Thinking, the folder chip and More sit in the buttons.
     expect(model.contains(document.querySelector("[title^='How much it can remember']"))).toBe(true);
-    expect(controls.contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(true);
+    expect(controls.contains(screen.getByRole("button", { name: "Thinking: Model's setting" }))).toBe(true);
     expect(controls.querySelector("[data-folder-chip]")).toBeTruthy();
     expect(controls.contains(screen.getByRole("button", { name: "More for this chat" }))).toBe(true);
     expect(screen.queryByRole("button", { name: "System prompt" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Panel" })).toBeNull();
   });
 
-  // [0.5.0 B2.1] Thinking and More share the header's ghost look; System prompt and Panel are in More.
-  it("draws Thinking and More in the header's one ghost look, only Thinking boxed, pressed in the accent", () => {
+  // [0.5.0 B2.1, 0.6.0 C18] Thinking and More share the header's ghost look; System prompt and Panel are in More.
+  it("draws Thinking and More in the header's one ghost look, only Thinking boxed", () => {
     useApp.setState({ runtime: READY, workbench: { open: true, tab: "artifacts" } });
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     show(detail("local:/models/a.gguf", null, [message(1, "user", "hi"), answered]));
-    const thinking = screen.getByRole("button", { name: "Thinking on" });
+    const thinking = screen.getByRole("button", { name: "Thinking: Model's setting" });
     const more = screen.getByRole("button", { name: "More for this chat" });
     const classes = (e: Element) => e.className.split(" ");
-    const pressed = ["aria-pressed:border-accent/40", "aria-pressed:bg-accent/10", "aria-pressed:text-accent", "aria-pressed:shadow-none"];
     for (const b of [thinking, more]) {
       for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.title}: ${c}`).toContain(c);
       expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
-      for (const c of pressed) expect(classes(b), `${b.title}: ${c}`).toContain(c);
     }
-    // Thinking keeps its box while off: the border, the surface and the soft shadow.
+    // Thinking keeps its box: the border, the surface and the soft shadow.
     for (const c of ["border", "border-border", "bg-surface", "shadow-soft", "hover:border-border-strong"]) {
       expect(classes(thinking), c).toContain(c);
     }
@@ -357,8 +361,7 @@ describe("the header (header-layout)", () => {
     expect(classes(more)).toContain("w-7");
     expect(more.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
     expect(more.hasAttribute("aria-pressed")).toBe(false);
-    expect(thinking.getAttribute("aria-pressed")).toBe("true");
-    expect(thinking.title).toBe("Thinking is on: slower, often better answers");
+    expect(thinking.title).toBe("Thinking: Model's setting");
     // The buttons' group starts level with the model's name, and ends with More.
     const controls = document.querySelector("[data-header-controls]") as HTMLElement;
     expect(controls.className.split(" ")).toContain("self-start");
@@ -383,17 +386,17 @@ describe("the header (header-layout)", () => {
     expect(classes("[data-header-controls]")).toContain("self-start");
   });
 
-  it("says whether Thinking is on in the same words at every width, never by its colour alone (header-layout r2)", () => {
+  it("says Thinking level in the same words at every width, never by its colour alone (header-layout r2)", () => {
     const answered: MessageDto = { ...message(2, "assistant", "ok"), promptTokens: 50, completionTokens: 10 };
     for (const on of [true, false]) {
       for (const messages of [[], [message(1, "user", "hi"), answered]]) {
         useApp.setState({ runtime: READY });
         const d = detail("local:/models/a.gguf", null, messages);
         show({ ...d, chat: { ...d.chat, thinking: on } });
-        const button = screen.getByRole("button", { name: on ? "Thinking on" : "Thinking off" });
-        expect(button.getAttribute("aria-pressed")).toBe(String(on));
-        // [0.4.0] The same words at every width, in one piece: no short form, no class hides it.
-        expect(button.textContent).toBe(on ? "Thinking on" : "Thinking off");
+        const want = on ? "Thinking: Model's setting" : "Thinking: Off";
+        const button = screen.getByRole("button", { name: want });
+        // [0.4.0, 0.6.0 C18] The same words at every width, in one piece: no short form, no class hides it.
+        expect(button.textContent).toBe(want);
         expect(button.querySelector("[data-thinking]")).toBeNull();
         const meter = document.querySelector("[title^='How much it can remember']");
         expect(!!meter).toBe(messages.length > 0);
@@ -456,8 +459,12 @@ describe("the header (header-layout)", () => {
     // The meter and speed stay in status; Thinking sits in data-header-controls (B2.1).
     for (const c of ["ml-auto", "shrink-0", "@2xl:col-start-2", "@2xl:row-start-1"]) expect(classes(status)).toContain(c);
     expect(status.querySelector("[title^='How much it can remember']")).toBeTruthy();
-    expect(status.contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(false);
-    expect((header.querySelector("[data-header-controls]") as HTMLElement).contains(screen.getByRole("button", { name: "Thinking on" }))).toBe(true);
+    expect(status.contains(screen.getByRole("button", { name: "Thinking: Model's setting" }))).toBe(false);
+    expect(
+      (header.querySelector("[data-header-controls]") as HTMLElement).contains(
+        screen.getByRole("button", { name: "Thinking: Model's setting" }),
+      ),
+    ).toBe(true);
     // The reply's speed, left out under 22.25rem (the reply shows it when it ends).
     const speed = status.querySelector("[data-speed]") as HTMLElement;
     expect(speed.textContent).toBe("12.5 tokens/s");
@@ -1624,8 +1631,196 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
         expect(await screen.findByRole("heading", { name: "Export this chat" })).toBeTruthy();
         unmount();
       }
-    } finally {
+      } finally {
       measure.restore();
     }
   });
+
+  it("B9: a call waiting for an answer shows only its approval card, not its tool card", () => {
+    const chat = {
+      id: 1,
+      title: "Approval test",
+      modelRef: "local:/models/a.gguf",
+      systemPrompt: null,
+      leafMessageId: 2,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: false,
+      workingFolder: null,
+    };
+    const call = { id: "call-1", name: "write_file", arguments: { path: "a.txt" }, recovered: false };
+    const assistant = { ...message(2, "assistant", ""), toolCalls: [call] };
+    useApp.setState({
+      activeChatId: 1,
+      detail: { chat, messages: [message(1, "user", "write a.txt"), assistant], summary: null },
+      generation: {
+        chatId: 1,
+        since: 1,
+        text: "",
+        reasoning: "",
+        tools: [
+          {
+            callId: "call-1",
+            name: "write_file",
+            arguments: call.arguments,
+            recovered: false,
+            status: "running",
+            decision: null,
+            text: "",
+            durationMs: null,
+            progress: "",
+          },
+        ],
+        notes: [],
+        step: 1,
+        promptTokens: null,
+        completionTokens: null,
+        tokensPerSecond: null,
+        contextUsed: null,
+        nCtx: null,
+      },
+      approvals: [
+        {
+          id: "req-1",
+          chatId: 1,
+          callId: "call-1",
+          server: "files",
+          tool: "write_file",
+          summary: "Create a.txt",
+          preview: "+hi",
+          card: "grantable",
+          reason: "normal",
+        },
+      ],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Write a file|write_file/ })).toBeNull();
+  });
+
+  it("B9: once answered, the tool card shows again with its status", () => {
+    const chat = {
+      id: 1,
+      title: "Approval test",
+      modelRef: "local:/models/a.gguf",
+      systemPrompt: null,
+      leafMessageId: 2,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: false,
+      workingFolder: null,
+    };
+    const call = { id: "call-1", name: "write_file", arguments: { path: "a.txt" }, recovered: false };
+    const assistant = { ...message(2, "assistant", ""), toolCalls: [call] };
+    const resultMsg = {
+      ...message(3, "tool", ""),
+      toolResult: { callId: "call-1", name: "write_file", status: "ok" as const, text: "saved", imageCount: 0 },
+    };
+    useApp.setState({
+      activeChatId: 1,
+      detail: { chat, messages: [message(1, "user", "write a.txt"), assistant, resultMsg], summary: null },
+      generation: null,
+      approvals: [],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /Write a file|Wrote a file|write_file/i })).toBeTruthy();
+  });
+
+  it("B6: the dots carry the wait line as their name and show it beside them", () => {
+    const chat = {
+      id: 1,
+      title: "Wait test",
+      modelRef: "local:/models/a.gguf",
+      systemPrompt: null,
+      leafMessageId: 1,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: false,
+      workingFolder: null,
+    };
+    useApp.setState({
+      activeChatId: 1,
+      detail: { chat, messages: [message(1, "user", "hello")], summary: null },
+      generation: {
+        chatId: 1,
+        since: 1,
+        text: "",
+        reasoning: "",
+        tools: [],
+        notes: [],
+        step: 0,
+        promptTokens: null,
+        completionTokens: null,
+        tokensPerSecond: null,
+        contextUsed: null,
+        nCtx: null,
+      },
+      approvals: [],
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    const status = screen.getByRole("status", { name: "Reading your message" });
+    expect(status.classList.contains("typing-dots")).toBe(true);
+    expect(document.querySelector("[data-wait-line]")?.textContent).toBe("Reading your message");
+  });
+
+  it("the Thinking menu ticks the chat's level and calls set_chat_thinking_level", async () => {
+    setChatThinkingLevel.mockClear();
+    const chat = {
+      id: 1,
+      title: "Thinking test",
+      modelRef: "local:/models/a.gguf",
+      systemPrompt: null,
+      leafMessageId: null,
+      createdAt: 0,
+      updatedAt: 0,
+      thinking: true,
+      thinkingLevel: "medium" as const,
+      workingFolder: null,
+    };
+    useApp.setState({
+      activeChatId: 1,
+      detail: { chat, messages: [], summary: null },
+      generation: null,
+      approvals: [],
+      runtime: {
+        state: "ready",
+        modelPath: "/models/a.gguf",
+        thinking: true,
+        supportsTools: true,
+        nCtx: 4_096,
+      } as RuntimeStatus,
+    });
+    render(
+      <UiProviders>
+        <ChatView />
+      </UiProviders>,
+    );
+    const trigger = screen.getByRole("button", { name: "Thinking: Medium" });
+    await act(async () => {
+      fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+      fireEvent.click(trigger);
+    });
+    const medium = await screen.findByRole("menuitemradio", { name: "Medium" });
+    expect(medium.getAttribute("aria-checked")).toBe("true");
+    const longItem = screen.getByRole("menuitemradio", { name: "Long" });
+    expect(longItem.getAttribute("aria-checked")).toBe("false");
+    await act(async () => {
+      fireEvent.click(longItem);
+    });
+    expect(setChatThinkingLevel).toHaveBeenCalledWith(1, "long");
+  });
 });
+

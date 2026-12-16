@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo, ModelBusy, ModelLoadInfo, SetupStep, ShareApp, ShareSetup, ShareStatus } from "../../lib/types";
-import { FIT_WORDS, isAppleComputer, tokensWithWords, waitingWords } from "../../lib/words";
+import { CONNECT, FIT_WORDS, isAppleComputer, tokensWithWords, waitingWords } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { reloadModel, useWaiting } from "../../store/modelChange";
 import { ErrorBanner } from "../ErrorBanner";
@@ -523,6 +523,7 @@ export function OtherApps() {
         Lets Claude Code, Codex or the Claude app on this computer use the model loaded here instead of an online
         model. Only apps that have the key can use it.
       </p>
+      <p className="text-xs text-fg-muted">{CONNECT.otherAppsSeeMyComputers}</p>
       <label className="flex items-center gap-2">
         <input
           type="checkbox"

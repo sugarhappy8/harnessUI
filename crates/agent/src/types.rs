@@ -443,6 +443,10 @@ pub struct ChatRequest {
     /// turns it into its `thinking` parameter. `None` leaves it to the server. Never part of
     /// a Chat Completions body (llama-server and Ollama are told through `extra`).
     pub thinking: Option<bool>,
+    /// [0.6.0 C18] Thinking level for this request (Short, Medium, Long); never serialized
+    /// directly. Each provider turns it into the field it accepts (`output_config.effort`,
+    /// `budget_tokens`, `reasoning_effort`, or nothing).
+    pub thinking_level: Option<crate::ThinkingLimit>,
 }
 
 impl ChatRequest {

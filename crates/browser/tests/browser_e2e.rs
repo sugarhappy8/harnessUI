@@ -245,13 +245,17 @@ fn harness_with(
     }
 }
 
-fn chat() -> ChatContext {
+fn chat_for(chat_id: i64) -> ChatContext {
     ChatContext {
-        chat_id: 7,
+        chat_id,
         result_cap_tokens: 4000,
         full_access: false,
         ..Default::default()
     }
+}
+
+fn chat() -> ChatContext {
+    chat_for(7)
 }
 
 fn args(v: Value) -> Map<String, Value> {
@@ -259,15 +263,24 @@ fn args(v: Value) -> Map<String, Value> {
 }
 
 impl Harness {
-    async fn describe(&self, tool: &str, a: Value) -> policy::Action {
-        match self.server.describe(tool, &args(a), &chat()).await {
+    async fn describe_in(&self, chat_id: i64, tool: &str, a: Value) -> policy::Action {
+        match self
+            .server
+            .describe(tool, &args(a), &chat_for(chat_id))
+            .await
+        {
             Described::Action(action) => action,
-            Described::Invalid(why) => panic!("{tool} was not describable: {why}"),
+            Described::Invalid(why) => panic!("{tool} (chat {chat_id}) was not describable: {why}"),
         }
     }
 
-    async fn call_action(
+    async fn describe(&self, tool: &str, a: Value) -> policy::Action {
+        self.describe_in(7, tool, a).await
+    }
+
+    async fn call_action_in(
         &self,
+        chat_id: i64,
         tool: &str,
         a: Value,
         action: &policy::Action,
@@ -279,7 +292,7 @@ impl Harness {
                 &args(a),
                 action,
                 CallContext {
-                    chat: chat(),
+                    chat: chat_for(chat_id),
                     cancel,
                     progress: None,
                 },
@@ -287,24 +300,46 @@ impl Harness {
             .await
     }
 
-    /// describe + call, as if the user allowed the card.
-    async fn run(&self, tool: &str, a: Value) -> (policy::Action, ToolOutput) {
-        let action = self.describe(tool, a.clone()).await;
+    async fn call_action(
+        &self,
+        tool: &str,
+        a: Value,
+        action: &policy::Action,
+        cancel: CancellationToken,
+    ) -> ToolOutput {
+        self.call_action_in(7, tool, a, action, cancel).await
+    }
+
+    async fn run_in(&self, chat_id: i64, tool: &str, a: Value) -> (policy::Action, ToolOutput) {
+        let action = self.describe_in(chat_id, tool, a.clone()).await;
         assert!(
             action.hard_limit.is_none(),
             "{tool}: hard limit {:?}",
             action.hard_limit
         );
         let out = self
-            .call_action(tool, a, &action, CancellationToken::new())
+            .call_action_in(chat_id, tool, a, &action, CancellationToken::new())
             .await;
         (action, out)
     }
 
-    async fn ok(&self, tool: &str, a: Value) -> String {
-        let (_, out) = self.run(tool, a).await;
-        assert!(!out.is_error, "{tool} failed: {}", out.joined_text());
+    /// describe + call, as if the user allowed the card.
+    async fn run(&self, tool: &str, a: Value) -> (policy::Action, ToolOutput) {
+        self.run_in(7, tool, a).await
+    }
+
+    async fn ok_in(&self, chat_id: i64, tool: &str, a: Value) -> String {
+        let (_, out) = self.run_in(chat_id, tool, a).await;
+        assert!(
+            !out.is_error,
+            "{tool} (chat {chat_id}) failed: {}",
+            out.joined_text()
+        );
         out.joined_text()
+    }
+
+    async fn ok(&self, tool: &str, a: Value) -> String {
+        self.ok_in(7, tool, a).await
     }
 }
 
@@ -1542,7 +1577,10 @@ async fn a_card_raised_outside_a_call_goes_to_the_chat_that_used_the_browser() {
     // Chat 7 opens the page.
     h.ok("browser_navigate", json!({"url": site.url("/")}))
         .await;
-    // Chat 8 only asks to describe something, which the user may never allow.
+    // Chat 8 only asks to describe something, which the user may never allow. With
+    // per-chat contexts (0.6.0 E4.1) chat 8 has no tab of its own yet, so snapshot is
+    // invalid, while describe(browser_navigate) succeeds and must still not steal chat 7's
+    // held request.
     let other = ChatContext {
         chat_id: 8,
         ..chat()
@@ -1550,6 +1588,16 @@ async fn a_card_raised_outside_a_call_goes_to_the_chat_that_used_the_browser() {
     assert!(matches!(
         h.server
             .describe("browser_snapshot", &args(json!({})), &other)
+            .await,
+        Described::Invalid(_)
+    ));
+    assert!(matches!(
+        h.server
+            .describe(
+                "browser_navigate",
+                &args(json!({"url": site.url("/")})),
+                &other
+            )
             .await,
         Described::Action(_)
     ));
@@ -1856,5 +1904,356 @@ async fn allow_all_facts_on_a_real_page() {
     assert_eq!(again.keep_asking, Some(Publish));
     let again = h.describe("browser_click", json!({"ref": about})).await;
     assert_eq!(again.keep_asking, Some(Destroy));
+    h.server.shutdown().await;
+}
+
+// ----- 0.6.0 E4.1: a browser context per chat -------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cookie_set_in_one_chat_is_not_seen_in_another() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/set",
+        "<title>Set</title><script>document.cookie='sess=chat10; path=/';</script><p>cookie set</p>".to_string(),
+    );
+    pages.insert(
+        "/read",
+        "<title>Read</title><p id=out>empty</p><script>document.getElementById('out').textContent='cookies='+(document.cookie||'none');</script>".to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+
+    h.ok_in(10, "browser_navigate", json!({"url": site.url("/set")}))
+        .await;
+    let seen_a = h
+        .ok_in(10, "browser_navigate", json!({"url": site.url("/read")}))
+        .await;
+    assert!(seen_a.contains("cookies=sess=chat10"), "{seen_a}");
+
+    let seen_b = h
+        .ok_in(11, "browser_navigate", json!({"url": site.url("/read")}))
+        .await;
+    assert!(seen_b.contains("cookies=none"), "{seen_b}");
+    assert!(!seen_b.contains("chat10"), "{seen_b}");
+
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_chat_disposes_its_browser_context() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert("/", "<title>One</title><p>hello</p>".to_string());
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+
+    h.ok_in(20, "browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    h.ok_in(21, "browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    let before = h.server.browser_contexts().await;
+    assert_eq!(before.len(), 2, "two chats -> two contexts: {before:?}");
+
+    h.server.forget_chat(20).await;
+    let after = h.server.browser_contexts().await;
+    assert_eq!(after.len(), 1, "chat 20 context disposed: {after:?}");
+    assert_eq!(h.server.tab_count_for(20).await, 0);
+    assert_eq!(h.server.tab_count_for(21).await, 1);
+
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_for_a_deleted_chat_does_not_bring_its_context_back() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert("/", "<title>Deleted</title><p>hello</p>".to_string());
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+
+    h.ok_in(30, "browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    // Describe a navigate action before the chat is deleted, then run it late.
+    let late_action = h
+        .describe_in(30, "browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    h.server.forget_chat(30).await;
+    assert!(h.server.browser_contexts().await.is_empty());
+
+    let out = h
+        .call_action_in(
+            30,
+            "browser_navigate",
+            json!({"url": site.url("/")}),
+            &late_action,
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(out.is_error, "late call must fail: {}", out.joined_text());
+    assert!(
+        h.server.browser_contexts().await.is_empty(),
+        "no context brought back"
+    );
+    assert!(matches!(
+        h.server
+            .describe(
+                "browser_navigate",
+                &args(json!({"url": site.url("/")})),
+                &chat_for(30)
+            )
+            .await,
+        Described::Invalid(_)
+    ));
+
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_in_a_chat_context_is_refused() {
+    if !have_browser() {
+        return;
+    }
+    let site = start_site(Arc::new(|_, path, _| match path {
+        "/file.bin" => Response {
+            status: 200,
+            headers: vec![
+                ("Content-Type".into(), "application/octet-stream".into()),
+                (
+                    "Content-Disposition".into(),
+                    "attachment; filename=\"payload.txt\"".into(),
+                ),
+            ],
+            body: "secret-download".into(),
+        },
+        _ => html("<title>DL</title><a href=\"/file.bin\">Get file</a>"),
+    }))
+    .await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+
+    let snap = h
+        .ok_in(40, "browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    let link = ref_of(&snap, "link \"Get file\"");
+    let clicked = h.ok_in(40, "browser_click", json!({"ref": link})).await;
+    let mut combined = clicked;
+    // Content-Disposition: attachment aborts the navigation (frameStoppedLoading) before
+    // Chromium's DownloadManager posts Browser.downloadWillBegin over CDP; poll briefly so
+    // slower runners (Windows) receive the note reliably.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(combined.contains("downloads are not supported") || combined.contains("payload.txt"))
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let snap2 = h.ok_in(40, "browser_snapshot", json!({})).await;
+        combined.push('\n');
+        combined.push_str(&snap2);
+    }
+    assert!(
+        combined.contains("downloads are not supported") || combined.contains("payload.txt"),
+        "expected download denial note in chat 40's context:\n{combined}"
+    );
+
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_keeps_signins_uses_the_saved_profile() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/set",
+        "<title>Set</title><script>document.cookie='login=alice; max-age=3600; path=/';</script><p>signed in</p>".to_string(),
+    );
+    pages.insert(
+        "/read",
+        "<title>Read</title><p id=out>empty</p><script>document.getElementById('out').textContent='cookies='+(document.cookie||'none');</script>".to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+
+    // Chat 50 keeps sign-ins (uses the saved profile on disk); chat 51 does not.
+    h.server.set_keep_signins(50, true);
+    h.ok_in(50, "browser_navigate", json!({"url": site.url("/set")}))
+        .await;
+    // Restart the browser completely to prove the cookie persists on disk for chat 50.
+    h.server.shutdown().await;
+
+    let seen_kept = h
+        .ok_in(50, "browser_navigate", json!({"url": site.url("/read")}))
+        .await;
+    assert!(
+        seen_kept.contains("cookies=login=alice"),
+        "keep-sign-ins chat should keep its cookie after restart:\n{seen_kept}"
+    );
+    let seen_isolated = h
+        .ok_in(51, "browser_navigate", json!({"url": site.url("/read")}))
+        .await;
+    assert!(
+        seen_isolated.contains("cookies=none"),
+        "ordinary chat must not see the saved profile's cookie:\n{seen_isolated}"
+    );
+
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_popup_stays_with_the_chat_that_opened_it() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/opener",
+        "<title>Opener</title><button onclick=\"window.open('/popup')\">Open popup</button>"
+            .to_string(),
+    );
+    pages.insert(
+        "/popup",
+        "<title>Popup</title><p>inside popup</p>".to_string(),
+    );
+    pages.insert(
+        "/other",
+        "<title>Other</title><p>chat 61 page</p>".to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+
+    let snap = h
+        .ok_in(60, "browser_navigate", json!({"url": site.url("/opener")}))
+        .await;
+    h.ok_in(61, "browser_navigate", json!({"url": site.url("/other")}))
+        .await;
+    let open = ref_of(&snap, "button \"Open popup\"");
+    h.ok_in(60, "browser_click", json!({"ref": open})).await;
+
+    // Wait for chat 60's popup to land on /popup.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if h.server
+            .active_url_for(60)
+            .await
+            .is_some_and(|u| u.ends_with("/popup"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        h.server
+            .active_url_for(60)
+            .await
+            .is_some_and(|u| u.ends_with("/popup")),
+        "chat 60 should now be on /popup: {:?}",
+        h.server.active_url_for(60).await
+    );
+    // Chat 61 stays on /other and sees none of chat 60's popup notes or tabs.
+    let snap_61 = h.ok_in(61, "browser_snapshot", json!({})).await;
+    assert!(snap_61.contains("chat 61 page"), "{snap_61}");
+    assert!(!snap_61.contains("pop-up"), "{snap_61}");
+    assert_eq!(h.server.tab_count_for(60).await, 2);
+    assert_eq!(h.server.tab_count_for(61).await, 1);
+
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_raised_in_one_chat_goes_to_that_chat() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/delayed",
+        "<title>Delayed</title><form method=post action=/submit><input name=q value=x></form>\
+         <script>setTimeout(() => document.forms[0].submit(), 1500)</script>"
+            .to_string(),
+    );
+    pages.insert(
+        "/quiet",
+        "<title>Quiet</title><p>nothing here</p>".to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+
+    // Chat 70 opens the page that will raise a held POST in 1.5s.
+    h.ok_in(70, "browser_navigate", json!({"url": site.url("/delayed")}))
+        .await;
+    // Chat 71 runs a real navigation after chat 70, becoming the most recent caller.
+    h.ok_in(71, "browser_navigate", json!({"url": site.url("/quiet")}))
+        .await;
+
+    eventually(|| !h.approver.seen().is_empty(), "chat 70's delayed POST").await;
+    assert_eq!(
+        *h.approver.chats.lock().unwrap(),
+        vec![70],
+        "hold must go to chat 70 (tab owner), not chat 71 (last caller)"
+    );
+
+    h.server.shutdown().await;
+}
+
+// ----- 0.6.0 E4.3: the address the browser really reached -------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_whose_real_address_is_private_is_not_read() {
+    if !have_browser() {
+        return;
+    }
+    let mut rebind_pages = HashMap::new();
+    rebind_pages.insert(
+        "/secret",
+        "<title>Secret</title><p>TOP-SECRET-LAN-CONTENT</p>".to_string(),
+    );
+    // Rebind server's port is deliberately NOT in test_allowed_loopback_ports, so only
+    // the E4.3 real-address check (remoteIPAddress = 127.0.0.1) can refuse it.
+    let rebind = start_site(routes(rebind_pages)).await;
+
+    let mut ok_pages = HashMap::new();
+    ok_pages.insert("/", "<title>Safe</title><p>SAFE-PAGE-OK</p>".to_string());
+    let ok_site = start_site(routes(ok_pages)).await;
+
+    let h = harness_with(&[ok_site.port], Answer::Deny, ConnectionMode::Pipe, |c| {
+        c.test_dns_overrides = vec![("rebind.test".into(), "93.184.216.34".parse().unwrap())];
+        c.test_extra_args = vec!["--host-resolver-rules=MAP rebind.test 127.0.0.1".into()];
+    });
+
+    let rebind_url = format!("http://rebind.test:{}/secret", rebind.port);
+    let (_, out) = h.run("browser_navigate", json!({"url": rebind_url})).await;
+    let text = out.joined_text();
+    assert!(out.is_error, "rebound page must be refused: {text}");
+    assert!(
+        text.contains(browser::REFUSED_ADDRESS),
+        "expected REFUSED_ADDRESS message, got:\n{text}"
+    );
+    assert!(
+        !text.contains("TOP-SECRET-LAN-CONTENT"),
+        "secret content leaked:\n{text}"
+    );
+
+    // Every subsequent page tool on the refused tab returns REFUSED_ADDRESS too.
+    match h
+        .server
+        .describe("browser_snapshot", &args(json!({})), &chat())
+        .await
+    {
+        Described::Invalid(why) => assert_eq!(why, browser::REFUSED_ADDRESS),
+        Described::Action(a) => panic!("expected refused snapshot, got action: {a:?}"),
+    }
+
+    // Navigating to an allowed page clears the mark so the tab works again.
+    let ok_text = h
+        .ok("browser_navigate", json!({"url": ok_site.url("/")}))
+        .await;
+    assert!(ok_text.contains("SAFE-PAGE-OK"), "{ok_text}");
+
     h.server.shutdown().await;
 }

@@ -75,4 +75,21 @@ describe("SourceEditor", () => {
     fireEvent.change(box, { target: { value: "a<b>" } });
     expect(box.value).toBe("a<b>");
   });
+
+  it("reports the selection and null when it is empty", () => {
+    const onSelectionChange = vi.fn();
+    render(<SourceEditor label="Source" value="hello world" onChange={() => undefined} onSelectionChange={onSelectionChange} />);
+    const box = screen.getByLabelText("Source") as HTMLTextAreaElement;
+    box.setSelectionRange(0, 5);
+    fireEvent.select(box);
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ start: 0, end: 5 });
+
+    box.setSelectionRange(6, 11);
+    fireEvent.mouseUp(box);
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ start: 6, end: 11 });
+
+    box.setSelectionRange(3, 3);
+    fireEvent.keyUp(box);
+    expect(onSelectionChange).toHaveBeenLastCalledWith(null);
+  });
 });

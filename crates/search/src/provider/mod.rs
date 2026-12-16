@@ -356,7 +356,7 @@ pub fn clean_query(query: &str) -> String {
 
 /// The HTTP side shared by the providers.
 pub(crate) struct Http {
-    client: reqwest::Client,
+    client: net::NetClient,
     timeout: Duration,
 }
 
@@ -376,25 +376,23 @@ impl Http {
         timeout: Duration,
         local: bool,
     ) -> Result<Self, ProviderError> {
-        let mut builder = reqwest::Client::builder()
+        let mut builder = net::client(net::Reason::WebSearch)
             .user_agent(user_agent)
             .connect_timeout(timeout)
             .timeout(timeout)
             .referer(false);
         builder = if local {
-            builder
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
+            builder.no_proxy().redirect(net::Redirect::None)
         } else {
-            builder.redirect(reqwest::redirect::Policy::custom(|attempt| {
-                let stays = attempt.previous().last().is_some_and(|from| {
-                    from.host_str() == attempt.url().host_str()
-                        && !(from.scheme() == "https" && attempt.url().scheme() != "https")
+            builder.redirect(net::Redirect::custom(|hop| {
+                let stays = hop.previous().last().is_some_and(|from| {
+                    from.host_str() == hop.url().host_str()
+                        && !(from.scheme() == "https" && hop.url().scheme() != "https")
                 });
-                if stays && attempt.previous().len() <= 3 {
-                    attempt.follow()
+                if stays && hop.previous().len() <= 3 {
+                    net::HopDecision::Follow
                 } else {
-                    attempt.stop()
+                    net::HopDecision::Stop
                 }
             }))
         };
@@ -439,7 +437,7 @@ impl Http {
         }
     }
 
-    pub(crate) fn client(&self) -> &reqwest::Client {
+    pub(crate) fn client(&self) -> &net::NetClient {
         &self.client
     }
 }
@@ -726,5 +724,46 @@ mod tests {
         assert!(!local("http://192.168.1.10:8080/"));
         assert!(!local("https://searx.example.org/"));
         assert!(!local("http://localhost.example.org/"));
+    }
+
+    #[tokio::test]
+    async fn a_search_redirect_to_another_host_is_still_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_port = target.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = target.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf).await;
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                    )
+                    .await;
+            }
+        });
+        let redirector = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redir_port = redirector.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = redirector.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nlocation: http://localhost:{target_port}/other\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = s.write_all(resp.as_bytes()).await;
+            }
+        });
+        // Non-local Http follows same-host redirects only; redirecting from 127.0.0.1 to
+        // localhost (different host string) must stop and return the 302.
+        let http = Http::new("test-search/1", Duration::from_secs(5), false).unwrap();
+        let reply = http
+            .send(
+                http.client()
+                    .get(format!("http://127.0.0.1:{redir_port}/search")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.status, 302);
     }
 }

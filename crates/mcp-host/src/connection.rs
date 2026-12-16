@@ -241,7 +241,7 @@ pub(crate) enum Target {
     Stdio(Prepared),
     /// A remote Streamable HTTP endpoint (URL and headers already resolved).
     Http {
-        client: reqwest::Client,
+        client: crate::http::NotingHttpClient,
         url: String,
         headers: HashMap<HeaderName, HeaderValue>,
     },

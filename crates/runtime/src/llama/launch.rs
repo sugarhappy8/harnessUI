@@ -1459,9 +1459,15 @@ mod tests {
     #[test]
     fn every_flag_is_in_the_help_text() {
         let help = include_str!("../../tests/fixtures/llama_server_help.txt");
+        let pin = &crate::llama::lock::embedded().llama_cpp;
+        let expected_head = format!(
+            "# llama-server --help, build {} ({})",
+            pin.tag,
+            &pin.commit[..9]
+        );
         assert!(
-            help.starts_with("# llama-server --help, build b12774 (171527522)"),
-            "the fixture names the pinned build on its first line"
+            help.starts_with(&expected_head),
+            "the fixture names the pinned build on its first line ({expected_head})"
         );
         let offered = live_options(help);
         let mut emitted = BTreeSet::new();

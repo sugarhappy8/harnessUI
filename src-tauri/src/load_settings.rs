@@ -180,10 +180,79 @@ impl ThinkingChoice {
     }
 }
 
+/// [0.6.0 C17] "How it answers" for one local model: optional temperature (0.0..=1.5, stored
+/// in tenths so [`ModelLoadSettings`] keeps `Eq` and JSON carries exact `0.6` not float noise)
+/// and optional "Avoid repeating" switch (`repeat_penalty` 1.1 when on, 1.0 when off, untouched
+/// when absent). Left out of the JSON when both are unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SamplingChoice {
+    #[serde(
+        rename = "temperature",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "temp_tenths"
+    )]
+    pub temperature_tenths: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avoid_repeating: Option<bool>,
+}
+
+/// Maximum temperature accepted by "How it answers" in tenths (1.5).
+pub const MAX_TEMPERATURE_TENTHS: u8 = 15;
+
+impl SamplingChoice {
+    /// Nothing set: profile or the model's own default applies.
+    pub fn is_default(&self) -> bool {
+        self.temperature_tenths.is_none() && self.avoid_repeating.is_none()
+    }
+
+    /// Chosen temperature as an `f32`, or `None` when not set.
+    pub fn temperature(&self) -> Option<f32> {
+        self.temperature_tenths.map(|t| f32::from(t) / 10.0)
+    }
+
+    /// Builds a choice from a temperature in `0.0..=1.5` (rounded to tenths).
+    #[cfg(test)]
+    pub fn with_temperature(temperature: Option<f32>, avoid_repeating: Option<bool>) -> Self {
+        let temperature_tenths = temperature
+            .filter(|t| t.is_finite() && (0.0..=1.5).contains(t))
+            .map(|t| ((t * 10.0).round() as u8).min(MAX_TEMPERATURE_TENTHS));
+        Self {
+            temperature_tenths,
+            avoid_repeating,
+        }
+    }
+}
+
+mod temp_tenths {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<u8>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(t) => s.serialize_f64(f64::from(*t) / 10.0),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+        let raw = Option::<f64>::deserialize(d)?;
+        match raw {
+            None => Ok(None),
+            Some(v) if v.is_finite() && (0.0..=1.5).contains(&v) => Ok(Some(
+                ((v * 10.0).round() as u8).min(super::MAX_TEMPERATURE_TENTHS),
+            )),
+            Some(_) => Err(serde::de::Error::custom(
+                "temperature must be between 0.0 and 1.5",
+            )),
+        }
+    }
+}
+
 /// One model's overrides (settings key [`settings_key`]). Every field defaults to
 /// "same as the defaults for all models", so `{}` and a missing key mean the same.
 /// JSON keys: `context`, `gpu`, `saveMemory`, `keepInMemory`, `device`, `thinkingLimit`,
-/// `fasterReplies`.
+/// `fasterReplies`, `fine`, `sampling`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLoadSettings {
@@ -208,6 +277,11 @@ pub struct ModelLoadSettings {
     /// value is Automatic, so a model without Fine control is stored as before.
     #[serde(default, skip_serializing_if = "FineControl::is_default")]
     pub fine: FineControl,
+    /// [0.6.0 C17] "How it answers" (temperature and Avoid repeating), this model only.
+    /// Read per request like `thinking_limit`; left out of JSON when empty and never part of
+    /// `same_launch`.
+    #[serde(default, skip_serializing_if = "SamplingChoice::is_default")]
+    pub sampling: SamplingChoice,
 }
 
 impl ModelLoadSettings {
@@ -589,6 +663,76 @@ pub struct DeviceOption {
     pub recommended: bool,
 }
 
+/// Where [`RecommendedTemp`] came from (0.6.0 C17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecommendedFrom {
+    /// The model's maker, from the catalog entry's `sampling.temperature`.
+    Maker,
+    /// The model file's own default from `/props` while loaded.
+    Model,
+}
+
+/// Recommended temperature shown as advice in "How it answers" (never sent automatically).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendedTemp {
+    pub temperature: f64,
+    pub from: RecommendedFrom,
+}
+
+/// Where [`InEffectTemp`] came from when the person has not set a temperature (0.6.0 C17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InEffectFrom {
+    /// Model check's saved profile for this model.
+    Profile,
+    /// The model file's own default from `/props` while loaded.
+    Model,
+}
+
+/// The temperature in effect when nothing is chosen in "How it answers".
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InEffectTemp {
+    pub temperature: f64,
+    pub from: InEffectFrom,
+}
+
+fn clean_temp(t: f32) -> f64 {
+    (f64::from(t) * 100.0).round() / 100.0
+}
+
+/// [0.6.0 C17] Recommended temperature: maker's value from the catalog first, else the
+/// loaded model's own `/props` default.
+pub fn recommended_temp(maker: Option<f32>, model: Option<f32>) -> Option<RecommendedTemp> {
+    if let Some(t) = maker.filter(|v| v.is_finite()) {
+        return Some(RecommendedTemp {
+            temperature: clean_temp(t),
+            from: RecommendedFrom::Maker,
+        });
+    }
+    model.filter(|v| v.is_finite()).map(|t| RecommendedTemp {
+        temperature: clean_temp(t),
+        from: RecommendedFrom::Model,
+    })
+}
+
+/// [0.6.0 C17] Temperature in effect when the person hasn't chosen one: Model check's profile
+/// first, else the loaded model's own `/props` default.
+pub fn in_effect_temp(profile: Option<f32>, model: Option<f32>) -> Option<InEffectTemp> {
+    if let Some(t) = profile.filter(|v| v.is_finite()) {
+        return Some(InEffectTemp {
+            temperature: clean_temp(t),
+            from: InEffectFrom::Profile,
+        });
+    }
+    model.filter(|v| v.is_finite()).map(|t| InEffectTemp {
+        temperature: clean_temp(t),
+        from: InEffectFrom::Model,
+    })
+}
+
 /// Everything the settings panel shows about one model file (`model_load_info`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -638,6 +782,26 @@ pub struct ModelLoadInfo {
     pub architecture_supported: Option<bool>,
     /// With `architecture_supported` false: why no update would change it.
     pub cant_open_why: Option<models::arch::Why>,
+    /// [0.6.0 C17] Recommended temperature (maker from catalog, else model default while loaded).
+    pub recommended: Option<RecommendedTemp>,
+    /// [0.6.0 C17] Temperature in effect when nothing is chosen (Model check profile, else model default).
+    pub in_effect: Option<InEffectTemp>,
+    /// [0.6.0 D1.4b] Installed model row id (needed by `download_speedup_file` / `forget_unreadable_speedup_file`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<i64>,
+    /// [0.6.0 D1.4b] Offered `mtp-*.gguf` speed-up file from saved listing or catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speedup_offer: Option<crate::hub::speedup_file::SpeedupOffer>,
+    /// [0.6.0 D1.4b] Usable speed-up file on disk beside this model, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speedup_path: Option<String>,
+    /// [0.6.0 D1.4b] Size in bytes of the usable speed-up file on disk (0 when none).
+    pub speedup_bytes: u64,
+    /// [0.6.0 D1.4c] True when a speed-up file exists beside this model but failed last time.
+    pub speedup_unreadable: bool,
+    /// [0.6.0 D5.2a] Measured reply and prompt speeds per engine (includes Faster replies before/after).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_speed: Option<crate::model_speed::MeasuredSpeedDto>,
 }
 
 fn most_copies() -> u32 {
@@ -824,10 +988,29 @@ fn overrides_from_stored(stored: Option<serde_json::Value>) -> ModelLoadSettings
         return ModelLoadSettings::default();
     };
     let fine = row.remove("fine");
+    let sampling = row.remove("sampling");
     let mut overrides: ModelLoadSettings =
         serde_json::from_value(serde_json::Value::Object(row)).unwrap_or_default();
     overrides.fine = lenient_fine(fine.as_ref());
+    overrides.sampling = lenient_sampling(sampling.as_ref());
     overrides
+}
+
+/// Stored "How it answers" choices, field by field so an unreadable value never wipes other overrides.
+fn lenient_sampling(stored: Option<&serde_json::Value>) -> SamplingChoice {
+    let Some(serde_json::Value::Object(row)) = stored else {
+        return SamplingChoice::default();
+    };
+    let temperature_tenths = row
+        .get("temperature")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && (0.0..=1.5).contains(v))
+        .map(|v| ((v * 10.0).round() as u8).min(MAX_TEMPERATURE_TENTHS));
+    let avoid_repeating = row.get("avoidRepeating").and_then(|v| v.as_bool());
+    SamplingChoice {
+        temperature_tenths,
+        avoid_repeating,
+    }
 }
 
 /// Stored Fine control, one field at a time (section 3.2: a program can write the
@@ -898,11 +1081,7 @@ pub fn file_identity(path: &std::path::Path) -> Option<(String, u64)> {
 /// "How long it may think" for the model at `path` (WP3a's per-request limit): its own
 /// choice, else the defaults for all models. Read on every request, so a change applies
 /// to the next reply without a restart.
-pub async fn thinking_for(state: &crate::state::AppState, path: &str) -> ThinkingLimit {
-    thinking_with(&state.store, path).await
-}
-
-async fn thinking_with(store: &store::Store, path: &str) -> ThinkingLimit {
+pub(crate) async fn thinking_with(store: &store::Store, path: &str) -> ThinkingLimit {
     let defaults = read_defaults(store).await.settings;
     match file_identity(std::path::Path::new(path)) {
         Some((name, size)) => read_overrides(store, &name, size)
@@ -910,6 +1089,19 @@ async fn thinking_with(store: &store::Store, path: &str) -> ThinkingLimit {
             .thinking_limit
             .resolve(defaults.thinking_limit),
         None => defaults.thinking_limit,
+    }
+}
+
+/// [0.6.0 C17] "How it answers" for the local model at `path`. Read on every request, so a
+/// change applies to the next reply without a restart.
+pub async fn sampling_for(state: &crate::state::AppState, path: &str) -> SamplingChoice {
+    sampling_with(&state.store, path).await
+}
+
+async fn sampling_with(store: &store::Store, path: &str) -> SamplingChoice {
+    match file_identity(std::path::Path::new(path)) {
+        Some((name, size)) => read_overrides(store, &name, size).await.sampling,
+        None => SamplingChoice::default(),
     }
 }
 
@@ -956,6 +1148,10 @@ pub struct ModelFacts {
     pub weights_bytes: u64,
     /// The image projector loaded with it.
     pub projector_bytes: u64,
+    /// [0.6.0 D1.4b] Size of the usable `mtp-*.gguf` speed-up file beside the model (0 if none).
+    /// Counted in [`Self::fit_input`] and placement only when `Speculation::Mtp { file: Some(_) }`
+    /// is chosen.
+    pub speedup_bytes: u64,
     /// `None` when the header cannot be read.
     pub header: Option<HeaderFacts>,
     /// Layers, expert parts and what they weigh (item 6); `None` when the header cannot be
@@ -1043,11 +1239,24 @@ impl ModelFacts {
         Some(models::FitInput {
             weights_bytes: self.weights_bytes,
             projector_bytes: self.projector_bytes,
+            speedup_bytes: self.speedup_bytes,
             kv: h.kv.size(layout),
             vocab_size: h.vocab,
             ctx: 0,
             max_ctx: h.trained_ctx.map(u64::from),
         })
+    }
+
+    /// Returns a copy of `self` with `speedup_bytes` zeroed when `include_speedup` is false.
+    pub(crate) fn for_speculation(&self, speculation: &Speculation) -> Self {
+        if matches!(speculation, Speculation::Mtp { file: Some(_) }) {
+            self.clone()
+        } else {
+            Self {
+                speedup_bytes: 0,
+                ..self.clone()
+            }
+        }
     }
 
     pub fn trained_ctx(&self) -> Option<u32> {
@@ -1207,6 +1416,7 @@ pub async fn read_facts(path: &std::path::Path, mmproj: Option<&str>) -> Option<
         size_bytes,
         weights_bytes,
         projector_bytes,
+        speedup_bytes: 0,
         header,
         layers,
     })
@@ -1550,6 +1760,7 @@ fn floor_ctx(trained: Option<u32>) -> u32 {
 /// What a load of the model uses (D1, D2): the model's own choices, else the defaults
 /// for all models; the projector; a fixed size capped at the trained length; Automatic
 /// sized for `machine` (built for this backend and [`device_choice`]).
+#[cfg(test)]
 pub fn resolve(
     overrides: &ModelLoadSettings,
     defaults: &LocalModelSettings,
@@ -1557,9 +1768,30 @@ pub fn resolve(
     facts: Option<&ModelFacts>,
     machine: &Machine,
 ) -> ResolvedLoad {
+    resolve_with_speedup(overrides, defaults, mmproj, None, facts, machine)
+}
+
+/// [0.6.0 D1.4b] [`resolve`] with an optional usable `mtp-*.gguf` speed-up file on disk.
+/// When Faster replies is on and `speedup_path` is `Some`, selects `Speculation::Mtp` and
+/// includes `facts.speedup_bytes` in Automatic sizing and checkpoint counts; otherwise omits
+/// `speedup_bytes` from memory calculations.
+pub fn resolve_with_speedup(
+    overrides: &ModelLoadSettings,
+    defaults: &LocalModelSettings,
+    mmproj: Option<String>,
+    speedup_path: Option<String>,
+    facts: Option<&ModelFacts>,
+    machine: &Machine,
+) -> ResolvedLoad {
     let gpu = overrides.gpu.resolve(defaults.gpu);
     let save_memory = overrides.save_memory.resolve(defaults.save_memory);
     let fine = resolve_fine(&overrides.fine, gpu, save_memory, facts, machine);
+    let speculation = speculation(
+        overrides.faster_replies.resolve(defaults.faster_replies),
+        speedup_path,
+    );
+    let eff_facts = facts.map(|f| f.for_speculation(&speculation));
+    let eff_ref = eff_facts.as_ref();
     let (ctx_choice, source) = match overrides.context {
         ContextChoice::Default if defaults.context_auto => {
             (ContextSize::Auto, ContextSource::Automatic)
@@ -1571,17 +1803,17 @@ pub fn resolve(
         ContextChoice::Auto => (ContextSize::Auto, ContextSource::Automatic),
         ContextChoice::Fixed(n) => (ContextSize::Fixed(n), ContextSource::ModelSetting),
     };
-    let trained = facts.and_then(ModelFacts::trained_ctx);
+    let trained = eff_ref.and_then(ModelFacts::trained_ctx);
     let (ctx, ctx_source) = match ctx_choice {
         ContextSize::Fixed(n) => match trained {
             Some(t) if n > t => (t, ContextSource::TrainedLimit),
             _ => (n, source),
         },
         ContextSize::Auto => {
-            let tokens = match automatic(facts, machine, gpu, save_memory, &fine) {
+            let tokens = match automatic(eff_ref, machine, gpu, save_memory, &fine) {
                 Some(auto) => auto.ctx as u32,
                 // Too large even at the floor: "Load anyway" starts with the floor.
-                None if facts.is_some_and(|f| f.header.is_some()) => floor_ctx(trained),
+                None if eff_ref.is_some_and(|f| f.header.is_some()) => floor_ctx(trained),
                 None => UNKNOWN_AUTO_CTX,
             };
             (tokens, ContextSource::Automatic)
@@ -1589,7 +1821,7 @@ pub fn resolve(
     };
     // Never a size the commands would refuse, whatever the facts say.
     let ctx = ctx.clamp(*CTX_RANGE.start(), *CTX_RANGE.end());
-    let ctx_checkpoints = facts.map_or(models::kv::MAX_CTX_CHECKPOINTS, |f| {
+    let ctx_checkpoints = eff_ref.map_or(models::kv::MAX_CTX_CHECKPOINTS, |f| {
         copies_for(f, machine, gpu, save_memory, &fine, u64::from(ctx)).count
     });
     ResolvedLoad {
@@ -1605,18 +1837,23 @@ pub fn resolve(
         device: device_choice(overrides, defaults),
         mmproj,
         fine,
-        speculation: speculation(overrides.faster_replies.resolve(defaults.faster_replies)),
+        speculation,
     }
 }
 
-/// What Faster replies resolves to (0.5.0 D1, step 1): the n-gram kind when it is on, else none.
-/// The kind that uses the model's own speed-up file (`Mtp`) waits for step 2; nothing here
-/// resolves to it.
-fn speculation(faster_replies: bool) -> Speculation {
-    if faster_replies {
-        Speculation::Ngram
-    } else {
-        Speculation::None
+/// What Faster replies resolves to (0.5.0 D1 step 1 + 0.6.0 D1.4b step 2):
+/// - off -> `None`
+/// - on + usable `mtp-*.gguf` file beside the model -> `Mtp { file: Some(path) }`
+/// - on + no usable file (missing or remembered unreadable) -> `Ngram`
+fn speculation(faster_replies: bool, speedup_path: Option<String>) -> Speculation {
+    if !faster_replies {
+        return Speculation::None;
+    }
+    match speedup_path {
+        Some(path) => Speculation::Mtp {
+            file: Some(std::path::PathBuf::from(path)),
+        },
+        None => Speculation::Ngram,
     }
 }
 
@@ -1716,6 +1953,8 @@ pub fn build_info(
     machine: &Machine,
     loaded: Option<&ResolvedLoad>,
 ) -> ModelLoadInfo {
+    let eff = facts.for_speculation(&resolved.speculation);
+    let facts = &eff;
     let save = resolved.save_memory;
     let trained = facts.trained_ctx();
     let input = facts.fit_input(kv_layout(save, &resolved.fine));
@@ -1797,6 +2036,14 @@ pub fn build_info(
         architecture: None,
         architecture_supported: None,
         cant_open_why: None,
+        recommended: None,
+        in_effect: None,
+        model_id: None,
+        speedup_offer: None,
+        speedup_path: None,
+        speedup_bytes: 0,
+        speedup_unreadable: false,
+        measured_speed: None,
     }
 }
 
@@ -1862,7 +2109,12 @@ impl Plan {
     /// What the model will take once loaded, for [`Freed`].
     pub fn footprint(&self) -> Footprint {
         let layout = kv_layout(self.resolved.save_memory, &self.resolved.fine);
-        let Some(input) = self.facts.as_ref().and_then(|f| f.fit_input(layout)) else {
+        let Some(input) = self
+            .facts
+            .as_ref()
+            .map(|f| f.for_speculation(&self.resolved.speculation))
+            .and_then(|f| f.fit_input(layout))
+        else {
             return Footprint::default();
         };
         let ctx = u64::from(self.resolved.ctx);
@@ -1875,7 +2127,7 @@ impl Plan {
                 .and_then(|f| f.layers.as_ref())
                 .and_then(|l| l.sizes.clone())
                 .map(std::sync::Arc::new),
-            projector_bytes: input.projector_bytes,
+            projector_bytes: input.projector_bytes.saturating_add(input.speedup_bytes),
             copies: input.kv.checkpoints_at(ctx, self.resolved.ctx_checkpoints),
         }
     }
@@ -1945,8 +2197,13 @@ async fn plan_from(state: &crate::state::AppState, path: &str, source: Source) -
     let saved = matches!(source, Source::Saved);
     let (defaults, overrides) = settings_for(&state.store, path, source).await;
     let mmproj = crate::hub::projector_for(state, path).await;
+    let catalog = crate::hub::current_catalog_in_store(&state.store).await;
+    let speedup = crate::hub::speedup_file::choice_for(&state.store, &catalog, path).await;
     let model = std::path::Path::new(path);
-    let facts = read_facts(model, mmproj.as_deref()).await;
+    let mut facts = read_facts(model, mmproj.as_deref()).await;
+    if let Some(ref mut f) = facts {
+        f.speedup_bytes = speedup.bytes;
+    }
     let found = state.runtime.backends(false).await;
     let memory = models::hardware::system_memory();
     let ram = memory.map(|m| m.available_bytes);
@@ -1960,7 +2217,14 @@ async fn plan_from(state: &crate::state::AppState, path: &str, source: Source) -
     machine.ram_total_bytes = memory.map_or(0, |m| m.total_bytes);
     machine.ram_unknown = memory.is_none();
     machine.threads = usage::logical_processors();
-    let resolved = resolve(&overrides, &defaults, mmproj, facts.as_ref(), &machine);
+    let resolved = resolve_with_speedup(
+        &overrides,
+        &defaults,
+        mmproj,
+        speedup.path,
+        facts.as_ref(),
+        &machine,
+    );
     Plan {
         resolved,
         facts,
@@ -2022,6 +2286,7 @@ mod tests {
             thinking_limit: ThinkingChoice::Short,
             faster_replies: Toggle::On,
             fine: FineControl::default(),
+            sampling: SamplingChoice::default(),
         };
         let v = serde_json::to_value(&all).unwrap();
         assert_eq!(
@@ -2151,6 +2416,7 @@ mod tests {
             size_bytes: 4_900_000_000,
             weights_bytes: 4_900_000_000,
             projector_bytes: 0,
+            speedup_bytes: 0,
             header: Some(HeaderFacts {
                 trained_ctx: Some(40_960),
                 // 131,072 bytes a token in f16 and 69,632 in q8_0 (32 layers of 32 heads of
@@ -2498,6 +2764,7 @@ mod tests {
             thinking_limit: ThinkingChoice::Short,
             faster_replies: Toggle::On,
             fine: FineControl::default(),
+            sampling: SamplingChoice::default(),
         };
         let r = resolve(&own, &defaults, None, Some(&facts()), &machine);
         assert_eq!(
@@ -3444,6 +3711,7 @@ mod tests {
             size_bytes: 12_669_649_120,
             weights_bytes: 12_669_649_120,
             projector_bytes: 0,
+            speedup_bytes: 0,
             header: Some(HeaderFacts::from_summary(&s)),
             layers: LayerFacts::from_summary(&s, None),
         };
@@ -3499,6 +3767,7 @@ mod tests {
             size_bytes: file,
             weights_bytes: file,
             projector_bytes: 0,
+            speedup_bytes: 0,
             header: Some(HeaderFacts::from_summary(&s)),
             layers: LayerFacts::from_summary(&s, sizes),
         }
@@ -3622,6 +3891,7 @@ mod tests {
             size_bytes: 4_470_000_000,
             weights_bytes: 4_470_000_000,
             projector_bytes: 0,
+            speedup_bytes: 0,
             header: Some(HeaderFacts::from_summary(&s)),
             layers: LayerFacts::from_summary(&s, None),
         }
@@ -3898,6 +4168,222 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn sampling_is_left_out_of_the_json_when_default() {
+        let s = ModelLoadSettings::default();
+        let json = serde_json::to_value(&s).unwrap();
+        assert!(json.get("sampling").is_none());
+        let empty = ModelLoadSettings {
+            sampling: SamplingChoice::default(),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&empty).unwrap().get("sampling"), None);
+    }
+
+    #[test]
+    fn sampling_round_trips() {
+        let s = ModelLoadSettings {
+            sampling: SamplingChoice::with_temperature(Some(0.6), Some(true)),
+            ..Default::default()
+        };
+        let raw = serde_json::to_string(&s).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["sampling"]["temperature"], serde_json::json!(0.6));
+        assert_eq!(v["sampling"]["avoidRepeating"], serde_json::json!(true));
+        let back: ModelLoadSettings = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.sampling.temperature(), Some(0.6));
+        assert_eq!(back.sampling.avoid_repeating, Some(true));
+    }
+
+    #[test]
+    fn a_sampling_change_needs_no_restart() {
+        let defaults = LocalModelSettings::default();
+        let machine = Machine::default();
+        let base = ModelLoadSettings::default();
+        let changed = ModelLoadSettings {
+            sampling: SamplingChoice::with_temperature(Some(1.2), Some(true)),
+            ..Default::default()
+        };
+        let r1 = resolve(&base, &defaults, None, None, &machine);
+        let r2 = resolve(&changed, &defaults, None, None, &machine);
+        assert!(r1.same_launch(&r2));
+    }
+
+    #[test]
+    fn the_recommended_value_names_the_maker_first() {
+        let both = recommended_temp(Some(0.6), Some(0.8)).unwrap();
+        assert_eq!(both.temperature, 0.6);
+        assert_eq!(both.from, RecommendedFrom::Maker);
+
+        let model_only = recommended_temp(None, Some(0.8)).unwrap();
+        assert_eq!(model_only.temperature, 0.8);
+        assert_eq!(model_only.from, RecommendedFrom::Model);
+
+        assert_eq!(recommended_temp(None, None), None);
+    }
+
+    #[test]
+    fn in_effect_is_the_profile_then_the_models_default() {
+        let both = in_effect_temp(Some(0.7), Some(0.8)).unwrap();
+        assert_eq!(both.temperature, 0.7);
+        assert_eq!(both.from, InEffectFrom::Profile);
+
+        let model_only = in_effect_temp(None, Some(0.8)).unwrap();
+        assert_eq!(model_only.temperature, 0.8);
+        assert_eq!(model_only.from, InEffectFrom::Model);
+
+        assert_eq!(in_effect_temp(None, None), None);
+    }
+
+    #[test]
+    fn faster_replies_uses_mtp_only_with_a_usable_file() {
+        let m = Machine::from_probes(&pc(), None, None, 16 * GB, &Freed::default());
+        let defaults = auto_defaults();
+        let f = facts();
+
+        // Off with a usable speed-up file -> None
+        let off = resolve_with_speedup(
+            &ModelLoadSettings {
+                faster_replies: Toggle::Off,
+                ..Default::default()
+            },
+            &defaults,
+            None,
+            Some("/m/mtp-model.gguf".into()),
+            Some(&f),
+            &m,
+        );
+        assert_eq!(off.speculation, Speculation::None);
+
+        // On with a usable speed-up file -> Mtp { file: Some(...) }
+        let on_mtp = resolve_with_speedup(
+            &ModelLoadSettings {
+                faster_replies: Toggle::On,
+                ..Default::default()
+            },
+            &defaults,
+            None,
+            Some("/m/mtp-model.gguf".into()),
+            Some(&f),
+            &m,
+        );
+        assert_eq!(
+            on_mtp.speculation,
+            Speculation::Mtp {
+                file: Some(std::path::PathBuf::from("/m/mtp-model.gguf"))
+            }
+        );
+
+        // On without a usable speed-up file (missing or unreadable) -> Ngram
+        let on_ngram = resolve_with_speedup(
+            &ModelLoadSettings {
+                faster_replies: Toggle::On,
+                ..Default::default()
+            },
+            &defaults,
+            None,
+            None,
+            Some(&f),
+            &m,
+        );
+        assert_eq!(on_ngram.speculation, Speculation::Ngram);
+    }
+
+    #[test]
+    fn the_speedup_file_is_counted_in_the_fit() {
+        // GPU with ~8.5 GiB free: model (~4.9 GB) + short context fits Green without the 3.0 GB
+        // speed-up file, and adding the 3.0 GB speed-up file degrades the fit and adds 3 GB to the
+        // model footprint.
+        let found = vec![probe(
+            runtime::BackendKind::Vulkan,
+            &[("Vulkan0", "Mid GPU", 10_240, 8_500)],
+        )];
+        let m = Machine::from_probes(&found, None, None, 16 * GB, &Freed::default());
+        let defaults = LocalModelSettings {
+            context_auto: false,
+            ctx: 4096,
+            gpu: GpuUse::All,
+            ..LocalModelSettings::default()
+        };
+        let mut f = facts();
+        f.speedup_bytes = 3 * GB;
+
+        // Faster replies off -> speedup_bytes is NOT counted -> fits Green
+        let off_overrides = ModelLoadSettings {
+            faster_replies: Toggle::Off,
+            ..Default::default()
+        };
+        let off_resolved = resolve_with_speedup(
+            &off_overrides,
+            &defaults,
+            None,
+            Some("/m/mtp-model.gguf".into()),
+            Some(&f),
+            &m,
+        );
+        let off_info = build_info(
+            "/m/model.gguf",
+            &f,
+            off_overrides,
+            defaults.clone(),
+            off_resolved,
+            &m,
+            None,
+        );
+
+        // Faster replies on with MTP file -> speedup_bytes IS counted -> degrades below Green
+        let on_overrides = ModelLoadSettings {
+            faster_replies: Toggle::On,
+            ..Default::default()
+        };
+        let on_resolved = resolve_with_speedup(
+            &on_overrides,
+            &defaults,
+            None,
+            Some("/m/mtp-model.gguf".into()),
+            Some(&f),
+            &m,
+        );
+        let on_info = build_info(
+            "/m/model.gguf",
+            &f,
+            on_overrides,
+            defaults,
+            on_resolved,
+            &m,
+            None,
+        );
+
+        assert_eq!(
+            off_info.fit,
+            Some(Verdict::Green),
+            "without MTP file it fits wholly on GPU"
+        );
+        assert_ne!(
+            on_info.fit,
+            Some(Verdict::Green),
+            "with 3 GB MTP file it no longer fits wholly on GPU"
+        );
+        let off_model_bytes = off_info
+            .picture
+            .graphics
+            .as_ref()
+            .map_or(0, |g| g.need.model)
+            + off_info.picture.computer.need.model;
+        let on_model_bytes = on_info
+            .picture
+            .graphics
+            .as_ref()
+            .map_or(0, |g| g.need.model)
+            + on_info.picture.computer.need.model;
+        assert!(
+            on_model_bytes >= off_model_bytes + 3 * GB,
+            "expected MTP file bytes ({}) to be added to model footprint ({off_model_bytes} -> {on_model_bytes})",
+            3 * GB
+        );
     }
 }
 

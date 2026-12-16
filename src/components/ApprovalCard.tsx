@@ -5,7 +5,7 @@ import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
 import { useInputDelay } from "../lib/useInputDelay";
 import { APPROVAL_CHOICES, CHAT_WORDS } from "../lib/words";
-import { BOX, GHOST_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { BOX, GHOST_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
 /**
@@ -36,9 +36,10 @@ export const KEEP_ASKING_TEXT: Record<KeepAsking, string> = {
   hidden: "what it will do cannot be checked",
 };
 
-/** [0.3.0 C3] The card's answers: Studio's secondary button, none of them drawn as the one to
- *  press. Deny is in the danger colour, so the way out is easy to find. Each ignores clicks for
- *  a moment after the card appears (`aria-disabled`). */
+/** [0.6.0 B9 / OD-9] Allow once is styled as the main accented button while keeping the input
+ *  delay, no default focus, and Enter never approving; secondary answers use Studio's secondary
+ *  button, and Deny uses the danger colour so the way out stays easy to find. */
+const PRIMARY_ANSWER = `${PRIMARY_BUTTON} aria-disabled:opacity-50`;
 const ANSWER = `${SECONDARY_BUTTON} aria-disabled:opacity-50`;
 
 /** Why a card shows although the chat is in Allow all and the action is not one that always asks. */
@@ -108,7 +109,7 @@ export function ApprovalCard(props: {
       role="alertdialog"
       aria-labelledby={`approval-${request.id}-title`}
       aria-describedby={`approval-${request.id}-preview`}
-      className="enter rounded-2xl border border-border bg-surface p-4 text-sm shadow-soft"
+      className="enter rounded-2xl border border-border border-l-4 border-l-warning bg-surface p-4 text-sm shadow-soft"
       onKeyDown={(e) => {
         // Enter must never approve.
         if (e.key === "Enter" && (e.target as HTMLElement).tagName !== "TEXTAREA") e.preventDefault();
@@ -157,7 +158,7 @@ export function ApprovalCard(props: {
           type="button"
           onClick={() => decide("allowOnce")}
           aria-disabled={!armed}
-          className={ANSWER}
+          className={PRIMARY_ANSWER}
         >
           Allow once
         </button>

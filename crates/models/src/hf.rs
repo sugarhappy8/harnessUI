@@ -67,6 +67,8 @@ pub struct HfConfig {
     pub token: Option<String>,
     /// `<app>/<version>`, non-identifying.
     pub user_agent: String,
+    /// Why this client contacts the Hub, for the network contact list.
+    pub reason: net::Reason,
 }
 
 impl Default for HfConfig {
@@ -75,14 +77,15 @@ impl Default for HfConfig {
             endpoint: OFFICIAL_ENDPOINT.into(),
             token: None,
             user_agent: "app/0".into(),
+            reason: net::Reason::ModelSearchAndDownload,
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct HfClient {
-    api: reqwest::Client,
-    download: reqwest::Client,
+    api: net::NetClient,
+    download: net::NetClient,
     endpoint: Url,
     token: Option<String>,
     official: bool,
@@ -783,9 +786,9 @@ impl HfClient {
         }
         let official = endpoint.host_str() == Some("huggingface.co");
         let build = || {
-            reqwest::Client::builder()
+            net::client(config.reason)
                 .user_agent(config.user_agent.clone())
-                .redirect(reqwest::redirect::Policy::none())
+                .redirect(net::Redirect::None)
                 .connect_timeout(Duration::from_secs(20))
                 .read_timeout(Duration::from_secs(60))
                 .build()
@@ -810,11 +813,7 @@ impl HfClient {
     /// it through the `test-support` feature, which only a dev-dependency turns on.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(endpoint: &str) -> Self {
-        let api = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .build()
-            .unwrap();
+        let api = net::loopback().build().unwrap();
         Self {
             download: api.clone(),
             api,
@@ -823,6 +822,11 @@ impl HfClient {
             official: false,
             allow_http_loopback: true,
         }
+    }
+
+    /// Why this client contacts the Hub (`None` for a loopback test client).
+    pub fn reason(&self) -> Option<net::Reason> {
+        self.api.reason()
     }
 
     pub fn is_official(&self) -> bool {
@@ -3005,5 +3009,31 @@ mod tests {
             lines[0].starts_with("GET /api/models/o/missing?"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn hub_clients_carry_the_configured_reason() {
+        let default_client = HfClient::new(HfConfig::default()).unwrap();
+        assert_eq!(
+            default_client.reason(),
+            Some(net::Reason::ModelSearchAndDownload)
+        );
+        assert_eq!(
+            default_client.download.reason(),
+            Some(net::Reason::ModelSearchAndDownload)
+        );
+        let studio = HfClient::new(HfConfig {
+            reason: net::Reason::StudioOnThisComputer,
+            ..HfConfig::default()
+        })
+        .unwrap();
+        assert_eq!(studio.reason(), Some(net::Reason::StudioOnThisComputer));
+        assert_eq!(
+            studio.download.reason(),
+            Some(net::Reason::StudioOnThisComputer)
+        );
+        let test_client = HfClient::for_test("http://127.0.0.1:1");
+        assert_eq!(test_client.reason(), None);
+        assert_eq!(test_client.download.reason(), None);
     }
 }

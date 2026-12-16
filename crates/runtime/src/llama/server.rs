@@ -32,7 +32,7 @@ pub use supervisor::{
 };
 
 use super::backend::{Backend, BackendKind};
-use super::failure::{LoadFailure, classify_load};
+use super::failure::LoadFailure;
 use super::launch::{LaunchConfig, REDACTED, build_args, build_env_on};
 use super::lines::{LineReader, Tail};
 use super::props::Props;
@@ -234,10 +234,8 @@ impl StartError {
 
 /// A builder for the HTTP client used to talk to llama-server: no proxy (a system proxy
 /// would otherwise receive local chat and its key) and no redirects (ARCHITECTURE.md 13.6).
-pub fn loopback_client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
+pub fn loopback_client_builder() -> net::NetBuilder {
+    net::loopback()
 }
 
 /// Starts llama-server for `spec` and waits until it is ready.
@@ -289,8 +287,9 @@ async fn start_inner(
         })?;
 
     let launch = &spec.launch;
-    // The image file as the server is given it, which is how it names it in its log.
+    // The image file and speed-up file as the server is given them, which is how it names them.
     let image = launch.mmproj.as_deref().and_then(Path::to_str);
+    let speedup = launch.speculation.file().and_then(|p| p.to_str());
     let process = SpawnSpec::new(&spec.backend.server, &spec.backend.dir)
         .args(build_args(launch))
         .env(build_env_on(spec.backend.base_env(), launch))
@@ -302,6 +301,7 @@ async fn start_inner(
     let tail = Arc::new(Mutex::new(Tail::new(STDERR_TAIL_LINES)));
     let log = Arc::new(Mutex::new(LogInfo::default()));
     let image_file_loading = Arc::new(AtomicBool::new(false));
+    let speedup_file_loading = Arc::new(AtomicBool::new(false));
     let last_line = LastLine::new();
     let mut readers = Vec::with_capacity(2);
     if let Some(stdout) = child.take_stdout() {
@@ -309,6 +309,7 @@ async fn start_inner(
             stdout,
             events.clone(),
             image_file_loading.clone(),
+            speedup_file_loading.clone(),
             last_line.clone(),
         )));
     }
@@ -353,8 +354,16 @@ async fn start_inner(
             // The readers have finished: the last stage the server named is final.
             let stderr_tail = server.finish_after_exit(code).await;
             let image_stage = image_file_loading.load(Ordering::Relaxed);
+            let speedup_stage = speedup_file_loading.load(Ordering::Relaxed);
             return Err(StartError::Exited {
-                failure: classify_load(&stderr_tail, code, image, image_stage),
+                failure: crate::llama::failure::classify_load_with_speedup(
+                    &stderr_tail,
+                    code,
+                    image,
+                    image_stage,
+                    speedup,
+                    speedup_stage,
+                ),
                 exit_code: code,
                 stderr_tail,
                 image_file_loading: image_stage,
@@ -364,11 +373,13 @@ async fn start_inner(
             let stderr_tail = server.kill_and_collect().await;
             return Err(StartError::Timeout {
                 after: spec.load_timeout,
-                failure: classify_load(
+                failure: crate::llama::failure::classify_load_with_speedup(
                     &stderr_tail,
                     None,
                     image,
                     image_file_loading.load(Ordering::Relaxed),
+                    speedup,
+                    speedup_file_loading.load(Ordering::Relaxed),
                 ),
                 stderr_tail,
             });
@@ -400,8 +411,16 @@ async fn start_inner(
         let code = status.code();
         let stderr_tail = server.finish_after_exit(code).await;
         let image_stage = image_file_loading.load(Ordering::Relaxed);
+        let speedup_stage = speedup_file_loading.load(Ordering::Relaxed);
         return Err(StartError::Exited {
-            failure: classify_load(&stderr_tail, code, image, image_stage),
+            failure: crate::llama::failure::classify_load_with_speedup(
+                &stderr_tail,
+                code,
+                image,
+                image_stage,
+                speedup,
+                speedup_stage,
+            ),
             exit_code: code,
             stderr_tail,
             image_file_loading: image_stage,
@@ -469,7 +488,7 @@ fn same_model_file(reported: &str, requested: &Path) -> bool {
         || (reported.file_name().is_some() && reported.file_name() == requested.file_name())
 }
 
-async fn wait_healthy(client: &reqwest::Client, base_url: &str) {
+async fn wait_healthy(client: &net::NetClient, base_url: &str) {
     let url = format!("{base_url}/health");
     loop {
         if let Ok(response) = client.get(&url).send().await
@@ -487,7 +506,7 @@ enum PropsError {
 }
 
 async fn fetch_props(
-    client: &reqwest::Client,
+    client: &net::NetClient,
     base_url: &str,
     api_key: &str,
 ) -> Result<Props, PropsError> {
@@ -556,12 +575,13 @@ impl LastLine {
     }
 }
 
-/// Reads the managed-child protocol. `image_file_loading` follows the stage the server last
-/// named: whether it is loading the image file (`mmproj_model`, 0.0.7).
+/// Reads the managed-child protocol. `image_file_loading` and `speedup_file_loading`
+/// follow the stage the server last named (`mmproj_model`, 0.0.7; `spec_model`, D1.4c).
 async fn read_stdout(
     stdout: impl AsyncRead + Unpin,
     events: UnboundedSender<ServerEvent>,
     image_file_loading: Arc<AtomicBool>,
+    speedup_file_loading: Arc<AtomicBool>,
     last_line: LastLine,
 ) {
     let mut reader = LineReader::new(stdout);
@@ -573,6 +593,7 @@ async fn read_stdout(
             }) => {
                 if let Some(stage) = &current {
                     image_file_loading.store(stage == "mmproj_model", Ordering::Relaxed);
+                    speedup_file_loading.store(stage == "spec_model", Ordering::Relaxed);
                 }
                 ServerEvent::Progress {
                     stage: current,
@@ -1051,6 +1072,7 @@ mod tests {
             tokio::spawn(read_stdout(
                 stdout,
                 events.clone(),
+                Arc::new(AtomicBool::new(false)),
                 Arc::new(AtomicBool::new(false)),
                 last_line.clone(),
             )),

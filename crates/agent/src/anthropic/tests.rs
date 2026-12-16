@@ -1639,3 +1639,65 @@ fn a_jpeg_whose_size_comes_after_large_metadata_is_measured() {
         block["type"]
     );
 }
+
+#[test]
+fn a_level_maps_to_a_thinking_budget() {
+    use crate::ThinkingLimit;
+    let facts = ModelFacts::default();
+    for (level, expected) in [
+        (ThinkingLimit::Short, 1_024u64),
+        (ThinkingLimit::Medium, 4_096),
+        (ThinkingLimit::Long, 16_384),
+    ] {
+        let mut req = simple("claude-sonnet-4-5");
+        req.thinking = Some(true);
+        req.max_tokens = Some(32_000);
+        req.thinking_level = Some(level);
+        let sent = body(&req, &facts, None);
+        assert_eq!(sent["thinking"]["type"], json!("enabled"));
+        assert_eq!(sent["thinking"]["budget_tokens"], json!(expected));
+        assert!(sent.get("output_config").is_none());
+    }
+    // Clamped to max_tokens - 1 when max_tokens is smaller than the level's tokens.
+    let mut small = simple("claude-sonnet-4-5");
+    small.thinking = Some(true);
+    small.max_tokens = Some(8_000);
+    small.thinking_level = Some(ThinkingLimit::Long);
+    assert_eq!(
+        body(&small, &facts, None)["thinking"]["budget_tokens"],
+        json!(7_999)
+    );
+
+    // No level keeps today's half of max_tokens.
+    let mut plain = simple("claude-sonnet-4-5");
+    plain.thinking = Some(true);
+    plain.max_tokens = Some(10_000);
+    assert_eq!(
+        body(&plain, &facts, None)["thinking"]["budget_tokens"],
+        json!(5_000)
+    );
+}
+
+#[test]
+fn an_adaptive_claude_model_gets_an_effort() {
+    use crate::ThinkingLimit;
+    let facts = adaptive_facts();
+    for (level, effort) in [
+        (ThinkingLimit::Short, "low"),
+        (ThinkingLimit::Medium, "medium"),
+        (ThinkingLimit::Long, "high"),
+    ] {
+        let mut req = simple("claude-opus-4-6");
+        req.thinking = Some(true);
+        req.thinking_level = Some(level);
+        let sent = body(&req, &facts, None);
+        assert_eq!(sent["thinking"]["type"], json!("adaptive"));
+        assert_eq!(sent["output_config"]["effort"], json!(effort));
+    }
+    // No level sends no output_config (today's body).
+    let mut plain = simple("claude-opus-4-6");
+    plain.thinking = Some(true);
+    let sent = body(&plain, &facts, None);
+    assert_eq!(sent["thinking"]["type"], json!("adaptive"));
+    assert!(sent.get("output_config").is_none(), "{sent}");
+}

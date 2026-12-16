@@ -262,10 +262,6 @@ impl DnsCache {
     }
 }
 
-// TODO(M6): the browser resolves the host again by itself. A name that answers with a
-// public address here and a private one to the browser (DNS rebinding) is not caught;
-// comparing Network.responseReceived's remoteIPAddress would at least refuse to read
-// such a page.
 /// Checks the scheme and every address `url`'s host resolves to. Returns the addresses.
 ///
 /// A host that cannot be resolved is refused: without an address the class cannot be
@@ -296,6 +292,42 @@ pub async fn check_url(
         policy.check_ip(*ip, port)?;
     }
     Ok(ips)
+}
+
+/// Checks the actual IP address Chrome connected to (`remote_ip`, `remote_port` from
+/// `Network.responseReceived`) against `policy` (0.6.0 E4.3).
+///
+/// - Empty `remote_ip` (cache, service worker, prefetch): allowed.
+/// - `proxied` is true (a system or configured proxy applies to `url`): skipped.
+/// - `remote_port` is non-zero and differs from `url`'s effective port (a proxy chosen by
+///   PAC or WPAD answering on its own port): skipped.
+/// - Otherwise `remote_ip` is classified by [`AddressPolicy::check_ip`].
+pub fn remote_address_verdict(
+    url: &Url,
+    remote_ip: &str,
+    remote_port: u16,
+    policy: &AddressPolicy,
+    proxied: bool,
+) -> Result<(), String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Ok(());
+    }
+    let trimmed = remote_ip.trim();
+    if trimmed.is_empty() || proxied {
+        return Ok(());
+    }
+    let expected_port = url.port_or_known_default().unwrap_or(80);
+    if remote_port != 0 && remote_port != expected_port {
+        return Ok(());
+    }
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let Ok(ip) = bare.parse::<IpAddr>() else {
+        return Ok(());
+    };
+    policy.check_ip(ip, expected_port)
 }
 
 /// The origin (`scheme://host[:port]`) the browser grant covers, punycode host.
@@ -530,5 +562,52 @@ mod tests {
         );
         assert_eq!(parse_user_url("file:///x").unwrap().scheme(), "file");
         assert!(parse_user_url("").is_err());
+    }
+
+    #[test]
+    fn a_private_remote_address_is_refused() {
+        let policy = AddressPolicy::default();
+        let url = Url::parse("https://rebind.example/secret").unwrap();
+        assert!(remote_address_verdict(&url, "192.168.1.5", 443, &policy, false).is_err());
+        assert!(remote_address_verdict(&url, "127.0.0.1", 443, &policy, false).is_err());
+        assert!(remote_address_verdict(&url, "[::1]", 443, &policy, false).is_err());
+        assert!(remote_address_verdict(&url, "93.184.216.34", 443, &policy, false).is_ok());
+    }
+
+    #[test]
+    fn an_empty_remote_address_is_not_a_refusal() {
+        let policy = AddressPolicy::default();
+        let url = Url::parse("https://rebind.example/cached").unwrap();
+        assert!(remote_address_verdict(&url, "", 0, &policy, false).is_ok());
+        assert!(remote_address_verdict(&url, "   ", 443, &policy, false).is_ok());
+    }
+
+    #[test]
+    fn the_check_is_skipped_behind_a_proxy() {
+        let policy = AddressPolicy::default();
+        let url = Url::parse("https://rebind.example/").unwrap();
+        assert!(remote_address_verdict(&url, "192.168.1.5", 443, &policy, true).is_ok());
+        assert!(remote_address_verdict(&url, "127.0.0.1", 443, &policy, true).is_ok());
+    }
+
+    #[test]
+    fn a_connection_on_another_port_is_not_a_refusal() {
+        let policy = AddressPolicy::default();
+        let url = Url::parse("https://rebind.example/").unwrap();
+        assert!(remote_address_verdict(&url, "192.168.1.5", 3128, &policy, false).is_ok());
+        assert!(remote_address_verdict(&url, "127.0.0.1", 8080, &policy, false).is_ok());
+    }
+
+    #[test]
+    fn a_chat_that_allows_private_networks_is_not_refused() {
+        let policy = AddressPolicy {
+            allow_private: true,
+            ..Default::default()
+        };
+        let url = Url::parse("https://intranet.example/").unwrap();
+        assert!(remote_address_verdict(&url, "192.168.1.5", 443, &policy, false).is_ok());
+        assert!(remote_address_verdict(&url, "10.0.0.2", 443, &policy, false).is_ok());
+        // Loopback is still refused even when private networks are allowed.
+        assert!(remote_address_verdict(&url, "127.0.0.1", 443, &policy, false).is_err());
     }
 }

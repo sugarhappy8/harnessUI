@@ -1,9 +1,18 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowDown, Brain, ChevronRight, Download, PanelLeft } from "lucide-react";
+import { ArrowDown, Brain, Check, ChevronDown, ChevronRight, Download, PanelLeft } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
-import { aboutWords, CANT_OPEN, CHAT_WORDS, COMPOSER_WORDS, EXPORT_WORDS, retryCanWork, switchWaitingReason } from "../lib/words";
+import {
+  aboutWords,
+  CANT_OPEN,
+  CHAT_WORDS,
+  COMPOSER_WORDS,
+  EXPORT_WORDS,
+  THINKING_HEADER,
+  retryCanWork,
+  switchWaitingReason,
+} from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
@@ -12,6 +21,7 @@ import { Composer } from "./Composer";
 import type { ChatFix } from "./talk/TalkPanel";
 import { ModelPicker } from "./ModelPicker";
 import { CloudMark } from "./CloudMark";
+import { ComputerChip } from "./connect/ComputerChip";
 import { RuntimeIndicator } from "./RuntimeIndicator";
 import { UsageLine } from "./UsageLine";
 import { MEMORY_ERRORS, MemoryErrorActions, ModelSettingsAction } from "./MemoryErrorActions";
@@ -40,9 +50,10 @@ import type { MessageDto, ModelBusy, ModelOption, ToolResultDto } from "../lib/t
 import { changesToReplace, type Replaced } from "../lib/replyChanges";
 import { useWide } from "../lib/useWide";
 import { useChatMode } from "../lib/approvalMode";
-import { HeaderMoreMenu, MORE_MENU_ITEM } from "./HeaderMoreMenu";
+import { HeaderMoreMenu, MORE_MENU_ITEM, THINKING_MENU_OPTIONS } from "./HeaderMoreMenu";
 import { CHAT_COLUMN } from "./chatStyles";
-import { setThinking } from "./chatThinking";
+import { setThinkingLevel, thinkingLevelWord, thinkingMenuKey } from "./chatThinking";
+import { toolsJustRun, waitLine } from "../lib/waitWords";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
@@ -533,10 +544,12 @@ export function ChatView(
           ? lastAssistant.promptTokens + (lastAssistant.completionTokens ?? 0)
           : null;
   const nCtx = live?.nCtx ?? (loadedHere ? (runtime?.nCtx ?? null) : null);
-  // Thinking on and off: a local model that can think, or [0.0.7 P5] Claude on its endpoint.
+  // Thinking menu: a local model that can think, or [0.0.7 P5] Claude on its endpoint.
   const thinkingSwitch = !!detail && ((loadedHere && !!runtime?.thinking) || !!detail.chat.endpointThinking);
-  // [0.0.7 P5] A model whose thinking cannot stop (Claude Opus 5.5): "off" is "low".
-  const offWord = detail?.chat.endpointThinkingLow ? "low" : "off";
+  // [0.0.7 P5] A model whose thinking cannot stop (Claude Opus 5.5): "Off" reads as "Low".
+  const thinkingLow = !!detail?.chat.endpointThinkingLow;
+  const thinkingKey = detail ? thinkingMenuKey(detail.chat) : "model";
+  const thinkingLabel = THINKING_HEADER.button(thinkingLevelWord(thinkingKey, thinkingLow));
 
   // [0.0.5 memory] The summary the model gets instead of the earlier messages, and the
   // message its line goes under.
@@ -691,9 +704,12 @@ export function ChatView(
           {showChatsButton}
           {detail ? (
             <>
-              <div className="flex min-w-0 grow basis-[9.75rem] items-center gap-1">
+              {/* [0.5.0 B1.1] Reserve room for ModelPicker (min 9.75rem) plus the compact status
+                  chip beside it so wide Full access controls wrap cleanly before colliding. */}
+              <div className="flex min-w-[min(100%,15.5rem)] grow basis-[15.5rem] items-center gap-1">
                 <ModelPicker />
                 <CloudMark host={detail.chat.cloudHost} />
+                <ComputerChip computer={detail.chat.computer} compact />
                 <RuntimeIndicator
                   compact
                   quiet={gate}
@@ -713,9 +729,7 @@ export function ChatView(
                     chatId={detail.chat.id}
                     toolsUnsupported={toolsUnsupported}
                     fullAccess={fullAccess}
-                    thinking={
-                      thinkingSwitch ? { on: detail.chat.thinking, word: detail.chat.thinking ? "on" : offWord } : null
-                    }
+                    thinking={thinkingSwitch ? { key: thinkingKey, lowForOff: thinkingLow } : null}
                     onSystemPrompt={() => setPromptOpen(true)}
                     panelOpen={workbench.open}
                     onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
@@ -730,6 +744,7 @@ export function ChatView(
                     chatId={detail.chat.id}
                     nCtx={nCtx}
                     workingFolder={detail.chat.workingFolder ?? null}
+                    browserKeepSignins={detail.chat.browserKeepSignins ?? false}
                     unsupported={toolsUnsupported}
                     compact
                   />
@@ -797,6 +812,7 @@ export function ChatView(
           >
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />
+            <ComputerChip computer={detail?.chat.computer} />
             <RuntimeIndicator quiet={gate} />
           </div>
           {/* The usage line's row below @2xl; from @2xl its two parts are the grid's own, and
@@ -830,25 +846,46 @@ export function ChatView(
           <div data-header-controls className="flex max-w-full flex-wrap items-center gap-1 self-start @3xl:gap-1.5">
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             {thinkingSwitch && (
-              <button
-                type="button"
-                aria-pressed={detail.chat.thinking}
-                aria-label={`Thinking ${detail.chat.thinking ? "on" : offWord}`}
-                title={
-                  detail.chat.thinking
-                    ? "Thinking is on: slower, often better answers"
-                    : offWord === "low"
-                      ? "Thinking is low: this model always thinks a little; faster answers"
-                      : "Thinking is off: faster answers"
-                }
-                onClick={() => setThinking(detail.chat.id, !detail.chat.thinking)}
-                className={THINKING_BUTTON}
-              >
-                <Brain size={15} aria-hidden />
-                {/* [0.4.0] The same words at every width: "Thinking on", "Thinking off" or
-                    "Thinking low"; the header wraps before it cuts anything. */}
-                <span>Thinking {detail.chat.thinking ? "on" : offWord}</span>
-              </button>
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label={thinkingLabel}
+                    title={thinkingLabel}
+                    className={THINKING_BUTTON}
+                  >
+                    <Brain size={15} aria-hidden />
+                    <span>{thinkingLabel}</span>
+                    <ChevronDown size={13} aria-hidden className="text-fg-muted" />
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    align="end"
+                    sideOffset={4}
+                    className="z-50 min-w-44 rounded-xl border border-border bg-surface p-1.5 text-sm shadow-pop"
+                  >
+                    <DropdownMenu.RadioGroup
+                      value={thinkingKey}
+                      onValueChange={(val) => {
+                        const opt = THINKING_MENU_OPTIONS.find((o) => o.key === val);
+                        if (opt) setThinkingLevel(detail.chat.id, opt.level);
+                      }}
+                    >
+                      {THINKING_MENU_OPTIONS.map((opt) => (
+                        <DropdownMenu.RadioItem key={opt.key} value={opt.key} className={MORE_MENU_ITEM}>
+                          <span className="min-w-0 flex-1 truncate">
+                            {thinkingLevelWord(opt.key, thinkingLow)}
+                          </span>
+                          <DropdownMenu.ItemIndicator>
+                            <Check size={14} aria-hidden className="text-accent" />
+                          </DropdownMenu.ItemIndicator>
+                        </DropdownMenu.RadioItem>
+                      ))}
+                    </DropdownMenu.RadioGroup>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
             )}
             <ApprovalModeMenu chatId={detail.chat.id} />
             {/* [0.0.7 P6a review] A panel of its own for each chat: nothing it held for the
@@ -858,6 +895,7 @@ export function ChatView(
               chatId={detail.chat.id}
               nCtx={nCtx}
               workingFolder={detail.chat.workingFolder ?? null}
+              browserKeepSignins={detail.chat.browserKeepSignins ?? false}
               unsupported={toolsUnsupported}
             />
             <HeaderMoreMenu
@@ -865,7 +903,7 @@ export function ChatView(
               items={["systemPrompt", "panel"]}
               toolsUnsupported={toolsUnsupported}
               fullAccess={fullAccess}
-              thinking={thinkingSwitch ? { on: detail.chat.thinking, word: detail.chat.thinking ? "on" : offWord } : null}
+              thinking={thinkingSwitch ? { key: thinkingKey, lowForOff: thinkingLow } : null}
               onSystemPrompt={() => setPromptOpen(true)}
               panelOpen={workbench.open}
               onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
@@ -959,8 +997,16 @@ export function ChatView(
                   status: r?.status ?? (busyHere && m.id > lastUserId ? "running" : "cancelled"),
                   text: r?.text ?? "",
                 };
-                const view = waiting && stored.status === "running" ? { ...stored, status: "waiting" } : stored;
-                return <ToolCallCard key={c.id} call={view} />;
+                // [0.6.0 B9.1] While an approval card is open for this call, hide the waiting tool
+                // card so the action shows once; once answered, its status moves on and it returns.
+                // Keep `run_subagent` visible in "waiting" status: the approval card is for one of
+                // the helper's inner actions, not `run_subagent` itself, and the card carries its
+                // live progress line.
+                if (waiting && stored.status === "running") {
+                  if (stored.name !== "run_subagent") return null;
+                  return <ToolCallCard key={c.id} call={{ ...stored, status: "waiting" }} />;
+                }
+                return <ToolCallCard key={c.id} call={stored} />;
               })}
               {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
                 <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
@@ -975,16 +1021,12 @@ export function ChatView(
               {!liveContinues && <ReplyAuthor modelRef={null} />}
               {live.tools
                 .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
-                .map((t) => (
-                  <ToolCallCard
-                    key={t.callId}
-                    call={
-                      t.status === "running" && chatApprovals.some((a) => a.callId === t.callId)
-                        ? { ...t, status: "waiting" }
-                        : t
-                    }
-                  />
-                ))}
+                .map((t) => {
+                  // [0.6.0 B9.1] Same rule for live tool calls waiting on an open approval card.
+                  const waiting = t.status === "running" && chatApprovals.some((a) => a.callId === t.callId);
+                  if (waiting && t.name !== "run_subagent") return null;
+                  return <ToolCallCard key={t.callId} call={waiting ? { ...t, status: "waiting" } : t} />;
+                })}
               {live.reasoning && (
                 // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
                 <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
@@ -1001,13 +1043,26 @@ export function ChatView(
                 <LiveReply text={live.text} />
               ) : (
                 live.tools.every((t) => t.status !== "running") &&
-                chatApprovals.length === 0 && (
-                  <div className="typing-dots enter-fade" role="status" aria-label="The model is working">
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                )
+                chatApprovals.length === 0 && (() => {
+                  const waitText = waitLine({
+                    loading: false,
+                    secondsLeft: null,
+                    reasoning: Boolean(live.reasoning),
+                    toolsDone: toolsJustRun(detail?.messages ?? [], live.since ?? null, live.tools),
+                  });
+                  return (
+                    <div className="enter-fade flex items-center gap-2.5">
+                      <div className="typing-dots shrink-0" role="status" aria-label={waitText}>
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span data-wait-line className="min-w-0 truncate text-meta">
+                        {waitText}
+                      </span>
+                    </div>
+                  );
+                })()
               )}
               {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not. */}
               <LiveReadAloud />

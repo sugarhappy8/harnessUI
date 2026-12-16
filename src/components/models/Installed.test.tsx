@@ -1005,4 +1005,26 @@ describe("Models → Installed: a model this version can't open yet", () => {
     const use = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Use") as HTMLButtonElement;
     expect(use.disabled).toBe(false);
   });
+
+  it("D1.5 & D5.2b: shows speed-up file availability and measured speed per engine", async () => {
+    const withSpeedupAndSpeed: InstalledModel = {
+      ...SMALL,
+      speedupOffer: { repoPath: "mtp-small.gguf", fileName: "mtp-small.gguf", size: 500_000_000 },
+      speedupPath: null,
+      speedupUnreadable: false,
+      measuredSpeed: {
+        entries: [
+          { backend: "rocm", replyTps: 56, promptTps: 520, stale: false },
+          { backend: "vulkan", replyTps: 48, promptTps: 410, stale: false },
+        ],
+        stale: true,
+      },
+    };
+    ipcMock.listInstalledModels.mockResolvedValue([withSpeedupAndSpeed]);
+    const row = await rowOf(withSpeedupAndSpeed);
+    expect(row.textContent).toContain("This model has a speed-up file for Faster replies");
+    expect(row.textContent).toContain("with ROCm");
+    expect(row.textContent).toContain("with Vulkan");
+    expect(row.textContent).toContain("Measured before a settings change");
+  });
 });

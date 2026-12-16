@@ -13,7 +13,12 @@ yanked = "deny"
 # Unmaintained notices fail the build for our own direct dependencies only; for
 # transitive ones they are reported as warnings to review at each milestone.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    # curve25519-dalek 4.1.3 is pulled in solely by spake2 0.4.0 (no stable 0.5 release yet).
+    # Per RUSTSEC-2026-0620, 4.0.0-4.1.3 only enables the buggy AVX-512 backend on nightly Rust;
+    # the official advisory workaround is "compile on stable", and harnessUI builds on stable only.
+    "RUSTSEC-2026-0620",
+]
 
 [licenses]
 version = 2

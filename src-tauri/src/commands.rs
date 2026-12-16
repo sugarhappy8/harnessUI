@@ -48,6 +48,37 @@ pub fn only_main_window(label: &str) -> crate::error::AppResult<()> {
     }
 }
 
+/// One row of the in-memory network contact list (`net::contacts()`), for
+/// Settings → What this app contacted (0.6.0 E6.4).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkContactDto {
+    pub at_ms: i64,
+    pub reason: &'static str,
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+    pub count: u32,
+}
+
+#[tauri::command]
+pub fn list_network_contacts(
+    window: tauri::WebviewWindow,
+) -> crate::error::AppResult<Vec<NetworkContactDto>> {
+    only_main_window(window.label())?;
+    Ok(net::contacts()
+        .into_iter()
+        .map(|c| NetworkContactDto {
+            at_ms: c.at_ms,
+            reason: c.reason.as_str(),
+            scheme: c.scheme,
+            host: c.host,
+            port: c.port,
+            count: c.count,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -180,11 +211,11 @@ mod tests {
         }
     }
 
-    /// The webview may open http(s), mailto and tel links, plus exactly the two macOS
-    /// Privacy panes the computer-use settings link to (the scope is a glob; `[?]` is a
-    /// literal `?`).
+    /// The webview may open http(s), mailto and tel links, plus exactly the three macOS
+    /// Privacy panes (computer-use Screen Recording + Accessibility, and Connect Local Network;
+    /// the scope is a glob; `[?]` is a literal `?`).
     #[test]
-    fn open_url_scope_is_the_two_privacy_panes() {
+    fn open_url_scope_is_the_three_privacy_panes() {
         let main: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
         let perms = main["permissions"].as_array().unwrap();
@@ -211,6 +242,7 @@ mod tests {
         let mut want = vec![
             computer::MACOS_ACCESSIBILITY_URL.to_string(),
             computer::MACOS_SCREEN_RECORDING_URL.to_string(),
+            crate::connect::platform::MACOS_LOCAL_NETWORK_URL.to_string(),
         ];
         want.sort();
         assert_eq!(urls, want);
@@ -313,7 +345,7 @@ mod tests {
     #[test]
     fn the_version_is_the_same_everywhere() {
         let v = env!("CARGO_PKG_VERSION");
-        assert_eq!(v, "0.5.2");
+        assert_eq!(v, "0.6.0");
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let pkg: serde_json::Value =

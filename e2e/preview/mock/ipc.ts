@@ -30,8 +30,23 @@ import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
 import { answerApproval, chatFor, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
-import { type ChecksMode, compareFacts, fileChecksFor, INSTALLED_CANT_OPEN, recommendedList, repoViewFor, searchPage } from "./chatModels";
-import { modelLoadInfoFor, resetModelOverrides, saveModelOverrides } from "./modelSettings";
+import {
+  type ChecksMode,
+  compareFacts,
+  fileChecksFor,
+  INSTALLED_CANT_OPEN,
+  PREVIEW_MEASURED_SPEEDS,
+  recommendedList,
+  repoViewFor,
+  searchPage,
+} from "./chatModels";
+import {
+  forgetPreviewSpeedupUnreadable,
+  markPreviewSpeedupDownloaded,
+  modelLoadInfoFor,
+  resetModelOverrides,
+  saveModelOverrides,
+} from "./modelSettings";
 import type {
   SuggestedVoiceModel,
   Voice,
@@ -130,10 +145,20 @@ const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
  *  to load it. Left out, the loaded model is Qwen3-8B (`RUNTIME`). It only changes the answer of
  *  `runtime_status`. */
 const loadedFlag = new URLSearchParams(location.search).get("loaded");
-/** `?modelsettings=1` (0.5.0 D1.1): Settings for this model has its facts (mock/modelSettings.ts), so
- *  the chat's model menu opens the panel with its Faster replies row, and Save and Reset to defaults
- *  keep and clear the choices. Left out, `model_load_info` answers `null`, as it always did. */
-const modelSettingsOn = new URLSearchParams(location.search).get("modelsettings") === "1";
+/** `?load=progress` (0.6.0 B6.2): starts unloaded and holds any load at 45% with a stage. */
+const loadFlag = new URLSearchParams(location.search).get("load");
+let previewRuntime =
+  loadFlag === "progress"
+    ? { ...RUNTIME, state: "stopped" as const, modelPath: null, modelName: null, progress: null, loadStage: null }
+    : null;
+const speedupFlag = new URLSearchParams(location.search).get("speedup");
+const speedtestFlag = new URLSearchParams(location.search).get("speedtest");
+let cancelPreviewSpeedtest: (() => void) | null = null;
+/** `?modelsettings=1` (0.5.0 D1.1) or `?speedup=...` (0.6.0 D1.5): Settings for this model has its
+ *  facts (mock/modelSettings.ts), so the chat's model menu opens the panel with its Faster replies
+ *  row, and Save and Reset to defaults keep and clear the choices. */
+const modelSettingsOn =
+  new URLSearchParams(location.search).get("modelsettings") === "1" || speedupFlag !== null;
 const LONG_MODEL = MODEL_OPTIONS[2]!;
 const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
@@ -169,9 +194,137 @@ const state = {
   downloads: sameNamedDownloads() as ReturnType<typeof zimageDownload>[],
   /** Thinking as the chat header's button last set it, by chat. */
   thinking: {} as Record<number, boolean>,
+  /** [0.6.0 C18] Per-chat thinking level as the header menu last set it, by chat. */
+  thinkingLevel: {} as Record<number, "short" | "medium" | "long" | null>,
+  browserKeepSignins: {} as Record<number, boolean>,
   /** The approval mode the chat header's menu last set, by chat. */
   approval: {} as Record<number, string>,
+  /** Model ref last chosen for a chat in preview mode. */
+  chatModel: {} as Record<number, string | null>,
+  /** Chats created during preview interaction (e.g. picking a model from the Welcome screen). */
+  createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
+
+// ---- Connect Part 1 (0.6.0 CN1) ----------------------------------------------------------------
+const connectFlag = new URLSearchParams(location.search).get("connect");
+let pairRequestEmitted = false;
+
+function previewQrMatrix(): { size: number; cells: string } {
+  // Deterministic 21x21 QR-like finder pattern so QrPicture draws crisp SVG rects in preview.
+  const size = 21;
+  const rows: string[] = [];
+  for (let y = 0; y < size; y++) {
+    let row = "";
+    for (let x = 0; x < size; x++) {
+      const inFinder = (fx: number, fy: number) => {
+        const dx = x - fx;
+        const dy = y - fy;
+        if (dx < 0 || dx > 6 || dy < 0 || dy > 6) return null;
+        if (dx === 0 || dx === 6 || dy === 0 || dy === 6) return "1";
+        if (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4) return "1";
+        return "0";
+      };
+      const f = inFinder(0, 0) ?? inFinder(14, 0) ?? inFinder(0, 14);
+      if (f !== null) {
+        row += f;
+      } else if (x === 6 || y === 6) {
+        row += (x + y) % 2 === 0 ? "1" : "0";
+      } else {
+        row += (x * 7 + y * 13 + (x ^ y)) % 3 === 0 ? "1" : "0";
+      }
+    }
+    rows.push(row);
+  }
+  return { size, cells: rows.join("") };
+}
+
+const PREVIEW_HOST_ID = "a1".repeat(32);
+const PREVIEW_GUEST_ID = "b2".repeat(32);
+
+const connectState = {
+  sharing: connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window" || connectFlag === "blocked",
+  name: "Workstation",
+  allowRemoteLoad: connectFlag === "paired" || connectFlag === "sharing",
+  autoStopMinutes: 1440,
+  keepAwake: false,
+  state:
+    connectFlag === "blocked"
+      ? ("blocked" as const)
+      : connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window"
+        ? ("ready" as const)
+        : ("off" as const),
+  blockedReason: connectFlag === "blocked" ? ("localNetwork" as const) : undefined,
+  devices:
+    connectFlag === "paired" || connectFlag === "unreachable"
+      ? [
+          {
+            id: PREVIEW_HOST_ID,
+            name: "Desk PC",
+            pairedAt: "2026-12-14T18:30:00Z",
+            canUseMine: false,
+            iUseTheirs: true,
+            link:
+              connectFlag === "unreachable"
+                ? { state: "unreachable" as const, loading: false, busyHere: false, queue: 0 }
+                : {
+                    state: "connected" as const,
+                    route: "lan" as const,
+                    model: { name: "Qwen3-32B-Q4_K_M", ctx: 32768 },
+                    loading: false,
+                    busyHere: false,
+                    queue: 0,
+                    canLoad: [
+                      { key: "qwen3-32b", name: "Qwen3-32B-Q4_K_M", sizeGb: 19.8 },
+                      { key: "gemma-4-26b", name: "Gemma-4-26B-A4B-Q4_K_M", sizeGb: 15.2 },
+                    ],
+                  },
+          },
+        ]
+      : connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window"
+        ? [
+            {
+              id: PREVIEW_GUEST_ID,
+              name: "MacBook Air",
+              pairedAt: "2026-12-15T09:15:00Z",
+              canUseMine: true,
+              iUseTheirs: false,
+              link: {
+                state: "connected" as const,
+                route: "lan" as const,
+                loading: false,
+                busyHere: false,
+                queue: 0,
+              },
+            },
+          ]
+        : [],
+  window:
+    connectFlag === "window"
+      ? {
+          qr: previewQrMatrix(),
+          code: "482 193",
+          expiresAt: Math.floor(Date.now() / 1000) + 300,
+        }
+      : undefined,
+  usingNow: connectFlag === "busy" ? [{ name: "MacBook Air" }] : [],
+  firstNoticeSeen: connectFlag !== null,
+};
+
+function connectStatusSnapshot() {
+  return {
+    sharing: connectState.sharing,
+    name: connectState.name,
+    allowRemoteLoad: connectState.allowRemoteLoad,
+    autoStopMinutes: connectState.autoStopMinutes,
+    keepAwake: connectState.keepAwake,
+    state: connectState.blockedReason ? "blocked" : connectState.sharing ? "ready" : "off",
+    ...(connectState.blockedReason ? { blockedReason: connectState.blockedReason } : {}),
+    devices: connectState.devices,
+    ...(connectState.window ? { window: connectState.window } : {}),
+    usingNow: connectState.usingNow,
+    firstNoticeSeen: connectState.firstNoticeSeen,
+  };
+}
 
 // ---- Voice (0.3.0) -----------------------------------------------------------------------------
 // Voice is opened from the sidebar's Voice button, or Ctrl+J. Its records are the fixtures of
@@ -1328,6 +1481,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { text: "Can you make the summary shorter and add a list of the main points?" };
     case "dictate_cancel":
       return null;
+    case "dictate_live_start":
+      if (!dictate.installed) throw DICTATE_ERRORS.noModel;
+      return null;
+    case "dictate_live_append":
+      return null;
+    case "dictate_live_commit":
+      if (!dictate.installed) throw DICTATE_ERRORS.noModel;
+      if (dictateFlag === "quiet") throw DICTATE_ERRORS.nothingHeard;
+      return { text: "Can you make the summary shorter and add a list of the main points?" };
+    case "dictate_live_cancel":
+      return null;
 
     // ---- the app shell and chat ------------------------------------------------------------
     case "app_info":
@@ -1367,23 +1531,106 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "list_chats": {
       const q = a.query ? String(a.query).toLowerCase() : "";
-      const found = q
-        ? CHATS.filter((c) => c.title.toLowerCase().includes(q))
-        : CHATS.map((c) => ({ ...c, snippet: null }));
+      const all = [
+        ...state.createdChats.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, snippet: null })),
+        ...CHATS.map((c) => ({ ...c, snippet: null })),
+      ];
+      const found = q ? all.filter((c) => c.title.toLowerCase().includes(q)) : all;
       // [0.5.0 A6] As the app answers: the most recent `limit` chats, 500 when none is given.
       return found.slice(0, typeof a.limit === "number" ? a.limit : 500);
     }
     case "count_chats":
       // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).
-      return CHATS.length;
+      return CHATS.length + state.createdChats.length;
+    case "create_chat": {
+      const now = Date.now();
+      const id = 9000 + state.createdChats.length + 1;
+      const modelRef = typeof a.modelRef === "string" ? a.modelRef : null;
+      const created = { id, title: "New chat", updatedAt: now, modelRef };
+      state.createdChats.unshift(created);
+      state.chatModel[id] = modelRef;
+      const computer =
+        modelRef && modelRef.startsWith("provider:9")
+          ? { name: connectState.devices.find((d) => d.iUseTheirs)?.name ?? "Desk PC", route: "lan" as const }
+          : undefined;
+      return {
+        id,
+        title: created.title,
+        modelRef,
+        systemPrompt: null,
+        leafMessageId: null,
+        createdAt: now,
+        updatedAt: now,
+        thinking: true,
+        thinkingLevel: null,
+        ...(computer ? { computer } : {}),
+      };
+    }
+    case "set_chat_model": {
+      const id = Number(a.chatId);
+      state.chatModel[id] = typeof a.modelRef === "string" ? a.modelRef : null;
+      return null;
+    }
     case "get_chat": {
       const id = Number(a.chatId ?? a.id);
-      const detail = chatFor(id);
-      return { ...detail, chat: { ...detail.chat, thinking: state.thinking[id] ?? false, ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}) } };
+      const created = state.createdChats.find((c) => c.id === id);
+      const detail = created
+        ? {
+            chat: {
+              id: created.id,
+              title: created.title,
+              modelRef: created.modelRef,
+              systemPrompt: null,
+              leafMessageId: null,
+              createdAt: created.updatedAt,
+              updatedAt: created.updatedAt,
+              thinking: true,
+              thinkingLevel: null,
+            },
+            messages: [],
+          }
+        : chatFor(id);
+      const modelRef = id in state.chatModel ? state.chatModel[id] : detail.chat.modelRef;
+      const thinking = state.thinking[id] ?? detail.chat.thinking ?? true;
+      const thinkingLevel =
+        id in state.thinkingLevel ? state.thinkingLevel[id] : (detail.chat.thinkingLevel ?? null);
+      const isComputerRef = typeof modelRef === "string" && modelRef.startsWith("provider:9");
+      const computer =
+        isComputerRef || (connectFlag === "paired" && !(id in state.chatModel))
+          ? { name: connectState.devices.find((d) => d.iUseTheirs)?.name ?? "Desk PC", route: "lan" as const }
+          : undefined;
+      return {
+        ...detail,
+        chat: {
+          ...detail.chat,
+          modelRef,
+          thinking,
+          thinkingLevel: thinking ? thinkingLevel : null,
+          browserKeepSignins: Boolean(state.browserKeepSignins[id]),
+          ...(cloudChats ? { cloudHost: "openrouter.ai" } : {}),
+          ...(computer ? { computer } : {}),
+        },
+      };
     }
     case "set_chat_thinking":
       state.thinking[Number(a.chatId)] = Boolean(a.on);
+      if (!a.on) state.thinkingLevel[Number(a.chatId)] = null;
       return null;
+    case "set_chat_thinking_level": {
+      const id = Number(a.chatId);
+      const level = a.level as "off" | "short" | "medium" | "long" | null;
+      if (level === "off") {
+        state.thinking[id] = false;
+        state.thinkingLevel[id] = null;
+      } else if (level === "short" || level === "medium" || level === "long") {
+        state.thinking[id] = true;
+        state.thinkingLevel[id] = level;
+      } else {
+        state.thinking[id] = true;
+        state.thinkingLevel[id] = null;
+      }
+      return null;
+    }
     // A message sent, or Regenerate: the reply is written piece by piece (mock/chats.ts).
     case "send_message":
       return writeReply(Number(a.chatId), String(a.text ?? ""), a.onEvent);
@@ -1418,10 +1665,51 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return `data:image/jpeg;base64,${btoa(binary)}`;
     }
     case "runtime_status":
-      return loadedFlag === "long" ? LOADED_LONG : RUNTIME;
-    case "list_model_options":
-      // [0.4.0] `?cantopen=1`: the first model is a catalog model and has its catalog's name.
-      return cantOpen ? MODEL_OPTIONS.map((o, i) => (i === 0 ? { ...o, friendlyName: "Qwen3 8B" } : o)) : MODEL_OPTIONS;
+      return previewRuntime ?? (loadedFlag === "long" ? LOADED_LONG : RUNTIME);
+    case "load_local_model":
+      if (loadFlag === "progress") {
+        const path = String(a.path ?? "");
+        const opt = MODEL_OPTIONS.find((o) => o.ref === `local:${path}`);
+        previewRuntime = {
+          ...RUNTIME,
+          state: "starting" as const,
+          modelPath: path,
+          modelName: opt?.label ?? path.split("/").pop() ?? path,
+          progress: 0.45,
+          loadStage: { kind: "readingModel" as const },
+        };
+        void emit("runtime-status", previewRuntime);
+      }
+      return null;
+    case "list_model_options": {
+      const speed = speedtestFlag ? PREVIEW_MEASURED_SPEEDS.multi : PREVIEW_MEASURED_SPEEDS.single;
+      const computerOptions = connectState.devices
+        .filter((d) => d.iUseTheirs)
+        .map((d, idx) => ({
+          ref: `provider:${900 + idx}:`,
+          label:
+            d.link.state === "connected" && d.link.model
+              ? `${d.link.model.name} — on ${d.name}`
+              : d.name,
+          source: "computer" as const,
+          contextLength: d.link.state === "connected" ? (d.link.model?.ctx ?? null) : null,
+          deviceId: d.id,
+          computerName: d.name,
+          ...(d.link.state !== "connected"
+            ? { disabledReason: "Can't be reached" }
+            : !d.link.model
+              ? { disabledReason: "No model loaded" }
+              : {}),
+        }));
+      return [
+        ...MODEL_OPTIONS.map((o, i) => ({
+          ...o,
+          ...(i === 0 && cantOpen ? { friendlyName: "Qwen3 8B" } : {}),
+          ...(i === 0 ? { measuredSpeed: speed } : {}),
+        })),
+        ...computerOptions,
+      ];
+    }
     case "pending_approvals":
       return [];
     case "running_turn":
@@ -1443,8 +1731,27 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       return null;
     }
-    case "list_installed_models":
-      return cantOpen ? [...INSTALLED_CHAT_MODELS, INSTALLED_CANT_OPEN] : INSTALLED_CHAT_MODELS;
+    case "list_installed_models": {
+      const speed = speedtestFlag ? PREVIEW_MEASURED_SPEEDS.multi : PREVIEW_MEASURED_SPEEDS.single;
+      const base = INSTALLED_CHAT_MODELS.map((m, i) =>
+        i === 0
+          ? {
+              ...m,
+              measuredSpeed: speed,
+              ...(speedupFlag === "offered"
+                ? {
+                    speedupOffer: {
+                      repoPath: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+                      fileName: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+                      size: 952_000_000,
+                    },
+                  }
+                : {}),
+            }
+          : m,
+      );
+      return cantOpen ? [...base, INSTALLED_CANT_OPEN] : base;
+    }
     // Models -> Browse and Compare (`?cantopen=1`); without the flag they answer nothing, as before.
     case "hub_search":
       return cantOpen ? searchPage() : null;
@@ -1470,6 +1777,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "remove_agent_browser":
       agentBrowser.installed = null;
       return null;
+    case "set_chat_browser_keep_signins":
+      state.browserKeepSignins[Number(a.chatId)] = Boolean(a.keep);
+      return null;
+    case "clear_browser_signins":
+      return null;
     case "set_browser_settings":
       agentBrowser.settings = { ...agentBrowser.settings, ...a.settings };
       return null;
@@ -1484,6 +1796,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_providers":
       return [
         { id: 1, name: "OpenRouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", hasApiKey: true, enabled: true, cloud: true },
+        ...connectState.devices
+          .filter((d) => d.iUseTheirs)
+          .map((d, idx) => ({
+            id: 900 + idx,
+            name: d.name,
+            kind: "computer",
+            baseUrl: "http://127.0.0.1:41234/v1",
+            hasApiKey: true,
+            enabled: true,
+            cloud: false,
+            computer: true,
+          })),
       ];
     // [0.5.0 A7] No server in the preview turns the tools down unless `?toolsrefused=1` says so (that
     // chat's model); forgetting one that is not remembered changes nothing, as in the app. *Try tools
@@ -1499,17 +1823,31 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         {
           kind: "vulkan",
           source: "bundled",
-          build: "b12774",
+          build: "b12977",
           available: true,
           devices: [
             { name: "Vulkan0", description: "AMD Radeon RX 7600", totalMib: 8192, freeMib: 7420 },
           ],
           error: null,
         },
+        ...(speedtestFlag
+          ? [
+              {
+                kind: "rocm",
+                source: "download",
+                build: "lemonade-b1409",
+                available: true,
+                devices: [
+                  { name: "ROCm0", description: "AMD Radeon RX 7600", totalMib: 8192, freeMib: 7420 },
+                ],
+                error: null,
+              },
+            ]
+          : []),
         {
           kind: "cpu",
           source: "bundled",
-          build: "b12774",
+          build: "b12977",
           available: true,
           devices: [
             { name: "CPU", description: "AMD Ryzen 7 7800X3D (16 threads)", totalMib: 32768, freeMib: 21504 },
@@ -1778,7 +2116,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
     case "run_diagnostics":
       return {
-        text: "Backends found:\n- vulkan (bundled b12774): Vulkan0 — AMD Radeon RX 7600 (8,192 MiB)\n- cpu (bundled b12774): 16 threads\n\nTimed generation (Qwen3-8B-Q4_K_M.gguf):\n- vulkan: 68.4 tokens/s\n- cpu: 11.2 tokens/s\n",
+        text: "Backends found:\n- vulkan (bundled b12977): Vulkan0 — AMD Radeon RX 7600 (8,192 MiB)\n- cpu (bundled b12977): 16 threads\n\nTimed generation (Qwen3-8B-Q4_K_M.gguf):\n- vulkan: 68.4 tokens/s\n- cpu: 11.2 tokens/s\n",
         savedTo: "/home/me/.local/share/harnessUI/logs/diagnostics-2026-12-15.txt",
       };
     case "open_logs_folder":
@@ -1873,9 +2211,18 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     // Who uses the loaded model, for the waiting line (`?wait=line`): one reply being written.
     case "model_busy":
-      return { chatTurns: 1, modelChecks: 0, otherApps: 0 };
+      return { chatTurns: 1, modelChecks: 0, otherApps: 0, pairedComputers: connectFlag === "busy" ? 1 : 0 };
     // Read by the chat screen; nothing on the screens taken depends on them.
     case "share_status":
+      return {
+        enabled: false,
+        port: null,
+        listening: false,
+        error: null,
+        refused: 0,
+        inUse: false,
+        modelCtx: 32768,
+      };
     case "git_info":
       return null;
     // [0.5.0 D1.1] Settings for this model, with `?modelsettings=1`: the facts for the saved choices, or
@@ -1886,6 +2233,189 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return modelSettingsOn ? saveModelOverrides(String(args?.path), args?.overrides as ModelLoadSettings) : null;
     case "reset_model_load_settings":
       return modelSettingsOn ? resetModelOverrides(String(args?.path)) : null;
+    case "download_speedup_file":
+      markPreviewSpeedupDownloaded();
+      return "speedup-group";
+    case "forget_unreadable_speedup_file":
+      forgetPreviewSpeedupUnreadable();
+      return true;
+    case "test_engine_speeds": {
+      if (speedtestFlag === "running") {
+        void emit("engine-speed-progress", { backend: "vulkan", step: 1, total: 2 });
+        return await new Promise((resolve) => {
+          cancelPreviewSpeedtest = () => {
+            cancelPreviewSpeedtest = null;
+            resolve({
+              path: String(a.path ?? ""),
+              results: [],
+              repliesVerdict: { kind: "none" },
+              readingVerdict: { kind: "none" },
+              stopped: true,
+            });
+          };
+        });
+      }
+      void emit("engine-speed-progress", { backend: "vulkan", step: 1, total: 2 });
+      void emit("engine-speed-progress", { backend: "rocm", step: 2, total: 2 });
+      return {
+        path: String(a.path ?? ""),
+        results: [
+          { backend: "vulkan", replyTps: 48.0, promptTps: 410.0 },
+          { backend: "rocm", replyTps: 56.0, promptTps: 520.0 },
+        ],
+        repliesVerdict: { kind: "faster", engine: "rocm", percent: 17 },
+        readingVerdict: { kind: "faster", engine: "rocm", percent: 27 },
+        stopped: false,
+      };
+    }
+    case "stop_engine_speed_test":
+      cancelPreviewSpeedtest?.();
+      return null;
+    case "list_network_contacts": {
+      if (new URLSearchParams(location.search).get("contacts") === "empty") return [];
+      const now = Date.now();
+      return [
+        {
+          atMs: now - 120_000,
+          reason: "ModelSearchAndDownload",
+          scheme: "https",
+          host: "huggingface.co",
+          port: 443,
+          count: 3,
+        },
+        {
+          atMs: now - 540_000,
+          reason: "UpdateCheck",
+          scheme: "https",
+          host: "github.com",
+          port: 443,
+          count: 1,
+        },
+        {
+          atMs: now - 900_000,
+          reason: "ReadingSources",
+          scheme: "https",
+          host: "docs.example-very-long-documentation-host-name.org",
+          port: 443,
+          count: 2,
+        },
+      ];
+    }
+    // [0.6.0 CN1] Connect Part 1 commands (Settings → My computers, pairing, remote load).
+    case "connect_status":
+      if (connectFlag === "pair-request" && !pairRequestEmitted) {
+        pairRequestEmitted = true;
+        window.setTimeout(() => {
+          void emit("connect:pair-request", { name: "MacBook Air", check: "42 91" });
+        }, 120);
+      }
+      return connectStatusSnapshot();
+    case "set_connect_sharing": {
+      connectState.sharing = Boolean(a.on);
+      connectState.firstNoticeSeen = true;
+      if (!connectState.sharing) connectState.usingNow = [];
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
+    case "set_connect_name": {
+      const cleaned = String(a.name ?? "").trim();
+      if (!cleaned) {
+        throw { code: "bad_request", message: "Give this computer a name.", nextStep: "", detail: "" };
+      }
+      connectState.name = cleaned;
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
+    case "set_connect_options": {
+      const patch = (a.options ?? a) as { allowRemoteLoad?: boolean; autoStopMinutes?: number; keepAwake?: boolean };
+      if (typeof patch.allowRemoteLoad === "boolean") connectState.allowRemoteLoad = patch.allowRemoteLoad;
+      if (typeof patch.autoStopMinutes === "number") connectState.autoStopMinutes = patch.autoStopMinutes;
+      if (typeof patch.keepAwake === "boolean") connectState.keepAwake = patch.keepAwake;
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
+    case "connect_stop_now": {
+      connectState.sharing = false;
+      connectState.usingNow = [];
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
+    case "connect_pair_open": {
+      connectState.firstNoticeSeen = true;
+      connectState.window = {
+        qr: previewQrMatrix(),
+        code: "482 193",
+        expiresAt: Math.floor(Date.now() / 1000) + 300,
+      };
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return connectState.window;
+    }
+    case "connect_pair_cancel": {
+      connectState.window = undefined;
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return null;
+    }
+    case "connect_pair_answer": {
+      const accepted = Boolean(a.accept);
+      void emit("connect:pair-result", {
+        ok: accepted,
+        ...(accepted ? { name: "MacBook Air" } : { reason: "declined" }),
+      });
+      return null;
+    }
+    case "connect_pair_list_nearby":
+      return [{ id: PREVIEW_HOST_ID, name: "Desk PC" }];
+    case "connect_pair_with_qr":
+    case "connect_pair_with_code": {
+      const res = { ok: true, name: "Desk PC", check: "42 91" };
+      void emit("connect:pair-result", res);
+      return res;
+    }
+    case "connect_scan_begin":
+    case "connect_scan_end":
+      return null;
+    case "connect_scan_frame":
+      return { text: null };
+    case "connect_remove": {
+      const id = String(a.id ?? "");
+      connectState.devices = connectState.devices.filter((d) => d.id !== id);
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
+    case "connect_set_device_allowed": {
+      const id = String(a.id ?? "");
+      connectState.devices = connectState.devices.map((d) =>
+        d.id === id
+          ? {
+              ...d,
+              ...(typeof a.canUseMine === "boolean" ? { canUseMine: a.canUseMine } : {}),
+              ...(typeof a.iUseTheirs === "boolean" ? { iUseTheirs: a.iUseTheirs } : {}),
+            }
+          : d,
+      );
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
+    case "connect_load_on": {
+      const id = String(a.id ?? "");
+      const key = String(a.key ?? "");
+      const dev = connectState.devices.find((d) => d.id === id);
+      const chosen = dev?.link.canLoad?.find((c) => c.key === key);
+      if (dev && chosen && dev.link.state === "connected") {
+        dev.link = { ...dev.link, model: { name: chosen.name, ctx: 32768 } };
+        void emit("connect:status", connectStatusSnapshot());
+        return { ok: true };
+      }
+      return { ok: false, reason: "not_allowed" };
+    }
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

@@ -3,9 +3,96 @@ tauri-driver. See e2e/README.md."""
 
 import http.client
 import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def app_path(
+    env: dict[str, str] | None = None,
+    root: pathlib.Path = ROOT,
+    platform: str | None = None,
+) -> str:
+    """Returns the debug app path (`APP_BIN`, else `target/debug/app` or `app.exe` on Windows)."""
+    source = os.environ if env is None else env
+    explicit = source.get("APP_BIN", "").strip()
+    if explicit:
+        return explicit
+    plat = sys.platform if platform is None else platform
+    binary = "app.exe" if plat.startswith("win") else "app"
+    return str(root / "target" / "debug" / binary)
+
+
+def native_driver(
+    env: dict[str, str] | None = None,
+    platform: str | None = None,
+    which=shutil.which,
+) -> str:
+    """Finds the OS WebDriver binary for `tauri-driver --native-driver`."""
+    source = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    if plat.startswith("win"):
+        for key in ("MSEDGEDRIVER", "NATIVE_DRIVER"):
+            val = source.get(key, "").strip()
+            if val:
+                return val
+        found = which("msedgedriver.exe") or which("msedgedriver")
+        if found:
+            return found
+        for key in ("EDGEWEBDRIVER", "EdgeWebDriver"):
+            folder = source.get(key, "").strip()
+            if folder:
+                return str(pathlib.Path(folder) / "msedgedriver.exe")
+        return "msedgedriver.exe"
+    explicit = source.get("WEBKIT_WEBDRIVER", "").strip()
+    if explicit:
+        return explicit
+    return which("WebKitWebDriver") or "WebKitWebDriver"
+
+
+def tauri_capabilities(
+    application: str | None = None,
+    *,
+    env: dict[str, str] | None = None,
+    root: pathlib.Path = ROOT,
+    platform: str | None = None,
+) -> dict:
+    """Builds the WebDriver `alwaysMatch` capabilities naming the Tauri application."""
+    return {"tauri:options": {"application": application or app_path(env=env, root=root, platform=platform)}}
+
+
+def edge_attach_capabilities(debugger_address: str) -> dict:
+    """Builds Edge WebDriver capabilities to attach to an already-launched WebView2 app."""
+    return {
+        "browserName": "webview2",
+        "ms:edgeChromium": True,
+        "ms:edgeOptions": {"debuggerAddress": debugger_address},
+    }
+
+
+def start_driver(
+    port: int,
+    env: dict[str, str],
+    log,
+    *,
+    native: str | None = None,
+    driver_bin: str | None = None,
+) -> subprocess.Popen:
+    """Starts `tauri-driver` on `port` wired to the OS native WebDriver."""
+    exe = driver_bin or shutil.which("tauri-driver") or ("tauri-driver.exe" if sys.platform.startswith("win") else "tauri-driver")
+    return subprocess.Popen(
+        [exe, "--port", str(port), "--native-driver", native or native_driver(env)],
+        env=env,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    )
 
 
 class WebDriverError(Exception):
@@ -44,6 +131,15 @@ class Session:
             self._req("DELETE", self._s(""))
         except Exception:
             pass
+
+    def window_handles(self) -> list[str]:
+        return list(self._req("GET", self._s("/window/handles")) or [])
+
+    def switch_to_window(self, handle: str) -> None:
+        self._req("POST", self._s("/window"), {"handle": handle})
+
+    def current_url(self) -> str:
+        return str(self._req("GET", self._s("/url")) or "")
 
     def execute(self, script: str, *args):
         return self._req("POST", self._s("/execute/sync"), {"script": script, "args": list(args)})
@@ -133,21 +229,35 @@ class Session:
         """A real pointer click on `el` (as `find` returned it). A click refused because a
         dialog or menu that is closing still covers the element (its fade-out ends later on a
         busy machine) is tried again, with the element found afresh, until nothing covers it,
-        for up to `wait` seconds; a refused click sends no events, so none is doubled. Only
-        then, or for any other refusal (off screen), a DOM click: that reaches click handlers
-        only, and menu triggers and tabs act when the pointer goes down, so a covered click
-        that fell straight back to it did nothing."""
+        for up to `wait` seconds; a refused click sends no events, so none is doubled. If the
+        element is scrolled outside its scroll container (for example a lower Settings section
+        tab), scroll it into view once and retry the real pointer click before falling back to a
+        DOM click (menu triggers and tabs act on pointer down, not DOM click)."""
         end = time.time() + wait
+        scrolled = False
         while True:
             try:
                 self.click(next(iter(el.values())))
                 return
             except WebDriverError as e:
-                if "element click intercepted" not in str(e) or time.time() >= end:
-                    self.execute("arguments[0].click();", el)
-                    return
-            time.sleep(0.2)
-            el = find() or el
+                if "element click intercepted" in str(e) and time.time() < end:
+                    time.sleep(0.2)
+                    el = find() or el
+                    continue
+                if not scrolled:
+                    scrolled = True
+                    try:
+                        self.execute(
+                            "arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});",
+                            el,
+                        )
+                        time.sleep(0.1)
+                        el = find() or el
+                        continue
+                    except WebDriverError:
+                        pass
+                self.execute("arguments[0].click();", el)
+                return
 
     def click_button(self, label: str, timeout: float = 20):
         """Clicks (with a real pointer click) the first visible button or menu item whose
@@ -158,7 +268,7 @@ class Session:
                 """
                 const label = arguments[0];
                 const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
-                return [...document.querySelectorAll('button,[role=menuitem],[role=menuitemradio],[role=radio],[role=option]')]
+                return [...document.querySelectorAll('button,[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=radio],[role=option]')]
                   .find(b => visible(b) && ((b.innerText || '').includes(label) || (b.getAttribute('aria-label') || '') === label)) || null;
                 """,
                 label,
@@ -170,25 +280,56 @@ class Session:
 
 
 def settings_tab(s, tab: str):
-    """Opens section `tab` of the open Settings dialog and waits until it shows. The tab is
-    found by its text among the dialog's own tabs and given a real pointer click: a button
-    elsewhere can carry the same name (the sidebar's Studio button comes first in the page and
-    sits under the dialog's overlay, where `click_button` would fall back to a DOM click on
-    it)."""
+    """Opens section `tab` of the open Settings dialog and waits until it shows. In wide windows
+    the tab is found among the dialog's own tabs, scrolled into view and given a real pointer
+    click; below 800 px (`max-[800px]:hidden`, B15.3) the list gives way to the `Settings section`
+    drop-down, which this helper opens instead."""
 
-    def find():
-        el = s.execute(
-            """
-            return [...document.querySelectorAll(
-              '[role=dialog] [role=tablist][aria-label="Settings sections"] [role=tab]')]
-              .find(t => t.innerText.trim() === arguments[0]) || null;
-            """,
-            tab,
-        )
-        return el or False
+    hidden = s.execute(
+        """
+        const list = document.querySelector('[role=dialog] [role=tablist][aria-label="Settings sections"]');
+        return !list || list.getBoundingClientRect().width < 1;
+        """
+    )
+    if hidden:
+        def find_combo():
+            return s.execute(
+                """
+                return document.querySelector('[role=dialog] [data-settings-picker] [role=combobox]') || null;
+                """
+            ) or False
 
-    el = s.wait_for(find, 10, f"settings tab {tab!r}")
-    s._pointer_click(find, el)
+        combo = s.wait_for(find_combo, 10, "Settings section combobox")
+        s._pointer_click(find_combo, combo)
+
+        def find_option():
+            return s.execute(
+                """
+                return [...document.querySelectorAll('[role=listbox] [role=option]')]
+                  .find(o => o.innerText.trim() === arguments[0]) || null;
+                """,
+                tab,
+            ) or False
+
+        opt = s.wait_for(find_option, 10, f"settings option {tab!r}")
+        s._pointer_click(find_option, opt)
+    else:
+        def find():
+            el = s.execute(
+                """
+                return [...document.querySelectorAll(
+                  '[role=dialog] [role=tablist][aria-label="Settings sections"] [role=tab]')]
+                  .find(t => t.innerText.trim() === arguments[0]) || null;
+                """,
+                tab,
+            )
+            return el or False
+
+        el = s.wait_for(find, 10, f"settings tab {tab!r}")
+        s.execute("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", el)
+        time.sleep(0.1)
+        s._pointer_click(find, el)
+
     # The page must really open, or a script would pass without loading it.
     s.wait_for(
         lambda: s.execute(

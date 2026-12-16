@@ -207,6 +207,9 @@ pub struct ChatTools {
     /// tested settings (`evals::profile`) do not change it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thinking_chosen: bool,
+    /// [0.6.0 C18] Per-chat thinking level (`short`, `medium`, `long`); left out when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<agent::ThinkingLimit>,
     /// [0.0.4 tool selection] Tools the model has been shown in this chat (`tool_select.rs`):
     /// once shown, a tool stays in the list for the chat, so the list only grows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -215,6 +218,10 @@ pub struct ChatTools {
     /// last turn started; the next turn shows them when there is room.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub found: Vec<String>,
+    /// [0.6.0 E4.2] Use the saved browser profile on disk for this chat instead of a
+    /// memory-only browser context. Default false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser_keep_signins: bool,
 }
 
 /// "Allow for this chat" grants, per chat. They live in memory only: they end when the
@@ -1107,12 +1114,13 @@ struct MessageUsage {
 }
 
 enum Persist {
-    Message(HistoryMessage, MessageUsage),
+    Message(HistoryMessage, MessageUsage, Option<i64>),
     /// The end of a turn that stopped or failed before the model answered: the partial
     /// reply, so the chat shows what happened and the history stays valid.
     Final {
         text: String,
         reasoning: Option<String>,
+        thinking_ms: Option<i64>,
         status: store::MessageStatus,
         error: Option<Value>,
     },
@@ -1124,6 +1132,50 @@ enum Persist {
     Summary(String, Vec<i64>),
 }
 
+/// [0.6.0 C18.3] Monotonic stopwatch for one assistant message's thinking duration:
+/// first reasoning delta to first answer delta (or end of reasoning / stop if no answer).
+#[derive(Debug, Default)]
+struct ThinkingClock {
+    first_reasoning: Option<std::time::Instant>,
+    last_reasoning: Option<std::time::Instant>,
+    first_answer: Option<std::time::Instant>,
+}
+
+impl ThinkingClock {
+    fn on_reasoning_at(&mut self, now: std::time::Instant) {
+        self.first_reasoning.get_or_insert(now);
+        self.last_reasoning = Some(now);
+    }
+
+    fn on_answer_at(&mut self, now: std::time::Instant) {
+        if self.first_reasoning.is_some() {
+            self.first_answer.get_or_insert(now);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.first_reasoning = None;
+        self.last_reasoning = None;
+        self.first_answer = None;
+    }
+
+    fn finish_message(&mut self) -> Option<i64> {
+        let start = self.first_reasoning?;
+        let end = self.first_answer.or(self.last_reasoning)?;
+        let ms = i64::try_from(end.saturating_duration_since(start).as_millis()).ok();
+        self.reset();
+        ms
+    }
+
+    fn finish_stopped_at(&mut self, stop: std::time::Instant) -> Option<i64> {
+        let start = self.first_reasoning?;
+        let end = self.first_answer.unwrap_or(stop);
+        let ms = i64::try_from(end.saturating_duration_since(start).as_millis()).ok();
+        self.reset();
+        ms
+    }
+}
+
 struct AppSink {
     channel: Channel<TurnStreamEvent>,
     persist: tokio::sync::mpsc::UnboundedSender<Persist>,
@@ -1133,11 +1185,13 @@ struct AppSink {
     started: Mutex<HashMap<String, CallRecord>>,
     /// Text and reasoning streamed since the last stored message.
     partial: Mutex<(String, String)>,
+    /// [0.6.0 C18.3] Monotonic thinking timer for the message being streamed.
+    thinking_clock: Mutex<ThinkingClock>,
     /// The last stored message is an assistant answer (no tool calls).
     answered: std::sync::atomic::AtomicBool,
     /// The agent loop's end-of-turn placeholder, held back until the turn's status is
     /// known (see [`ending`]).
-    filler: Mutex<Option<(HistoryMessage, MessageUsage)>>,
+    filler: Mutex<Option<(HistoryMessage, MessageUsage, Option<i64>)>>,
     deltas: Mutex<DeltaBuffer>,
     shared: Arc<TurnShared>,
 }
@@ -1396,12 +1450,22 @@ impl TurnSink for AppSink {
                     .store(budget.result_cap as usize, Ordering::Relaxed);
             }
             TurnEvent::ContentDelta { text } => {
+                if !text.is_empty()
+                    && let Ok(mut clock) = self.thinking_clock.lock()
+                {
+                    clock.on_answer_at(std::time::Instant::now());
+                }
                 if let Ok(mut p) = self.partial.lock() {
                     p.0.push_str(&text);
                 }
                 self.buffer_delta(&text, false);
             }
             TurnEvent::ReasoningDelta { text } => {
+                if !text.is_empty()
+                    && let Ok(mut clock) = self.thinking_clock.lock()
+                {
+                    clock.on_reasoning_at(std::time::Instant::now());
+                }
                 if let Ok(mut p) = self.partial.lock() {
                     p.1.push_str(&text);
                 }
@@ -1411,20 +1475,36 @@ impl TurnSink for AppSink {
                 if let Ok(mut p) = self.partial.lock() {
                     *p = Default::default();
                 }
+                if let Ok(mut clock) = self.thinking_clock.lock() {
+                    clock.reset();
+                }
                 send(TurnStreamEvent::Discarded)
             }
             TurnEvent::MessageCompleted { message } if is_end_filler(&message) => {
                 // Held back: whether it is stored depends on how the turn ended, and the
                 // text streamed so far must survive for the error or stopped message.
                 let usage = self.last_usage.lock().map(|u| *u).unwrap_or_default();
+                let thinking_ms = self
+                    .thinking_clock
+                    .lock()
+                    .ok()
+                    .and_then(|mut c| c.finish_message());
                 if let Ok(mut f) = self.filler.lock() {
-                    *f = Some((message, usage));
+                    *f = Some((message, usage, thinking_ms));
                 }
             }
             TurnEvent::MessageCompleted { message } => {
                 if let Ok(mut p) = self.partial.lock() {
                     *p = Default::default();
                 }
+                let thinking_ms = if message.role == Role::Assistant {
+                    self.thinking_clock
+                        .lock()
+                        .ok()
+                        .and_then(|mut c| c.finish_message())
+                } else {
+                    None
+                };
                 let answered = message.role == Role::Assistant
                     && !message
                         .parts
@@ -1432,7 +1512,9 @@ impl TurnSink for AppSink {
                         .any(|p| matches!(p, Part::ToolCalls(_)));
                 self.answered.store(answered, Ordering::Relaxed);
                 let usage = self.last_usage.lock().map(|u| *u).unwrap_or_default();
-                let _ = self.persist.send(Persist::Message(message, usage));
+                let _ = self
+                    .persist
+                    .send(Persist::Message(message, usage, thinking_ms));
             }
             TurnEvent::ToolCallStarted { call } => {
                 if let Ok(mut current) = self.shared.current_call.lock() {
@@ -1538,7 +1620,7 @@ async fn persist_loop(
     let state = state_app.state::<AppState>();
     while let Some(p) = rx.recv().await {
         match p {
-            Persist::Message(msg, usage) => {
+            Persist::Message(msg, usage, thinking_ms) => {
                 let role = store_role(msg.role);
                 let inserted = state
                     .store
@@ -1559,7 +1641,9 @@ async fn persist_loop(
                         if role == store::Role::Assistant {
                             state.checkpoints.set_first_message(chat_id.0, id.0);
                         }
-                        if role == store::Role::Assistant && usage.prompt_tokens.is_some() {
+                        if role == store::Role::Assistant
+                            && (usage.prompt_tokens.is_some() || thinking_ms.is_some())
+                        {
                             let _ = state
                                 .store
                                 .update_message(
@@ -1568,6 +1652,7 @@ async fn persist_loop(
                                         tokens_per_second: usage.tokens_per_second,
                                         prompt_tokens: usage.prompt_tokens,
                                         completion_tokens: usage.completion_tokens,
+                                        thinking_ms,
                                         ..Default::default()
                                     },
                                 )
@@ -1584,6 +1669,7 @@ async fn persist_loop(
             Persist::Final {
                 text,
                 reasoning,
+                thinking_ms,
                 status,
                 error,
             } => {
@@ -1604,13 +1690,14 @@ async fn persist_loop(
                     Ok(id) => {
                         parent = id;
                         state.checkpoints.set_first_message(chat_id.0, id.0);
-                        if error.is_some() {
+                        if error.is_some() || thinking_ms.is_some() {
                             let _ = state
                                 .store
                                 .update_message(
                                     id,
                                     store::MessagePatch {
                                         error,
+                                        thinking_ms,
                                         ..Default::default()
                                     },
                                 )
@@ -1846,11 +1933,23 @@ pub(crate) async fn assemble(
     input.tool_guide = Some(tool_guide); // [0.0.7] used only when tools are on
     let chat_prefs: ChatTools =
         serde_json::from_value(req.chat.tool_prefs.clone()).unwrap_or_default();
+    // [0.6.0 E4.2] Tell the browser server whether this chat uses the saved profile on
+    // disk or its own memory-only browser context.
+    if turn && let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
+        browser
+            .0
+            .set_keep_signins(chat_id.0, chat_prefs.browser_keep_signins);
+    }
     input.thinking = !chat_prefs.thinking_off;
-    // [0.0.6] "How long it may think": the local model's own choice, else the defaults for
-    // all models; a limit on each request, read again for every turn.
+    // [0.6.0 C18] Per-chat thinking level wins for every model (local or endpoint); without
+    // one, a local model uses its own/default setting and an endpoint gets no limit.
+    input.thinking_limit =
+        resolve_turn_thinking_limit(&state.store, &req.model_ref, &chat_prefs).await;
+    // [0.6.0 C17] "How it answers": per-model temperature and Avoid repeating for local models,
+    // applied before Model check's profile so a chosen temperature wins over the profile.
     if let Some(path) = req.model_ref.strip_prefix("local:") {
-        input.thinking_limit = crate::load_settings::thinking_for(&state, path).await;
+        let sampling = crate::load_settings::sampling_for(&state, path).await;
+        apply_local_sampling(&req.model_ref, &sampling, &mut input);
     }
     crate::evals::profile::apply_to_turn(&state, &req.model_ref, &chat_prefs, &mut input).await; // [0.0.4 profile]
     input.system_prompt = req
@@ -2036,6 +2135,7 @@ pub async fn run(
         last_usage: Mutex::new(MessageUsage::default()),
         started: Mutex::new(HashMap::new()),
         partial: Mutex::new(Default::default()),
+        thinking_clock: Mutex::new(ThinkingClock::default()),
         answered: std::sync::atomic::AtomicBool::new(false),
         filler: Mutex::new(None),
         deltas: Mutex::new(DeltaBuffer::default()),
@@ -2107,16 +2207,34 @@ pub async fn run(
         filler.is_some(),
     ) {
         Ending::Final(status) => {
+            let thinking_ms = if partial_reasoning.is_empty() {
+                None
+            } else {
+                sink.thinking_clock
+                    .lock()
+                    .ok()
+                    .and_then(|mut c| c.finish_stopped_at(std::time::Instant::now()))
+            };
             let error = match &outcome.status {
-                agent::turn::TurnStatus::Failed { code, message } => serde_json::to_value(
-                    failed_turn_error(code, message, &partial_text, local_endpoint),
-                )
-                .ok(),
+                agent::turn::TurnStatus::Failed { code, message } => {
+                    let app_err = match computer_turn_context(app, &req.model_ref).await {
+                        Some((computer_name, cutoff_cause)) => failed_turn_error_for_computer(
+                            code,
+                            message,
+                            &partial_text,
+                            &computer_name,
+                            cutoff_cause,
+                        ),
+                        None => failed_turn_error(code, message, &partial_text, local_endpoint),
+                    };
+                    serde_json::to_value(app_err).ok()
+                }
                 _ => None,
             };
             let _ = sink.persist.send(Persist::Final {
                 text: partial_text,
                 reasoning: (!partial_reasoning.is_empty()).then_some(partial_reasoning),
+                thinking_ms,
                 status,
                 error,
             });
@@ -2126,8 +2244,10 @@ pub async fn run(
             let _ = sink.persist.send(Persist::MarkStopped);
         }
         Ending::StoreFiller => {
-            if let Some((message, usage)) = filler {
-                let _ = sink.persist.send(Persist::Message(message, usage));
+            if let Some((message, usage, thinking_ms)) = filler {
+                let _ = sink
+                    .persist
+                    .send(Persist::Message(message, usage, thinking_ms));
             }
         }
         Ending::Nothing => {}
@@ -2186,6 +2306,86 @@ pub async fn run(
         message,
     });
     Ok(())
+}
+
+/// [0.6.0 CN1.8c] Checks whether `model_ref` targets a paired computer provider and, if so,
+/// returns `(computer_name, Option<CutOffCause>)` for the turn that just ended.
+async fn computer_turn_context(
+    app: &AppHandle,
+    model_ref: &str,
+) -> Option<(String, Option<crate::connect::tunnel::CutOffCause>)> {
+    let pid: i64 = model_ref
+        .strip_prefix("remote:")?
+        .split_once(':')?
+        .0
+        .parse()
+        .ok()?;
+    let state = app.try_state::<AppState>()?;
+    let provider = state
+        .store
+        .get_provider(store::ProviderId(pid))
+        .await
+        .ok()
+        .flatten()?;
+    if provider.kind != crate::connect::provider::COMPUTER_PROVIDER_KIND {
+        return None;
+    }
+    let connect = app.try_state::<std::sync::Arc<crate::connect::ConnectState>>()?;
+    if let Some((name, cause)) = connect.take_cutoff_cause(pid).await {
+        return Some((name, Some(cause)));
+    }
+    Some((provider.name, None))
+}
+
+/// [0.6.0 CN1.8c] Formats a failed turn error for a paired computer chat:
+/// - `computer_unreachable` gets `CONNECT.unreachableNext` (names "Regenerate");
+/// - other `computer_*` codes keep their plain message with no extra line;
+/// - broken stream after partial text keeps code `"cut_off"` (so A3 Continue shows), swapping the
+///   sentence to `modelChanged` or `stoppedThere` when the tunnel recorded one;
+/// - never mentions Settings → Endpoints.
+fn failed_turn_error_for_computer(
+    code: &str,
+    message: &str,
+    partial_text: &str,
+    computer_name: &str,
+    cutoff_cause: Option<crate::connect::tunnel::CutOffCause>,
+) -> AppError {
+    if !partial_text.trim().is_empty() && matches!(code, "network" | "decode") {
+        let words = match cutoff_cause {
+            Some(crate::connect::tunnel::CutOffCause::ModelChanged) => {
+                crate::connect::words::model_changed(computer_name)
+            }
+            Some(crate::connect::tunnel::CutOffCause::StoppedThere) => {
+                crate::connect::words::stopped_there(computer_name)
+            }
+            None => format!("The reply was cut off: the connection to {computer_name} was lost."),
+        };
+        return AppError::new(
+            "cut_off",
+            words,
+            "Choose Continue to pick up where it stopped, or regenerate to start again.",
+            message,
+        );
+    }
+    let next_step = match code {
+        "computer_unreachable" => crate::connect::words::UNREACHABLE_NEXT,
+        "computer_not_sharing"
+        | "computer_not_allowed"
+        | "computer_removed"
+        | "computer_newer"
+        | "computer_older"
+        | "computer_busy"
+        | "model_not_loaded"
+        | "model_loading" => "",
+        "keychain" | "unauthorized" => crate::connect::words::TUNNEL_KEY_MISSING,
+        "tools_do_not_fit" => "Switch off some tools for this chat.",
+        "context_full" | "context_overflow" => "Start a new chat.",
+        "output_limit" => "Ask for a shorter answer, or regenerate.",
+        "no_answer" => "Regenerate, or try a different model.",
+        "pinned_do_not_fit" => crate::pinned::next_step(false),
+        _ => crate::connect::words::UNREACHABLE_NEXT,
+    };
+    AppError::new(code, message, next_step, String::new())
 }
 
 /// [0.5.0 A3] The words under a reply that broke after some text arrived (see
@@ -2992,10 +3192,11 @@ mod tests {
         }
     }
 
-    /// [0.0.6] "How long it may think" is read in the shared assembly (so the Context tab
-    /// shows the request a turn sends), for a local model only, from its load settings,
-    /// before its tested settings are applied; a helper's input is a copy of the turn's.
-    /// (The assembly needs the running app, so this reads its source.)
+    /// [0.0.6, 0.6.0 C18] "How long it may think" is read in the shared assembly (so the Context
+    /// tab shows the request a turn sends) via `resolve_turn_thinking_limit` (per-chat level wins,
+    /// else a local model's load settings), before its tested settings are applied; a helper's
+    /// input is a copy of the turn's. (The assembly needs the running app, so this reads its
+    /// source.)
     #[test]
     fn the_thinking_limit_is_read_for_every_turn_of_a_local_model() {
         let source = include_str!("turns.rs").replace("\r\n", "\n");
@@ -3005,16 +3206,25 @@ mod tests {
         let end = start + source[start..].find("\n}\n").expect("end of assemble");
         let body = &source[start..end];
         let at = body
-            .find("input.thinking_limit = crate::load_settings::thinking_for(&state, path).await;")
+            .find("resolve_turn_thinking_limit(&state.store, &req.model_ref, &chat_prefs).await;")
             .expect("the limit is filled in the assembly");
-        let guard = body[..at]
-            .rfind("if let Some(path) = req.model_ref.strip_prefix(\"local:\") {")
-            .expect("for a local model");
-        assert!(!body[guard..at].contains('}'), "outside the local branch");
         let profile = body
             .find("crate::evals::profile::apply_to_turn(")
             .expect("tested settings");
         assert!(at < profile, "read after the tested settings");
+        let helper_start = source
+            .find("\npub(crate) async fn resolve_turn_thinking_limit(")
+            .expect("resolve_turn_thinking_limit");
+        let helper_end = helper_start
+            + source[helper_start..]
+                .find("\n}\n")
+                .expect("end of resolve_turn_thinking_limit");
+        let helper = &source[helper_start..helper_end];
+        assert!(
+            helper.contains("model_ref.strip_prefix(\"local:\")")
+                && helper.contains("crate::load_settings::thinking_with(store, path).await"),
+            "local models fall back to their load settings"
+        );
         let run = source.find("pub async fn run(").expect("run");
         let run = &source[run..run + source[run..].find("\n}\n").expect("end of run")];
         assert!(run.contains("let mut helper_input = input.clone();"));
@@ -3241,5 +3451,329 @@ mod tests {
             include_str!("../../src/lib/ipc.ts")
                 .contains("invoke<ApprovalRequest[]>(\"pending_approvals\")")
         );
+    }
+
+    fn test_turn_input(model: &str) -> agent::turn::TurnInput {
+        agent::turn::TurnInput::new(
+            Vec::new(),
+            agent::turn::ModelCaps::default(),
+            agent::turn::RequestTemplate {
+                model: model.into(),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn a_temperature_set_here_wins_over_the_profile() {
+        let mut input = test_turn_input("local");
+        let choice = crate::load_settings::SamplingChoice::with_temperature(Some(0.3), None);
+        apply_local_sampling("local:/models/qwen.gguf", &choice, &mut input);
+        let profile = crate::evals::profile::Defaults {
+            thinking: Some(true),
+            temperature: Some(0.9),
+        };
+        crate::evals::profile::apply_to_input(&mut input, Some(&profile), false);
+        assert_eq!(input.template.temperature, Some(0.3));
+    }
+
+    #[test]
+    fn a_temperature_reset_lets_the_profile_apply() {
+        let mut input = test_turn_input("local");
+        let choice = crate::load_settings::SamplingChoice::default();
+        apply_local_sampling("local:/models/qwen.gguf", &choice, &mut input);
+        let profile = crate::evals::profile::Defaults {
+            thinking: None,
+            temperature: Some(0.7),
+        };
+        crate::evals::profile::apply_to_input(&mut input, Some(&profile), false);
+        assert_eq!(input.template.temperature, Some(0.7));
+    }
+
+    #[test]
+    fn the_makers_value_is_shown_but_not_sent() {
+        // Catalog holds a maker recommendation (e.g. 0.6), but when neither the user nor
+        // a Model check profile sets a temperature, the request carries no temperature.
+        let rec = crate::load_settings::recommended_temp(Some(0.6), None).unwrap();
+        assert_eq!(rec.temperature, 0.6);
+        assert_eq!(rec.from, crate::load_settings::RecommendedFrom::Maker);
+        let mut input = test_turn_input("local");
+        apply_local_sampling(
+            "local:/models/qwen.gguf",
+            &crate::load_settings::SamplingChoice::default(),
+            &mut input,
+        );
+        crate::evals::profile::apply_to_input(&mut input, None, false);
+        assert_eq!(input.template.temperature, None);
+    }
+
+    #[test]
+    fn avoid_repeating_adds_repeat_penalty_for_local_models_only() {
+        let on = crate::load_settings::SamplingChoice {
+            temperature_tenths: None,
+            avoid_repeating: Some(true),
+        };
+        let off = crate::load_settings::SamplingChoice {
+            temperature_tenths: None,
+            avoid_repeating: Some(false),
+        };
+        let mut local_on = test_turn_input("local");
+        apply_local_sampling("local:/models/qwen.gguf", &on, &mut local_on);
+        assert_eq!(
+            local_on.template.extra.get("repeat_penalty"),
+            Some(&serde_json::json!(1.1))
+        );
+
+        let mut local_off = test_turn_input("local");
+        apply_local_sampling("local:/models/qwen.gguf", &off, &mut local_off);
+        assert_eq!(
+            local_off.template.extra.get("repeat_penalty"),
+            Some(&serde_json::json!(1.0))
+        );
+
+        let mut remote = test_turn_input("gpt-4o");
+        apply_local_sampling("remote:1:gpt-4o", &on, &mut remote);
+        assert!(!remote.template.extra.contains_key("repeat_penalty"));
+        assert_eq!(remote.template.temperature, None);
+    }
+
+    #[tokio::test]
+    async fn a_chat_level_wins_over_the_model_setting() {
+        let store = store::Store::open_in_memory().unwrap();
+        let file = std::env::temp_dir().join(format!(
+            "harnessui-c18-chat-wins-{}.gguf",
+            std::process::id()
+        ));
+        std::fs::write(&file, b"gguf").unwrap();
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        crate::load_settings::save_overrides(
+            &store,
+            &name,
+            4,
+            &crate::load_settings::ModelLoadSettings {
+                thinking_limit: crate::load_settings::ThinkingChoice::Short,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let prefs = ChatTools {
+            thinking_level: Some(agent::ThinkingLimit::Long),
+            ..Default::default()
+        };
+        let model_ref = format!("local:{}", file.display());
+        let got = resolve_turn_thinking_limit(&store, &model_ref, &prefs).await;
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(got, agent::ThinkingLimit::Long);
+    }
+
+    #[tokio::test]
+    async fn the_model_setting_applies_when_the_chat_has_none() {
+        let store = store::Store::open_in_memory().unwrap();
+        let file = std::env::temp_dir().join(format!(
+            "harnessui-c18-model-fallback-{}.gguf",
+            std::process::id()
+        ));
+        std::fs::write(&file, b"gguf").unwrap();
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        crate::load_settings::save_overrides(
+            &store,
+            &name,
+            4,
+            &crate::load_settings::ModelLoadSettings {
+                thinking_limit: crate::load_settings::ThinkingChoice::Short,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let prefs = ChatTools::default();
+        let model_ref = format!("local:{}", file.display());
+        let got = resolve_turn_thinking_limit(&store, &model_ref, &prefs).await;
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(got, agent::ThinkingLimit::Short);
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_chat_gets_its_level() {
+        let store = store::Store::open_in_memory().unwrap();
+        let with_level = ChatTools {
+            thinking_level: Some(agent::ThinkingLimit::Medium),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_turn_thinking_limit(&store, "remote:1:claude-opus-4-6", &with_level).await,
+            agent::ThinkingLimit::Medium
+        );
+        assert_eq!(
+            resolve_turn_thinking_limit(&store, "remote:1:claude-opus-4-6", &ChatTools::default())
+                .await,
+            agent::ThinkingLimit::NoLimit
+        );
+    }
+
+    #[test]
+    fn chat_tools_without_keep_signins_read_as_false() {
+        let old: ChatTools = serde_json::from_str(r#"{"thinkingOff":true}"#).unwrap();
+        assert!(!old.browser_keep_signins);
+        assert!(old.thinking_off);
+        // When false, it is omitted from serialized JSON so old rows stay clean.
+        let json = serde_json::to_value(&old).unwrap();
+        assert!(json.get("browserKeepSignins").is_none());
+        // When true, it round-trips.
+        let keep = ChatTools {
+            browser_keep_signins: true,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&keep).unwrap();
+        assert_eq!(v["browserKeepSignins"], serde_json::json!(true));
+        let back: ChatTools = serde_json::from_value(v).unwrap();
+        assert!(back.browser_keep_signins);
+    }
+
+    #[test]
+    fn thinking_time_is_from_first_reasoning_to_first_answer_delta() {
+        use std::time::{Duration, Instant};
+        let base = Instant::now();
+        let mut clock = ThinkingClock::default();
+        // First reasoning at +100ms, more reasoning at +500ms, first answer at +12_100ms,
+        // more answer at +20_000ms -> thinking time is 12_000ms.
+        clock.on_reasoning_at(base + Duration::from_millis(100));
+        clock.on_reasoning_at(base + Duration::from_millis(500));
+        clock.on_answer_at(base + Duration::from_millis(12_100));
+        clock.on_answer_at(base + Duration::from_millis(20_000));
+        assert_eq!(clock.finish_message(), Some(12_000));
+
+        // No reasoning leaves None.
+        clock.on_answer_at(base + Duration::from_millis(21_000));
+        assert_eq!(clock.finish_message(), None);
+
+        // Reasoning with no answer piece measures to the end of reasoning.
+        clock.on_reasoning_at(base + Duration::from_millis(1_000));
+        clock.on_reasoning_at(base + Duration::from_millis(1_400));
+        assert_eq!(clock.finish_message(), Some(400));
+
+        // Stopped while thinking measures to the stop instant.
+        clock.on_reasoning_at(base + Duration::from_millis(2_000));
+        assert_eq!(
+            clock.finish_stopped_at(base + Duration::from_millis(5_500)),
+            Some(3_500)
+        );
+    }
+}
+
+/// [0.6.0 C18] Resolves the turn's thinking limit: the chat's own level wins for every
+/// model (local or endpoint); without one, a local model uses its per-model/default setting
+/// and an endpoint gets no limit.
+pub(crate) async fn resolve_turn_thinking_limit(
+    store: &store::Store,
+    model_ref: &str,
+    chat_prefs: &ChatTools,
+) -> agent::ThinkingLimit {
+    if let Some(level) = chat_prefs
+        .thinking_level
+        .filter(|l| *l != agent::ThinkingLimit::NoLimit)
+    {
+        return level;
+    }
+    if let Some(path) = model_ref.strip_prefix("local:") {
+        crate::load_settings::thinking_with(store, path).await
+    } else {
+        agent::ThinkingLimit::NoLimit
+    }
+}
+
+/// [0.6.0 C17] Applies the local model's per-model sampling choice ("How it answers")
+/// to the turn's request template, before Model check's profile runs.
+///
+/// - Temperature: written before `evals::profile::apply_to_turn` so the user's choice
+///   wins over a profile; when unset, the profile (or nothing) applies.
+/// - Avoid repeating: sets `extra["repeat_penalty"]` to `1.1` (on) or `1.0` (off) for
+///   local models only.
+pub(crate) fn apply_local_sampling(
+    model_ref: &str,
+    choice: &crate::load_settings::SamplingChoice,
+    input: &mut agent::turn::TurnInput,
+) {
+    if !model_ref.starts_with("local:") {
+        return;
+    }
+    if let Some(temp) = choice.temperature() {
+        input.template.temperature = Some(temp);
+    }
+    if let Some(avoid) = choice.avoid_repeating {
+        let penalty = if avoid { 1.1 } else { 1.0 };
+        input
+            .template
+            .extra
+            .insert("repeat_penalty".to_string(), serde_json::json!(penalty));
+    }
+}
+
+#[cfg(test)]
+mod computer_failure_tests {
+    use super::failed_turn_error_for_computer;
+    use crate::connect::tunnel::CutOffCause;
+    use crate::connect::words;
+
+    #[test]
+    fn computer_failures_never_point_to_endpoints_and_use_plain_advice() {
+        let unreach = failed_turn_error_for_computer(
+            "computer_unreachable",
+            &words::err_unreachable("Gaming PC"),
+            "",
+            "Gaming PC",
+            None,
+        );
+        assert_eq!(unreach.code, "computer_unreachable");
+        assert_eq!(unreach.next_step, words::UNREACHABLE_NEXT);
+        assert!(unreach.next_step.contains("Regenerate"));
+        assert!(!unreach.next_step.contains("Settings → Endpoints"));
+
+        for (code, msg) in [
+            ("computer_not_sharing", words::err_not_sharing("Gaming PC")),
+            ("computer_not_allowed", words::err_not_allowed("Gaming PC")),
+            ("computer_removed", words::err_removed("Gaming PC")),
+            ("computer_newer", words::err_newer("Gaming PC")),
+            ("computer_older", words::err_older("Gaming PC")),
+            ("computer_busy", words::err_busy("Gaming PC")),
+        ] {
+            let err = failed_turn_error_for_computer(code, &msg, "", "Gaming PC", None);
+            assert_eq!(err.code, code);
+            assert_eq!(err.message, msg);
+            assert!(err.next_step.is_empty(), "{code}: {}", err.next_step);
+        }
+
+        let key_err = failed_turn_error_for_computer("keychain", "missing", "", "Gaming PC", None);
+        assert_eq!(key_err.next_step, words::TUNNEL_KEY_MISSING);
+        assert!(key_err.next_step.contains("Settings → My computers"));
+        assert!(!key_err.next_step.contains("Settings → Endpoints"));
+    }
+
+    #[test]
+    fn computer_cut_off_keeps_cut_off_code_for_continue_and_names_cause() {
+        let switched = failed_turn_error_for_computer(
+            "network",
+            "stream reset",
+            "Half an answer",
+            "Gaming PC",
+            Some(CutOffCause::ModelChanged),
+        );
+        assert_eq!(switched.code, "cut_off");
+        assert_eq!(switched.message, words::model_changed("Gaming PC"));
+        assert!(switched.next_step.contains("Continue"));
+        assert!(!switched.next_step.contains("Settings → Endpoints"));
+
+        let stopped = failed_turn_error_for_computer(
+            "network",
+            "stream reset",
+            "Half an answer",
+            "Gaming PC",
+            Some(CutOffCause::StoppedThere),
+        );
+        assert_eq!(stopped.code, "cut_off");
+        assert_eq!(stopped.message, words::stopped_there("Gaming PC"));
+        assert!(stopped.next_step.contains("Continue"));
+        assert!(!stopped.next_step.contains("Settings → Endpoints"));
     }
 }

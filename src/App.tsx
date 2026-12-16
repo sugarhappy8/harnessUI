@@ -16,7 +16,10 @@ import { PanelBoundary } from "./components/CrashNotice";
 import { StudioBoundary } from "./components/studio/StudioBoundary";
 import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
+import { UsingBar } from "./components/connect/UsingBar";
+import { HostPairRequestDialog } from "./components/connect/PairDialog";
 import { followApprovals, followRunningTurn, followToolsRefused, turnChatId, useApp, toErrorInfo } from "./store/app";
+import { followConnect } from "./store/connect";
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
@@ -308,6 +311,12 @@ export default function App() {
     return followVoice();
   }, []);
 
+  // Connect Part 1 (0.6.0 CN1): status updates, host pairing prompts, and notices.
+  useEffect(() => {
+    if (!ipc.isTauri()) return;
+    return followConnect();
+  }, []);
+
   useEffect(() => {
     if (!ipc.isTauri()) return;
     const unlisten = listenInEffect(() => ipc.onRuntimeStatus(setRuntime));
@@ -432,6 +441,8 @@ export default function App() {
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       {/* Asked when the window is closed, or the app quit, while a local Studio job works. */}
       <QuitWhileMaking />
+      {/* Asked on the host when another computer tries to pair with it (CN1.11a). */}
+      <HostPairRequestDialog />
     </>
   );
   // The update box floats where it covers neither the message box nor the header's controls
@@ -472,6 +483,7 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
+      <UsingBar />
       {notices(sidebarOpen ? "sidebar" : "below-header")}
       <div className="flex min-h-0 flex-1">
         {sidebarOpen && (

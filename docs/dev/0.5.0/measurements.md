@@ -153,3 +153,97 @@ Set up:
 - How much it can remember is saved for each model. M-B and M-C set their own sizes, so choose 8,192 again before the next M-A run.
 - A run you stopped by mistake, or that the computer interrupted (it slept, or the model crashed), is not a run: take it again and write only the three good ones. In M-B, a retaken run needs a first line it has not had before, for example Run 2 again, or the model server serves its text from its prompt cache.
 - Numbers change with what else the computer is doing. That is why the first step is to close other apps, and why three runs are taken.
+
+## After D1 step 2: Faster replies with the speed-up file
+
+Follow the same **How to measure** steps above (close other apps, plug the laptop in, wait for the model to load fully, warm-up run, three runs). Paste the `owner_facts.py` machine block for each computer here.
+
+**Automated MTP check commands (`spec_speed.rs`, D1.6):**
+- PC (Vulkan): `SPEC_MODE=mtp SPEC_DEVICE=Vulkan0 SPEC_MODEL="<path to Qwen3.8-27B or Qwen3.6-35B-A3B>" SPEC_MTP_FILE="<path to mtp-*.gguf>" cargo test -p runtime --test spec_speed -- --ignored --nocapture`
+- MacBook (Metal): `SPEC_MODE=mtp SPEC_DEVICE=MTL0 SPEC_MODEL="<path to Qwen3.8-27B or Qwen3.6-35B-A3B>" SPEC_MTP_FILE="<path to mtp-*.gguf>" cargo test -p runtime --test spec_speed -- --ignored --nocapture`
+
+### M-A Chat speed (after D1 step 2, MTP speed-up file)
+
+Set up: same as baseline M-A (memory 8,192, thinking off, lighthouse keeper prompt), with *Faster replies* switched **on** and the model's `mtp-*.gguf` speed-up file downloaded.
+
+| Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PC | | | Qwen 3.8 27B | Vulkan | speculative mtp, memory 8,192, thinking off | | | | | | |
+| PC | | | Qwen 3.6 35B-A3B | Vulkan | speculative mtp, memory 8,192, thinking off | | | | | | |
+| MacBook | | | Qwen 3.8 27B | Metal | speculative mtp, memory 8,192, thinking off | | | | | | |
+| MacBook | | | Qwen 3.6 35B-A3B | Metal | speculative mtp, memory 8,192, thinking off | | | | | | |
+
+### M-C Rewriting a file (after D1 step 2, MTP speed-up file)
+
+Set up: same as baseline M-C (400-line file, memory 32,768, thinking off), with *Faster replies* switched **on** and the model's `mtp-*.gguf` speed-up file downloaded.
+
+| Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PC | | | Qwen 3.8 27B | Vulkan | speculative mtp, memory 32,768, thinking off | | | | | | |
+| PC | | | Qwen 3.6 35B-A3B | Vulkan | speculative mtp, memory 32,768, thinking off | | | | | | |
+| MacBook | | | Qwen 3.8 27B | Metal | speculative mtp, memory 32,768, thinking off | | | | | | |
+| MacBook | | | Qwen 3.6 35B-A3B | Metal | speculative mtp, memory 32,768, thinking off | | | | | | |
+
+## After D2: updated engines (llama.cpp b12977 & stable-diffusion.cpp master-1247)
+
+Keep a copy of the old build before installing the new one (on macOS, duplicate `harnessUI.app` before replacing it; on Windows, keep the previous installer or unpacked folder aside) so both old and new runs happen under the same conditions. Paste the `owner_facts.py` machine block for each computer here.
+
+### M-A Chat speed on PC (Vulkan, old build then new) and M-D Studio picture on MacBook (Metal, old build then new)
+
+| Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PC | | | Qwen 3.8 27B | Vulkan | before D2 (b12774), memory 8,192, thinking off | | | | | | |
+| PC | | | Qwen 3.8 27B | Vulkan | after D2 (b12977), memory 8,192, thinking off | | | | | | |
+| MacBook | | | FLUX.3 Klein | Metal | before D2 (master-1106) | | | | | | |
+| MacBook | | | FLUX.3 Klein | Metal | after D2 (master-1247) | | | | | | |
+
+### D2.5 hand checks
+
+| Check | Computer | Date | App version | Result (Pass / Fail) | Notes |
+|---|---|---|---|---|---|
+| 1. FLUX.3 Klein picture timing (old vs new, same prompt/seed/size) | MacBook (M5) | | | | |
+| 2. Qwen 3.8 27B speed after load & long answer (Vulkan, old vs new) | PC | | | | |
+| 3. Stop while a large model is loading ends within a few seconds | PC | | | | |
+| 4. Inkling 2 full GPU load with long context fits within step-down margin | PC | | | | |
+| 5. Studio Vulkan picture (PC), plus chat, Voice clip, and dictation (Mac) | PC & MacBook | | | | |
+
+## After D8: voice speed and Talk timings
+
+Follow the same **How to measure** steps above and paste the `owner_facts.py` machine block for each computer here.
+
+### M-E Voice speed per device and processor thread count (`voice_speed.rs`)
+
+Commands:
+- PC: `VOICE_DEVICE=Vulkan0` then `VOICE_DEVICE=none VOICE_THREADS=4,6,8,12` with `cargo test -p runtime --test voice_speed -- --ignored --nocapture`
+- MacBook: `VOICE_DEVICE=MTL0` then `VOICE_DEVICE=none VOICE_THREADS=2,4,6` with `cargo test -p runtime --test voice_speed -- --ignored --nocapture`
+
+| Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PC | | | Kokoro 82M | Vulkan | graphics card | | | | | | |
+| PC | | | Kokoro 82M | Processor only | processor, threads | | | | | | |
+| PC | | | Soprano 1.1 80M | Vulkan | graphics card | | | | | | |
+| PC | | | Soprano 1.1 80M | Processor only | processor, threads | | | | | | |
+| PC | | | Qwen3-TTS 1.7B Base | Vulkan | graphics card | | | | | | |
+| PC | | | Qwen3-TTS 1.7B Base | Processor only | processor, threads | | | | | | |
+| PC | | | Chatterbox Turbo | Vulkan | graphics card | | | | | | |
+| PC | | | Chatterbox Turbo | Processor only | processor, threads | | | | | | |
+| MacBook | | | Kokoro 82M | Metal | graphics card | | | | | | |
+| MacBook | | | Kokoro 82M | Processor only | processor, threads | | | | | | |
+| MacBook | | | Soprano 1.1 80M | Metal | graphics card | | | | | | |
+| MacBook | | | Soprano 1.1 80M | Processor only | processor, threads | | | | | | |
+| MacBook | | | Qwen3-TTS 1.7B Base | Metal | graphics card | | | | | | |
+| MacBook | | | Qwen3-TTS 1.7B Base | Processor only | processor, threads | | | | | | |
+| MacBook | | | Chatterbox Turbo | Metal | graphics card | | | | | | |
+| MacBook | | | Chatterbox Turbo | Processor only | processor, threads | | | | | | |
+
+### M-F Talk wait (from Settings → Diagnostics *Last Talk turn* line)
+
+Set up: same as baseline M-F (thinking off, "What is the capital of France?"), reading the breakdown from *Settings → Diagnostics* (*Last Talk turn: heard in …, reply started after …, first spoken word after …*).
+
+| Computer | Date | App version | Model | Engine | Setting | Run 1 | Run 2 | Run 3 | Median | Lowest | Highest |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PC | | | Qwen 3.5 9B / Voice / Speech | Vulkan | thinking off, Diagnostics Talk line | | | | | | |
+| PC | | | Qwen 3.8 27B / Voice / Speech | Vulkan | thinking off, Diagnostics Talk line | | | | | | |
+| MacBook | | | Qwen 3.5 9B / Voice / Speech | Metal | thinking off, Diagnostics Talk line | | | | | | |
+| MacBook | | | Qwen 3.8 27B / Voice / Speech | Metal | thinking off, Diagnostics Talk line | | | | | | |
+

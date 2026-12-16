@@ -43,6 +43,7 @@ const ipcMock = vi.hoisted(() => ({
   unloadSkill: vi.fn<(chatId: number, name: string) => Promise<void>>(async () => undefined),
   clearChatGrants: vi.fn(async () => undefined),
   setChatTools: vi.fn<(chatId: number, enabled: string[]) => Promise<void>>(async () => undefined),
+  setChatBrowserKeepSignins: vi.fn<(chatId: number, keep: boolean) => Promise<void>>(async () => undefined),
   getToolSelection: vi.fn<() => Promise<ToolSelection>>(async () => ({ auto: true, max: 14 })),
   setToolSelection: vi.fn<(auto: boolean) => Promise<ToolSelection>>(async (auto) => ({ auto, max: 14 })),
   getChat: vi.fn(async () => {
@@ -1274,5 +1275,21 @@ describe("ToolsPanel: header store integration (0.5.0 B1.1)", () => {
       render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
     expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (3)");
+  });
+
+  it("shows Keep sign-ins for this chat with the browser tools", async () => {
+    ipcMock.listChatTools.mockImplementation(async () => [
+      tool("browser", "browser_navigate", { enabledInChat: true }),
+      tool("browser", "browser_snapshot", { enabledInChat: true }),
+    ]);
+    await openPanel();
+    const sw = screen.getByRole("switch", { name: "Keep sign-ins for this chat" }) as HTMLInputElement;
+    expect(sw.checked).toBe(false);
+    expect(screen.getByText(/when the chat is deleted, the browser restarts or the app quits/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    expect(ipcMock.setChatBrowserKeepSignins).toHaveBeenCalledWith(CHAT, true);
+    expect(sw.checked).toBe(true);
   });
 });

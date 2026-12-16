@@ -66,7 +66,7 @@ pub async fn voice_search(
     text: String,
 ) -> AppResult<Vec<VoiceSearchResult>> {
     only_main_window(window.label())?;
-    let client = crate::hub::hf_client(&app).await?;
+    let client = crate::hub::hf_client_for(&app, net::Reason::Voice).await?;
     search(&client, &RATE_LIMIT, &text, FILE_CHECK_WAIT)
         .await
         .map_err(hf_error)
@@ -82,7 +82,7 @@ pub async fn voice_repo(
     repo: String,
 ) -> AppResult<VoiceRepoDetail> {
     only_main_window(window.label())?;
-    let client = crate::hub::hf_client(&app).await?;
+    let client = crate::hub::hf_client_for(&app, net::Reason::Voice).await?;
     let memory = models::hardware::system_memory().map(|m| m.total_bytes);
     repo_detail(
         &client,
@@ -110,7 +110,7 @@ pub async fn voice_download_repo(
     mmproj: String,
 ) -> AppResult<String> {
     only_main_window(window.label())?;
-    let client = crate::hub::hf_client(&app).await?;
+    let client = crate::hub::hf_client_for(&app, net::Reason::Voice).await?;
     let models_dir = crate::hub::models_dir(&app).await;
     super::models::make_models_dir(&models_dir).await?;
     let used = files_in_use(&state.store, &models_dir).await?;

@@ -36,6 +36,11 @@ pub enum LoadFailure {
     /// on every backend; the supervisor loads the model again without it
     /// ([`LoadStage::RetryingWithoutImageFile`](super::stage::LoadStage)).
     ImageFileInvalid,
+    /// [0.5.0 D1.4c] The model loaded, then its MTP speed-up file (`-md`) could not be read
+    /// or had no MTP layers. JSON `{"code":"speedup_file_invalid"}`. The supervisor retries
+    /// once with n-gram speculation ([`LoadStage::RetryingWithoutSpeedUp`](super::stage::LoadStage)).
+    #[serde(rename = "speedup_file_invalid")]
+    SpeedUpFileInvalid,
     /// None of the known signatures matched.
     Unknown,
 }
@@ -58,6 +63,7 @@ impl LoadFailure {
                 "The model loaded, but there isn't enough memory left for how much it should remember."
             }
             Self::ImageFileInvalid => "The image file next to this model couldn't be read.",
+            Self::SpeedUpFileInvalid => "The speed-up file next to this model couldn't be read.",
             Self::Unknown => "The model runner stopped while loading the model.",
         }
     }
@@ -94,6 +100,9 @@ impl LoadFailure {
             Self::ImageFileInvalid => {
                 "The model can load without it. In Models → Installed, try the image file again or download it again."
             }
+            Self::SpeedUpFileInvalid => {
+                "The model can load without it. In Model settings, you can try the speed-up file again or switch Faster replies off."
+            }
             // By the time an unknown failure is shown, the supervisor has already tried the
             // next backends down to the processor (0.0.6), so another backend is no advice:
             // see [`Self::next_step_on`] for a load that ended on a graphics card.
@@ -118,8 +127,8 @@ impl LoadFailure {
     }
 
     /// Whether trying the next backend down could help (ARCHITECTURE.md 7.4, "Stepping
-    /// down"). A broken model file, a port problem and an image file that cannot be read
-    /// fail the same way on any backend.
+    /// down"). A broken model file, a port problem, an image file or a speed-up file that
+    /// cannot be read fail the same way on any backend.
     pub fn may_succeed_on_another_backend(&self) -> bool {
         !matches!(
             self,
@@ -127,6 +136,7 @@ impl LoadFailure {
                 | Self::UnknownArchitecture
                 | Self::PortInUse
                 | Self::ImageFileInvalid
+                | Self::SpeedUpFileInvalid
         )
     }
 
@@ -249,6 +259,19 @@ pub fn classify_load(
     image: Option<&str>,
     image_stage: bool,
 ) -> LoadFailure {
+    classify_load_with_speedup(stderr_tail, exit_code, image, image_stage, None, false)
+}
+
+/// Classifies a failed load, also knowing whether the server was loading its MTP speed-up
+/// file (`spec_model` stage, D1.4c) and which file path was passed to `-md`.
+pub fn classify_load_with_speedup(
+    stderr_tail: &[String],
+    exit_code: Option<i32>,
+    image: Option<&str>,
+    image_stage: bool,
+    speedup: Option<&str>,
+    speedup_stage: bool,
+) -> LoadFailure {
     if matches!(exit_code, Some(code) if code == STATUS_DLL_NOT_FOUND || code == STATUS_INVALID_IMAGE_FORMAT)
     {
         return LoadFailure::MissingRuntimeDll;
@@ -259,7 +282,7 @@ pub fn classify_load(
     // A port that is taken and a device that does not exist stop the server when it starts,
     // before any model loads: once it said it was loading the image file, such lines are
     // text a crafted file brought along (P2 verification N3).
-    if !image_stage {
+    if !image_stage && !speedup_stage {
         if others().any(|line| line.says(PORT_SIGNATURES)) {
             return LoadFailure::PortInUse;
         }
@@ -271,6 +294,9 @@ pub fn classify_load(
         .filter(|_| image_stage)
         .and_then(|image| image_file_failure(&lines, image))
     {
+        return failure;
+    }
+    if speedup_stage && let Some(failure) = speedup_file_failure(&lines, speedup) {
         return failure;
     }
     let after_measuring = lines
@@ -296,6 +322,47 @@ pub fn classify_load(
         return LoadFailure::UnknownArchitecture;
     }
     LoadFailure::Unknown
+}
+
+/// [0.5.0 D1.4c] Whether the load failed during the `spec_model` stage because of a bad
+/// speed-up file (`failed to load draft model` or `failed to create MTP context`,
+/// `server-context.cpp`). Allocation failures during the draft load still report
+/// `OutOfMemory` so GPU step-down can recover.
+fn speedup_file_failure(lines: &[Line<'_>], speedup: Option<&str>) -> Option<LoadFailure> {
+    let draft_failed = lines.iter().any(|line| {
+        if line.func != "load_model" {
+            return false;
+        }
+        let trimmed = line.text.trim_end();
+        if trimmed == "failed to create MTP context" {
+            return true;
+        }
+        if let Some(rest) = trimmed.strip_prefix("failed to load draft model") {
+            if let Some(quoted) = rest.strip_prefix(", '").and_then(|r| r.strip_suffix('\'')) {
+                return speedup.is_none_or(|given| same_file(quoted, given));
+            }
+            return rest.is_empty();
+        }
+        false
+    });
+    if !draft_failed {
+        return None;
+    }
+    let after_draft_start = lines
+        .iter()
+        .rposition(|line| {
+            line.func == "common_speculative_init_result"
+                && (line.text.starts_with("loading draft model")
+                    || line.text.starts_with("creating MTP draft context"))
+        })
+        .map_or(0, |at| at + 1);
+    if lines[after_draft_start..]
+        .iter()
+        .any(|line| line.says(ALLOCATION_SIGNATURES))
+    {
+        return Some(LoadFailure::OutOfMemory);
+    }
+    Some(LoadFailure::SpeedUpFileInvalid)
 }
 
 /// Whether the load failed because of `image`, the image file it was given (0.0.7), and
@@ -1653,5 +1720,33 @@ mod tests {
             serde_json::from_str::<LoadFailure>(r#"{"code":"image_file_invalid"}"#).expect("reads"),
             LoadFailure::ImageFileInvalid
         );
+        // [0.5.0 D1.4c] Speed-up file failure JSON code.
+        assert_eq!(
+            serde_json::to_string(&LoadFailure::SpeedUpFileInvalid).expect("json"),
+            r#"{"code":"speedup_file_invalid"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<LoadFailure>(r#"{"code":"speedup_file_invalid"}"#)
+                .expect("reads"),
+            LoadFailure::SpeedUpFileInvalid
+        );
+    }
+
+    #[test]
+    fn a_bad_speedup_file_is_its_own_failure() {
+        let fixture = include_str!("../../tests/fixtures/stderr_speedup_file_bad.txt");
+        let lines: Vec<String> = fixture.lines().map(str::to_owned).collect();
+        let speedup = "/home/u/models/someone/Sample-GGUF/mtp-broken.gguf";
+        assert_eq!(
+            classify_load_with_speedup(&lines, Some(1), None, false, Some(speedup), true),
+            LoadFailure::SpeedUpFileInvalid
+        );
+        // Without the spec_model stage reported on stdout, it does not falsely blame the
+        // speed-up file.
+        assert_ne!(
+            classify_load_with_speedup(&lines, Some(1), None, false, Some(speedup), false),
+            LoadFailure::SpeedUpFileInvalid
+        );
+        assert!(!LoadFailure::SpeedUpFileInvalid.may_succeed_on_another_backend());
     }
 }

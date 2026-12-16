@@ -7,8 +7,7 @@ and SHA-256. Nothing follows "latest".
 
 Usage:
   python3 scripts/fetch_sd.py macos           # macOS: build sd-cli from the pinned commit for
-                                              # Apple silicon and for Intel, and join them into a
-                                              # universal file in src-tauri/binaries/
+                                              # Apple silicon in src-tauri/binaries/
   python3 scripts/fetch_sd.py linux           # Linux (development only): build a CPU-only sd-cli
                                               # into .cache/sd-linux/ and print the directory
   python3 scripts/fetch_sd.py windows-check   # Windows, after fetch_llama.py windows: unpack the

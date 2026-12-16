@@ -203,6 +203,7 @@ pub async fn install(
         keep_all: false,
         vc_runtime_files: &lock.vc_runtime_files,
         vc_runtime_dir: vc_runtime_dir(lock, pack, layout)?,
+        reason: net::Reason::StudioOnThisComputer,
     };
     packs::install_files(&spec, &layout.engines_dir, cancel, progress).await?;
     installed_pack(lock, pack, layout).ok_or_else(|| PackError::Archive {
@@ -316,11 +317,11 @@ mod tests {
         std::fs::write(path, b"x").unwrap();
     }
 
-    /// What an install leaves in `<engines>/sd-1106`: every file of the pinned zip the lock
+    /// What an install leaves in `<engines>/sd-1247`: every file of the pinned zip the lock
     /// keeps, the Visual C++ runtime files copied from llama's folder, this platform's
     /// program name (for tests off Windows) and the marker.
     fn fake_pack(engines_dir: &Path) -> PathBuf {
-        let dir = engines_dir.join("sd-1106");
+        let dir = engines_dir.join("sd-1247");
         let listing = include_str!("../../tests/fixtures/sd_win_pack_listing.txt");
         for name in listing.lines().filter(|n| embedded().keeps(n)) {
             touch(&dir.join(name));
@@ -392,7 +393,7 @@ mod tests {
         );
 
         f.layout.bundled_dir = None;
-        let pack = f.layout.engines_dir.join("sd-1106");
+        let pack = f.layout.engines_dir.join("sd-1247");
         let engine = found(&f.layout);
         assert_eq!(engine.source, EngineSource::Pack);
         assert_eq!(
@@ -400,7 +401,7 @@ mod tests {
             (pack.join(program_file_name()), pack)
         );
         // every source runs the pinned build, with nothing added to its arguments or environment
-        assert_eq!(engine.build, 1106);
+        assert_eq!(engine.build, 1247);
         assert!(engine.leading_args.is_empty() && engine.extra_env.is_empty());
 
         // the pack is Windows' engine: another platform does not find it
@@ -419,7 +420,7 @@ mod tests {
                 PackState::Installed
             );
             // as antivirus quarantine does
-            let pack = f.layout.engines_dir.join("sd-1106");
+            let pack = f.layout.engines_dir.join("sd-1247");
             std::fs::remove_file(pack.join(removed)).unwrap();
             assert!(pack.join(PACK_COMPLETE_MARKER).is_file());
             assert_eq!(
@@ -524,7 +525,7 @@ mod tests {
         f.layout.dev_override = None;
         f.layout.bundled_dir = None;
         let engine = discover(&f.layout, embedded(), "windows-x86_64").unwrap();
-        assert_eq!(engine.dir, f.layout.engines_dir.join("sd-1106"));
+        assert_eq!(engine.dir, f.layout.engines_dir.join("sd-1247"));
         assert_ne!(Some(&engine.dir), f.layout.llama_dir.as_ref());
     }
 
@@ -584,13 +585,13 @@ mod tests {
         std::fs::create_dir_all(part.parent().unwrap()).unwrap();
         std::fs::write(&part, b"12345").unwrap();
         assert_eq!(pack_state(embedded(), engines_dir), PackState::Installed);
-        std::fs::remove_file(engines_dir.join("sd-1106").join(PACK_COMPLETE_MARKER)).unwrap();
+        std::fs::remove_file(engines_dir.join("sd-1247").join(PACK_COMPLETE_MARKER)).unwrap();
         assert_eq!(
             pack_state(embedded(), engines_dir),
             PackState::Partial { bytes: 5 }
         );
         remove(embedded(), engines_dir).await.unwrap();
-        assert!(!engines_dir.join("sd-1106").exists() && !part.exists());
+        assert!(!engines_dir.join("sd-1247").exists() && !part.exists());
         assert_eq!(pack_state(embedded(), engines_dir), PackState::NotInstalled);
     }
 

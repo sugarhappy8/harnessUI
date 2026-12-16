@@ -174,23 +174,26 @@ fn host_allowed_in(url: &reqwest::Url, hosts: &[&str]) -> bool {
     url.scheme() == "https" && url.host_str().is_some_and(|h| hosts.contains(&h))
 }
 
-fn client() -> Result<reqwest::Client, PackError> {
-    client_for(ALLOWED_HOSTS)
+fn client(reason: net::Reason) -> Result<net::NetClient, PackError> {
+    client_for(reason, ALLOWED_HOSTS)
 }
 
 /// A client whose redirects stay on `hosts`.
-fn client_for(hosts: &'static [&'static str]) -> Result<reqwest::Client, PackError> {
-    reqwest::Client::builder()
+fn client_for(
+    reason: net::Reason,
+    hosts: &'static [&'static str],
+) -> Result<net::NetClient, PackError> {
+    net::client(reason)
         .user_agent(concat!("app-backend-download/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() > 5 {
-                attempt.error("too many redirects")
-            } else if host_allowed_in(attempt.url(), hosts) {
-                attempt.follow()
+        .redirect(net::Redirect::custom(move |hop| {
+            if hop.previous().len() > 5 {
+                net::HopDecision::Error("too many redirects".into())
+            } else if host_allowed_in(hop.url(), hosts) {
+                net::HopDecision::Follow
             } else {
-                attempt.stop()
+                net::HopDecision::Stop
             }
         }))
         .build()
@@ -202,13 +205,14 @@ fn client_for(hosts: &'static [&'static str]) -> Result<reqwest::Client, PackErr
 /// `hosts`. For pinned downloads that are not llama.cpp backends (the agent's own
 /// browser); backends go through [`install`].
 pub async fn download_verified(
+    reason: net::Reason,
     f: &PackFile,
     dest: &Path,
     hosts: &'static [&'static str],
     cancel: &CancellationToken,
     on_bytes: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<(), PackError> {
-    let client = client_for(hosts)?;
+    let client = client_for(reason, hosts)?;
     fetch(&client, f, dest, hosts, cancel, on_bytes).await
 }
 
@@ -227,7 +231,7 @@ async fn pause(attempt: u32, cancel: &CancellationToken) -> Result<(), PackError
 }
 
 async fn fetch(
-    client: &reqwest::Client,
+    client: &net::NetClient,
     f: &PackFile,
     dest: &Path,
     hosts: &[&str],
@@ -494,6 +498,8 @@ pub struct InstallSpec<'a> {
     /// The folder holding the Visual C++ runtime DLLs (llama.cpp's installed folder on
     /// Windows); `None` copies nothing.
     pub vc_runtime_dir: Option<&'a Path>,
+    /// Why this pack is downloaded, for the network contact list.
+    pub reason: net::Reason,
 }
 
 /// Installs `pack` into `packs_dir`, copying the VC++ runtime DLLs from `vc_runtime_dir`
@@ -528,6 +534,7 @@ pub async fn install(
         keep_all: pack.keep_all,
         vc_runtime_files: &lock.vc_runtime_files,
         vc_runtime_dir,
+        reason: net::Reason::BackendDownload,
     };
     install_files(&spec, packs_dir, cancel, progress).await
 }
@@ -548,7 +555,7 @@ pub async fn install_files(
     let downloads = downloads_dir(root);
     tokio::fs::create_dir_all(&downloads).await?;
     let total: u64 = spec.files.iter().map(|f| f.size).sum();
-    let client = client()?;
+    let client = client(spec.reason)?;
     let mut finished_before = 0u64;
     for f in spec.files {
         let dest = downloads.join(part_name(f));
@@ -761,6 +768,7 @@ mod tests {
             sha256: "0".repeat(64),
         };
         let err = download_verified(
+            net::Reason::AgentBrowserDownload,
             &f,
             &dir.path().join("x.part"),
             &["storage.googleapis.com"],
@@ -866,7 +874,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let listing = include_str!("../tests/fixtures/sd_win_pack_listing.txt");
         let names: Vec<&str> = listing.lines().filter(|l| !l.is_empty()).collect();
-        assert_eq!(names.len(), 23, "the pinned zip holds 23 files");
+        assert_eq!(names.len(), 27, "the pinned zip holds 27 files");
         let zip = tmp.path().join("pack.zip");
         let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, n.as_bytes())).collect();
         make_zip(&zip, &entries);
@@ -898,13 +906,14 @@ mod tests {
         let lock = crate::sd::lock::embedded();
         InstallSpec {
             id: "studio-vulkan",
-            build: "master-1106-532d2c1",
-            dir: "sd-1106",
+            build: "master-1247-bb5af6a",
+            dir: "sd-1247",
             files: &f.files,
             keep: &lock.keep_files,
             keep_all: false,
             vc_runtime_files: &lock.vc_runtime_files,
             vc_runtime_dir: Some(&f.vc),
+            reason: net::Reason::StudioOnThisComputer,
         }
     }
 
@@ -915,13 +924,14 @@ mod tests {
         let dir = install_files(&sd_spec(&f), root, &CancellationToken::new(), &|_| {})
             .await
             .unwrap();
-        assert_eq!(dir, root.join("sd-1106"));
+        assert_eq!(dir, root.join("sd-1247"));
         for kept in [
             "sd-cli.exe",
             "stable-diffusion.dll",
             "ggml-vulkan.dll",
             "ggml-cpu-haswell.dll",
             "libwebp.dll",
+            "libwebpdemux.dll",
             "libwebpmux.dll",
             "libsharpyuv.dll",
             "webm.dll",
@@ -938,7 +948,7 @@ mod tests {
         for left in ["sd-server.exe", "start-server.bat", "start-server.sh"] {
             assert!(!dir.join(left).exists(), "{left}");
         }
-        assert!(!root.join(".tmp-sd-1106").exists());
+        assert!(!root.join(".tmp-sd-1247").exists());
         assert!(!downloads_dir(root).join(part_name(&f.files[0])).exists());
     }
 
@@ -950,7 +960,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, PackError::ChecksumMismatch { .. }), "{err}");
-        assert!(!root.join("sd-1106").exists());
+        assert!(!root.join("sd-1247").exists());
     }
 
     #[test]

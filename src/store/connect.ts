@@ -1,0 +1,163 @@
+import { create } from "zustand";
+import * as ipc from "../lib/ipc";
+import { listenInEffect } from "../lib/listen";
+import type {
+  ConnectStatus,
+  LoadOnResult,
+  PairRequestEvent,
+  PairResultDto,
+} from "../lib/types";
+import { useApp } from "./app";
+
+interface ConnectStoreState {
+  status: ConnectStatus | null;
+  loading: boolean;
+  pairDialogOpen: boolean;
+  pairRequest: PairRequestEvent | null;
+  pairResult: PairResultDto | null;
+  /** Shown right after clicking *Stop* on the host Using bar so *Switch on again* appears. */
+  stoppedBanner: boolean;
+  /** Latest non-blocking host notice (e.g. remote load or auto-stop). */
+  notice: string | null;
+
+  refresh: () => Promise<ConnectStatus | null>;
+  setSharing: (on: boolean) => Promise<ConnectStatus>;
+  setName: (name: string) => Promise<ConnectStatus>;
+  setOptions: (opts: {
+    allowRemoteLoad?: boolean;
+    autoStopMinutes?: number;
+    keepAwake?: boolean;
+  }) => Promise<ConnectStatus>;
+  stopNow: () => Promise<ConnectStatus>;
+  removeDevice: (id: string) => Promise<ConnectStatus>;
+  setDeviceAllowed: (args: {
+    id: string;
+    canUseMine?: boolean;
+    iUseTheirs?: boolean;
+  }) => Promise<ConnectStatus>;
+  loadOn: (id: string, key: string) => Promise<LoadOnResult>;
+
+  openPairDialog: () => void;
+  closePairDialog: () => void;
+  answerPairRequest: (accept: boolean) => Promise<void>;
+  clearPairResult: () => void;
+  clearNotice: () => void;
+  dismissStoppedBanner: () => void;
+}
+
+export const useConnect = create<ConnectStoreState>((set) => ({
+  status: null,
+  loading: false,
+  pairDialogOpen: false,
+  pairRequest: null,
+  pairResult: null,
+  stoppedBanner: false,
+  notice: null,
+
+  refresh: async () => {
+    if (!ipc.isTauri()) return null;
+    set({ loading: true });
+    try {
+      const status = await ipc.connectStatus();
+      set({ status, loading: false });
+      return status;
+    } catch {
+      set({ loading: false });
+      return null;
+    }
+  },
+
+  setSharing: async (on) => {
+    const status = await ipc.setConnectSharing(on);
+    set({ status, stoppedBanner: false });
+    return status;
+  },
+
+  setName: async (name) => {
+    const status = await ipc.setConnectName(name);
+    set({ status });
+    return status;
+  },
+
+  setOptions: async (opts) => {
+    const status = await ipc.setConnectOptions(opts);
+    set({ status });
+    return status;
+  },
+
+  stopNow: async () => {
+    const status = await ipc.connectStopNow();
+    set({ status, stoppedBanner: true });
+    return status;
+  },
+
+  removeDevice: async (id) => {
+    const status = await ipc.connectRemove(id);
+    set({ status });
+    void useApp.getState().refreshModelOptions().catch(() => undefined);
+    return status;
+  },
+
+  setDeviceAllowed: async (args) => {
+    const status = await ipc.connectSetDeviceAllowed(args);
+    set({ status });
+    void useApp.getState().refreshModelOptions().catch(() => undefined);
+    return status;
+  },
+
+  loadOn: async (id, key) => {
+    const res = await ipc.connectLoadOn(id, key);
+    void useApp.getState().refreshModelOptions().catch(() => undefined);
+    return res;
+  },
+
+  openPairDialog: () => set({ pairDialogOpen: true, pairResult: null }),
+  closePairDialog: () => set({ pairDialogOpen: false }),
+
+  answerPairRequest: async (accept) => {
+    set({ pairRequest: null });
+    await ipc.connectPairAnswer(accept);
+  },
+
+  clearPairResult: () => set({ pairResult: null }),
+  clearNotice: () => set({ notice: null }),
+  dismissStoppedBanner: () => set({ stoppedBanner: false }),
+}));
+
+/** Subscribes to Connect backend push events once at app startup (called from `App.tsx`). */
+export function followConnect(): () => void {
+  if (!ipc.isTauri()) return () => undefined;
+  void useConnect.getState().refresh();
+  const stops = [
+    listenInEffect(() =>
+      ipc.onConnectStatus((status) => {
+        useConnect.setState((prev) => ({
+          status,
+          stoppedBanner: status.sharing ? false : prev.stoppedBanner,
+        }));
+        void useApp.getState().refreshModelOptions().catch(() => undefined);
+      }),
+    ),
+    listenInEffect(() =>
+      ipc.onConnectPairRequest((req) => {
+        useConnect.setState({ pairRequest: req });
+      }),
+    ),
+    listenInEffect(() =>
+      ipc.onConnectPairResult((res) => {
+        useConnect.setState({ pairResult: res });
+        if (res.ok) {
+          void useApp.getState().refreshModelOptions().catch(() => undefined);
+        }
+      }),
+    ),
+    listenInEffect(() =>
+      ipc.onConnectNotice((message) => {
+        useConnect.setState({ notice: message });
+      }),
+    ),
+  ];
+  return () => {
+    for (const stop of stops) stop();
+  };
+}

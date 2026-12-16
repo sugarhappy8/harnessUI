@@ -40,4 +40,4 @@ pub use config::{BrowserConfig, ConnectionMode};
 pub use discovery::{BrowserKind, BrowserUnavailable, ENV_OVERRIDE, FoundBrowser, find_browser};
 pub use intent::HoldKind;
 pub use page::device_to_css;
-pub use server::BrowserServer;
+pub use server::{BrowserServer, REFUSED_ADDRESS};

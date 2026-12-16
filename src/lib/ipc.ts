@@ -480,6 +480,8 @@ export const openSkillsFolder = () => invoke<void>("open_skills_folder");
 export const loadedSkills = (chatId: number) => invoke<string[]>("loaded_skills", { chatId });
 export const unloadSkill = (chatId: number, name: string) => invoke<void>("unload_skill", { chatId, name });
 export const setChatThinking = (chatId: number, on: boolean) => invoke<void>("set_chat_thinking", { chatId, on });
+export const setChatThinkingLevel = (chatId: number, level: "off" | "short" | "medium" | "long" | null) =>
+  invoke<void>("set_chat_thinking_level", { chatId, level });
 
 // 0.0.5 Other apps use the loaded model (WP5a; stubs return fixed sample data and change
 // nothing until it lands).
@@ -518,6 +520,9 @@ export const chooseBrowserPath = (clear: boolean) => invoke<string | null>("choo
 export const downloadAgentBrowser = () => invoke<void>("download_agent_browser");
 export const cancelAgentBrowserDownload = () => invoke<void>("cancel_agent_browser_download");
 export const removeAgentBrowser = () => invoke<void>("remove_agent_browser");
+export const setChatBrowserKeepSignins = (chatId: number, keep: boolean) =>
+  invoke<void>("set_chat_browser_keep_signins", { chatId, keep });
+export const clearBrowserSignins = () => invoke<void>("clear_browser_signins");
 export function onAgentBrowserProgress(handler: (p: AgentBrowserProgress) => void): Promise<UnlistenFn> {
   return listen<AgentBrowserProgress>("agent-browser-progress", (e) => handler(e.payload));
 }
@@ -619,3 +624,71 @@ type Offload = import("./types").OffloadPreview;
 export const offloadMeasure = (path: string, overrides: ModelLoadSettings) =>
   invoke<Offload>("offload_measure", { path, overrides });
 export const usageNow = () => invoke<import("./types").UsageNow>("usage_now");
+
+// 0.6.0 (E6.4): Settings → What this app contacted.
+export const listNetworkContacts = () => invoke<import("./types").NetworkContactDto[]>("list_network_contacts");
+
+// 0.6.0 (D1.4b–D1.4c): Model MTP speed-up files (`mtp-*.gguf`).
+export const downloadSpeedupFile = (modelId: number) =>
+  invoke<void>("download_speedup_file", { modelId });
+export const forgetUnreadableSpeedupFile = (modelId: number) =>
+  invoke<void>("forget_unreadable_speedup_file", { modelId });
+
+// 0.6.0 (D5.3a): Measure a model across every usable graphics engine in turn.
+export const testEngineSpeeds = (path: string) =>
+  invoke<import("./types").EngineSpeedReport>("test_engine_speeds", { path });
+export const stopEngineSpeedTest = () => invoke<void>("stop_engine_speed_test");
+export function onEngineSpeedProgress(
+  handler: (p: import("./types").EngineSpeedProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").EngineSpeedProgress>("engine-speed-progress", (e) => handler(e.payload));
+}
+
+// 0.6.0 (CN1.9): Connect Part 1 — LAN pairing & encrypted sharing between own computers.
+export const connectStatus = () => invoke<import("./types").ConnectStatus>("connect_status");
+export const setConnectSharing = (on: boolean) =>
+  invoke<import("./types").ConnectStatus>("set_connect_sharing", { on });
+export const setConnectName = (name: string) =>
+  invoke<import("./types").ConnectStatus>("set_connect_name", { name });
+export const setConnectOptions = (options: {
+  allowRemoteLoad?: boolean;
+  autoStopMinutes?: number;
+  keepAwake?: boolean;
+}) => invoke<import("./types").ConnectStatus>("set_connect_options", options);
+export const connectPairOpen = () => invoke<import("./types").PairWindowDto>("connect_pair_open");
+export const connectPairCancel = () => invoke<void>("connect_pair_cancel");
+export const connectPairAnswer = (accept: boolean) => invoke<void>("connect_pair_answer", { accept });
+export const connectPairListNearby = () =>
+  invoke<import("./types").NearbyPairComputerDto[]>("connect_pair_list_nearby");
+export const connectPairWithCode = (id: string, code: string) =>
+  invoke<import("./types").PairResultDto>("connect_pair_with_code", { id, code });
+export const connectPairWithQr = (text: string) =>
+  invoke<import("./types").PairResultDto>("connect_pair_with_qr", { text });
+export const connectScanBegin = () => invoke<void>("connect_scan_begin");
+export const connectScanFrame = (raw: Uint8Array) =>
+  invoke<import("./types").ScanFrameResult>("connect_scan_frame", raw);
+export const connectScanEnd = () => invoke<void>("connect_scan_end");
+export const connectRemove = (id: string) =>
+  invoke<import("./types").ConnectStatus>("connect_remove", { id });
+export const connectSetDeviceAllowed = (args: {
+  id: string;
+  canUseMine?: boolean;
+  iUseTheirs?: boolean;
+}) => invoke<import("./types").ConnectStatus>("connect_set_device_allowed", args);
+export const connectStopNow = () => invoke<import("./types").ConnectStatus>("connect_stop_now");
+export const connectLoadOn = (id: string, key: string) =>
+  invoke<import("./types").LoadOnResult>("connect_load_on", { id, key });
+
+export function onConnectStatus(handler: (s: import("./types").ConnectStatus) => void): Promise<UnlistenFn> {
+  return listen<import("./types").ConnectStatus>("connect:status", (e) => handler(e.payload));
+}
+export function onConnectPairRequest(handler: (r: import("./types").PairRequestEvent) => void): Promise<UnlistenFn> {
+  return listen<import("./types").PairRequestEvent>("connect:pair-request", (e) => handler(e.payload));
+}
+export function onConnectPairResult(handler: (r: import("./types").PairResultDto) => void): Promise<UnlistenFn> {
+  return listen<import("./types").PairResultDto>("connect:pair-result", (e) => handler(e.payload));
+}
+export function onConnectNotice(handler: (message: string) => void): Promise<UnlistenFn> {
+  return listen<string>("connect:notice", (e) => handler(e.payload));
+}
+

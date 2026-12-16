@@ -45,7 +45,9 @@ fn dto(p: &store::Provider, has_key: bool, context_length: Option<u32>) -> Provi
         base_url: p.base_url.clone(),
         has_api_key: has_key,
         enabled: p.enabled,
-        cloud: agent::endpoint_place(&p.base_url) == EndpointPlace::Internet,
+        cloud: p.kind != "computer"
+            && agent::endpoint_place(&p.base_url) == EndpointPlace::Internet,
+        computer: p.kind == "computer",
         context_length,
     }
 }
@@ -299,7 +301,28 @@ pub async fn client_for(
         .get_provider(id)
         .await?
         .ok_or_else(|| AppError::not_found("endpoint"))?;
-    let api_key = state.secrets.get(&secret_key(id)).map_err(keychain_error)?;
+    let is_computer = provider.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND;
+    let api_key = match state.secrets.get(&secret_key(id)) {
+        Ok(Some(k)) if !k.trim().is_empty() => Some(k),
+        Ok(_) if is_computer => {
+            return Err(AppError::new(
+                "keychain",
+                crate::connect::words::TUNNEL_KEY_MISSING,
+                "",
+                String::new(),
+            ));
+        }
+        Ok(other) => other,
+        Err(e) if is_computer => {
+            return Err(AppError::new(
+                "keychain",
+                crate::connect::words::TUNNEL_KEY_MISSING,
+                "",
+                e.to_string(),
+            ));
+        }
+        Err(e) => return Err(keychain_error(e)),
+    };
     let client = client_from(&provider, api_key)?;
     Ok((client, provider))
 }
@@ -320,8 +343,24 @@ pub(crate) fn client_from(
     provider: &store::Provider,
     key: Option<String>,
 ) -> AppResult<OpenAiClient> {
+    let reason = if provider.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND {
+        net::Reason::MyComputers
+    } else {
+        net::Reason::RemoteEndpoint
+    };
+    client_from_with_reason(provider, key, reason)
+}
+
+/// Like [`client_from`], noting contacts under `reason` (for Studio's cloud providers).
+pub(crate) fn client_from_with_reason(
+    provider: &store::Provider,
+    key: Option<String>,
+    reason: net::Reason,
+) -> AppResult<OpenAiClient> {
     let mut config = ClientConfig::new(provider.base_url.clone(), kind_of(&provider.kind));
     config.api_key = key;
+    config.reason = reason;
+    config.plain_errors = provider.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND;
     OpenAiClient::new(config).map_err(AppError::from)
 }
 
@@ -356,12 +395,22 @@ fn forget_refusals(app: &tauri::AppHandle, state: &AppState, id: store::Provider
     }
 }
 
+/// [0.6.0 CN1.8b] Rejects creating, editing, or deleting a `"computer"` provider row through
+/// Settings → Endpoints (paired computers are managed exclusively in Settings → My computers).
+pub(crate) fn guard_computer_provider(kind: &str) -> AppResult<()> {
+    if kind == crate::connect::provider::COMPUTER_PROVIDER_KIND {
+        return Err(AppError::bad_request("Managed in Settings → My computers."));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn save_provider(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     provider: SaveProvider,
 ) -> AppResult<ProviderDto> {
+    guard_computer_provider(&provider.kind)?;
     let base_url = provider.base_url.trim().trim_end_matches('/').to_string();
     check_base_url(&base_url)?;
     let new_key = provider
@@ -386,6 +435,9 @@ pub async fn save_provider(
         Some(id) => state.store.get_provider(id).await?,
         None => None,
     };
+    if let Some(ref existing) = before {
+        guard_computer_provider(&existing.kind)?;
+    }
     prepare_key(
         state.secrets.as_ref(),
         provider.id,
@@ -449,6 +501,9 @@ pub async fn delete_provider(
     state: State<'_, AppState>,
     id: store::ProviderId,
 ) -> AppResult<()> {
+    if let Some(existing) = state.store.get_provider(id).await? {
+        guard_computer_provider(&existing.kind)?;
+    }
     let _ = state.secrets.delete(&secret_key(id));
     let _ = state.store.delete_setting(&context_key(id)).await;
     state.store.delete_provider(id).await?;
@@ -993,5 +1048,16 @@ mod tests {
             .find("forget_refusals(&app, &state, id)")
             .expect("delete forgets");
         assert!(gone < forgot, "forgotten before the endpoint was deleted");
+    }
+
+    #[test]
+    fn computer_kind_maps_to_generic_and_is_guarded() {
+        assert_eq!(
+            kind_of(crate::connect::provider::COMPUTER_PROVIDER_KIND),
+            ProviderKind::Generic
+        );
+        assert!(guard_computer_provider(crate::connect::provider::COMPUTER_PROVIDER_KIND).is_err());
+        assert!(guard_computer_provider("ollama").is_ok());
+        assert!(guard_computer_provider("openai").is_ok());
     }
 }

@@ -254,3 +254,177 @@ describe("chat export commands (0.5.0 C2.1)", () => {
     expect(heard).toHaveBeenCalledWith({ done: 12, total: 40 });
   });
 });
+
+describe("per-chat thinking level (0.6.0 C18)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("setChatThinkingLevel invokes set_chat_thinking_level with chatId and level", async () => {
+    const { setChatThinkingLevel } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await setChatThinkingLevel(5, "medium");
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_thinking_level", { chatId: 5, level: "medium" });
+    await setChatThinkingLevel(5, "off");
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_thinking_level", { chatId: 5, level: "off" });
+    await setChatThinkingLevel(5, null);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_thinking_level", { chatId: 5, level: null });
+  });
+});
+
+describe("network contacts (0.6.0 E6.4)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("listNetworkContacts invokes list_network_contacts", async () => {
+    const { listNetworkContacts } = await import("./ipc");
+    core.invoke.mockResolvedValue([]);
+    await expect(listNetworkContacts()).resolves.toEqual([]);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_network_contacts");
+  });
+});
+
+describe("browser sign-ins (0.6.0 E4.2)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("setChatBrowserKeepSignins and clearBrowserSignins invoke their commands", async () => {
+    const { setChatBrowserKeepSignins, clearBrowserSignins } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await setChatBrowserKeepSignins(9, true);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_browser_keep_signins", { chatId: 9, keep: true });
+    await clearBrowserSignins();
+    expect(core.invoke).toHaveBeenLastCalledWith("clear_browser_signins");
+  });
+});
+
+describe("speed-up file and engine speed commands (0.6.0 D1.4b, D1.4c, D5.3a)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("downloadSpeedupFile and forgetUnreadableSpeedupFile send modelId only", async () => {
+    const { downloadSpeedupFile, forgetUnreadableSpeedupFile } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await downloadSpeedupFile(42);
+    expect(core.invoke).toHaveBeenLastCalledWith("download_speedup_file", { modelId: 42 });
+    await forgetUnreadableSpeedupFile(42);
+    expect(core.invoke).toHaveBeenLastCalledWith("forget_unreadable_speedup_file", { modelId: 42 });
+  });
+
+  it("testEngineSpeeds, stopEngineSpeedTest, and onEngineSpeedProgress wire cleanly", async () => {
+    const { testEngineSpeeds, stopEngineSpeedTest, onEngineSpeedProgress } = await import("./ipc");
+    core.invoke.mockResolvedValue({
+      path: "/m/a.gguf",
+      results: [],
+      repliesVerdict: { kind: "none" },
+      readingVerdict: { kind: "none" },
+      stopped: false,
+    });
+    await testEngineSpeeds("/m/a.gguf");
+    expect(core.invoke).toHaveBeenLastCalledWith("test_engine_speeds", { path: "/m/a.gguf" });
+    await stopEngineSpeedTest();
+    expect(core.invoke).toHaveBeenLastCalledWith("stop_engine_speed_test");
+
+    let send: (p: { backend: string; step: number; total: number }) => void = () => undefined;
+    const unlisten = vi.fn();
+    events.listen.mockImplementationOnce(async (_name, handler) => {
+      send = (p) => handler({ payload: p });
+      return unlisten;
+    });
+    const heard = vi.fn();
+    await expect(onEngineSpeedProgress(heard)).resolves.toBe(unlisten);
+    expect(events.listen).toHaveBeenLastCalledWith("engine-speed-progress", expect.any(Function));
+    send({ backend: "vulkan", step: 1, total: 2 });
+    expect(heard).toHaveBeenCalledWith({ backend: "vulkan", step: 1, total: 2 });
+  });
+});
+
+describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("wires all 17 connect IPC commands with their exact names and payloads", async () => {
+    const mod = await import("./ipc");
+    core.invoke.mockResolvedValue({});
+
+    await mod.connectStatus();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_status");
+
+    await mod.setConnectSharing(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_sharing", { on: true });
+
+    await mod.setConnectName("Gaming PC");
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_name", { name: "Gaming PC" });
+
+    await mod.setConnectOptions({ allowRemoteLoad: true, autoStopMinutes: 60, keepAwake: false });
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_options", {
+      allowRemoteLoad: true,
+      autoStopMinutes: 60,
+      keepAwake: false,
+    });
+
+    await mod.connectPairOpen();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_open");
+
+    await mod.connectPairCancel();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_cancel");
+
+    await mod.connectPairAnswer(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_answer", { accept: true });
+
+    await mod.connectPairListNearby();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_list_nearby");
+
+    await mod.connectPairWithCode("a".repeat(64), "123 456");
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_with_code", {
+      id: "a".repeat(64),
+      code: "123 456",
+    });
+
+    await mod.connectPairWithQr("HUI1-TEST");
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_with_qr", { text: "HUI1-TEST" });
+
+    await mod.connectScanBegin();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_scan_begin");
+
+    const raw = new Uint8Array([2, 0, 2, 0, 0, 255, 255, 0]);
+    await mod.connectScanFrame(raw);
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_scan_frame", raw);
+
+    await mod.connectScanEnd();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_scan_end");
+
+    await mod.connectRemove("a".repeat(64));
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_remove", { id: "a".repeat(64) });
+
+    await mod.connectSetDeviceAllowed({ id: "a".repeat(64), canUseMine: false, iUseTheirs: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_set_device_allowed", {
+      id: "a".repeat(64),
+      canUseMine: false,
+      iUseTheirs: true,
+    });
+
+    await mod.connectStopNow();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_stop_now");
+
+    await mod.connectLoadOn("a".repeat(64), "KEY123");
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_load_on", {
+      id: "a".repeat(64),
+      key: "KEY123",
+    });
+  });
+
+  it("listens to connect:status, connect:pair-request, and connect:pair-result", async () => {
+    const { onConnectStatus, onConnectPairRequest, onConnectPairResult } = await import("./ipc");
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValue(unlisten);
+
+    const h1 = vi.fn();
+    await onConnectStatus(h1);
+    expect(events.listen).toHaveBeenLastCalledWith("connect:status", expect.any(Function));
+
+    const h2 = vi.fn();
+    await onConnectPairRequest(h2);
+    expect(events.listen).toHaveBeenLastCalledWith("connect:pair-request", expect.any(Function));
+
+    const h3 = vi.fn();
+    await onConnectPairResult(h3);
+    expect(events.listen).toHaveBeenLastCalledWith("connect:pair-result", expect.any(Function));
+  });
+});
+
+

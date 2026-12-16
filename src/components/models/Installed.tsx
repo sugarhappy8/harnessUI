@@ -7,7 +7,16 @@ import * as ipc from "../../lib/ipc";
 import { localModelName } from "../../lib/modelName";
 import type { DiskUsage, ErrorInfo, InstalledModel, ModelLoadInfo, Verdict } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
-import { CANT_OPEN, FIT_WORDS, INSTALLED_STUDIO_LINE, INSTALLED_WORDS, tokensWithWords } from "../../lib/words";
+import {
+  CANT_OPEN,
+  FIT_WORDS,
+  INSTALLED_STUDIO_LINE,
+  INSTALLED_WORDS,
+  MODEL_SPEED,
+  SPEEDUP_WORDS,
+  measuredSpeedLine,
+  tokensWithWords,
+} from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, sameEntry, useAddToComparison, useCompare } from "../../store/compare";
 import { askTooLarge, isLoadedNow, unloadModel } from "../../store/modelChange";
@@ -309,6 +318,22 @@ function Row(props: {
         </div>
         {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} why={m.cantOpenWhy} />}
         {!cantOpen && <ImageFileLine model={m} onChanged={props.onChanged} />}
+        {!cantOpen && m.speedupOffer && !m.speedupPath && !m.speedupUnreadable && (
+          <p data-speedup-available className="mt-1 text-xs text-fg-muted">
+            {SPEEDUP_WORDS.installedAvailable}
+          </p>
+        )}
+        {!cantOpen &&
+          (() => {
+            const measured = measuredSpeedLine(m.measuredSpeed);
+            if (!measured) return null;
+            return (
+              <p data-measured-speed className="mt-1 text-xs text-fg-muted">
+                {measured.text}
+                {measured.stale && <> · {MODEL_SPEED.stale}</>}
+              </p>
+            );
+          })()}
         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
           {info && verdict && (
             <span

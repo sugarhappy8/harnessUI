@@ -366,6 +366,28 @@ fn check_failed(details: String) -> AppError {
     )
 }
 
+/// The configured updater endpoints from `config`, parsed as URLs.
+fn updater_endpoints(config: &tauri::Config) -> Vec<url::Url> {
+    config
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("endpoints"))
+        .and_then(|e| e.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .filter_map(|s| url::Url::parse(s).ok())
+        .collect()
+}
+
+/// Notes each configured update endpoint before the updater plugin's own client asks it.
+fn note_update_check(config: &tauri::Config, note: impl Fn(&url::Url)) {
+    for endpoint in updater_endpoints(config) {
+        note(&endpoint);
+    }
+}
+
 async fn find(app: &AppHandle) -> AppResult<Option<Update>> {
     if !configured(app.config()) {
         return Err(not_configured());
@@ -383,6 +405,9 @@ async fn find(app: &AppHandle) -> AppResult<Option<Update>> {
         })
         .build()
         .map_err(|e| AppError::internal(e.to_string()))?;
+    note_update_check(app.config(), |url| {
+        net::note_outside(net::Reason::UpdateCheck, url);
+    });
     match tokio::time::timeout(CHECK_TIMEOUT, updater.check()).await {
         Ok(result) => result.map_err(|e| check_failed(e.to_string())),
         Err(_) => Err(check_failed(format!(
@@ -941,5 +966,32 @@ mod tests {
             e.next_step
         );
         assert!(e.next_step.contains("download the new version from GitHub"));
+    }
+
+    #[test]
+    fn the_update_check_is_noted_without_its_path() {
+        let mut config = tauri::Config::default();
+        config.plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({
+                "pubkey": "test",
+                "endpoints": [
+                    "https://github.com/sugarhappy8/harnessUI/releases/latest/download/latest.json?token=secret"
+                ]
+            }),
+        );
+        let log = net::ContactLog::new();
+        note_update_check(&config, |url| {
+            net::note_outside_to(&log, net::Reason::UpdateCheck, url);
+        });
+        let contacts = log.contacts();
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].reason, net::Reason::UpdateCheck);
+        assert_eq!(contacts[0].scheme, "https");
+        assert_eq!(contacts[0].host, "github.com");
+        assert_eq!(contacts[0].port, 443);
+        let debug = format!("{:?}", contacts[0]);
+        assert!(!debug.contains("latest.json"), "{debug}");
+        assert!(!debug.contains("secret"), "{debug}");
     }
 }

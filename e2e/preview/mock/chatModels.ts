@@ -216,6 +216,21 @@ export function searchPage(): SearchPage {
   };
 }
 
+/** [0.6.0 D5.2b] Sample measured speeds for preview model picker and Installed rows. */
+export const PREVIEW_MEASURED_SPEEDS = {
+  single: {
+    entries: [{ backend: "vulkan", replyTps: 48.0, promptTps: 410.0, stale: false }],
+    stale: false,
+  },
+  multi: {
+    entries: [
+      { backend: "rocm", replyTps: 56.0, promptTps: 520.0, stale: false },
+      { backend: "vulkan", replyTps: 48.0, promptTps: 410.0, stale: false },
+    ],
+    stale: false,
+  },
+} as const;
+
 /** An installed copy of the owner's Q6_K file, with the image file its repository offers. */
 export const INSTALLED_CANT_OPEN: InstalledModel = {
   id: 3,

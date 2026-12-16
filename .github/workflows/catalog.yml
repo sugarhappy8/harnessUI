@@ -1,0 +1,63 @@
+name: Catalog checks
+
+on:
+  pull_request:
+    paths:
+      - "catalog/**"
+      - "scripts/catalog_test.py"
+      - "scripts/gguf_header.py"
+  workflow_dispatch:
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shapes:
+    name: Chat templates of the catalog's models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that scripts/gguf_header.py is present
+        id: guard
+        run: |
+          if [ -f scripts/gguf_header.py ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::scripts/gguf_header.py is not present on this branch; skipping."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache the Linux llama.cpp download and the tiny test model
+        if: steps.guard.outputs.present == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/llama
+            .cache/models
+          key: catalog-engine-${{ hashFiles('llama.lock.json', 'scripts/fetch_llama.py', 'scripts/fetch_test_model.py') }}
+      - name: Cache the chat templates already read
+        if: steps.guard.outputs.present == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/catalog-templates
+          key: catalog-templates-${{ hashFiles('catalog/models.json') }}
+      - name: Fetch the Linux llama-server and the tiny test model
+        if: steps.guard.outputs.present == 'true'
+        run: |
+          python3 scripts/fetch_llama.py linux
+          echo "LLAMA_SERVER=$PWD/.cache/llama-linux/llama-server" >> "$GITHUB_ENV"
+          echo "TEST_GGUF=$(python3 scripts/fetch_test_model.py .cache/models)" >> "$GITHUB_ENV"
+      - name: Run header and catalog script tests
+        if: steps.guard.outputs.present == 'true'
+        run: |
+          python3 -I scripts/gguf_header_test.py
+          python3 -I scripts/catalog_test_test.py
+      - name: Check every chat model's template against the agent's message shapes
+        if: steps.guard.outputs.present == 'true'
+        run: python3 -I scripts/catalog_test.py --shapes-only --server "$LLAMA_SERVER" --cache .cache/catalog-templates

@@ -218,3 +218,84 @@ async fn without_its_audio_part_the_model_cannot_hear() {
     assert_eq!(refused, Err(AsrError::NoAudioInput));
     server.stop().await;
 }
+
+/// [0.5.0 D7.1] Spike: streams 16-bit mono 16 kHz PCM in 100 ms chunks at real-time pace to
+/// `/v1/realtime?intent=transcription` with the per-launch key in the header and prints each
+/// delta/outcome with elapsed time alongside the one-shot route.
+#[tokio::test]
+#[ignore = "D7.1 spike: set LLAMA_SERVER_BIN, TEST_ASR_GGUF, TEST_ASR_MMPROJ (and optional TEST_ASR_WAV)"]
+async fn live_transcription_spike() {
+    use runtime::llama::asr_live::{LiveEvent, LiveSession};
+    let Some(paths) = env_paths("live_transcription_spike") else {
+        return;
+    };
+    let server = app_server(&paths, Some(&paths.audio_part)).await;
+    let wav = match var("TEST_ASR_WAV") {
+        Some(path) => std::fs::read(path).expect("TEST_ASR_WAV"),
+        None => tone_wav(2),
+    };
+    let t0 = std::time::Instant::now();
+    let one_shot = transcribe(&server.base_url(), server.api_key(), &wav, ASK_TIMEOUT).await;
+    eprintln!(
+        "one-shot ({:.2}s): {:?}",
+        t0.elapsed().as_secs_f64(),
+        one_shot.as_deref().map(clean_transcript)
+    );
+
+    let pcm = wav.get(44..).unwrap_or(&wav);
+    let (tx, mut rx) = unbounded_channel();
+    let start = std::time::Instant::now();
+    match LiveSession::connect(&server.base_url(), server.api_key(), tx).await {
+        Ok(mut session) => {
+            eprintln!("session.created at {:.3}s", start.elapsed().as_secs_f64());
+            let mut first_word: Option<f64> = None;
+            // 100 ms at 16 kHz, 16-bit mono = 3,200 bytes.
+            for chunk in pcm.chunks(3_200) {
+                if let Err(e) = session.append(chunk) {
+                    eprintln!(
+                        "append failed at {:.3}s: {e}",
+                        start.elapsed().as_secs_f64()
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                while let Ok(LiveEvent::Delta(d)) = rx.try_recv() {
+                    if first_word.is_none() {
+                        first_word = Some(start.elapsed().as_secs_f64());
+                    }
+                    eprintln!("delta at {:.3}s: {d:?}", start.elapsed().as_secs_f64());
+                }
+            }
+            let result = session.commit().await;
+            eprintln!(
+                "commit at {:.3}s (first_word={first_word:?}): {result:?}",
+                start.elapsed().as_secs_f64()
+            );
+        }
+        Err(err) => {
+            eprintln!(
+                "live connect result at {:.3}s: {err}",
+                start.elapsed().as_secs_f64()
+            );
+        }
+    }
+    server.stop().await;
+}
+
+/// [0.5.0 D7.1] Spike: verifies `/v1/realtime?intent=transcription` refuses connections without
+/// the per-launch API key (HTTP 401).
+#[tokio::test]
+#[ignore = "D7.1 spike: set LLAMA_SERVER_BIN, TEST_ASR_GGUF, TEST_ASR_MMPROJ"]
+async fn live_transcription_needs_the_key() {
+    use runtime::llama::asr_live::{LiveError, LiveSession};
+    let Some(paths) = env_paths("live_transcription_needs_the_key") else {
+        return;
+    };
+    let server = app_server(&paths, Some(&paths.audio_part)).await;
+    let (tx, _rx) = unbounded_channel();
+    let err = LiveSession::connect(&server.base_url(), "wrong-key", tx)
+        .await
+        .expect_err("wrong key must be refused");
+    assert_eq!(err, LiveError::Unauthorized);
+    server.stop().await;
+}

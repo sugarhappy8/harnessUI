@@ -14,6 +14,11 @@ const dictateApi = vi.hoisted(() => ({
   dictateRemove: vi.fn<() => Promise<void>>(),
   dictateTranscribe: vi.fn(),
   dictateCancel: vi.fn(),
+  dictateLiveStart: vi.fn(),
+  dictateLiveAppend: vi.fn(),
+  dictateLiveCommit: vi.fn(),
+  dictateLiveCancel: vi.fn(),
+  onDictateLiveDelta: vi.fn(async () => () => {}),
 }));
 vi.mock("../../lib/dictate/api", () => dictateApi);
 vi.mock("../../lib/ipc", () => ({ isTauri: () => true, pauseDownload: vi.fn(), resumeDownload: vi.fn(), cancelDownload: vi.fn() }));

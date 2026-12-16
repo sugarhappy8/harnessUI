@@ -186,6 +186,9 @@ pub async fn models_for(
 ) -> Vec<EndpointModels> {
     let mut out = Vec::new();
     for provider in providers {
+        if provider.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND {
+            continue;
+        }
         let Some(company) = media_company(kind_of(&provider.kind)) else {
             continue;
         };
@@ -729,5 +732,24 @@ mod tests {
     #[test]
     fn the_settings_key_names_the_endpoint() {
         assert_eq!(cache_key(store::ProviderId(7)), "providerMediaModels:7");
+    }
+
+    #[tokio::test]
+    async fn computer_rows_are_not_studio_endpoints() {
+        let store = store::Store::open_in_memory().unwrap();
+        let pid = store
+            .upsert_provider(store::ProviderInput {
+                id: None,
+                name: "Gaming PC".into(),
+                kind: crate::connect::provider::COMPUTER_PROVIDER_KIND.into(),
+                base_url: "http://127.0.0.1:55000/v1".into(),
+                secret_ref: None,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let row = store.get_provider(pid).await.unwrap().unwrap();
+        let listed = models_for(&store, &[row], |_| true).await;
+        assert!(listed.is_empty());
     }
 }

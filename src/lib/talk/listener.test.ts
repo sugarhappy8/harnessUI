@@ -392,4 +392,24 @@ describe("makeListener", () => {
     await expect(makeListener(onEvent)).rejects.toMatchObject({ kind: "none" });
     expect(factory).toHaveBeenCalledTimes(1);
   });
+
+  it("D7.3: streams PCM chunks via onSpeechChunk only while VAD detects speech", async () => {
+    const audio = fakeMicrophone({ rate: RATE });
+    const events: VadEvent[] = [];
+    const chunks: Int16Array[] = [];
+    const listener = await createListener((e) => events.push(e), {
+      onSpeechChunk: (pcm) => chunks.push(pcm),
+    });
+    // Quiet before speech -> no chunks streamed.
+    play(audio, quiet(0.5));
+    expect(chunks).toHaveLength(0);
+    // Speech + trailing silence -> chunks streamed while speaking and utterance finishes.
+    play(audio, join(tone(0.8), quiet(1.2)));
+    expect(kinds(events)).toEqual(["start", "end"]);
+    expect(chunks.length).toBeGreaterThan(0);
+    const afterEnd = chunks.length;
+    play(audio, quiet(0.5));
+    expect(chunks.length).toBe(afterEnd);
+    listener.close();
+  });
 });

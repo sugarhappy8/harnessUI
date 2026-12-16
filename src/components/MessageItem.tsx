@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
-import { CHAT_WORDS, STUDIO_CHAT_LINK, TOOL_CARD } from "../lib/words";
+import { CHAT_WORDS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
@@ -446,7 +446,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             className={`flex cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 py-1.5 text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
           >
             <ChevronRight size={14} className="shrink-0 transition-transform group-open/thinking:rotate-90" aria-hidden />
-            Thinking
+            {THINKING_HEADER.thoughtFor(m.thinkingMs)}
           </summary>
           <div className="border-t border-border px-3 py-2 wrap-anywhere whitespace-pre-wrap text-fg-muted">{m.reasoning}</div>
         </details>

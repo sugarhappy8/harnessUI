@@ -2,9 +2,9 @@
   "schema": 1,
   "comment": "Pinned llama.cpp builds. Compiled into the app (runtime::llama::lock) and read by scripts/fetch_llama.py at build time. Change only together with a passing contract-test run (ARCHITECTURE.md 7.1, 17).",
   "llama_cpp": {
-    "tag": "b12774",
-    "version": "1.1.0",
-    "commit": "171527522610996f5f0acf12334e185156ca8f44",
+    "tag": "b12977",
+    "version": "1.1.1",
+    "commit": "1579b02545274244eb159d204218d8dfab37baf0",
     "repository": "https://github.com/ggml-org/llama.cpp"
   },
   "vulkan_runtime": {
@@ -53,10 +53,10 @@
       ],
       "files": [
         {
-          "name": "llama-b12774-bin-win-vulkan-x64.zip",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-vulkan-x64.zip",
-          "size": 39160850,
-          "sha256": "d29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22"
+          "name": "llama-b12977-bin-win-vulkan-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-vulkan-x64.zip",
+          "size": 38599391,
+          "sha256": "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f"
         }
       ]
     },
@@ -68,7 +68,7 @@
       ],
       "build_from_source": {
         "git": "https://github.com/ggml-org/llama.cpp",
-        "commit": "171527522610996f5f0acf12334e185156ca8f44",
+        "commit": "1579b02545274244eb159d204218d8dfab37baf0",
         "cmake_flags": [
           "-DBUILD_SHARED_LIBS=OFF",
           "-DGGML_METAL=ON",
@@ -91,47 +91,6 @@
           "llama-fit-params"
         ]
       }
-    },
-    "macos-x86_64": {
-      "comment": "Macs with an Intel processor. scripts/fetch_llama.py builds this next to macos-aarch64 and joins the two into one universal binary. Every Intel Mac that runs macOS 13 has AVX2, FMA, F16C and BMI2 (Kaby Lake or newer), so they are switched on by name with processor detection off: the build machine is an Apple silicon Mac. CPU is listed first: Auto uses the CPU on these Macs and Metal is a manual choice (ARCHITECTURE.md 7.2).",
-      "dir": "main",
-      "backends": [
-        "cpu",
-        "metal"
-      ],
-      "build_from_source": {
-        "git": "https://github.com/ggml-org/llama.cpp",
-        "commit": "171527522610996f5f0acf12334e185156ca8f44",
-        "cmake_flags": [
-          "-DBUILD_SHARED_LIBS=OFF",
-          "-DGGML_METAL=ON",
-          "-DGGML_METAL_EMBED_LIBRARY=ON",
-          "-DGGML_NATIVE=OFF",
-          "-DGGML_SSE42=ON",
-          "-DGGML_AVX=ON",
-          "-DGGML_AVX2=ON",
-          "-DGGML_FMA=ON",
-          "-DGGML_F16C=ON",
-          "-DGGML_BMI2=ON",
-          "-DGGML_AVX512=OFF",
-          "-DGGML_ACCELERATE=ON",
-          "-DGGML_BLAS=ON",
-          "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3",
-          "-DCMAKE_OSX_ARCHITECTURES=x86_64",
-          "-DLLAMA_BUILD_IS_DEV=OFF",
-          "-DLLAMA_BUILD_TESTS=OFF",
-          "-DLLAMA_BUILD_EXAMPLES=OFF",
-          "-DLLAMA_CURL=OFF",
-          "-DLLAMA_OPENSSL=OFF",
-          "-DLLAMA_USE_PREBUILT_UI=OFF",
-          "-DLLAMA_BUILD_UI=OFF",
-          "-DCMAKE_BUILD_TYPE=Release"
-        ],
-        "targets": [
-          "llama-server",
-          "llama-fit-params"
-        ]
-      }
     }
   },
   "packs": [
@@ -139,22 +98,22 @@
       "id": "cuda",
       "backend": "cuda",
       "platform": "windows-x86_64",
-      "build": "b12774",
-      "dir": "cuda-b12774",
+      "build": "b12977",
+      "dir": "cuda-b12977",
       "title": "NVIDIA CUDA 13",
       "requirements": "NVIDIA RTX 30 series or newer, driver 580 or newer. RTX 20 and GTX 16 cards may need driver 620 or newer.",
       "license_name": "NVIDIA CUDA Toolkit End User License Agreement (runtime libraries); llama.cpp MIT",
       "license_url": "https://docs.nvidia.com/cuda/eula/index.html",
       "files": [
         {
-          "name": "llama-b12774-bin-win-cuda-13.5-x64.zip",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cuda-13.5-x64.zip",
-          "size": 226955179,
-          "sha256": "28ebbb62c43039b54e3e0b6da9c2cf869c5747ddb5731070684a2c5ec106638f"
+          "name": "llama-b12977-bin-win-cuda-13.5-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-cuda-13.5-x64.zip",
+          "size": 234761095,
+          "sha256": "9498ee96fc0f1864422d0d9cc82edb0d5e604e3dc1b4dc80560d356a5d623a6e"
         },
         {
           "name": "cudart-llama-bin-win-cuda-13.5-x64.zip",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/cudart-llama-bin-win-cuda-13.5-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/cudart-llama-bin-win-cuda-13.5-x64.zip",
           "size": 426314199,
           "sha256": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
         }
@@ -164,9 +123,9 @@
       "id": "rocm",
       "backend": "rocm",
       "platform": "windows-x86_64",
-      "build": "lemonade-b1390",
-      "upstream_llama_cpp_commit": "15fcfc7357f8de73671d39e7d8c594e1beb3052d",
-      "dir": "rocm-b1390",
+      "build": "lemonade-b1409",
+      "upstream_llama_cpp_commit": "17cc84664dc95481dbd1dd3bf207a67a81261269",
+      "dir": "rocm-b1409",
       "title": "AMD ROCm (RX 9000 series)",
       "requirements": "AMD Radeon RX 9000 series (gfx1200/gfx1201) on Windows 11 25H2 with a current Adrenalin driver",
       "license_name": "llama.cpp MIT; ROCm components MIT, BSD-2-Clause, Apache-2.0 with LLVM exception, NCSA",
@@ -174,10 +133,10 @@
       "keep_all": true,
       "files": [
         {
-          "name": "llama-b1390-windows-rocm-gfx120X-x64.zip",
-          "url": "https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1390/llama-b1390-windows-rocm-gfx120X-x64.zip",
-          "size": 697776569,
-          "sha256": "2dffb248f99a0707436296e3aa1aeaffb19194f58bed0787b2071e3a09d079b7"
+          "name": "llama-b1409-windows-rocm-gfx120X-x64.zip",
+          "url": "https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1409/llama-b1409-windows-rocm-gfx120X-x64.zip",
+          "size": 711023061,
+          "sha256": "5619cb7b4be5c015a09241c0fa1158d52dafc4395e62a094fbedd3cbdbe111be"
         }
       ]
     }
@@ -185,10 +144,10 @@
   "dev": {
     "linux-x86_64": {
       "comment": "Linux is a development platform only; this build runs the contract tests in CI and local development.",
-      "name": "llama-b12774-bin-ubuntu-x64.tar.gz",
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-x64.tar.gz",
-      "size": 23454685,
-      "sha256": "ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb"
+      "name": "llama-b12977-bin-ubuntu-x64.tar.gz",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-ubuntu-x64.tar.gz",
+      "size": 23770604,
+      "sha256": "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b"
     }
   }
 }

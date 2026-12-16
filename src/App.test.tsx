@@ -41,6 +41,11 @@ const ipcMock = vi.hoisted(() => {
     onTurnRunning: delayed("turn-running"),
     onStopRequested: delayed("stop-requested"),
     onToolsRefusalChanged: delayed("tools-refusal-changed"),
+    onConnectStatus: delayed("connect:status"),
+    onConnectPairRequest: delayed("connect:pair-request"),
+    onConnectPairResult: delayed("connect:pair-result"),
+    onConnectNotice: delayed("connect:notice"),
+    connectStatus: vi.fn(async () => null),
     runningTurn: vi.fn(async () => null as number | null),
     toolsRefusedModels: vi.fn(async () => [] as string[]),
     pendingApprovals: vi.fn(async (): Promise<ApprovalRequest[]> => []),
@@ -92,12 +97,23 @@ vi.mock("./components/AppNotices", () => ({ AppNotices: () => null }));
 
 const { default: App } = await import("./App");
 const { useApp } = await import("./store/app");
+const { useConnect } = await import("./store/connect");
 const { useStudio } = await import("./store/studio");
 const studioApi = await import("./components/studio/api");
 const voiceApi = await import("./components/voice/api");
 const { useVoice } = await import("./store/voice");
 
-const NAMES = ["approval-request", "approval-closed", "runtime-status", "turn-running", "tools-refusal-changed"];
+const NAMES = [
+  "approval-request",
+  "approval-closed",
+  "runtime-status",
+  "turn-running",
+  "tools-refusal-changed",
+  "connect:status",
+  "connect:pair-request",
+  "connect:pair-result",
+  "connect:notice",
+];
 
 async function flush() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -112,6 +128,7 @@ beforeEach(() => {
   listeners.byName.clear();
   listeners.delayed = true;
   useApp.setState({ activeChatId: null, detail: null, generation: null, runningTurn: null, approvals: [], toolsRefused: [] });
+  useConnect.setState({ status: null, loading: false, pairDialogOpen: false, pairRequest: null, pairResult: null, stoppedBanner: false, notice: null });
   useStudio.setState({ view: "chat", tab: "image", live: {}, readyNotice: null });
   useVoice.setState({ getModelsOpen: false });
   // The automock answers undefined, which is no list of runs.

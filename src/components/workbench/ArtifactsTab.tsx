@@ -18,12 +18,15 @@ import {
   Trash2,
   Workflow,
 } from "lucide-react";
-import { toErrorInfo, useApp } from "../../store/app";
+import { ARTIFACT_EDIT } from "../../lib/words";
+import { toErrorInfo, turnChatId, useApp } from "../../store/app";
+import { isLoadedNow } from "../../store/modelChange";
 import { Markdown } from "../Markdown";
 import * as api from "../artifacts/api";
 import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
 import { ProblemList } from "../artifacts/ProblemList";
-import { SourceEditor } from "../artifacts/SourceEditor";
+import { SelectionBar } from "../artifacts/SelectionBar";
+import { SourceEditor, type TextRange } from "../artifacts/SourceEditor";
 import { inApp, runIsolationCheck } from "../artifacts/startup";
 import { reportKey, useArtifacts, type ArtifactSelection } from "../artifacts/state";
 import { runsScripts, useFrame } from "../artifacts/useFrame";
@@ -188,6 +191,10 @@ export function ArtifactsTab(props: { chatId: number }) {
   const [reload, setReload] = useState(0);
   /** Counts the pages whose scripts the user allowed here, so their frames are made again. */
   const [allowed, setAllowed] = useState(0);
+  const runtime = useApp((s) => s.runtime);
+  const chatDetail = useApp((s) => s.detail);
+  const activeTurnChatId = useApp(turnChatId);
+  const [selectionState, setSelectionState] = useState<{ key: string; range: TextRange } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -577,48 +584,74 @@ export function ArtifactsTab(props: { chatId: number }) {
           )}
 
           <div className="min-h-0 flex-1">
-            {mode === "source" ? (
-              <div className="flex h-full min-h-0 flex-col">
-                <div className="min-h-0 flex-1">
-                  <SourceEditor
-                    label={`Source of ${artifact.title}`}
-                    value={sourceText}
-                    onChange={(text) => setDraft(artifact.id, { base: draft?.base ?? shown.version, text })}
+            {mode === "source" ? (() => {
+              const selKey = `${artifact.id}:${shown.version}`;
+              const activeSelection = selectionState?.key === selKey ? selectionState.range : null;
+              const modelRef = chatDetail?.chat.id === chatId ? (chatDetail.chat.modelRef ?? null) : null;
+              const noTools =
+                modelRef !== null &&
+                isLoadedNow(runtime, modelRef) &&
+                runtime?.state === "ready" &&
+                !runtime.supportsTools;
+              const replyBusy = activeTurnChatId === chatId;
+              return (
+                <div className="flex h-full min-h-0 flex-col">
+                  <div className="min-h-0 flex-1">
+                    <SourceEditor
+                      label={`Source of ${artifact.title}`}
+                      value={sourceText}
+                      onChange={(text) => setDraft(artifact.id, { base: draft?.base ?? shown.version, text })}
+                      onSelectionChange={(range) =>
+                        setSelectionState(range ? { key: selKey, range } : null)
+                      }
+                    />
+                  </div>
+                  <SelectionBar
+                    artifact={{ id: artifact.id, title: artifact.title }}
+                    source={sourceText}
+                    selection={activeSelection}
+                    unsaved={dirty}
+                    noTools={noTools}
+                    busy={busy || replyBusy}
+                    onSend={(message) => {
+                      setSelectionState(null);
+                      void useApp.getState().send(message);
+                    }}
                   />
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2 text-xs">
+                    <button
+                      type="button"
+                      disabled={!dirty || busy}
+                      className="btn-primary rounded-lg px-3 py-1.5 text-xs font-medium"
+                      onClick={() =>
+                        void act(async () => {
+                          await api.saveArtifactContent(chatId, artifact.id, sourceText, draft?.base ?? shown.version);
+                          setDraft(artifact.id, null);
+                          select(artifact.id, null);
+                          setEdits((n) => n + 1);
+                        })
+                      }
+                    >
+                      {ARTIFACT_EDIT.save}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={draft === undefined || busy}
+                      className={SMALL_BUTTON}
+                      onClick={() => setDraft(artifact.id, null)}
+                    >
+                      {ARTIFACT_EDIT.discard}
+                    </button>
+                    <span id="artifact-editor-keys" className="min-w-0 flex-1 text-fg-muted">
+                      {dirty && draft && draft.base !== artifact.latestVersion
+                        ? `Your changes started from version ${draft.base}; the newest is version ${artifact.latestVersion}. `
+                        : ""}
+                      {ARTIFACT_EDIT.keysHint}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2 text-xs">
-                  <button
-                    type="button"
-                    disabled={!dirty || busy}
-                    className="btn-primary rounded-lg px-3 py-1.5 text-xs font-medium"
-                    onClick={() =>
-                      void act(async () => {
-                        await api.saveArtifactContent(chatId, artifact.id, sourceText, draft?.base ?? shown.version);
-                        setDraft(artifact.id, null);
-                        select(artifact.id, null);
-                        setEdits((n) => n + 1);
-                      })
-                    }
-                  >
-                    Save as new version
-                  </button>
-                  <button
-                    type="button"
-                    disabled={draft === undefined || busy}
-                    className={SMALL_BUTTON}
-                    onClick={() => setDraft(artifact.id, null)}
-                  >
-                    Discard changes
-                  </button>
-                  <span id="artifact-editor-keys" className="min-w-0 flex-1 text-fg-muted">
-                    {dirty && draft && draft.base !== artifact.latestVersion
-                      ? `Your changes started from version ${draft.base}; the newest is version ${artifact.latestVersion}. `
-                      : ""}
-                    Tab indents. Press Escape, then Tab, to leave the box.
-                  </span>
-                </div>
-              </div>
-            ) : shown.framed ? (
+              );
+            })() : shown.framed ? (
               frame ? (
                 <ArtifactFrame
                   id={artifact.id}

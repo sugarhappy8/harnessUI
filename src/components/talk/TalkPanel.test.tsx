@@ -861,5 +861,19 @@ describe("TalkPanel: pause fix, bottom-centre End, and short-window caption (0.5
     expect(document.querySelector("[data-talk-caption-said]")?.textContent).toBe("Tell me about Lisbon");
     expect(document.querySelector("[data-talk-caption-reply]")?.textContent).toBe("Lisbon sits on seven hills.");
   });
+
+  it("D7.3: shows partial live words muted under the circle with the screen-reader label while hearing", () => {
+    show("hearing", TALK.hearing);
+    act(() => {
+      useTalk.setState({ liveWords: "Can you make the summary" });
+    });
+    render(<TalkPanel />);
+    const live = screen.getByLabelText(TALK.liveWordsLabel);
+    expect(live.textContent).toBe("Can you make the summary");
+    expect(live.className).toContain("text-fg-muted");
+    // Cleared/hidden once Talk moves past turning into thinking.
+    show("thinking", TALK.thinking);
+    expect(screen.queryByLabelText(TALK.liveWordsLabel)).toBeNull();
+  });
 });
 

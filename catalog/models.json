@@ -72,7 +72,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -170,7 +172,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -216,7 +220,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -260,7 +266,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -355,11 +363,13 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
-      "summary": "Welcome to the gpt-oss series, OpenAI’s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases.",
+      "summary": "Welcome to the gpt-oss series, OpenAI\u2019s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases.",
       "source": "https://huggingface.co/openai/gpt-oss-20b",
       "goodAt": [
         "reasoning",
@@ -395,7 +405,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.2
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -440,6 +452,11 @@
         "size": 927607488,
         "sha256": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"
       },
+      "speedup": {
+        "path": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf",
+        "size": 1369590656,
+        "sha256": "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e"
+      },
       "quant": "UD-Q4_K_M",
       "capabilities": [
         "tools",
@@ -450,7 +467,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -490,7 +509,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -582,6 +603,11 @@
         "size": 614194304,
         "sha256": "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d"
       },
+      "speedup": {
+        "path": "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+        "size": 1060038720,
+        "sha256": "44464ffa579a6607aebb99ef2ed34eb486a30e5ac2285a27ed0217eb2550c9f1"
+      },
       "quant": "Q4_K_M",
       "capabilities": [
         "tools",
@@ -592,7 +618,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -624,6 +652,11 @@
         "size": 927607488,
         "sha256": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"
       },
+      "speedup": {
+        "path": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf",
+        "size": 1369590656,
+        "sha256": "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e"
+      },
       "quant": "UD-Q6_K",
       "capabilities": [
         "tools",
@@ -634,7 +667,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 0.6
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -674,7 +709,9 @@
         "spdx": "apache-2.0"
       },
       "gated": false,
-      "sampling": {},
+      "sampling": {
+        "temperature": 1.0
+      },
       "minLlamaBuild": null,
       "tested": null,
       "memoryAtRecommendedCtx": null,
@@ -1282,9 +1319,9 @@
           "revenueLimitUsd": 5000000,
           "excludedRegions": [],
           "obligations": [
-            "Review the publisher’s conditions for commercial use and distribution."
+            "Review the publisher\u2019s conditions for commercial use and distribution."
           ],
-          "plainWords": "Commercial use is subject to the publisher’s revenue limit and other conditions."
+          "plainWords": "Commercial use is subject to the publisher\u2019s revenue limit and other conditions."
         }
       },
       "defaults": {
@@ -1686,6 +1723,7 @@
           "moss-image",
           "sefi-image",
           "ideogram4",
+          "ideogram4.6",
           "llada-image"
         ],
         "repo": "Comfy-Org/Flux-2-Klein-4B",
@@ -1701,7 +1739,8 @@
         "versions": [
           "qwen-image",
           "qwen-image-layered",
-          "anima"
+          "anima",
+          "nucleus-image"
         ],
         "repo": "Comfy-Org/Qwen-Image",
         "revision": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
@@ -1930,7 +1969,9 @@
         "versions": [
           "qwen-image-2.1",
           "boogu-image",
-          "ideogram4"
+          "ideogram4",
+          "ideogram4.6",
+          "nucleus-image"
         ],
         "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
         "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
@@ -1945,7 +1986,9 @@
         "versions": [
           "qwen-image-2.1",
           "boogu-image",
-          "ideogram4"
+          "ideogram4",
+          "ideogram4.6",
+          "nucleus-image"
         ],
         "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
         "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
@@ -2716,6 +2759,14 @@
       },
       "ideogram4": {
         "vae": "flux2-vae",
+        "llm": "qwen3-vl-8b-q8"
+      },
+      "ideogram4.6": {
+        "vae": "flux2-vae",
+        "llm": "qwen3-vl-8b-q8"
+      },
+      "nucleus-image": {
+        "vae": "qwen-image-vae",
         "llm": "qwen3-vl-8b-q8"
       },
       "llada-image": {

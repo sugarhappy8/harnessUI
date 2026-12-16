@@ -21,21 +21,17 @@ on Linux, Windows (NSIS installer) and macOS (dmg); release workflow with signin
 placeholders; cargo-deny.
 
 **Builds:** Windows 10 and 11, x64: one NSIS installer (it downloads WebView2 on a PC that
-does not have it). macOS 13.3 or later: one universal disk image for Apple silicon and
-Intel Macs. The app and the two llama.cpp programs are each built for both processors and
-joined; CI checks every program in the bundle has both parts and links only system
-libraries, then runs the Intel part on an Intel Mac runner (the app's binary, the
-llama.cpp programs, and a short generation on the CPU).
+does not have it). macOS 13.3 or later: Apple silicon disk image (M1 or newer; Intel Macs were
+dropped in 0.6.0, with 0.5.2 as the last version for Intel Macs). CI checks every program in the
+bundle targets arm64 and links only system libraries.
 
 **Manual test (both machines):**
-1. Install the build. Windows: SmartScreen → *More info → Run anyway*. Mac: right-click → *Open*. The same `.dmg` is used on an Apple silicon Mac and on an Intel Mac.
+1. Install the build. Windows: SmartScreen → *More info → Run anyway*. Mac: right-click → *Open*.
 2. The window opens with the sidebar and an empty chat. *Settings* (gear, or Ctrl+, / Cmd+,) opens; switch Light / Dark / System and check the whole UI follows.
 3. Close and reopen: a second launch focuses the first window instead of opening another.
 
-**Known issues:** builds are unsigned (SmartScreen, Gatekeeper). The Intel half of the
-Mac build has only been run on a CI runner, not on a real Intel Mac with a screen; an Intel
-Mac that is patched to run a newer macOS than Apple supports and lacks AVX2 cannot run the
-bundled llama.cpp.
+**Known issues:** builds are unsigned (SmartScreen, Gatekeeper). Intel Macs are no longer built
+from 0.6.0 onward (last version: 0.5.2).
 
 **Dependencies:** the workspace set of ARCHITECTURE.md section 18 (Tauri 2.12 and its
 plugins: dialog, opener, clipboard-manager, global-shortcut, single-instance).
@@ -100,7 +96,7 @@ ROCm and CUDA backend packs downloaded on demand and verified by SHA-256.
 **Known issues:**
 - The catalog's entries are not yet marked tested on your machines, so first run never preselects one (run `scripts/catalog_test.py`, see below).
 - *Refresh catalog* (*Settings → General → Model catalog*) is disabled until the updater key exists. With the key, each release attaches the signed catalog.
-- CI does not run the catalog's template-shape and tool round-trip tests; `scripts/catalog_test.py` is run by hand.
+- Template shapes for every catalog chat model are checked in CI (`catalog.yml`, `scripts/catalog_test.py --shapes-only`, reading only GGUF headers) and a nightly sweep (`engine-coverage.yml`) tracks Hugging Face GGUF architectures against llama.cpp; full tool-call round-trip runs of `scripts/catalog_test.py` remain manual.
 - The bundled `llama-fit-params` is not run yet, so the fit verdict stays the estimate from the GGUF header even once the file is local.
 - The ROCm and CUDA license texts are not shown in the app before download or saved beside the pack; the dialog names the license and links to it.
 
@@ -305,12 +301,11 @@ stops a stray `llama-server.exe` running from the install folder before it copie
 4. The first real update, once the version after 0.0.8 is released: install 0.0.8 (on a Mac, drag it into Applications and open it from there), then click *Check now* or wait for the automatic check. The "Update ready" box appears; *What's new* shows that version's changes as plain text; *Later* hides the box until the next start. Click *Restart and update*: harnessUI closes, installs the new version and opens again; *Check now* in *Settings → General → Updates* then says you have the latest version, with the new number. On a Mac, also open a copy from the disk image and check that *Restart and update* says to move it to Applications.
 5. Windows: quit the app, start `llama-server.exe -m <any .gguf>` from the install folder's `llama\main` (by default `%LOCALAPPDATA%\harnessUI\llama\main`) in a terminal, then run the installer again: it stops that server and installs without an "Error opening file for writing" prompt.
 
-**Known issues:** the offline gate sees proxied traffic only (not direct DNS lookups); long
+**Known issues:** the default offline gate sees proxied traffic only, while the Linux
+`--namespace` run (`e2e/m8_offline.py --namespace`) also records direct DNS lookups; long
 chats show their latest 80 messages with a "Show earlier" button rather than a
 virtualised list; Rust types
-are mirrored by hand in `src/lib/types.ts` rather than generated. Outbound HTTP does not
-yet go through one network module with a reason on every request and a lint against other
-clients; each crate makes its own HTTP client.
+are mirrored by hand in `src/lib/types.ts` rather than generated.
 
 **Dependencies:** `tauri-plugin-updater` (listed in section 18; registered only in builds
 that carry the updater key).

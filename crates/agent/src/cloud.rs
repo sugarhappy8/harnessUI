@@ -21,7 +21,6 @@
 //!   accepted the fix is kept for that endpoint and model until the app quits.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -102,48 +101,10 @@ pub fn endpoint_place(base_url: &str) -> EndpointPlace {
 
 /// Where the server of a URL the client uses is ([`endpoint_place`]).
 pub(crate) fn url_place(url: &Url) -> EndpointPlace {
-    match url.host() {
-        Some(url::Host::Domain(domain)) => domain_place(domain),
-        Some(url::Host::Ipv4(ip)) => ipv4_place(ip),
-        Some(url::Host::Ipv6(ip)) => ipv6_place(ip),
-        None => EndpointPlace::Internet,
-    }
-}
-
-/// Only `localhost` is known without asking a name server (the hosts file answers it; the
-/// client's parse turns `localhost.` into it). Any other name, `.local`, `.lan` and one-word
-/// names included, can lead to the internet: a search domain, a misconfigured or hostile
-/// name server, or DNS rebinding decide.
-fn domain_place(domain: &str) -> EndpointPlace {
-    if domain.eq_ignore_ascii_case("localhost") {
-        EndpointPlace::ThisComputer
-    } else {
-        EndpointPlace::Internet
-    }
-}
-
-fn ipv4_place(ip: Ipv4Addr) -> EndpointPlace {
-    let [a, b, ..] = ip.octets();
-    if ip.is_loopback() || ip.is_unspecified() {
-        EndpointPlace::ThisComputer
-    } else if ip.is_private() || ip.is_link_local() || (a == 100 && (b & 0xc0) == 64) {
-        EndpointPlace::LocalNetwork
-    } else {
-        EndpointPlace::Internet
-    }
-}
-
-fn ipv6_place(ip: Ipv6Addr) -> EndpointPlace {
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return ipv4_place(v4);
-    }
-    let first = ip.segments()[0];
-    if ip.is_loopback() || ip.is_unspecified() {
-        EndpointPlace::ThisComputer
-    } else if (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80 {
-        EndpointPlace::LocalNetwork
-    } else {
-        EndpointPlace::Internet
+    match net::place(url) {
+        net::Place::ThisComputer => EndpointPlace::ThisComputer,
+        net::Place::LocalNetwork => EndpointPlace::LocalNetwork,
+        net::Place::Internet => EndpointPlace::Internet,
     }
 }
 
@@ -399,8 +360,8 @@ const ESSENTIAL: &[&str] = &[
 ];
 
 /// OpenAI's reasoning models (o-series, GPT-5 and later) accept only the default sampling
-/// values.
-fn openai_reasoning_model(model: &str) -> bool {
+/// values, and accept `reasoning_effort`.
+pub(crate) fn openai_reasoning_model(model: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
     let model = model.rsplit('/').next().unwrap_or(&model);
     if let Some(rest) = model.strip_prefix('o') {
@@ -412,6 +373,36 @@ fn openai_reasoning_model(model: &str) -> bool {
         .and_then(|c| c.to_digit(10))
         .is_some_and(|major| major >= 5)
         && !model.contains("-chat")
+}
+
+/// [0.6.0 C18] Maps a chat's thinking level onto `reasoning_effort` for Chat Completions
+/// provider kinds that accept it (OpenAI reasoning models, Ollama, abliteration.ai). Other
+/// kinds are left unchanged; `None` / `NoLimit` leaves the body identical to today.
+pub(crate) fn apply_thinking_level(
+    kind: ProviderKind,
+    model: &str,
+    level: Option<crate::ThinkingLimit>,
+    body: &mut Map<String, Value>,
+) {
+    let Some(effort) = level.and_then(crate::ThinkingLimit::effort) else {
+        return;
+    };
+    if body.contains_key("reasoning_effort") {
+        return;
+    }
+    let supported = match kind {
+        ProviderKind::OpenAi => openai_reasoning_model(model),
+        ProviderKind::Ollama | ProviderKind::Abliteration => true,
+        ProviderKind::LlamaServer
+        | ProviderKind::Anthropic
+        | ProviderKind::OpenRouter
+        | ProviderKind::LmStudio
+        | ProviderKind::Vllm
+        | ProviderKind::Generic => false,
+    };
+    if supported {
+        body.insert("reasoning_effort".into(), Value::String(effort.to_owned()));
+    }
 }
 
 /// Makes a Chat Completions body (from [`crate::types::ChatRequest::to_body`]) one that
@@ -913,6 +904,15 @@ pub(crate) fn scrub_key(err: ProviderError, key: Option<&str>) -> ProviderError 
     match err {
         ProviderError::Http { status, message } => ProviderError::Http {
             status,
+            message: clean(message),
+        },
+        ProviderError::PlainHttp {
+            status,
+            code,
+            message,
+        } => ProviderError::PlainHttp {
+            status,
+            code,
             message: clean(message),
         },
         ProviderError::ServerParseError(text) => ProviderError::ServerParseError(clean(text)),

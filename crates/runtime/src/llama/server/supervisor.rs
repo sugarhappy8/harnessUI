@@ -472,11 +472,13 @@ impl<S: Starter> Supervisor<S> {
                 }
                 code = server.wait_exit() => code,
             };
-            // A server that became ready had loaded its image file: whatever its log says
-            // (text a request echoed into it), the crash is never the image file's, so it is
-            // never left out for it (m2 of the P2 review).
+            // A server that became ready had loaded its image file and speed-up file: whatever
+            // its log says (text a request echoed into it), the crash is never theirs, so they
+            // are never left out for it (m2 of the P2 review; D1.4c).
             let reason = match server.crash_reason(code) {
-                LoadFailure::ImageFileInvalid => LoadFailure::Unknown,
+                LoadFailure::ImageFileInvalid | LoadFailure::SpeedUpFileInvalid => {
+                    LoadFailure::Unknown
+                }
                 reason => reason,
             };
             drop(server);
@@ -534,8 +536,9 @@ impl<S: Starter> Supervisor<S> {
     /// applies (see the module documentation).
     ///
     /// Each retry turns a setting down for the rest of the load, so it can happen only once:
-    /// the image file is then left out, Save memory is then off, fast attention is then Off,
-    /// and the card is then at As much as fits with no custom placement.
+    /// the image file is then left out, the speed-up file falls back to n-gram, Save memory is
+    /// then off, fast attention is then Off, and the card is then at As much as fits with no
+    /// custom placement.
     fn retry_spec(
         &self,
         spec: &StartSpec,
@@ -555,6 +558,16 @@ impl<S: Starter> Supervisor<S> {
             // (it then cannot see images); every other setting stays as it was.
             next.launch.mmproj = None;
             LoadStage::RetryingWithoutImageFile { memory: false }
+        } else if *reason == LoadFailure::SpeedUpFileInvalid
+            && matches!(
+                spec.launch.speculation,
+                crate::llama::launch::Speculation::Mtp { .. }
+            )
+        {
+            // [0.5.0 D1.4c] The model loaded, its speed-up file did not. Fall back once to
+            // n-gram speculation on the same backend.
+            next.launch.speculation = crate::llama::launch::Speculation::Ngram;
+            LoadStage::RetryingWithoutSpeedUp
         } else if spec.launch.save_memory
             && (save_memory_refused(stderr_tail) || (card && reason.save_memory_may_be_the_cause()))
         {
@@ -2954,5 +2967,47 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[tokio::test]
+    async fn bad_speedup_file_retries_with_ngram_once() {
+        let (tx, mut rx) = unbounded_channel();
+        let log = Arc::new(Mutex::new(Log::default()));
+        let starter = FakeStarter {
+            script: Mutex::new(VecDeque::from([
+                Script::Fail(LoadFailure::SpeedUpFileInvalid),
+                Script::Run(None),
+            ])),
+            log: log.clone(),
+        };
+        let mut sup = Supervisor::new(
+            starter,
+            vec![
+                candidate(BackendKind::Vulkan, Some("Vulkan0")),
+                candidate(BackendKind::Cpu, None),
+            ],
+            tx,
+        );
+        let mut s = spec(BackendKind::Vulkan, Some("Vulkan0"));
+        s.launch.speculation = crate::llama::launch::Speculation::Mtp {
+            file: Some(PathBuf::from("/m/mtp-broken.gguf")),
+        };
+        let (_server, running_spec) = sup.start(s).await.expect("recovers with ngram");
+        assert_eq!(
+            running_spec.launch.speculation,
+            crate::llama::launch::Speculation::Ngram
+        );
+        assert_eq!(running_spec.backend.kind, BackendKind::Vulkan);
+        let started = log.lock().expect("log").started.clone();
+        assert_eq!(started.len(), 2);
+        assert_eq!(
+            started[1].launch.speculation,
+            crate::llama::launch::Speculation::Ngram
+        );
+        let events = drain(&mut rx);
+        assert_eq!(
+            events,
+            vec![ServerEvent::Stage(LoadStage::RetryingWithoutSpeedUp)]
+        );
     }
 }

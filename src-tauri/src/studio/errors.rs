@@ -1111,6 +1111,8 @@ pub fn version_name(version: SdVersion) -> &'static str {
         SdVersion::Chroma => "Chroma",
         SdVersion::PH3Image => "P-H3 Image",
         SdVersion::MinimaxH3Image => "MiniMax H3 Image",
+        SdVersion::NucleusImage => "Nucleus Image",
+        SdVersion::Ideogram46 => "Ideogram 4.6",
     }
 }
 

@@ -475,4 +475,22 @@ describe("the action in full (WW2 R2-21)", () => {
     // Still what the card's question is described by.
     expect(screen.getByRole("alertdialog").getAttribute("aria-describedby")).toBe(action.id);
   });
+
+  it("B9: the card has a warning left edge, Allow once is accented (OD-9), and answer names keep their order", () => {
+    render(<ApprovalCard request={base} onDecide={() => undefined} />);
+    const card = screen.getByRole("alertdialog");
+    expect(card.className).toContain("border-l-warning");
+    expect(card.className).toContain("border-l-4");
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Allow once",
+      APPROVAL_CHOICES.tool.label,
+      APPROVAL_CHOICES.everything.label,
+      "Deny",
+      "Add a note",
+    ]);
+    expect(buttons[0]!.classList.contains("btn-primary")).toBe(true);
+    expect(buttons[1]!.classList.contains("btn-primary")).toBe(false);
+    expect(buttons[3]!.classList.contains("btn-primary")).toBe(false);
+  });
 });

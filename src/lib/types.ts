@@ -15,6 +15,9 @@ export interface ChatSummary {
   snippet: string | null;
 }
 
+/** [0.6.0 C18] Per-chat thinking menu value sent to `set_chat_thinking_level`. */
+export type ChatThinkingLevel = "off" | "short" | "medium" | "long" | null;
+
 export interface Chat {
   id: number;
   title: string;
@@ -25,6 +28,8 @@ export interface Chat {
   updatedAt: number;
   /** Thinking is on for this chat (when the model can think). */
   thinking: boolean;
+  /** [0.6.0 C18] Per-chat thinking level (`short`, `medium`, `long`); null/absent means Model's setting (or Off when `thinking` is false). */
+  thinkingLevel?: Exclude<ThinkingLimit, "noLimit"> | null;
   /** The folder relative file paths start from. Null: the first approved folder. */
   workingFolder: string | null;
   /** [0.0.7 P5] The host the chat's messages go to when its model is on an endpoint on the
@@ -34,6 +39,10 @@ export interface Chat {
   endpointThinking?: boolean;
   /** [0.0.7 P5] ...but its thinking cannot stop: "off" asks it to think little ("Low"). */
   endpointThinkingLow?: boolean;
+  /** [0.6.0 E4.2] Whether this chat uses the saved browser profile instead of its own memory-only browser context. */
+  browserKeepSignins?: boolean;
+  /** [0.6.0 CN1.8b] Paired computer mark when this chat's model runs on another of the owner's computers. */
+  computer?: ChatComputerMark | null;
 }
 
 export type Role = "system" | "user" | "assistant" | "tool";
@@ -45,6 +54,8 @@ export interface MessageDto {
   role: Role;
   text: string;
   reasoning: string | null;
+  /** [0.6.0 C18] How long the model thought before answering, in ms (null/absent for older replies). */
+  thinkingMs?: number | null;
   status: MessageStatus;
   modelRef: string | null;
   promptTokens: number | null;
@@ -288,7 +299,8 @@ export type ProviderKind =
   | "anthropic"
   | "openai"
   | "openrouter"
-  | "abliteration";
+  | "abliteration"
+  | "computer";
 
 export interface Provider {
   id: number;
@@ -301,12 +313,14 @@ export interface Provider {
   cloud?: boolean;
   /** [0.0.7 P5] The context size chosen for this endpoint; null or absent is Automatic. */
   contextLength?: number | null;
+  /** [0.6.0 CN1.8b] Managed by Settings → My computers; read-only in Settings → Endpoints. */
+  computer?: boolean;
 }
 
 export interface ModelOption {
   ref: string;
   label: string;
-  source: "local" | "provider";
+  source: "local" | "provider" | "computer";
   contextLength: number | null;
   /** [0.0.6 item 8] The end of a local file's folder ("Downloads\models"), only when another
    *  file in the list has the same name. */
@@ -324,6 +338,74 @@ export interface ModelOption {
   /** [0.3.0 F7] With `cantOpen`: why no update would change it (a speech or picture model, an
    *  early layout). Left out for a kind the runner has not learned yet. */
   cantOpenWhy?: CantOpenWhy;
+  /** [0.6.0 B11] Installed file size in bytes, shown on the model menu's second line. */
+  sizeBytes?: number;
+  /** [0.6.0 B11] Quantisation label from the installed file's GGUF summary. */
+  quant?: string;
+  /** [0.6.0 B11] Where an endpoint sits, by its address alone: near or internet. */
+  place?: "thisComputer" | "localNetwork" | "internet";
+  /** [0.6.0 D5.2a] Measured reply and prompt speeds per engine on this computer. */
+  measuredSpeed?: MeasuredSpeed | null;
+  /** [0.6.0 CN1.8b] For `source === "computer"`: paired device ID (64 hex). */
+  deviceId?: string;
+  /** [0.6.0 CN1.8b] For `source === "computer"`: paired computer display name. */
+  computerName?: string;
+  /** [0.6.0 CN1.8b] For `source === "computer"`: disabled reason code when unreachable / not sharing / no model. */
+  disabledReason?: string | null;
+}
+
+/** [0.6.0 D1.4b] An offered `mtp-*.gguf` speed-up file from a model's repository or catalog. */
+export interface SpeedupOffer {
+  repoPath: string;
+  fileName: string;
+  size: number;
+  sha256?: string;
+}
+
+/** [0.6.0 D5.2a] One engine's measured reply and prompt-reading speed for a local model. */
+export interface MeasuredBackendSpeed {
+  backend: string;
+  replyTps: number;
+  promptTps?: number;
+  stale: boolean;
+}
+
+/** [0.6.0 D5.2a & D1.5] Saved per-engine speed measurements for a local model. */
+export interface MeasuredSpeed {
+  entries: MeasuredBackendSpeed[];
+  stale: boolean;
+  fasterRepliesWith?: number;
+  fasterRepliesWithout?: number;
+}
+
+/** [0.6.0 D5.3a] Progress payload emitted by `engine-speed-progress`. */
+export interface EngineSpeedProgress {
+  backend: string;
+  step: number;
+  total: number;
+}
+
+/** [0.6.0 D5.3a] One graphics engine's outcome in an `EngineSpeedReport`. */
+export interface EngineSpeedEntry {
+  backend: string;
+  replyTps?: number;
+  promptTps?: number;
+  error?: string;
+}
+
+/** [0.6.0 D5.3a] Verdict comparing the fastest two measured graphics engines. */
+export type SpeedVerdict =
+  | { kind: "faster"; engine: string; percent: number }
+  | { kind: "same" }
+  | { kind: "none" };
+
+/** [0.6.0 D5.3a] Final report returned by `test_engine_speeds`. */
+export interface EngineSpeedReport {
+  path: string;
+  results: EngineSpeedEntry[];
+  repliesVerdict: SpeedVerdict;
+  readingVerdict: SpeedVerdict;
+  stopped: boolean;
 }
 
 /**
@@ -615,6 +697,14 @@ export interface InstalledModel {
   onlyImageOutside?: boolean;
   /** [0.0.7 P6b] How many of its files Delete would leave because another model on the list uses them. */
   keptInUse?: number;
+  /** [0.6.0 D1.4b] Usable speed-up file on disk beside this model, if any. */
+  speedupPath?: string | null;
+  /** [0.6.0 D1.4b] Offered `mtp-*.gguf` speed-up file from saved listing or catalog. */
+  speedupOffer?: SpeedupOffer | null;
+  /** [0.6.0 D1.4c] True when a speed-up file on disk is remembered as unreadable. */
+  speedupUnreadable?: boolean;
+  /** [0.6.0 D5.2a] Measured reply and prompt speeds per engine on this computer. */
+  measuredSpeed?: MeasuredSpeed | null;
 }
 
 /** [0.0.7 P2] What an installed model's Hugging Face repository offers as its image file.
@@ -983,6 +1073,7 @@ export type LoadFailure =
   | { code: "context_too_large" }
   // [0.0.7 P2] The model loaded, its image file could not be read.
   | { code: "image_file_invalid" }
+  | { code: "speedup_file_invalid" }
   | { code: "unknown" };
 
 /** One step of loading a model, or a transition between attempts. */
@@ -990,6 +1081,7 @@ export type LoadStage =
   | { kind: "starting" }
   | { kind: "readingModel" }
   | { kind: "readingImageReader" }
+  | { kind: "readingSpeedUp" }
   | { kind: "loading" }
   | { kind: "restarting"; attempt: number; max: number }
   | { kind: "retryingWithoutSaveMemory"; backend: BackendKind }
@@ -999,7 +1091,9 @@ export type LoadStage =
   // [0.0.7 P2] Loaded again without its image file, which could not be read (also listed when a
   // load leaves out one remembered as unreadable).
   // [0.0.7 P2] `memory`: left out because there was not enough memory for it too (the file is fine).
-  | { kind: "retryingWithoutImageFile"; memory?: boolean };
+  | { kind: "retryingWithoutImageFile"; memory?: boolean }
+  // [0.6.0 D1.4c] Loaded again with n-gram speculation after its speed-up file could not be read.
+  | { kind: "retryingWithoutSpeedUp" };
 
 /** "Use the graphics card": All of it, As much as fits, Don't use it. */
 export type GpuUse = "all" | "fit" | "off";
@@ -1017,6 +1111,24 @@ export type Toggle = "default" | "on" | "off";
 export type DeviceChoice = "default" | "auto" | { named: string };
 export type ThinkingChoice = "default" | ThinkingLimit;
 
+/** [0.6.0 C17] "How it answers" overrides for one local model. Absent when unset. */
+export interface SamplingChoice {
+  temperature?: number;
+  avoidRepeating?: boolean;
+}
+
+/** [0.6.0 C17] Recommended temperature shown as advice (never sent automatically). */
+export interface RecommendedTemp {
+  temperature: number;
+  from: "maker" | "model";
+}
+
+/** [0.6.0 C17] Temperature in effect when nothing is chosen in "How it answers". */
+export interface InEffectTemp {
+  temperature: number;
+  from: "profile" | "model";
+}
+
 /** One model's overrides; every field "default" means "Same as default (…)". */
 export interface ModelLoadSettings {
   context: ContextChoice;
@@ -1029,6 +1141,8 @@ export interface ModelLoadSettings {
   fasterReplies: Toggle;
   /** 0.0.6 item 6: Fine control; absent means every field "auto". */
   fine?: FineControl;
+  /** 0.6.0 C17: "How it answers" (temperature and Avoid repeating); absent means unset. */
+  sampling?: SamplingChoice;
 }
 
 /** Why the loaded context is the size it is (the ready line's reason). */
@@ -1112,6 +1226,22 @@ export interface ModelLoadInfo {
   fineFacts: FineFacts;
   /** 0.0.6 item 6: the instant estimate of where the model goes with these choices. */
   picture: OffloadPreview;
+  /** 0.6.0 C17: maker's recommended temperature (from catalog) or loaded model's default. */
+  recommended?: RecommendedTemp | null;
+  /** 0.6.0 C17: temperature in effect when nothing is chosen (Model check profile, else loaded model's default). */
+  inEffect?: InEffectTemp | null;
+  /** 0.6.0 D1.4b: Installed model row id (for speed-up file commands). */
+  modelId?: number | null;
+  /** 0.6.0 D1.4b: Offered `mtp-*.gguf` speed-up file from saved listing or catalog. */
+  speedupOffer?: SpeedupOffer | null;
+  /** 0.6.0 D1.4b: Usable speed-up file on disk beside this model, if any. */
+  speedupPath?: string | null;
+  /** 0.6.0 D1.4b: Size in bytes of the usable speed-up file on disk (0 when none). */
+  speedupBytes?: number;
+  /** 0.6.0 D1.4c: True when a speed-up file on disk failed last time. */
+  speedupUnreadable?: boolean;
+  /** 0.6.0 D5.2a: Measured reply and prompt speeds per engine. */
+  measuredSpeed?: MeasuredSpeed | null;
 }
 
 /** What is using the local model now (D3). */
@@ -1119,6 +1249,7 @@ export interface ModelBusy {
   chatTurns: number;
   modelChecks: number;
   otherApps: number;
+  pairedComputers?: number;
 }
 
 /** One model to compare: exactly one of these shapes. */
@@ -1584,3 +1715,142 @@ export interface ExportProgress {
   done: number;
   total: number;
 }
+
+// ---- Network contact list (0.6.0 E6.4) --------------------------------------
+
+export interface NetworkContactDto {
+  atMs: number;
+  reason: string;
+  scheme: string;
+  host: string;
+  port: number;
+  count: number;
+}
+
+// ---- Connect Part 1: My computers (0.6.0 CN1.9) -----------------------------
+
+export type ConnectRoute = "lan" | "direct" | "relay";
+
+export interface ChatComputerMark {
+  name: string;
+  route: ConnectRoute;
+}
+
+export type ConnectStateKind = "off" | "ready" | "blocked";
+export type ConnectBlockedReason = "localNetwork" | "publicProfile" | "firewall";
+export type ConnectLinkState =
+  | "off"
+  | "connecting"
+  | "connected"
+  | "unreachable"
+  | "notSharing"
+  | "notAllowed"
+  | "removed"
+  | "newer"
+  | "older";
+export type ConnectPairReason =
+  | "expired"
+  | "wrong"
+  | "used"
+  | "declined"
+  | "timedOut"
+  | "tooManyTries"
+  | "tooManyCodes"
+  | "notGenuine"
+  | "unreachable"
+  | "newerCode"
+  | "tooManyComputers"
+  | "keychain";
+
+export interface QrMatrixDto {
+  size: number;
+  cells: string;
+}
+
+export interface PairWindowDto {
+  qr: QrMatrixDto;
+  code: string;
+  expiresAt: number;
+}
+
+export interface ConnectLoadedModelDto {
+  name: string;
+  ctx: number;
+}
+
+export interface ConnectLoadableModelDto {
+  key: string;
+  name: string;
+  sizeGb: number;
+}
+
+export interface DeviceLinkDto {
+  state: ConnectLinkState;
+  route?: ConnectRoute | null;
+  model?: ConnectLoadedModelDto | null;
+  loading: boolean;
+  busyHere: boolean;
+  queue: number;
+  canLoad?: ConnectLoadableModelDto[] | null;
+}
+
+export interface DeviceDto {
+  id: string;
+  name: string;
+  pairedAt: string;
+  canUseMine: boolean;
+  iUseTheirs: boolean;
+  link: DeviceLinkDto;
+}
+
+export interface UsingNowDto {
+  name: string;
+}
+
+export interface ConnectStatus {
+  sharing: boolean;
+  name: string;
+  allowRemoteLoad: boolean;
+  autoStopMinutes: number;
+  keepAwake: boolean;
+  state: ConnectStateKind;
+  blockedReason?: ConnectBlockedReason | null;
+  devices: DeviceDto[];
+  window?: PairWindowDto | null;
+  usingNow: UsingNowDto[];
+  firstNoticeSeen?: boolean;
+}
+
+export interface NearbyPairComputerDto {
+  id: string;
+  name: string;
+}
+
+export interface PairResultDto {
+  ok: boolean;
+  name?: string | null;
+  check?: string | null;
+  reason?: ConnectPairReason | null;
+}
+
+export interface PairRequestEvent {
+  name: string;
+  check: string;
+}
+
+export interface ScanFrameResult {
+  text: string | null;
+  newer?: boolean;
+}
+
+export interface LoadOnResult {
+  ok: boolean;
+  reason?: string | null;
+}
+
+export interface ConnectOptionsPatch {
+  allowRemoteLoad?: boolean;
+  autoStopMinutes?: number;
+  keepAwake?: boolean;
+}
+

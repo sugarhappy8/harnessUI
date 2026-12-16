@@ -82,6 +82,17 @@ pub enum ProviderError {
         /// length).
         explanation: Option<String>,
     },
+    /// [0.6.0 CN1.8c] A paired computer's own plain-language answer (from the local tunnel or
+    /// the host's share proxy), shown verbatim without any prefix or cloud rewrite.
+    #[error("HTTP {status}: {message}")]
+    PlainHttp {
+        /// HTTP status code returned by the tunnel or paired computer's proxy.
+        status: u16,
+        /// Structured error code (`computer_unreachable`, `computer_busy`, etc.).
+        code: Option<String>,
+        /// Plain-language sentence shown verbatim to the user.
+        message: String,
+    },
 }
 
 impl ProviderError {
@@ -101,6 +112,7 @@ impl ProviderError {
     /// the `Display` form for Copy details and the log.
     pub fn user_message(&self) -> String {
         match self {
+            Self::PlainHttp { message, .. } => message.clone(),
             Self::Http { status: 503, .. } => {
                 "The model server is still starting or busy. Try again in a moment.".to_owned()
             }
@@ -253,6 +265,65 @@ pub(crate) fn error_from_body(status: Option<u16>, body: &[u8], reason: &str) ->
         message: bounded(&message),
         ..ErrorParts::default()
     })
+}
+
+/// [0.6.0 CN1.8c] Maps a non-2xx response from a paired computer's local tunnel or share proxy:
+/// context overflow still triggers summarisation, and every other answer keeps its exact
+/// plain-language message and error `code` verbatim without prefix or cloud rewrite.
+pub(crate) fn plain_error_from_body(status: u16, body: &[u8], reason: &str) -> ProviderError {
+    if let Ok(value) = serde_json::from_slice::<Value>(body) {
+        let inner = value
+            .get("error")
+            .filter(|e| !e.is_null())
+            .unwrap_or(&value);
+        if let Value::Object(map) = inner {
+            let kind = map.get("type").and_then(Value::as_str).unwrap_or("");
+            let code = map.get("code").and_then(Value::as_str).map(str::to_owned);
+            let message = map
+                .get("message")
+                .and_then(Value::as_str)
+                .map(bounded)
+                .unwrap_or_else(|| bounded(&inner.to_string()));
+            let lower = message.to_lowercase();
+            if kind == "exceed_context_size_error"
+                || code.as_deref() == Some("context_length_exceeded")
+                || is_overflow_message(&lower)
+            {
+                return ProviderError::ContextOverflow {
+                    n_prompt_tokens: map
+                        .get("n_prompt_tokens")
+                        .and_then(as_u32)
+                        .or_else(|| prompt_tokens_in(&lower)),
+                    n_ctx: map
+                        .get("n_ctx")
+                        .and_then(as_u32)
+                        .or_else(|| context_size_in(&lower)),
+                };
+            }
+            if status == 401 {
+                return ProviderError::Unauthorized;
+            }
+            return ProviderError::PlainHttp {
+                status,
+                code,
+                message,
+            };
+        }
+    }
+    if status == 401 {
+        return ProviderError::Unauthorized;
+    }
+    let text = String::from_utf8_lossy(body);
+    let message = if text.trim().is_empty() {
+        reason.to_owned()
+    } else {
+        bounded(text.trim())
+    };
+    ProviderError::PlainHttp {
+        status,
+        code: None,
+        message,
+    }
 }
 
 /// Maps a JSON error value to an error. Accepts the OpenAI form `{"error":{...}}`, a bare

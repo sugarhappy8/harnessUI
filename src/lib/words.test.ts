@@ -105,6 +105,7 @@ const FAILURES: Record<LoadFailure["code"], LoadFailure> = {
   unknown_architecture: { code: "unknown_architecture" },
   context_too_large: { code: "context_too_large" },
   image_file_invalid: { code: "image_file_invalid" },
+  speedup_file_invalid: { code: "speedup_file_invalid" },
   unknown: { code: "unknown" },
 };
 
@@ -113,6 +114,7 @@ const STAGES: Record<LoadStage["kind"], LoadStage[]> = {
   starting: [{ kind: "starting" }],
   readingModel: [{ kind: "readingModel" }],
   readingImageReader: [{ kind: "readingImageReader" }],
+  readingSpeedUp: [{ kind: "readingSpeedUp" }],
   loading: [{ kind: "loading" }],
   restarting: [{ kind: "restarting", attempt: 1, max: 3 }],
   retryingWithoutSaveMemory: BACKENDS.map((backend) => ({ kind: "retryingWithoutSaveMemory", backend })),
@@ -127,6 +129,7 @@ const STAGES: Record<LoadStage["kind"], LoadStage[]> = {
   ),
   retryingWithoutFastAttention: BACKENDS.map((backend) => ({ kind: "retryingWithoutFastAttention", backend })),
   retryingWithoutImageFile: [{ kind: "retryingWithoutImageFile" }, { kind: "retryingWithoutImageFile", memory: true }],
+  retryingWithoutSpeedUp: [{ kind: "retryingWithoutSpeedUp" }],
 };
 
 const SOURCES: Record<ContextSource, true> = {
@@ -363,11 +366,15 @@ describe("plain words", () => {
     expect(busyQuestion(busy({ otherApps: 2 }))).toBe(
       "Another app is using the model. Stop its request and restart the model?",
     );
+    expect(busyQuestion(busy({ pairedComputers: 1 }))).toBe(BUSY_QUESTIONS.pairedComputer);
+    expect(busyQuestion(busy({ otherApps: 1, pairedComputers: 1 }))).toBe(BUSY_QUESTIONS.otherApp);
+    expect(busyQuestion(busy({ pairedComputers: 1, modelChecks: 1 }))).toBe(BUSY_QUESTIONS.pairedComputer);
     expect(busyQuestion(busy({ modelChecks: 1 }))).toBe("A model check is running. Stop it and restart the model?");
     expect(busyQuestion(busy({ chatTurns: 1, otherApps: 1 }))).toBe(BUSY_QUESTIONS.reply);
     expect(waitingWords("reload", busy({ chatTurns: 1 }))).toBe("Restarts when the reply ends");
     expect(waitingWords("reload", null)).toBe("Restarts when the reply ends");
     expect(waitingWords("reload", busy({ otherApps: 1 }))).toBe("Restarts when the other app's request ends");
+    expect(waitingWords("reload", busy({ pairedComputers: 1 }))).toBe("Restarts when the other computer's request ends");
     expect(waitingWords("unload", busy({ modelChecks: 1 }))).toBe("Unloads when the model check ends");
     expect(waitingWords("switch", busy({ chatTurns: 1 }))).toBe("Changes the model when the reply ends");
   });
@@ -377,9 +384,17 @@ describe("plain words", () => {
     expect(switchWaitingReason(busy({ chatTurns: 1 }))).toBe("The model changes when the reply ends.");
     expect(switchWaitingReason(null)).toBe("The model changes when the reply ends.");
     expect(switchWaitingReason(busy({ otherApps: 1 }))).toBe("The model changes when the other app's request ends.");
+    expect(switchWaitingReason(busy({ pairedComputers: 1 }))).toBe("The model changes when the other computer's request ends.");
     expect(switchWaitingReason(busy({ modelChecks: 1 }))).toBe("The model changes when the model check ends.");
     // The same thing waited for as the header's line, whoever uses the model.
-    for (const b of [null, busy({}), busy({ chatTurns: 1, otherApps: 1 }), busy({ otherApps: 2 }), busy({ modelChecks: 1 })]) {
+    for (const b of [
+      null,
+      busy({}),
+      busy({ chatTurns: 1, otherApps: 1 }),
+      busy({ otherApps: 2 }),
+      busy({ pairedComputers: 1 }),
+      busy({ modelChecks: 1 }),
+    ]) {
       const what = waitingWords("switch", b).replace("Changes the model when ", "");
       expect(switchWaitingReason(b)).toBe(`The model changes when ${what}.`);
     }
@@ -1194,7 +1209,7 @@ describe("a repository's file labels (Task S6)", () => {
       expect(name, word).not.toBe("");
       expect(name, word).not.toBe(word);
     }
-    expect(Object.keys(VERSION_NAME)).toHaveLength(60);
+    expect(Object.keys(VERSION_NAME)).toHaveLength(62);
     expect(Object.values(KIND_WORD)).toEqual(["picture", "picture edit", "video"]);
     expect(Object.keys(SLOT_LABEL)).toHaveLength(16);
     expect(SLOT_LABEL.t5xxl).toBe("Text encoder (T5-XXL)");
@@ -2500,3 +2515,34 @@ describe("[0.5.0 C2] the export words", () => {
     expect(EXPORT_WORDS.saved("/tmp/chat.md")).toBe("Saved to /tmp/chat.md");
   });
 });
+
+describe("[0.6.0 C18.4 / C17] THINKING_HEADER and ANSWER_STYLE words", () => {
+  it("THINKING_HEADER covers every menu level and thinking duration shape", async () => {
+    const { THINKING_HEADER } = await import("./words");
+    expect(THINKING_HEADER.button(THINKING_HEADER.off)).toBe("Thinking: Off");
+    expect(THINKING_HEADER.button(THINKING_HEADER.low)).toBe("Thinking: Low");
+    expect(THINKING_HEADER.button(THINKING_HEADER.short)).toBe("Thinking: Short");
+    expect(THINKING_HEADER.button(THINKING_HEADER.medium)).toBe("Thinking: Medium");
+    expect(THINKING_HEADER.button(THINKING_HEADER.long)).toBe("Thinking: Long");
+    expect(THINKING_HEADER.button(THINKING_HEADER.modelSetting)).toBe("Thinking: Model's setting");
+    expect(THINKING_HEADER.thinking).toBe("Thinking");
+    expect(THINKING_HEADER.thoughtFor(null)).toBe("Thinking");
+    expect(THINKING_HEADER.thoughtFor(400)).toBe("Thought for a moment");
+    expect(THINKING_HEADER.thoughtFor(1_000)).toBe("Thought for 1 second");
+    expect(THINKING_HEADER.thoughtFor(12_000)).toBe("Thought for 12 seconds");
+    expect(THINKING_HEADER.thoughtFor(120_000)).toBe("Thought for 2 min");
+    expect(THINKING_HEADER.thoughtFor(125_000)).toBe("Thought for 2 min 5 s");
+  });
+
+  it("ANSWER_STYLE formats maker, model, profile, and not-set lines", async () => {
+    const { ANSWER_STYLE } = await import("./words");
+    expect(ANSWER_STYLE.heading).toBe("How it answers");
+    expect(ANSWER_STYLE.precise).toBe("Precise");
+    expect(ANSWER_STYLE.creative).toBe("Creative");
+    expect(ANSWER_STYLE.fromMaker(0.6)).toBe("Recommended by the model's maker: 0.6");
+    expect(ANSWER_STYLE.fromModel(0.8)).toBe("Model's own default: 0.8");
+    expect(ANSWER_STYLE.fromProfile(0.7)).toBe("Set by Model check: 0.7");
+    expect(ANSWER_STYLE.notSet).toBe("Not set: the model's own default is used.");
+  });
+});
+

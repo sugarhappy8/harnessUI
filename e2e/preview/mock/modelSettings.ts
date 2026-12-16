@@ -63,6 +63,20 @@ function resolvedFor(overrides: ModelLoadSettings): ResolvedLoad {
   };
 }
 
+const speedupFlag = new URLSearchParams(location.search).get("speedup");
+const forgottenUnreadable = new Set<string>();
+const downloadedSpeedup = new Set<string>();
+
+/** [0.6.0 D1.5] Forgets the unreadable speedup flag in preview mode. */
+export function forgetPreviewSpeedupUnreadable(path?: string): void {
+  forgottenUnreadable.add(path ?? "*");
+}
+
+/** [0.6.0 D1.5] Marks a model's speedup file as downloaded in preview mode. */
+export function markPreviewSpeedupDownloaded(path?: string): void {
+  downloadedSpeedup.add(path ?? "*");
+}
+
 /**
  * The panel's facts for `path` with `overrides` (the saved choices, or the unsaved ones the panel
  * asks about). The loaded model is the one the mock's runtime has; as with the backend's
@@ -70,9 +84,31 @@ function resolvedFor(overrides: ModelLoadSettings): ResolvedLoad {
  * may think is not one).
  */
 export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | null): ModelLoadInfo {
-  const choices = overrides ?? saved.get(path) ?? NO_OVERRIDES;
+  const defaultOverrides: ModelLoadSettings =
+    speedupFlag === "on" ? { ...NO_OVERRIDES, fasterReplies: "on" } : NO_OVERRIDES;
+  const choices = overrides ?? saved.get(path) ?? defaultOverrides;
   const loaded = path === RUNTIME.modelPath;
-  const launchChoices = Object.entries(choices).some(([key, value]) => key !== "thinkingLimit" && value !== "default");
+  const launchChoices = Object.entries(choices).some(
+    ([key, value]) => key !== "thinkingLimit" && key !== "sampling" && value !== "default",
+  );
+  const speedupUnreadable =
+    speedupFlag === "unreadable" && !forgottenUnreadable.has(path) && !forgottenUnreadable.has("*");
+  const speedupOnDisk =
+    !speedupUnreadable &&
+    (speedupFlag === "on" || downloadedSpeedup.has(path) || downloadedSpeedup.has("*"));
+  const speedupOffer =
+    speedupFlag === "offered" || speedupFlag === "on" || speedupFlag === "unreadable"
+      ? {
+          repoPath: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+          fileName: "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
+          size: 952_000_000,
+        }
+      : null;
+  const speedupPath = speedupOnDisk ? "/home/me/models/mtp-Qwen3.6-35B-A3B-Q4_0.gguf" : null;
+  const resolved = resolvedFor(choices);
+  if (speedupPath && toggled(choices.fasterReplies)) {
+    resolved.speculation = { kind: "mtp", file: speedupPath };
+  }
   return {
     architecture: "qwen3",
     architectureSupported: true,
@@ -94,7 +130,7 @@ export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | n
       thinkingLimit: "noLimit",
       fasterReplies: false,
     },
-    resolved: resolvedFor(choices),
+    resolved,
     fit: "green",
     tooLarge: false,
     contextOptions: [
@@ -119,6 +155,25 @@ export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | n
     autoCtx: loaded ? 24_576 : null,
     fineFacts: fineFacts({ units: 37 }),
     picture: whereItGoes(),
+    recommended: { temperature: 0.6, from: "maker" },
+    inEffect: loaded ? { temperature: 0.8, from: "model" } : null,
+    modelId: 1,
+    speedupOffer,
+    speedupPath,
+    speedupBytes: speedupPath ? 952_000_000 : 0,
+    speedupUnreadable,
+    measuredSpeed:
+      speedupFlag === "on"
+        ? {
+            entries: [{ backend: "vulkan", replyTps: 64.0, promptTps: 420.0, stale: false }],
+            stale: false,
+            fasterRepliesWith: 64.0,
+            fasterRepliesWithout: 48.0,
+          }
+        : {
+            entries: [{ backend: "vulkan", replyTps: 48.0, promptTps: 410.0, stale: false }],
+            stale: false,
+          },
   };
 }
 

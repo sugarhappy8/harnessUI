@@ -1230,21 +1230,66 @@ export const RUNTIME: RuntimeStatus = {
 };
 
 export const MODEL_OPTIONS: ModelOption[] = [
-  { ref: `local:${MODEL_PATH}`, label: "Qwen3-8B-Q4_K_M.gguf", source: "local", contextLength: 40960, recent: true },
-  { ref: `local:${OTHER_MODEL_PATH}`, label: "gemma-4-12b-it-Q4_K_M.gguf", source: "local", contextLength: 131072, recent: true },
-  { ref: `local:${LONG_MODEL_PATH}`, label: "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf", source: "local", contextLength: 262144 },
-  { ref: "provider:2:anthropic/claude-sonnet-4.5", label: "anthropic/claude-sonnet-4.5", source: "provider", contextLength: 200000 },
-  { ref: "provider:2:openai/gpt-5.1", label: "openai/gpt-5.1", source: "provider", contextLength: 400000 },
+  {
+    ref: `local:${MODEL_PATH}`,
+    label: "Qwen3-8B-Q4_K_M.gguf",
+    friendlyName: "Qwen3 8B",
+    source: "local",
+    contextLength: 40960,
+    recent: true,
+    quant: "Q4_K_M",
+    sizeBytes: 5_200_000_000,
+  },
+  {
+    ref: `local:${OTHER_MODEL_PATH}`,
+    label: "gemma-4-12b-it-Q4_K_M.gguf",
+    friendlyName: "Gemma 4 12B",
+    source: "local",
+    contextLength: 131072,
+    recent: true,
+    quant: "Q4_K_M",
+    sizeBytes: 7_800_000_000,
+  },
+  {
+    ref: `local:${LONG_MODEL_PATH}`,
+    label: "Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf",
+    source: "local",
+    contextLength: 262144,
+    quant: "Q5_K_M",
+    sizeBytes: 22_100_000_000,
+  },
+  {
+    ref: "provider:1:llama3.1:8b",
+    label: "llama3.1:8b",
+    source: "provider",
+    contextLength: 131072,
+    place: "localNetwork",
+  },
+  {
+    ref: "provider:2:anthropic/claude-sonnet-4.5",
+    label: "anthropic/claude-sonnet-4.5",
+    source: "provider",
+    contextLength: 200000,
+    place: "internet",
+  },
+  {
+    ref: "provider:2:openai/gpt-5.1",
+    label: "openai/gpt-5.1",
+    source: "provider",
+    contextLength: 400000,
+    place: "internet",
+  },
 ];
 
 /** A chat as `get_chat` answers it. `thinking`: what the header's Thinking button last set for
  *  this chat (`set_chat_thinking`), so the button can be shown pressed. */
-export function chatDetail(id: number, thinking = false): ChatDetail {
+export function chatDetail(id: number, thinking = true): ChatDetail {
   const summary = CHATS.find((c) => c.id === id) ?? CHATS[0]!;
   const t = summary.updatedAt;
   const modelRef = `local:${CHAT_MODEL[summary.id] ?? MODEL_PATH}`;
   const base = {
-    reasoning: null,
+    reasoning: null as string | null,
+    thinkingMs: null as number | null,
     status: "complete" as const,
     modelRef,
     promptTokens: null,
@@ -1262,10 +1307,11 @@ export function chatDetail(id: number, thinking = false): ChatDetail {
       title: summary.title,
       modelRef,
       systemPrompt: null,
-      leafMessageId: 102,
+      leafMessageId: 105,
       createdAt: t - minutes(10),
       updatedAt: t,
       thinking,
+      thinkingLevel: summary.id === 1 ? "medium" : null,
       workingFolder: null,
     },
     messages: [
@@ -1283,6 +1329,8 @@ export function chatDetail(id: number, thinking = false): ChatDetail {
         id: 102,
         parentId: 101,
         role: "assistant",
+        reasoning: "Separate queue state (priority, pause, resume) from bounded worker tasks connected by an mpsc channel.",
+        thinkingMs: 12_000,
         text:
           "Split it into a **scheduler** and a small pool of **workers**:\n\n" +
           "1. The scheduler owns the queue and decides what runs next (priority, pause, resume).\n" +
@@ -1296,6 +1344,39 @@ export function chatDetail(id: number, thinking = false): ChatDetail {
         tokensPerSecond: 40.6,
         createdAt: t - minutes(8),
         siblingIds: [102],
+      },
+      {
+        ...base,
+        id: 103,
+        parentId: 102,
+        role: "assistant",
+        reasoning: "Quick check on channel backpressure.",
+        thinkingMs: 400,
+        text: "A bounded channel of 32 slots keeps progress events from piling up in memory.",
+        createdAt: t - minutes(7),
+        siblingIds: [103],
+      },
+      {
+        ...base,
+        id: 104,
+        parentId: 103,
+        role: "assistant",
+        reasoning: "Reviewed resume tokens, partial file cleanup, and disk-space checks across restarts.",
+        thinkingMs: 125_000,
+        text: "Persist each job's target path and byte offset so paused downloads resume cleanly after a restart.",
+        createdAt: t - minutes(5),
+        siblingIds: [104],
+      },
+      {
+        ...base,
+        id: 105,
+        parentId: 104,
+        role: "assistant",
+        reasoning: "Earlier note saved before thinking times were recorded.",
+        thinkingMs: null,
+        text: "Keep retries capped with exponential backoff so offline periods stay quiet.",
+        createdAt: t - minutes(4),
+        siblingIds: [105],
       },
     ],
     summary: null,

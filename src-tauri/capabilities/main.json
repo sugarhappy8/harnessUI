@@ -20,6 +20,9 @@
         },
         {
           "url": "x-apple.systempreferences:com.apple.preference.security[?]Privacy_Accessibility"
+        },
+        {
+          "url": "x-apple.systempreferences:com.apple.preference.security[?]Privacy_LocalNetwork"
         }
       ]
     },
@@ -144,6 +147,7 @@
     "allow-loaded-skills",
     "allow-unload-skill",
     "allow-set-chat-thinking",
+    "allow-set-chat-thinking-level",
     "allow-update-status",
     "allow-set-update-auto-check",
     "allow-check-for-update",
@@ -157,6 +161,8 @@
     "allow-download-agent-browser",
     "allow-cancel-agent-browser-download",
     "allow-remove-agent-browser",
+    "allow-set-chat-browser-keep-signins",
+    "allow-clear-browser-signins",
     "allow-computer-status",
     "allow-set-computer-profile",
     "allow-git-info",
@@ -313,9 +319,35 @@
     "allow-dictate-remove",
     "allow-dictate-transcribe",
     "allow-dictate-cancel",
+    "allow-dictate-live-start",
+    "allow-dictate-live-append",
+    "allow-dictate-live-commit",
+    "allow-dictate-live-cancel",
+    "allow-download-speedup-file",
+    "allow-forget-unreadable-speedup-file",
+    "allow-test-engine-speeds",
+    "allow-stop-engine-speed-test",
     "allow-export-chat",
     "allow-export-chat-html",
     "allow-export-all-chats",
-    "allow-open-export-in-browser"
+    "allow-open-export-in-browser",
+    "allow-list-network-contacts",
+    "allow-connect-status",
+    "allow-set-connect-sharing",
+    "allow-set-connect-name",
+    "allow-set-connect-options",
+    "allow-connect-pair-open",
+    "allow-connect-pair-cancel",
+    "allow-connect-pair-answer",
+    "allow-connect-pair-list-nearby",
+    "allow-connect-pair-with-code",
+    "allow-connect-pair-with-qr",
+    "allow-connect-scan-begin",
+    "allow-connect-scan-frame",
+    "allow-connect-scan-end",
+    "allow-connect-remove",
+    "allow-connect-set-device-allowed",
+    "allow-connect-stop-now",
+    "allow-connect-load-on"
   ]
 }

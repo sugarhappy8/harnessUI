@@ -72,7 +72,7 @@ image = { workspace = true, features = ["webp", "jpeg"] }
 # 0.0.5 sharing proxy (share/proxy.rs): a small HTTP/1 server on a loopback port that
 # checks, rebuilds and forwards other apps' requests. hyper, hyper-util and http-body-util
 # are already in the lock through reqwest; the server feature adds only httpdate.
-hyper = { version = "1.12", default-features = false, features = ["server", "http1"] }
+hyper = { version = "1.12", default-features = false, features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 http-body-util = { version = "0.1.5", features = ["channel"] }
 http = { workspace = true }
@@ -86,6 +86,12 @@ usage = { workspace = true }
 voice = { workspace = true }
 # 0.5.0 C2: turns the chat's Markdown into the exported web page; widely used.
 pulldown-cmark = { workspace = true }
+# 0.6.0 Connect (CN1.1): pairing and encrypted sharing between the owner's own computers on
+# the same network, plus keep-awake and host name (no child processes).
+connect = { workspace = true }
+keepawake = { workspace = true }
+gethostname = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 # Tests only: `HfClient::for_test`, so a Hub client can talk plain HTTP to a server on this
@@ -98,7 +104,8 @@ tokio = { workspace = true, features = ["test-util"] }
 [target.'cfg(windows)'.dependencies]
 # Reading the Windows build number (ROCm needs Windows 11 25H2); same major as Tauri.
 # 0.0.6 Win32_Storage_FileSystem: a coding app's file identity (outside_agent/identity.rs).
-windows = { version = "0.62", features = ["Win32_System_Registry", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem"] }
+# 0.6.0 Connect: INetworkListManager (Public vs Private network profile, connect/platform.rs).
+windows = { version = "0.62", features = ["Win32_System_Registry", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_Networking_NetworkListManager", "Win32_System_Com"] }
 
 [lints]
 workspace = true

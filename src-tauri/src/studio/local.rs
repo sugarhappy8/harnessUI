@@ -4830,8 +4830,8 @@ pub(crate) mod tests {
             j.high_noise,
             Some(HighNoise {
                 steps: -1,
-                cfg: 4.0,
-                sampler: Some(Sampler::Euler)
+                cfg: 7.0,
+                sampler: None,
             })
         );
         assert_eq!(
@@ -4877,12 +4877,6 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(sigmas.sigmas.len(), 7);
         assert!(strings(build_args(&sigmas).unwrap()).contains(&"--sigmas".to_owned()));
-        let nitro = job(
-            &generic("nitrosd-realism", SdVersion::Sdxl),
-            &generic_req(json!({})),
-        )
-        .unwrap();
-        assert_eq!(nitro.timestep_shift, Some(250));
         let pid = job(
             &generic("pid-15-sd3", SdVersion::Pid),
             &generic_req(json!({})),

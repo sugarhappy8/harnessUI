@@ -1,10 +1,11 @@
 name: Release
 
-# Builds the Windows installer and the universal macOS disk image (Apple silicon and Intel
-# in one file) on every version tag and attaches them to a draft GitHub release, each one
-# twice: under its own name with the version, and as a copy under a name that never
-# changes (STABLE_WINDOWS and STABLE_MAC below). So releases/latest/download/<that name>
-# always gives the newest installer; harnessui.site's Download button links there.
+# Builds the Windows installer and the Apple silicon macOS disk image on every version tag
+# and attaches them to a draft GitHub release, each one twice: under its own name with the
+# version, and as a copy under a name that never changes (STABLE_WINDOWS and STABLE_MAC below;
+# STABLE_MAC stays harnessUI-universal.dmg so existing download links keep working). So
+# releases/latest/download/<that name> always gives the newest installer; harnessui.site's
+# Download button links there.
 # Every release can update itself: the build signs the update files with the updater key
 # and adds latest.json, which installed copies (0.0.8 and later) read to find a newer
 # version, and the model catalog is signed and attached too. The first job stops the
@@ -100,14 +101,13 @@ jobs:
             # Where the installer is built.
             bundle: target/release/bundle/nsis
             pattern: "*-setup.exe"
-          # One disk image for every Mac, as in ci.yml: the app and the llama.cpp sidecars
-          # are built for both processors and joined.
+          # Apple silicon macOS disk image (Intel Macs were dropped in 0.6.0; last Intel release is 0.5.2).
           - name: macOS
             os: macos-26
-            target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin --bundles app,dmg
-            bundle: target/universal-apple-darwin/release/bundle/dmg
+            target: aarch64-apple-darwin
+            rust-targets: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles app,dmg
+            bundle: target/aarch64-apple-darwin/release/bundle/dmg
             pattern: "*.dmg"
     runs-on: ${{ matrix.os }}
     steps:
@@ -147,12 +147,12 @@ jobs:
       - name: llama.cpp runtime (Windows, pinned Vulkan + CPU build)
         if: runner.os == 'Windows'
         run: python scripts/fetch_llama.py windows
-      - name: llama.cpp runtime (macOS, built from the pinned commit for both processors)
+      - name: llama.cpp runtime (macOS, built from the pinned commit for Apple silicon)
         if: runner.os == 'macOS'
         run: python3 scripts/fetch_llama.py macos
       # The Studio engine's sd-cli (sd.lock.json), built the same way and bundled beside
       # llama-server. On Windows the app downloads the engine with the first local model.
-      - name: Studio engine (macOS, sd-cli built from the pinned commit for both processors)
+      - name: Studio engine (macOS, sd-cli built from the pinned commit for Apple silicon)
         if: runner.os == 'macOS'
         run: python3 scripts/fetch_sd.py macos
       # The updater key is always set (the keys job checked it). Apple's signing secrets
@@ -227,14 +227,13 @@ jobs:
           cp "${found[0]}" "release-stable/$STABLE"
           gh release upload "$tag" "release-stable/$STABLE" --clobber --repo "$GITHUB_REPOSITORY"
           echo "Uploaded $(basename "${found[0]}") as $STABLE to $tag."
-      # The draft already has the disk image at this point. A bundle that is missing a
-      # processor, or that loads a library from outside the system, fails the run here so
-      # the draft is not published (the verify job below does not run after a failure).
-      - name: App bundle is universal and links system libraries only (macOS)
+      # The draft already has the disk image at this point. A bundle that does not target arm64
+      # or that loads a library from outside the system fails the run here so the draft is not published.
+      - name: App bundle is Apple silicon and links system libraries only (macOS)
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          app=$(ls -d target/universal-apple-darwin/release/bundle/macos/*.app | head -1)
+          app=$(ls -d target/aarch64-apple-darwin/release/bundle/macos/*.app | head -1)
           python3 scripts/fetch_llama.py check-macos-app "$app"
 
   # Catalog Refresh (src-tauri/src/hub.rs) downloads models.json and models.json.minisig
@@ -306,9 +305,7 @@ jobs:
   # entry as written, then where to download). Reading a draft release needs the
   # workflow's write permission.
   #
-  # The macOS build is universal, so tauri-action lists the same update archive under both
-  # darwin-aarch64 and darwin-x86_64 (and darwin-universal, which no updater asks for). An
-  # Intel Mac asks for darwin-x86_64: without that entry it would never see an update.
+  # Since 0.6.0 macOS builds target Apple silicon only (`darwin-aarch64`).
   verify:
     name: Verify and publish the release
     needs: [keys, publish, catalog]
@@ -335,9 +332,9 @@ jobs:
           # it (harnessUI-setup.exe also ends in -setup.exe) must not count here.
           v=${version//./\\.}
           windows=$(grep -E -- "_${v}_[^_]*-setup\.exe$" <<< "$assets" || true)
-          mac=$(grep -E -- "_${v}_universal\.dmg$" <<< "$assets" || true)
+          mac=$(grep -E -- "_${v}_aarch64\.dmg$" <<< "$assets" || true)
           [ "$(count "$windows")" -eq 1 ] || { echo "::error::$tag must have exactly one Windows installer named ..._${version}_x64-setup.exe"; fail=1; }
-          [ "$(count "$mac")" -eq 1 ] || { echo "::error::$tag must have exactly one universal macOS disk image (Apple silicon and Intel) named ..._${version}_universal.dmg"; fail=1; }
+          [ "$(count "$mac")" -eq 1 ] || { echo "::error::$tag must have exactly one Apple silicon macOS disk image named ..._${version}_aarch64.dmg"; fail=1; }
           # Each copy under the name without the version is the same file as its twin.
           same() {
             local copy=$1 twin=$2
@@ -368,7 +365,7 @@ jobs:
             fi
             # tauri-action points each entry at its file's address in GitHub's API, which
             # ends in the file's id.
-            for platform in windows-x86_64 darwin-aarch64 darwin-x86_64; do
+            for platform in windows-x86_64 darwin-aarch64; do
               url=$(jq -r --arg p "$platform" '.platforms[$p].url // ""' release-check/latest.json)
               signature=$(jq -r --arg p "$platform" '.platforms[$p].signature // ""' release-check/latest.json)
               if [ -z "$url" ] || [ -z "$signature" ]; then

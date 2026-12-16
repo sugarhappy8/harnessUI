@@ -37,6 +37,7 @@ import type {
   GpuUse,
   LoadFailure,
   LoadStage,
+  MeasuredSpeed,
   MemoryBar,
   ModelBusy,
   OffloadPreview,
@@ -60,6 +61,20 @@ export const BACKEND_WORDS: Record<BackendKind, string> = {
   metal: "Apple graphics (Metal)",
   cpu: "Processor only (slower)",
 };
+
+/** Short backend names for speed comparisons and verdicts (0.6.0 D5). */
+const BACKEND_SHORT: Record<BackendKind, string> = {
+  vulkan: "Vulkan",
+  cuda: "CUDA",
+  rocm: "ROCm",
+  metal: "Metal",
+  cpu: "Processor",
+};
+
+/** Short display name for a backend kind ("Vulkan", "ROCm", "CUDA", "Metal", "Processor"). */
+export function backendShortWords(kind: string): string {
+  return (BACKEND_SHORT as Record<string, string | undefined>)[kind] ?? kind;
+}
 
 /** A backend name as the runtime reports it (`vulkan`), in plain words; null is Auto. */
 export function backendWords(kind: string | null): string {
@@ -130,6 +145,8 @@ export const LOAD_FAILURE_WORDS: Record<LoadFailure["code"], string> = {
   context_too_large: "ran out of memory",
   // [0.0.7 P2] Never a reason to step down; listed so every failure has words.
   image_file_invalid: "could not read the image file",
+  // [0.6.0 D1.4c] Never a reason to step down; listed so every failure has words.
+  speedup_file_invalid: "could not read the speed-up file",
   unknown: "stopped while loading",
 };
 
@@ -181,6 +198,8 @@ export function loadStageWords(stage: LoadStage): string {
       return "Reading the model file";
     case "readingImageReader":
       return "Loading the image reader";
+    case "readingSpeedUp":
+      return "Reading the speed-up file";
     case "loading":
       return "Getting ready";
     case "restarting":
@@ -197,6 +216,8 @@ export function loadStageWords(stage: LoadStage): string {
       return "Trying again without Fast attention";
     case "retryingWithoutImageFile":
       return "Trying again without the image file";
+    case "retryingWithoutSpeedUp":
+      return "Trying again without the speed-up file";
   }
 }
 
@@ -209,6 +230,7 @@ export function adjustmentWords(stage: LoadStage): string | null {
     case "starting":
     case "readingModel":
     case "readingImageReader":
+    case "readingSpeedUp":
     case "loading":
       return null;
     case "restarting":
@@ -244,6 +266,8 @@ export function adjustmentWords(stage: LoadStage): string | null {
       return "Fast attention doesn't work with this graphics card, so it was turned off for this load.";
     case "retryingWithoutImageFile":
       return stage.memory ? IMAGE_FILE_WORDS.loadedWithoutMemory : IMAGE_FILE_WORDS.loadedWithout;
+    case "retryingWithoutSpeedUp":
+      return SPEEDUP_WORDS.loadedWithout;
   }
 }
 
@@ -578,6 +602,68 @@ export const HELP = {
 // [0.5.0 D1.1] Faster replies: the row's label in Settings for this model (help line: HELP.fasterReplies).
 export const FASTER_REPLIES_LABEL = "Faster replies";
 
+// [0.6.0 D1.5] Faster replies with a model's own `mtp-*.gguf` speed-up file.
+export const SPEEDUP_WORDS = {
+  loadedWithout: "The model loaded without its speed-up file, which could not be read.",
+  installedAvailable: "This model has a speed-up file for Faster replies",
+  helpWithFile:
+    "Lets the model draft several words at once with its speed-up file and keep the ones it agrees with, so every reply can come sooner. Changing it reloads the model.",
+  downloadSize: (size: string) =>
+    `This model has a ${size} speed-up file; it is downloaded when you switch this on.`,
+  memorySize: (size: string) =>
+    `The speed-up file adds about ${size} to the memory this model needs.`,
+  speedCompare: (withTps: number, withoutTps: number) =>
+    `${capitalise(wordsPerSecond(withTps))} with Faster replies, ${wordsPerSecond(withoutTps)} without it.`,
+  unreadableNotice:
+    "The speed-up file did not work last time, so this model now loads without it.",
+  useAgain: "Use the speed-up file again",
+} as const;
+
+// [0.6.0 D5.2b] Measured reply speed shown before loading a model (ModelPicker & Installed).
+export const MODEL_SPEED = {
+  onThisComputer: (tps: number) => `${capitalise(wordsPerSecond(tps))} on this computer`,
+  withEngine: (tps: number, engine: string) => `${capitalise(wordsPerSecond(tps))} with ${engine}`,
+  stale: "Measured before a settings change",
+} as const;
+
+/** Formats a model's measured reply speed for ModelPicker and Installed rows (0.6.0 D5.2b). */
+export function measuredSpeedLine(
+  speed: MeasuredSpeed | null | undefined,
+): { text: string; stale: boolean } | null {
+  if (!speed || speed.entries.length === 0) return null;
+  if (speed.entries.length === 1) {
+    const only = speed.entries[0]!;
+    return { text: MODEL_SPEED.onThisComputer(only.replyTps), stale: speed.stale || only.stale };
+  }
+  const text = speed.entries
+    .map((e) => MODEL_SPEED.withEngine(e.replyTps, backendShortWords(e.backend)))
+    .join(" · ");
+  return { text, stale: speed.stale };
+}
+
+// [0.6.0 D5.3b] Measuring a model across multiple graphics engines in Settings → Local models.
+export const ENGINE_SPEED = {
+  button: "Measure each engine",
+  help: "Loads the model on each graphics engine in turn and times it. It takes a few minutes, and nothing changes unless you choose.",
+  progress: (engine: string, step: number, total: number) =>
+    `Measuring ${engine} (${step} of ${total})…`,
+  stop: "Stop",
+  repliesFaster: (engine: string, percent: number) => `Replies: ${engine} is ${percent}% faster.`,
+  readingFaster: (engine: string, percent: number) =>
+    `Reading long prompts: ${engine} is ${percent}% faster.`,
+  close: (what: string) => `${what}: about the same on both.`,
+  repliesLabel: "Replies",
+  readingLabel: "Reading long prompts",
+  switchToEngine: (engine: string) => `Use ${engine}`,
+  keepEngine: (engine: string) => `Keep ${engine}`,
+  failed: (engine: string) => `${engine} could not load this model.`,
+  busy: "Finish the reply, Talk or the Studio picture first.",
+  pickModel: "Model to measure",
+  noModel: "Install a chat model first to measure each engine.",
+  replySpeed: (tps: number) => `Replies: ${wordsPerSecond(tps)}`,
+  promptSpeed: (tps: number) => `Reading long prompts: ${wordsPerSecond(tps)}`,
+} as const;
+
 /** The label of the graphics setting; Macs say "Use Apple graphics" (D4). */
 export function gpuLabel(apple: boolean): string {
   return apple ? "Use Apple graphics" : "Use the graphics card";
@@ -730,6 +816,7 @@ export const TOO_LARGE_QUESTION = "This model probably needs more memory than th
 export const BUSY_QUESTIONS = {
   reply: "A reply is being written. Stop it and restart the model?",
   otherApp: "Another app is using the model. Stop its request and restart the model?",
+  pairedComputer: "One of your other computers is using the model. Stop its request and restart the model?",
   check: "A model check is running. Stop it and restart the model?",
 } as const;
 
@@ -737,6 +824,7 @@ export const BUSY_QUESTIONS = {
 export function busyQuestion(busy: ModelBusy): string | null {
   if (busy.chatTurns > 0) return BUSY_QUESTIONS.reply;
   if (busy.otherApps > 0) return BUSY_QUESTIONS.otherApp;
+  if ((busy.pairedComputers ?? 0) > 0) return BUSY_QUESTIONS.pairedComputer;
   if (busy.modelChecks > 0) return BUSY_QUESTIONS.check;
   return null;
 }
@@ -746,11 +834,20 @@ export type WaitingChange = "reload" | "switch" | "unload";
 
 /** What a change that waits is waiting for, by who uses the model. */
 function waitsFor(busy: ModelBusy | null): string {
-  return busy && busy.chatTurns === 0 && busy.otherApps > 0
-    ? "the other app's request"
-    : busy && busy.chatTurns === 0 && busy.otherApps === 0 && busy.modelChecks > 0
-      ? "the model check"
-      : "the reply";
+  if (busy && busy.chatTurns === 0 && busy.otherApps > 0) return "the other app's request";
+  if (busy && busy.chatTurns === 0 && busy.otherApps === 0 && (busy.pairedComputers ?? 0) > 0) {
+    return "the other computer's request";
+  }
+  if (
+    busy &&
+    busy.chatTurns === 0 &&
+    busy.otherApps === 0 &&
+    (busy.pairedComputers ?? 0) === 0 &&
+    busy.modelChecks > 0
+  ) {
+    return "the model check";
+  }
+  return "the reply";
 }
 
 /** The waiting line ("Restarts when the reply ends · Cancel", D3), by change and user. */
@@ -2074,6 +2171,22 @@ export const CHAT_WORDS = {
     /** [0.5.0 B3] The card's link: switch this chat to the model that is loaded. */
     useInstead: (name: string) => `Use ${name} instead`,
     continueHint: (name: string) => `Switches this chat to ${name} from now on. Nothing is loaded.`,
+    /** [0.6.0 B6] Shown in the card after Load it is pressed while the model loads. */
+    loadingTitle: (name: string) => `Loading ${name}`,
+    loadingPct: (pct: number) => `${pct}%`,
+  },
+  /** [0.6.0 B6] One short line beside the dots saying what the model is doing, and time left under the box. */
+  wait: {
+    loading: "Loading the model",
+    left: (s: number) => {
+      if (s < 60) return `About ${s} seconds left`;
+      const m = Math.round(s / 60);
+      return m === 1 ? "About 1 minute left" : `About ${m} minutes left`;
+    },
+    reading: "Reading your message",
+    toolOne: "Reading what the tool found",
+    toolMany: (n: number) => `Reading the results of ${n} tools`,
+    thinking: "Thinking",
   },
   /** [0.5.0 B3] The box's placeholder while the card above it shows: the card says which model
    *  and has Load it. */
@@ -2686,6 +2799,8 @@ export const VERSION_NAME: Record<SdVersion, string> = {
   chroma: "Chroma",
   "p-h3-image": "P-H3 Image",
   "minimax-h3-image": "MiniMax H3 Image",
+  "nucleus-image": "Nucleus Image",
+  "ideogram4.6": "Ideogram 4.6",
 };
 
 /** The model type of the recipes whose type is not their version's name. */
@@ -3430,6 +3545,23 @@ export const REPO_PAGE = {
 
 /** The chat header's model button with nothing loaded and no chat open. */
 export const MODEL_PICKER = { choose: "Choose a model" } as const;
+
+/** [0.6.0 B11] Group headings and fact formatting in the chat's model menu. */
+export const MODEL_MENU = {
+  local: "On this computer",
+  myComputers: "My computers",
+  network: "On your network",
+  online: "Online models (need the internet)",
+  facts: (parts: string[]) => parts.join(" · "),
+} as const;
+
+/** [0.6.0 B15] Settings' list of pages: headings, the search box and the small-window drop-down. */
+export const SETTINGS_NAV_WORDS = {
+  groups: { basics: "Basics", models: "Models and media", agent: "Agent tools", advanced: "Advanced" },
+  search: "Search settings",
+  noMatch: (q: string) => `Nothing in Settings matches "${q}".`,
+  sectionPicker: "Settings section",
+} as const;
 
 /** Every sentence the Voice section shows (design 6; each task of Voice adds its own here).
  *  Task W1: the section's shell and its first run. A download's own words (how far it got,
@@ -4293,6 +4425,8 @@ export const TALK = {
   allowAllWarning: "Allow all is on: what Talk hears can change files and run most commands without asking.",
   /** [0.5.0 A10] The button beside either warning: puts this chat back in Ask first. */
   askFirstHere: "Ask first for this chat",
+  /** [0.6.0 D7.3] Screen-reader label for the partial live words shown under the circle. */
+  liveWordsLabel: "Words heard so far",
 } as const;
 
 /** [0.5.0 B1] The chat header in a narrow window: one row, the rest in More. */
@@ -4374,4 +4508,297 @@ export const EXPORT_WORDS = {
     allFolder: "harnessUI chats",
   },
 } as const;
+
+/** [0.6.0 C17] "How it answers" in a local model's settings. */
+export const ANSWER_STYLE = {
+  heading: "How it answers",
+  sliderLabel: "Answer style",
+  precise: "Precise",
+  creative: "Creative",
+  avoidRepeating: "Avoid repeating",
+  avoidRepeatingHint: "Nudges the model away from repeating the same words or phrases.",
+  reset: "Reset",
+  fromMaker: (v: number) => `Recommended by the model's maker: ${v}`,
+  fromModel: (v: number) => `Model's own default: ${v}`,
+  fromProfile: (v: number) => `Set by Model check: ${v}`,
+  notSet: "Not set: the model's own default is used.",
+  yourChoice: (v: number) => `Your choice: ${v}`,
+} as const;
+
+/** [0.6.0 C18] The chat header's Thinking menu and how long a reply thought. */
+export const THINKING_HEADER = {
+  button: (level: string) => `Thinking: ${level}`,
+  off: "Off",
+  low: "Low",
+  short: "Short",
+  medium: "Medium",
+  long: "Long",
+  modelSetting: "Model's setting",
+  thinking: "Thinking",
+  thoughtFor: (ms: number | null | undefined): string => {
+    if (ms === null || ms === undefined || ms < 0) return "Thinking";
+    if (ms < 1000) return "Thought for a moment";
+    const totalSec = Math.round(ms / 1000);
+    if (totalSec < 60) return totalSec === 1 ? "Thought for 1 second" : `Thought for ${totalSec} seconds`;
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return sec === 0 ? `Thought for ${min} min` : `Thought for ${min} min ${sec} s`;
+  },
+} as const;
+
+/** [0.6.0 C16] Editing a selected part of an artifact from its source view. */
+export const ARTIFACT_EDIT = {
+  save: "Save as new version",
+  discard: "Discard changes",
+  keysHint: "Tab indents. Press Escape, then Tab, to leave the box.",
+  barLabel: "Change selected text",
+  changeThis: "Change this…",
+  changePlaceholder: "What should change?",
+  send: "Send",
+  cancel: "Cancel",
+  shorter: "Shorter",
+  simpler: "Simpler",
+  fixMistakes: "Fix mistakes",
+  translateTo: "Translate to…",
+  translatePlaceholder: "Another language",
+  unsaved: "Save or discard your edits first.",
+  noTools: "This model can't change artifacts.",
+  tooLong: "Select less text to change it this way.",
+  busy: "Wait for the reply to finish.",
+  message: {
+    header: (title: string, id: number) => `In artifact "${title}" (id ${id}), change only this selected part:`,
+    lineNotUnique: (n: number) =>
+      `(It starts on line ${n}. The same text appears elsewhere too, so put a little of the text around it in old_text.)`,
+    useUpdateArtifact: "Use update_artifact with old_text so only this part changes.",
+    instruction: {
+      shorter: "Make this part shorter while keeping its meaning.",
+      simpler: "Rewrite this part in simpler, clearer words.",
+      fixMistakes: "Fix any spelling, grammar, or other mistakes in this part.",
+      translate: (language: string) => `Translate this part into ${language}.`,
+    },
+  },
+} as const;
+
+/** [0.6.0 E6.4] Settings → What this app contacted. */
+export const NETWORK_CONTACTS = {
+  tab: "What this app contacted",
+  title: "What this app contacted",
+  intro:
+    "Every time harnessUI tried to reach another computer since it started. Only the time, reason and server address are kept, in memory only — never what was sent, never paths or keys, and cleared when you quit.",
+  columns: {
+    when: "When",
+    why: "Why",
+    address: "Address",
+  },
+  refresh: "Refresh",
+  empty: "Nothing has left this computer since harnessUI started.",
+  outside:
+    "Not in this list: the agent's browser, git commands, the update download, external MCP server programs, and terminal commands.",
+  reason: {
+    ModelSearchAndDownload: "Searching for or downloading a model",
+    BackendDownload: "Downloading a graphics engine",
+    CatalogRefresh: "Refreshing the model list",
+    UpdateCheck: "Checking for updates",
+    RemoteEndpoint: "Chatting with an endpoint",
+    RemoteMcpServer: "Talking to a remote MCP server",
+    LocalEndpointProbe: "Looking for Ollama or LM Studio",
+    WebSearch: "Web search",
+    ReadingSources: "Reading a web page or documentation",
+    Studio: "Studio with a cloud endpoint",
+    StudioOnThisComputer: "Studio, getting a model or its engine",
+    Voice: "Voice, getting a voice model",
+    SpeechModel: "Getting the speech model",
+    ReverseEngineeringDownload: "Downloading reverse-engineering tools",
+    AgentBrowserDownload: "Downloading the agent's browser",
+    MyComputers: "My computers (paired on the same network)",
+  } as Record<string, string>,
+  relative: (atMs: number, nowMs: number = Date.now()): string => {
+    const diffSec = Math.max(0, Math.round((nowMs - atMs) / 1000));
+    if (diffSec < 45) return "Just now";
+    const diffMin = Math.round(diffSec / 60);
+    if (diffMin === 1) return "1 minute ago";
+    if (diffMin < 60) return `${diffMin} minutes ago`;
+    const diffHr = Math.round(diffMin / 60);
+    if (diffHr === 1) return "1 hour ago";
+    if (diffHr < 24) return `${diffHr} hours ago`;
+    const diffDays = Math.round(diffHr / 24);
+    return diffDays === 1 ? "1 day ago" : `${diffDays} days ago`;
+  },
+} as const;
+
+/** [0.6.0 E4.2] Per-chat browser isolation, Keep sign-ins, and Clear saved sign-ins. */
+export const BROWSER_CHATS = {
+  settingsLine:
+    "Each chat gets its own browser in memory, so cookies and sign-ins in one chat are never seen in another and are forgotten when the chat is deleted, the browser restarts or the app quits. It never sees your own browser's cookies, logins or history. Form submissions and leaving a site always ask.",
+  keepLabel: "Keep sign-ins for this chat",
+  keepHelp:
+    "Off by default: this chat's browser forgets cookies and sign-ins when the chat is deleted, the browser restarts or the app quits. Turn on to use the saved profile on disk (shared only with other chats that turn this on).",
+  savedHeading: "Saved sign-ins",
+  savedHelp:
+    "Only chats with Keep sign-ins for this chat turned on use the saved profile on disk. Clearing it signs those chats out and deletes only the app's own browser profile folder.",
+  clearButton: "Clear saved sign-ins",
+  clearing: "Clearing…",
+  clearConfirm:
+    "Clear saved sign-ins? This stops the agent's browser if it is running and deletes the app's saved browser profile folder (cookies and sign-ins kept by chats with Keep sign-ins on). Your own browser is not touched.",
+  cleared: "Saved sign-ins were cleared.",
+} as const;
+
+/** [0.6.0 CN1.15] Every word shown by Connect Part 1 (Settings → My computers, pairing dialogs,
+ *  model menu, chat header chip, host using bar, status corner, and computer failure messages). */
+export const CONNECT = {
+  tab: "My computers",
+  title: "My computers",
+  intro:
+    "Use a model loaded on one of your computers from another on the same WiFi. Your chats, files, tools and keys stay on the computer you sit at.",
+  thisComputer: "This computer",
+  nameLabel: "Name of this computer",
+  nameEmpty: "Give this computer a name.",
+  sharingSwitch: "Let my other computers use this computer's models",
+  sharingHelp:
+    "Off by default. Only computers you pair with can reach this one, encrypted, on the same network.",
+  stateReady: "Ready on this network",
+  stateOff: "Off",
+  stateBlocked: "Blocked",
+  allowRemoteLoad: "Let them choose which model is loaded here",
+  allowRemoteLoadHelp:
+    "Off by default. Paired computers can ask this one to load another of your installed chat models.",
+  autoStopLabel: "Stop sharing after no use",
+  autoStopHour: "1 hour",
+  autoStopDay: "1 day",
+  autoStopNever: "Never",
+  keepAwake: "Keep this computer awake while sharing is on",
+  keepAwakeHelp:
+    "Prevents sleep while sharing is on. A sleeping computer can't be woken from another one.",
+  pairedComputers: "Paired computers",
+  nonePaired: "No computers paired yet.",
+  pairButton: "Pair with another computer",
+  canUseMine: "Can use this computer",
+  iUseTheirs: "Use its models from here",
+  remove: "Remove",
+  removeConfirm: (name: string) =>
+    `Remove ${name}? It will no longer be able to use this computer, and you won't be able to use its models until you pair again.`,
+  removeConfirmButton: "Remove",
+  cancel: "Cancel",
+
+  routeLan: "on the same network",
+  routeDirect: "over a direct connection",
+  routeRelay: "through a relay",
+  connectedLan: "Connected now · on the same network",
+  connectedDirect: "Connected now · direct connection",
+  connectedRelay: "Connected now · through a relay",
+  connecting: "Connecting…",
+  notConnected: "Not connected",
+  unreachableShort: "Can't be reached",
+  notSharingShort: "Sharing is off",
+  notAllowedShort: "Not allowed",
+  removedShort: "Removed on the other computer",
+  newerShort: "Has a newer harnessUI",
+  olderShort: "Has an older harnessUI",
+  noModelShort: "No model loaded",
+
+  pairTitle: "Pair with another computer",
+  chooseShow: "Show a code on this computer",
+  chooseShowHelp: "Let another computer use this one's models.",
+  chooseJoin: "Scan or type the code from the other computer",
+  chooseJoinHelp: "Use the other computer's models from here.",
+  showSteps:
+    "On your other computer, open Settings → My computers → Pair with another computer, then scan this picture or type the six numbers.",
+  worksOnceFor: (time: string) => `Works once, for ${time} more.`,
+  sameNetworkNote: "Both computers must be on the same network.",
+  codeExpired: "This code expired.",
+  showNewCode: "Show a new code",
+  scanTab: "Scan the picture",
+  typeTab: "Type the numbers",
+  scanLine1: "Hold the other computer's code in front of the camera.",
+  scanLine2: "The camera is used only while this tab is open, and nothing is saved.",
+  noCamera: "No camera was found on this computer. Type the six numbers instead.",
+  cameraDenied:
+    "Camera access was denied. Allow the camera in system settings, or type the six numbers instead.",
+  nearbyLabel: "Computers showing a code on this network",
+  nearbyEmpty: "No computer is showing a code on this network yet.",
+  nearbyRefresh: "Look again",
+  codeInputLabel: "Six-digit code",
+  codeInputPlaceholder: "123 456",
+  pairAction: "Pair",
+  dontPairAction: "Don't pair",
+  hostQuestion: (name: string) => `${name} wants to pair with this computer`,
+  checkCodeLabel: "Check that both screens show this code",
+  waitingForHost: (name: string) => `Waiting for ${name} to press Pair…`,
+  pairedSuccess: (name: string) => `Paired with ${name}.`,
+  done: "Done",
+
+  refusalExpired: "This code expired. Show a new code and try again.",
+  refusalWrong: "Those numbers didn't match. Check them and try again.",
+  refusalUsed: "This code was already used. Show a new code to pair another computer.",
+  refusalDeclined: "Pairing wasn't accepted on the other computer. Nothing was saved.",
+  refusalTimedOut: "The other computer didn't answer in time. Try again.",
+  refusalTooManyTries: "Too many wrong tries. The code closed — show a new one to try again.",
+  refusalTooManyCodes: "You've opened many codes in the last hour. Wait a while before showing another.",
+  refusalNotGenuine: (name: string) => `This doesn't look like ${name}. Nothing was saved.`,
+  refusalUnreachable:
+    "Couldn't reach the other computer. Check that both are on the same network and not behind a VPN.",
+  newerCode:
+    "This code comes from a newer harnessUI. Update this computer, or type the numbers instead.",
+  tooManyComputers:
+    "You've paired 16 computers, the most harnessUI keeps. Remove one before pairing another.",
+  pairKeychain:
+    "The system keychain didn't save the pairing, so nothing was kept. Unlock the keychain and pair again.",
+
+  modelOnComputer: (model: string, computer: string) => `${model} — on ${computer}`,
+  loadOnComputer: (computer: string) => `Load a model on ${computer}…`,
+  loadOnComputerTitle: (computer: string) => `Load a model on ${computer}`,
+  loadOnComputerEmpty: "No other chat models are installed there.",
+  loadingModelOn: (model: string, computer: string) => `Loading ${model} on ${computer}…`,
+  chipTooltip: (computer: string, routePhrase: string) =>
+    `Thinking happens on ${computer}, ${routePhrase}. Your files, tools and chats stay on this computer.`,
+  usingBar: (name: string) => `${name} is using this graphics card.`,
+  usingBarStop: "Stop",
+  usingBarStopped: "Sharing is off.",
+  usingBarSwitchOn: "Switch on again",
+  usedBy: (name: string) => `Used by ${name}`,
+  queueWaiting: (computer: string) => `Waiting for ${computer} to finish another reply…`,
+  loadedNotice: (guest: string, model: string) => `${guest} loaded ${model} on this computer.`,
+  autoStoppedNotice: "Sharing switched off automatically after no paired computer used it.",
+
+  endpointsManaged: "Managed in Settings → My computers.",
+  otherAppsSeeMyComputers: "To use this computer from your other computers, see My computers.",
+  tunnelKeyMissing:
+    "This computer's key is missing from the keychain. Remove it in Settings → My computers, then pair again.",
+  unreachableNext:
+    "Wake it or open harnessUI there, then choose Regenerate. Or pick a model on this computer.",
+
+  errUnreachable: (name: string) => `${name} can't be reached right now.`,
+  errNotSharing: (name: string) =>
+    `${name} has sharing switched off. Switch it on there in Settings → My computers.`,
+  errNotAllowed: (name: string) =>
+    `${name} isn't allowing this computer to use its models. Allow it there in Settings → My computers.`,
+  errRemoved: (name: string) =>
+    `${name} removed this computer. Pair again if you want to use it.`,
+  errNewer: (name: string) =>
+    `${name} has a newer harnessUI. Update this computer to keep using it.`,
+  errOlder: (name: string) =>
+    `${name} has an older harnessUI. Update harnessUI there to keep using it.`,
+  errBusy: (name: string) => `${name} is busy with other requests right now. Try again in a moment.`,
+  errBusyHere: (name: string) => `${name} is writing a reply. Try again when it's done.`,
+  modelChanged: (name: string) => `${name} switched to another model mid-reply.`,
+  stoppedThere: (name: string) => `${name} stopped sharing mid-reply.`,
+
+  noticeMacTitle: "macOS will ask for Local Network access",
+  noticeMacBody:
+    "Allow harnessUI to find devices on local networks so your computers can find each other on the same WiFi.",
+  noticeWinTitle: "Windows Firewall may ask to allow harnessUI",
+  noticeWinBody:
+    "Tick Private networks and choose Allow so your other computers on the same WiFi can reach this one.",
+  noticeContinue: "Continue",
+  blockedLocalNetwork:
+    "macOS blocked Local Network access for harnessUI. Turn it on in System Settings → Privacy & Security → Local Network, then restart harnessUI.",
+  openSystemSettings: "Open System Settings",
+  blockedPublicProfile:
+    "This network is marked Public in Windows, which hides this computer from your others. Set this network to Private in Windows Settings → Network & internet, or allow Public networks in Windows Firewall.",
+  blockedFirewall:
+    "No paired computer has been able to reach this one. Check that Windows Firewall allows harnessUI on Private networks and that neither computer is on a VPN.",
+} as const;
+
+
+
 

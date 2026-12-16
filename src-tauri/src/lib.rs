@@ -15,11 +15,13 @@ mod checkpoints;
 mod children;
 mod commands;
 mod computer_cmd;
+mod connect;
 mod context_cmd;
 mod diagnostics;
 mod dictate;
 mod downloads;
 mod dto;
+mod engine_speed;
 mod error;
 mod evals;
 mod git_cmd;
@@ -37,6 +39,7 @@ mod mcp_cmd;
 mod mentions;
 mod mic_permission;
 mod model_options;
+mod model_speed;
 mod models_cmd;
 mod navigation;
 // 0.0.6 item 6 (WP10d): "Where the model goes" and the usage line.
@@ -95,8 +98,28 @@ const UNTRACKED_WINDOWS: &[&str] = &[OVERLAY_WINDOW, overlay::INDICATOR_WINDOW];
 /// uploaded (ARCHITECTURE.md 13.6). wry 0.57 does not expose WebView2's
 /// `IsCustomCrashReportingEnabled` option, which is the documented switch; see the
 /// M0 notes in CHANGELOG.md.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-breakpad --disable-crash-reporter";
+
+/// Debug-only environment variable used by `e2e/smoke_windows.py` to pass
+/// `--remote-debugging-port` through WebView2's `AdditionalBrowserArguments` API.
+/// WebView2 Runtime 150+ ignores `WEBVIEW2_*` environment variables in elevated processes
+/// (such as GitHub Actions `windows-2025` runners). Never read in release builds.
+#[cfg(any(all(windows, debug_assertions), test))]
+const WINDOWS_SMOKE_CDP_PORT_ENV: &str = "HARNESSUI_WINDOWS_SMOKE_CDP_PORT";
+
+#[cfg(any(windows, test))]
+fn webview2_args_with_smoke_port(smoke_port: Option<&str>, allow_smoke_port: bool) -> String {
+    if allow_smoke_port
+        && let Some(port) = smoke_port
+            .map(str::trim)
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|&p| p > 0)
+    {
+        return format!("{WEBVIEW2_ARGS} --remote-debugging-port={port}");
+    }
+    WEBVIEW2_ARGS.to_string()
+}
 
 /// File name of the app database inside the app data folder.
 const DATABASE_FILE: &str = "app.db";
@@ -303,6 +326,7 @@ pub fn run() {
             mcp_cmd::list_server_tools,
             mcp_cmd::list_tool_titles,
             mcp_cmd::set_chat_thinking,
+            mcp_cmd::set_chat_thinking_level,
             mcp_cmd::set_chat_tools,
             mcp_cmd::set_mcp_tool_pref,
             mcp_cmd::clear_chat_grants,
@@ -335,6 +359,8 @@ pub fn run() {
             browser_cmd::download_agent_browser,
             browser_cmd::cancel_agent_browser_download,
             browser_cmd::remove_agent_browser,
+            browser_cmd::set_chat_browser_keep_signins,
+            browser_cmd::clear_browser_signins,
             computer_cmd::computer_status,
             computer_cmd::set_computer_profile,
             git_cmd::git_info,
@@ -493,10 +519,37 @@ pub fn run() {
             dictate::commands::dictate_remove,
             dictate::commands::dictate_transcribe,
             dictate::commands::dictate_cancel,
+            dictate::commands::dictate_live_start,
+            dictate::commands::dictate_live_append,
+            dictate::commands::dictate_live_commit,
+            dictate::commands::dictate_live_cancel,
+            hub::speedup_file::download_speedup_file,
+            hub::speedup_file::forget_unreadable_speedup_file,
+            engine_speed::test_engine_speeds,
+            engine_speed::stop_engine_speed_test,
             chat_export::export_chat,
             chat_export::export_chat_html,
             chat_export::export_all_chats,
             chat_export::open_export_in_browser,
+            commands::list_network_contacts,
+            // 0.6.0: Connect Part 1 (LAN pairing & encrypted sharing).
+            connect::commands::connect_status,
+            connect::commands::set_connect_sharing,
+            connect::commands::set_connect_name,
+            connect::commands::set_connect_options,
+            connect::commands::connect_pair_open,
+            connect::commands::connect_pair_cancel,
+            connect::commands::connect_pair_answer,
+            connect::commands::connect_pair_list_nearby,
+            connect::commands::connect_pair_with_code,
+            connect::commands::connect_pair_with_qr,
+            connect::commands::connect_scan_begin,
+            connect::commands::connect_scan_frame,
+            connect::commands::connect_scan_end,
+            connect::commands::connect_remove,
+            connect::commands::connect_set_device_allowed,
+            connect::commands::connect_stop_now,
+            connect::commands::connect_load_on,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -576,6 +629,7 @@ pub fn run() {
                             app.package_info().name,
                             app.package_info().version
                         ))
+                        .with_reason(net::Reason::Studio)
                         .with_timeout(Duration::from_secs(600)),
                     )),
                     clock: Arc::new(studio::deps::SystemClock),
@@ -650,6 +704,8 @@ pub fn run() {
                 dictate::engine::app_deps(handle.clone()),
             )));
             app.manage(dictate::transcribe::Cancels::default());
+            app.manage(dictate::live::LiveSessions::default());
+            app.manage(engine_speed::EngineSpeedRunner::default());
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
                 tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_PASS_THROUGH))
@@ -735,8 +791,30 @@ pub fn run() {
             reverse_cmd::load_saved_choice(&handle);
             // 0.0.5: sharing the loaded model with other apps; listens again only if the
             // user left it on.
-            app.manage(share::Sharing::default());
+            let sharing = share::Sharing::default();
+            let peer_shared = {
+                let state = handle.state::<state::AppState>();
+                sharing
+                    .peer_shared(&share::Env::from_state(&state))
+                    .map_err(|e| std::io::Error::other(format!("connect peer proxy init: {e}")))?
+            };
+            app.manage(sharing);
             share::start_saved(&handle);
+            // 0.6.0: Connect Part 1 (LAN pairing and encrypted sharing between own computers).
+            {
+                let state = handle.state::<state::AppState>();
+                let connect = connect::ConnectState::for_app(
+                    handle.clone(),
+                    state.store.clone(),
+                    state.secrets.clone(),
+                    peer_shared,
+                    state.model_busy.clone(),
+                );
+                app.manage(connect.clone());
+                tauri::async_runtime::spawn(async move {
+                    connect.start_saved().await;
+                });
+            }
             // 0.0.5: the coding apps found when the user last turned that group on.
             {
                 let handle = handle.clone();
@@ -858,12 +936,19 @@ pub fn run() {
                 let studio = handle
                     .try_state::<Arc<studio::manager::StudioManager>>()
                     .map(|s| s.inner().clone());
+                let connect = handle
+                    .try_state::<Arc<connect::ConnectState>>()
+                    .map(|c| c.inner().clone());
                 if let Some(c) = handle.try_state::<computer_cmd::ComputerHandle>()
                     && let Some(server) = c.0.clone()
                 {
                     server.shutdown();
                 }
                 tauri::async_runtime::block_on(async move {
+                    // 0.6.0: Connect says Bye, withdraws announcements, and stops tunnels within 2s.
+                    if let Some(connect) = connect {
+                        connect.shutdown().await;
+                    }
                     // 0.1.0: Studio's run tasks stop where they are and record nothing, so the
                     // next start finds each run as it was.
                     if let Some(studio) = studio {
@@ -910,20 +995,25 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         .unwrap_or_else(|| "App".to_string());
     let window_configs = app.config().app.windows.clone();
     let dev = cfg!(debug_assertions);
+    let scan_gate = app
+        .try_state::<Arc<connect::ConnectState>>()
+        .map(|c| c.scan_gate().clone());
 
     for config in &window_configs {
         // A frame inside the main window may load an artifact preview (artifacts.rs).
         let previews = config.label == MAIN_WINDOW;
         let main = previews;
+        let scan_gate = scan_gate.clone();
         let mut builder = WebviewWindowBuilder::from_config(app.handle(), config)?
             .on_navigation(move |url| {
                 navigation::is_allowed(url, dev)
                     || (previews && artifacts::is_frame_navigation(url))
             })
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
-            // 0.4.0: the microphone, for the main window's own page alone.
+            // 0.4.0 / 0.6.0: microphone for main page; camera ONLY while Connect QR scan is open.
             .on_permission_request(move |webview, kind| {
-                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev)
+                let scan_open = scan_gate.as_ref().is_some_and(|g| g.is_open());
+                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev, scan_open)
             });
         if config.label == MAIN_WINDOW {
             // Created hidden and shown below with the theme's background: a window is
@@ -932,7 +1022,12 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         }
         #[cfg(windows)]
         {
-            builder = builder.additional_browser_args(WEBVIEW2_ARGS);
+            #[cfg(debug_assertions)]
+            let smoke_port = std::env::var(WINDOWS_SMOKE_CDP_PORT_ENV).ok();
+            #[cfg(not(debug_assertions))]
+            let smoke_port: Option<String> = None;
+            let args = webview2_args_with_smoke_port(smoke_port.as_deref(), cfg!(debug_assertions));
+            builder = builder.additional_browser_args(&args);
         }
         let window = builder.build()?;
         if config.label == MAIN_WINDOW {
@@ -1039,5 +1134,33 @@ mod tests {
             assert!(!caps.contains("notification:"));
             assert!(!caps.contains("window-state:"));
         }
+    }
+
+    #[test]
+    fn webview2_smoke_port_is_only_applied_when_allowed() {
+        assert_eq!(
+            super::WINDOWS_SMOKE_CDP_PORT_ENV,
+            "HARNESSUI_WINDOWS_SMOKE_CDP_PORT"
+        );
+        let base = super::WEBVIEW2_ARGS;
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some("9222"), true),
+            format!("{base} --remote-debugging-port=9222")
+        );
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some(" 9333 "), true),
+            format!("{base} --remote-debugging-port=9333")
+        );
+        // Never applied in release builds or for invalid / zero ports.
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some("9222"), false),
+            base
+        );
+        assert_eq!(super::webview2_args_with_smoke_port(Some("0"), true), base);
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some("9222 --evil"), true),
+            base
+        );
+        assert_eq!(super::webview2_args_with_smoke_port(None, true), base);
     }
 }

@@ -57,24 +57,26 @@ GENERIC_PROMPT = "a paper boat on a pond, soft light"
 # Where the stand-in engine records its starts (e2e/fake_sd/sd-cli): `$HOME/fake-sd-record`.
 RECORD_FOLDER = "fake-sd-record"
 
-# Every tab of the settings dialog, in the order src/components/SettingsDialog.tsx shows them.
+# Every tab of the settings dialog, in the order src/components/settings/sections.ts shows them.
 SETTINGS_PAGES = [
     "General",
     "Local models",
-    "Reverse engineering",
-    "Other apps",
     "Endpoints",
+    "Hugging Face",
     "Studio",
     "Voice",
-    "Hugging Face",
-    "MCP servers",
-    "Skills",
-    "Git",
+    "Permissions",
     "Browser",
     "Computer use",
+    "Git",
     "Search",
-    "Permissions",
+    "MCP servers",
+    "Skills",
+    "Reverse engineering",
+    "Other apps",
+    "My computers",
     "Audit log",
+    "What this app contacted",
     "Diagnostics",
 ]
 
@@ -399,12 +401,76 @@ def c_generic_model_with_a_lora(s, home: pathlib.Path, con_path: pathlib.Path):
     assert prompt.endswith(f" <lora:{LORA_REL}:0.8>") and prompt.startswith(GENERIC_PROMPT), repr(prompt)
 
 
+def setup_namespace(home: pathlib.Path) -> tuple[subprocess.Popen[bytes], pathlib.Path, subprocess.Popen[bytes] | None]:
+    """Inside `unshare -rnm`: brings `lo` up, bind-mounts a resolv.conf pointing at
+    127.0.0.1, starts e2e/dns_recorder.py on 127.0.0.1:53, and starts `npm run dev`
+    (since an isolated network namespace cannot see a dev server on the host)."""
+    if sys.platform != "linux":
+        raise RuntimeError("--namespace is Linux-only (run under: xvfb-run -a unshare -rnm python3 -I e2e/m8_offline.py --namespace)")
+    for cmd in (["ip", "link", "set", "lo", "up"],):
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"namespace setup failed ({' '.join(cmd)}): {res.stderr.strip() or res.stdout.strip()}. "
+                "Run with `unshare -rnm` (on Ubuntu 24.04 set `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`)."
+            )
+    resolv = home / "resolv.conf"
+    resolv.write_text("nameserver 127.0.0.1\n", encoding="utf-8")
+    mount_res = subprocess.run(
+        ["mount", "--bind", str(resolv), "/etc/resolv.conf"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if mount_res.returncode != 0:
+        raise RuntimeError(
+            f"failed to bind-mount /etc/resolv.conf: {mount_res.stderr.strip() or mount_res.stdout.strip()}. "
+            "Run under `unshare -rnm`."
+        )
+    dns_log = OUT / "dns-queries.txt"
+    dns_proc = subprocess.Popen(
+        [sys.executable, "-I", str(ROOT / "e2e" / "dns_recorder.py"), "--host", "127.0.0.1", "--port", "53", "--log", str(dns_log)],
+        stdout=open(OUT / "dns-recorder.log", "wb"),
+        stderr=subprocess.STDOUT,
+    )
+    time.sleep(0.3)
+    if dns_proc.poll() is not None:
+        raise RuntimeError("e2e/dns_recorder.py failed to bind 127.0.0.1:53 inside namespace")
+
+    dev_proc: subprocess.Popen[bytes] | None = None
+    # Start Vite dev server inside the namespace so 127.0.0.1:1420 is reachable.
+    dev_proc = subprocess.Popen(
+        ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", "1420"],
+        cwd=ROOT,
+        stdout=open(OUT / "vite-dev.log", "wb"),
+        stderr=subprocess.STDOUT,
+    )
+    deadline = time.time() + 45.0
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", 1420), timeout=0.5):
+                break
+        except OSError:
+            if dev_proc.poll() is not None:
+                raise RuntimeError("npm run dev exited early inside namespace")
+            time.sleep(0.25)
+    else:
+        raise RuntimeError("timed out waiting for Vite dev server on 127.0.0.1:1420 inside namespace")
+    return dns_proc, dns_log, dev_proc
+
+
 def main() -> int:
+    namespace = "--namespace" in sys.argv[1:]
     home = OUT / "home"
     shutil.rmtree(home, ignore_errors=True)
     home.mkdir(parents=True)
     # The stand-in engine records each start in here (e2e/fake_sd/sd-cli).
     (home / RECORD_FOLDER).mkdir()
+    dns_proc: subprocess.Popen[bytes] | None = None
+    dns_log: pathlib.Path | None = None
+    dev_proc: subprocess.Popen[bytes] | None = None
+    if namespace:
+        dns_proc, dns_log, dev_proc = setup_namespace(home)
     proxy_port = free_port()
     proxy = ThreadingHTTPServer(("127.0.0.1", proxy_port), Recorder)
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
@@ -480,6 +546,16 @@ def main() -> int:
         if SEEN:
             print("OUTBOUND REQUESTS:", *SEEN, sep="\n  ")
             return 1
+        if dns_log is not None and dns_log.exists():
+            asked = [
+                ln.strip()
+                for ln in dns_log.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and ln.strip().lower() != "localhost"
+            ]
+            if asked:
+                print("OUTBOUND DNS QUERIES:", *asked, sep="\n  ")
+                return 1
+            print("no outbound DNS queries")
         print("no outbound requests")
         print("M8 OFFLINE PASS")
         return 0
@@ -498,6 +574,18 @@ def main() -> int:
             driver.wait(10)
         except subprocess.TimeoutExpired:
             driver.kill()
+        if dev_proc is not None:
+            dev_proc.terminate()
+            try:
+                dev_proc.wait(5)
+            except subprocess.TimeoutExpired:
+                dev_proc.kill()
+        if dns_proc is not None:
+            dns_proc.terminate()
+            try:
+                dns_proc.wait(5)
+            except subprocess.TimeoutExpired:
+                dns_proc.kill()
         proxy.shutdown()
         print("artifacts in", OUT)
 

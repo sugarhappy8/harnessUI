@@ -128,6 +128,7 @@ fn model(blocks: u32, dense: u64, expert: u64, edge: u64) -> ModelFacts {
         size_bytes: total,
         weights_bytes: total,
         projector_bytes: 0,
+        speedup_bytes: 0,
         header: Some(HeaderFacts {
             trained_ctx: Some(40_960),
             // 2,048 bytes a block and token in f16, 1,088 in q8_0 (16 heads of 32 values).

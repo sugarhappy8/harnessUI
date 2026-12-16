@@ -268,6 +268,7 @@ fn header_facts(file_name: &str, bytes: &[u8], size: u64) -> ModelFacts {
         size_bytes: size,
         weights_bytes: size,
         projector_bytes: 0,
+        speedup_bytes: 0,
         header: Some(HeaderFacts::from_summary(&s)),
         layers: LayerFacts::from_summary(&s, None),
     }
@@ -295,6 +296,7 @@ fn sized_facts() -> ModelFacts {
         size_bytes: total,
         weights_bytes: total,
         projector_bytes: 0,
+        speedup_bytes: 0,
         header: Some(HeaderFacts::from_summary(&s)),
         layers: LayerFacts::from_summary(&s, Some(sizes)),
     }

@@ -34,7 +34,7 @@ macro_rules! versions {
         }
 
         impl SdVersion {
-            pub const ALL: [SdVersion; 60] = [$(SdVersion::$variant,)*];
+            pub const ALL: [SdVersion; 62] = [$(SdVersion::$variant,)*];
 
             /// The version's word: kebab-case of its name, with the engine's dots kept.
             pub fn word(self) -> &'static str {
@@ -107,6 +107,8 @@ versions! {
     Chroma = "chroma",
     PH3Image = "p-h3-image",
     MinimaxH3Image = "minimax-h3-image",
+    NucleusImage = "nucleus-image",
+    Ideogram46 = "ideogram4.6",
 }
 
 impl SdVersion {
@@ -146,6 +148,7 @@ impl SdVersion {
             Wan22I2v => Wan2,
             ZImageL2p => ZImage,
             QwenImageLayered | QwenImage21 => QwenImage,
+            Ideogram46 => Ideogram4,
             other => other,
         }
     }
@@ -485,20 +488,29 @@ fn signatures(c: &Catalog) -> Option<SdVersion> {
     if c.key("model.diffusion_model.perceiver.latent_queries") {
         return Some(Fibo2);
     }
-    // Row 2 (450-453).
+    // Row 2 (468-473).
     if c.key("model.diffusion_model.emb_in.image.weight")
-        && c.key("model.diffusion_model.txt_mode_blocks.0.q_proj.weight")
+        && (c.key("model.diffusion_model.txt_mode_blocks.0.q_proj.weight")
+            || c.key("model.diffusion_model.single_blocks.0.qkv.weight")
+            || c.key("model.diffusion_model.single_transformer_blocks.0.qkv.weight"))
     {
         return Some(Flux3);
     }
-    // Row 3 (455-458).
+    // Row 3 (475-478).
     if c.key("model.diffusion_model.video_embedder.weight")
         && c.key("model.diffusion_model.shared_block_modulation.weight")
     {
         return Some(MossImage);
     }
+    // Nucleus Image (480-484).
+    if c.key("model.diffusion_model.transformer_blocks.3.img_mlp.experts.gate_up_proj")
+        && c.key("model.diffusion_model.img_in.weight")
+        && c.key("model.diffusion_model.time_text_embed.timestep_embedder.linear_1.weight")
+    {
+        return Some(NucleusImage);
+    }
 
-    // 444, 460-476. A tensor the loop never takes keeps a default `TensorStorage`'s `ne`,
+    // 444, 486-502. A tensor the loop never takes keeps a default `TensorStorage`'s `ne`,
     // all ones (`src/model_io/tensor_storage.h:28`).
     let mut has_multiple_encoders = false;
     let mut is_unet = false;
@@ -519,6 +531,20 @@ fn signatures(c: &Catalog) -> Option<SdVersion> {
     let mut token = [1u64; 4];
     let mut input = [1u64; 4];
     let mut context = [1u64; 4];
+
+    // Ideogram 4.6 (504-509).
+    for prefix in [
+        "",
+        "model.diffusion_model.",
+        "diffusion_model.",
+        "transformer.",
+    ] {
+        if c.key(&format!("{prefix}reference_latent_indicator.weight"))
+            && c.key(&format!("{prefix}ref_latent_proj.weight"))
+        {
+            return Some(Ideogram46);
+        }
+    }
 
     for (name, ne) in &c.entries {
         let has = |s: &str| name.contains(s);
@@ -1035,7 +1061,7 @@ mod tests {
 
     #[test]
     fn every_version_has_a_word_that_reads_back() {
-        assert_eq!(SdVersion::ALL.len(), 60);
+        assert_eq!(SdVersion::ALL.len(), 62);
         for v in SdVersion::ALL {
             assert_eq!(SdVersion::from_word(v.word()), Some(v));
             assert_eq!(serde_json::to_value(v).unwrap(), v.word());

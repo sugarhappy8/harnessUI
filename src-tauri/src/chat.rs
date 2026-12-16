@@ -6,7 +6,7 @@
 use agent::OpenAiClient;
 use serde_json::json;
 use tauri::ipc::Channel;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 use crate::dto::{ChatDetailDto, ChatDto, ChatSummaryDto, MessageDto};
@@ -260,6 +260,8 @@ where
 }
 
 pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
+    let prefs =
+        serde_json::from_value::<crate::turns::ChatTools>(c.tool_prefs.clone()).unwrap_or_default();
     ChatDto {
         id: c.id,
         title: c.title.clone(),
@@ -268,14 +270,18 @@ pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
         leaf_message_id: c.leaf_message_id,
         created_at: c.created_at,
         updated_at: c.updated_at,
-        thinking: !serde_json::from_value::<crate::turns::ChatTools>(c.tool_prefs.clone())
-            .unwrap_or_default()
-            .thinking_off,
+        thinking: !prefs.thinking_off,
+        thinking_level: (!prefs.thinking_off)
+            .then_some(prefs.thinking_level)
+            .flatten()
+            .filter(|l| *l != agent::ThinkingLimit::NoLimit),
         working_folder: c.working_folder.clone(),
         // [0.0.7 P5] Filled by `get_chat`, which reads the endpoint.
         cloud_host: None,
         endpoint_thinking: false,
         endpoint_thinking_low: false,
+        browser_keep_signins: prefs.browser_keep_signins,
+        computer: None,
     }
 }
 
@@ -295,6 +301,7 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
         role: m.role.as_str().to_string(),
         text,
         reasoning: m.reasoning.clone(),
+        thinking_ms: m.thinking_ms,
         status,
         model_ref: m.model_ref.clone(),
         prompt_tokens: m.prompt_tokens,
@@ -458,6 +465,7 @@ pub async fn create_chat(
 
 #[tauri::command]
 pub async fn get_chat(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     chat_id: store::ChatId,
 ) -> AppResult<ChatDetailDto> {
@@ -492,6 +500,19 @@ pub async fn get_chat(
     dto.cloud_host = marks.cloud_host;
     dto.endpoint_thinking = marks.thinking;
     dto.endpoint_thinking_low = marks.thinking_low;
+    // [0.6.0 CN1.8b] Paired computer chip in the chat header (never a cloud mark).
+    if let Some(pid) = chat
+        .model_ref
+        .as_deref()
+        .and_then(|r| r.strip_prefix("remote:"))
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(id, _)| id.parse::<i64>().ok())
+        && let Some(connect) = app.try_state::<std::sync::Arc<crate::connect::ConnectState>>()
+        && let Some(mark) = connect.chat_computer_mark(pid)
+    {
+        dto.cloud_host = None;
+        dto.computer = Some(mark);
+    }
     Ok(ChatDetailDto {
         chat: dto,
         messages,
@@ -579,6 +600,11 @@ pub async fn delete_chat(
         }
     }
     state.store.delete_chat(chat_id).await?;
+    // [0.6.0 E4.1] Close the deleted chat's browser tabs and dispose its browser context.
+    // Runs only after the store delete succeeded so a failed delete forgets nothing.
+    if let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
+        browser.0.forget_chat(chat_id.0).await;
+    }
     // [0.4.0 B1] The copies kept for undoing its file changes go with it.
     let cp = state.checkpoints.clone();
     let _ = tokio::task::spawn_blocking(move || cp.delete_chat(chat_id.0)).await;

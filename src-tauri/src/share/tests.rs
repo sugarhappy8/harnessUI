@@ -204,13 +204,15 @@ impl Harness {
         let running = proxy::serve(
             listener,
             proxy::Deps {
-                port,
-                key: key.clone(),
                 model: model.clone(),
                 store: store.clone(),
                 busy: busy.clone(),
                 counters: counters.clone(),
                 pictures,
+            },
+            proxy::LoopbackGate {
+                port,
+                key: key.clone(),
             },
         )
         .unwrap();
@@ -2575,4 +2577,392 @@ fn shapes() {
         assert!(setup["ways"][0]["steps"][0].get("file").is_some());
         assert_eq!(setup["notTried"], json!(app == ShareApp::ClaudeApp));
     }
+}
+
+// ---- CN1.7: Paired computers through the share proxy -------------------------------
+
+async fn peer_send(
+    shared: proxy::PeerShared,
+    caller: Arc<proxy::PeerCaller>,
+    raw_http: &[u8],
+) -> String {
+    let (mut client, server) = tokio::io::duplex(256 * 1024);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let task = tokio::spawn(proxy::serve_peer(server, shared, caller, cancel.clone()));
+    client.write_all(raw_http).await.unwrap();
+    client.flush().await.unwrap();
+    let mut out = Vec::new();
+    client.read_to_end(&mut out).await.unwrap();
+    drop(client);
+    cancel.cancel();
+    let _ = task.await;
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn peer_harness_shared(h: &Harness) -> proxy::PeerShared {
+    proxy::PeerShared::new(proxy::Deps {
+        model: h.model.clone(),
+        store: h.store.clone(),
+        busy: h.busy.clone(),
+        counters: h.counters.clone(),
+        pictures: crate::attachments::tests::test_worker("convert"),
+    })
+    .unwrap()
+}
+
+fn test_peer_caller(limiter: Arc<proxy::PeerLimiter>) -> Arc<proxy::PeerCaller> {
+    Arc::new(proxy::PeerCaller {
+        device: "a1b2c3d4".into(),
+        name: "MacBook Air".into(),
+        route: connect::route::Route::Lan,
+        limiter,
+        busy_message: "Gaming PC is busy right now. Try again in a moment.".into(),
+    })
+}
+
+#[tokio::test]
+async fn loopback_sharing_is_unchanged_by_the_peer_path() {
+    let h = Harness::new().await;
+    // Foreign Host -> 403
+    let mut s = TcpStream::connect(("127.0.0.1", h.port)).await.unwrap();
+    s.write_all(b"GET /v1/models HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut resp = String::new();
+    s.read_to_string(&mut resp).await.unwrap();
+    assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
+
+    // Origin header -> 403
+    let r = h
+        .client
+        .get(h.url("/v1/models"))
+        .header("origin", "https://evil.example")
+        .header("x-api-key", SHARE_KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+
+    // Wrong key -> 401
+    let r = h
+        .client
+        .get(h.url("/v1/models"))
+        .header("x-api-key", "wrong-key")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+
+    // Valid keyed generation request -> 200 and audited under other-apps
+    h.llama.reply(Reply::Json(
+        200,
+        json!({
+            "id": "chatcmpl-1",
+            "model": MODEL_PATH,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2}
+        }),
+    ));
+    let r = h
+        .post(
+            "/v1/chat/completions",
+            &json!({"model": "anything", "messages": [{"role": "user", "content": "secret words"}]}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let body: Value = r.json().await.unwrap();
+    assert_eq!(body["model"], proxy::MODEL_ALIAS);
+    let rows = h.audit_done(1).await;
+    assert_eq!(rows[0].server, proxy::AUDIT_SERVER);
+    assert!(!rows[0].arguments.to_string().contains("secret words"));
+    assert!(!rows[0].preview.contains("secret words"));
+}
+
+#[tokio::test]
+async fn peer_requests_skip_the_key_but_keep_every_other_check() {
+    let h = Harness::new().await;
+    let shared = peer_harness_shared(&h);
+    let limiter = Arc::new(proxy::PeerLimiter::new());
+    let caller = test_peer_caller(limiter);
+
+    // Wrong Host -> 403
+    let r = peer_send(
+        shared.clone(),
+        caller.clone(),
+        b"GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+
+    // Origin header -> 403
+    let r = peer_send(
+        shared.clone(),
+        caller.clone(),
+        b"GET /v1/models HTTP/1.1\r\nHost: harnessui.peer\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+
+    // Unknown path -> 404
+    let r = peer_send(
+        shared.clone(),
+        caller.clone(),
+        b"POST /v1/not-a-route HTTP/1.1\r\nHost: harnessui.peer\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+    )
+    .await;
+    assert!(r.starts_with("HTTP/1.1 404"), "{r}");
+
+    // Remote image URL is still refused -> 400
+    let bad_img = json!({
+        "model": "x",
+        "messages": [{
+            "role": "user",
+            "content": [{"type": "image_url", "image_url": {"url": "https://evil.example/x.png"}}]
+        }]
+    })
+    .to_string();
+    let req = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: harnessui.peer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        bad_img.len(),
+        bad_img
+    );
+    let r = peer_send(shared.clone(), caller.clone(), req.as_bytes()).await;
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+
+    // Valid request with NO API key succeeds, strips llama.cpp extras, and audits under my-computers.
+    h.llama.reply(Reply::Json(
+        200,
+        json!({
+            "id": "chatcmpl-peer",
+            "model": MODEL_PATH,
+            "timings": {"prompt_n": 10},
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hello from gpu"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3}
+        }),
+    ));
+    let payload = json!({
+        "model": "whatever",
+        "grammar": "root ::= \"x\"",
+        "chat_template_kwargs": {"enable_thinking": true},
+        "cache_prompt": true,
+        "messages": [{"role": "user", "content": "private prompt text"}]
+    })
+    .to_string();
+    let req = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: harnessui.peer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        payload.len(),
+        payload
+    );
+    let r = peer_send(shared, caller, req.as_bytes()).await;
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    assert!(!r.contains(MODEL_PATH), "model path leaked: {r}");
+    assert!(!r.contains("timings"), "timings leaked: {r}");
+
+    let seen = h.llama.seen();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].body.get("grammar").is_none());
+    assert!(seen[0].body.get("chat_template_kwargs").is_none());
+    assert!(seen[0].body.get("cache_prompt").is_none());
+    assert_eq!(seen[0].body["model"], proxy::MODEL_ALIAS);
+
+    let mut rows = Vec::new();
+    for _ in 0..50 {
+        rows = h
+            .store
+            .list_audit(store::AuditQuery {
+                server: Some(proxy::AUDIT_SERVER_PEERS.into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        if rows
+            .iter()
+            .any(|row| row.result_status.as_deref() == Some("ok"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let ok_row = rows
+        .iter()
+        .find(|row| row.result_status.as_deref() == Some("ok"))
+        .expect("peer ok audit row");
+    assert_eq!(ok_row.decided_by, "pairing");
+    let args_str = ok_row.arguments.to_string();
+    assert!(args_str.contains("\"MacBook Air\""), "{args_str}");
+    assert!(args_str.contains("\"a1b2c3d4\""), "{args_str}");
+    assert!(args_str.contains("\"lan\""), "{args_str}");
+    assert!(
+        ok_row
+            .preview
+            .contains("MacBook Air used the loaded model (Chat Completions) on the same network."),
+        "{}",
+        ok_row.preview
+    );
+    assert!(!args_str.contains("private prompt text"));
+    assert!(!ok_row.preview.contains("private prompt text"));
+}
+
+#[tokio::test]
+async fn a_fourth_request_from_one_computer_gets_429() {
+    let h = Harness::new().await;
+    let shared = peer_harness_shared(&h);
+    let limiter = Arc::new(proxy::PeerLimiter::new());
+    let caller = test_peer_caller(limiter.clone());
+
+    for _ in 0..3 {
+        h.llama.reply(Reply::Sse(
+            vec![
+                "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n".into(),
+                "data: [DONE]\n\n".into(),
+            ],
+            Duration::from_millis(250),
+        ));
+    }
+
+    let body = json!({
+        "model": "x",
+        "stream": true,
+        "messages": [{"role": "user", "content": "hi"}]
+    })
+    .to_string();
+    let req = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: harnessui.peer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+
+    // Start 3 concurrent requests (1 active + 2 waiting).
+    let mut handles = Vec::new();
+    for _ in 0..3 {
+        let shared = shared.clone();
+        let caller = caller.clone();
+        let req = req.clone();
+        handles.push(tokio::spawn(async move {
+            peer_send(shared, caller, req.as_bytes()).await
+        }));
+    }
+
+    // Wait until all 3 have claimed the 1 active + 2 waiting slots.
+    for _ in 0..100 {
+        if limiter.queued_count() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(limiter.queued_count(), 3);
+    assert!(h.busy.snapshot().paired_computers >= 1);
+
+    // The 4th request must fail immediately with 429, Retry-After: 5, code computer_busy.
+    let fourth = peer_send(shared, caller, req.as_bytes()).await;
+    assert!(fourth.starts_with("HTTP/1.1 429"), "{fourth}");
+    assert!(
+        fourth.to_ascii_lowercase().contains("retry-after: 5"),
+        "{fourth}"
+    );
+    assert!(fourth.contains("\"computer_busy\""), "{fourth}");
+    assert!(
+        fourth.contains("Gaming PC is busy right now. Try again in a moment."),
+        "{fourth}"
+    );
+
+    for handle in handles {
+        let out = handle.await.unwrap();
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+    }
+    assert_eq!(h.busy.snapshot().paired_computers, 0);
+}
+
+#[tokio::test]
+async fn sixty_one_requests_a_minute_get_429() {
+    let h = Harness::new().await;
+    let shared = peer_harness_shared(&h);
+    let limiter = Arc::new(proxy::PeerLimiter::new());
+    let caller = test_peer_caller(limiter);
+
+    let body = json!({
+        "model": "x",
+        "messages": [{"role": "user", "content": "ping"}]
+    })
+    .to_string();
+    let req = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: harnessui.peer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+
+    for _ in 0..60 {
+        h.llama.reply(Reply::Json(
+            200,
+            json!({
+                "id": "c",
+                "model": MODEL_PATH,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}]
+            }),
+        ));
+    }
+
+    for i in 0..60 {
+        let r = peer_send(shared.clone(), caller.clone(), req.as_bytes()).await;
+        assert!(r.starts_with("HTTP/1.1 200"), "request #{i} failed: {r}");
+    }
+
+    let r61 = peer_send(shared, caller, req.as_bytes()).await;
+    assert!(r61.starts_with("HTTP/1.1 429"), "{r61}");
+    assert!(r61.contains("\"computer_busy\""), "{r61}");
+    assert!(r61.to_ascii_lowercase().contains("retry-after: 5"), "{r61}");
+}
+
+#[tokio::test]
+async fn a_closed_stream_stops_the_generation_on_the_host() {
+    let h = Harness::new().await;
+    let shared = peer_harness_shared(&h);
+    let limiter = Arc::new(proxy::PeerLimiter::new());
+    let caller = test_peer_caller(limiter);
+
+    let lines = (0..100)
+        .map(|i| format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"tok{i}\"}}}}]}}\n\n"))
+        .collect();
+    h.llama.reply(Reply::Sse(lines, Duration::from_millis(40)));
+
+    let body = json!({
+        "model": "x",
+        "stream": true,
+        "messages": [{"role": "user", "content": "long"}]
+    })
+    .to_string();
+    let req = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: harnessui.peer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+
+    let (mut client, server) = tokio::io::duplex(64 * 1024);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let task = tokio::spawn(proxy::serve_peer(server, shared, caller, cancel));
+    client.write_all(req.as_bytes()).await.unwrap();
+
+    // Read headers + first chunk, confirming host busy counter is active.
+    let mut buf = [0u8; 512];
+    let n = client.read(&mut buf).await.unwrap();
+    assert!(n > 0);
+    let head = String::from_utf8_lossy(&buf[..n]);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert_eq!(h.busy.snapshot().paired_computers, 1);
+
+    // Drop the guest stream mid-answer; the host must stop generating promptly.
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("serve_peer did not exit after stream closed")
+        .unwrap();
+    for _ in 0..100 {
+        if h.busy.snapshot().paired_computers == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(h.busy.snapshot().paired_computers, 0);
 }

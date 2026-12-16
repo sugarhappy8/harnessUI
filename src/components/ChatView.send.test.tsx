@@ -872,3 +872,59 @@ describe("how a reply sent from this chat ended (0.5.0 A5)", () => {
     expect(heard).toEqual(["Reply stopped."]);
   });
 });
+
+describe("B9.1: waiting tool cards while an approval card is open", () => {
+  it("hides a direct tool card while its approval card is open, but keeps run_subagent visible as Waiting for you", async () => {
+    let emit: OnEvent | null = null;
+    ipcMock.sendMessage.mockImplementation((_opts, onEvent) => {
+      emit = onEvent;
+      onEvent({ type: "started", userMessageId: 11 });
+      return new Promise<void>(() => undefined);
+    });
+    show(chat(1, `local:${A}`));
+    type("Check the notes");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    await act(async () => {
+      emit!({ type: "toolStarted", callId: "c-direct", name: "read_file", arguments: { path: "/w/a.txt" }, recovered: false });
+      emit!({ type: "toolStarted", callId: "c-helper", name: "run_subagent", arguments: { task: "Read notes" }, recovered: false });
+      emit!({ type: "toolProgress", callId: "c-helper", text: "read_file /w/notes.txt\n" });
+      useApp.setState({
+        approvals: [
+          {
+            id: "ap-1",
+            chatId: 1,
+            callId: "c-direct",
+            server: "files",
+            tool: "read_file",
+            summary: "Read /w/a.txt",
+            preview: "/w/a.txt",
+            card: "grantable",
+            reason: "normal",
+          } as ApprovalRequest,
+          {
+            id: "ap-2",
+            chatId: 1,
+            callId: "c-helper",
+            server: "files",
+            tool: "read_file",
+            summary: "Subagent: Read /w/notes.txt",
+            preview: "/w/notes.txt",
+            card: "grantable",
+            reason: "normal",
+          } as ApprovalRequest,
+        ],
+      });
+    });
+    // Direct tool call card is hidden while its approval card is open.
+    expect(document.querySelector('[title*="(read_file)"]')).toBeNull();
+    // Helper card stays visible with "Waiting for you" and its live progress line.
+    const helperTitle = document.querySelector('[title*="(run_subagent)"]');
+    expect(helperTitle).not.toBeNull();
+    const helperCard = helperTitle!.closest("button")!.parentElement!;
+    expect(helperCard.textContent).toContain("Waiting for you");
+    expect(helperCard.textContent).toContain("read_file /w/notes.txt");
+  });
+});
+

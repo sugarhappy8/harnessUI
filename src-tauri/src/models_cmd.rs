@@ -276,7 +276,7 @@ pub async fn model_load_info(
             let facts = plan_facts(&plan, &path)?;
             load::validate_for(&plan.overrides, facts, &plan.machine)
                 .map_err(AppError::bad_request)?;
-            Ok(info_from(&state, &path, &plan, facts))
+            Ok(info_from(&state, &path, &plan, facts).await)
         }
     }
 }
@@ -320,10 +320,15 @@ fn plan_facts<'a>(plan: &'a Plan, path: &str) -> AppResult<&'a load::ModelFacts>
 async fn info_for(state: &AppState, path: &str) -> AppResult<ModelLoadInfo> {
     let plan = load::plan(state, path, None).await;
     let facts = plan_facts(&plan, path)?;
-    Ok(info_from(state, path, &plan, facts))
+    Ok(info_from(state, path, &plan, facts).await)
 }
 
-fn info_from(state: &AppState, path: &str, plan: &Plan, facts: &load::ModelFacts) -> ModelLoadInfo {
+async fn info_from(
+    state: &AppState,
+    path: &str,
+    plan: &Plan,
+    facts: &load::ModelFacts,
+) -> ModelLoadInfo {
     let loaded = state.runtime.loaded_choices(path);
     let mut info = load::build_info(
         path,
@@ -342,7 +347,107 @@ fn info_from(state: &AppState, path: &str, plan: &Plan, facts: &load::ModelFacts
     info.architecture = kind.architecture;
     info.architecture_supported = kind.supported;
     info.cant_open_why = kind.why;
+    // [0.6.0 C17] Recommended temperature (maker from catalog, else model default while loaded)
+    // and in-effect temperature (Model check profile, else model default while loaded).
+    let model_default = state.runtime.loaded_default_temperature(path);
+    let maker = maker_temperature(state, path).await;
+    let profile_temp = profile_temperature(state, path, plan).await;
+    info.recommended = load::recommended_temp(maker, model_default);
+    info.in_effect = load::in_effect_temp(profile_temp, model_default);
+    // [0.6.0 D1.4b–D1.4c & D5.2a] Installed row id, speed-up file offer/state, and measured speed.
+    let catalog = crate::hub::current_catalog_in_store(&state.store).await;
+    let speedup = crate::hub::speedup_file::choice_for(&state.store, &catalog, path).await;
+    if let Ok(Some(row)) = state.store.model_by_path(path).await {
+        info.model_id = Some(row.id.0);
+    }
+    info.speedup_offer = speedup.offer;
+    info.speedup_path = speedup.path.clone();
+    info.speedup_bytes = speedup.bytes;
+    info.speedup_unreadable = speedup.unreadable;
+    let probed = state.runtime.probed_backends();
+    info.measured_speed = crate::model_speed::read_for_model(
+        &state.store,
+        &facts.file_name,
+        facts.size_bytes,
+        &plan.defaults,
+        probed.as_deref(),
+        speedup.path.is_some(),
+    )
+    .await;
     info
+}
+
+/// [0.6.0 D1.4b] Called when a speed-up file finishes downloading for `model_path`: if that
+/// model is currently loaded with Faster replies enabled, reloads it cleanly through
+/// `before_change` (`when_idle: true`) so any running reply finishes first.
+pub(crate) fn reload_after_speedup_download(app: AppHandle, model_path: String) {
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let status = state.runtime.status();
+        let is_loaded = matches!(status.state, crate::dto::RuntimeStateDto::Ready)
+            && status
+                .model_path
+                .as_deref()
+                .is_some_and(|p| crate::model_options::same_file(p, &model_path));
+        if !is_loaded {
+            return;
+        }
+        let active_path = status.model_path.unwrap_or(model_path);
+        let plan = load::plan(&state, &active_path, None).await;
+        if !matches!(plan.resolved.speculation, runtime::Speculation::Mtp { .. }) {
+            return;
+        }
+        if state
+            .runtime
+            .loaded_choices(&active_path)
+            .is_some_and(|loaded| loaded.same_launch(&plan.resolved))
+        {
+            return;
+        }
+        let Ok(waited) = after_backend_check(
+            state.runtime.check_backend(&plan.resolved),
+            state.runtime.before_change(&state.model_busy, true),
+        )
+        .await
+        else {
+            return;
+        };
+        let plan = if waited {
+            load::plan(&state, &active_path, None).await
+        } else {
+            plan
+        };
+        let _ = run_load(&state, PathBuf::from(&active_path), &plan).await;
+    });
+}
+
+async fn maker_temperature(state: &AppState, path: &str) -> Option<f32> {
+    let rows = state.store.list_models().await.ok()?;
+    let target = std::fs::canonicalize(path).ok();
+    let row = rows.iter().find(|r| {
+        r.path == path
+            || target
+                .as_ref()
+                .is_some_and(|t| std::fs::canonicalize(&r.path).ok().as_ref() == Some(t))
+    })?;
+    let catalog = crate::hub::current_catalog_in_store(&state.store).await;
+    let rec = crate::hub::Installed::from_record(row);
+    crate::hub::catalog_temperature_of(&catalog, &rec)
+}
+
+async fn profile_temperature(state: &AppState, path: &str, plan: &Plan) -> Option<f32> {
+    let model_ref = format!("local:{path}");
+    if let Some(profile) = crate::evals::profile::for_model(state, &model_ref).await {
+        return profile.defaults.and_then(|d| d.temperature);
+    }
+    let backend = plan.machine.backend?.as_str();
+    let id = crate::evals::profile::local_identity(std::path::Path::new(path), backend)?;
+    crate::evals::profile::load(&state.store, &id)
+        .await
+        .and_then(|p| p.defaults)
+        .and_then(|d| d.temperature)
 }
 
 /// What the file's own header says about whether this version's runner can open it, for the
@@ -525,14 +630,14 @@ pub async fn set_local_model_settings(
     Ok(())
 }
 
-/// Model picker entries (0.0.6 item 8; see `model_options`): the local files used
+/// Model picker entries (0.0.6 item 8; 0.6.0 B11; see `model_options`): the local files used
 /// recently, then cached endpoint models, then every other installed model by name. The
-/// picker shows the local ones as "On this computer" and the endpoints' as "Endpoints".
-/// Each file is listed once, with a folder hint when two files share a name, and the model
-/// loaded now under the spelling it was loaded with. `chat_model` is the model reference of
-/// the chat that asks (none for the Welcome card or a new chat): its own model file is
-/// listed the way it names it (a link, a mapped drive), and no other chat sees that
-/// spelling. Makes no network request.
+/// picker shows the local ones as "On this computer" and endpoint models under "On your network"
+/// or "Online models (need the internet)". Each file is listed once, with a folder hint when two
+/// files share a name, and the model loaded now under the spelling it was loaded with.
+/// `chat_model` is the model reference of the chat that asks (none for the Welcome card or a new
+/// chat): its own model file is listed the way it names it (a link, a mapped drive), and no other
+/// chat sees that spelling. Makes no network request.
 #[tauri::command]
 pub async fn list_model_options(
     app: tauri::AppHandle,
@@ -548,29 +653,76 @@ pub async fn list_model_options(
     .flatten();
     let chat = chat_model.as_deref().and_then(|r| r.strip_prefix("local:"));
     // A kind the pinned list lacks: judged as a load would judge it (Task RW2).
-    let newer =
-        crate::hub::newer_kinds_for_lists(&state.store, state.runtime.probed_backends().as_deref())
-            .await;
+    let probed = state.runtime.probed_backends();
+    let newer = crate::hub::newer_kinds_for_lists(&state.store, probed.as_deref()).await;
     let mut local = local_model_options(&state.store, loaded.as_deref(), chat, newer).await?;
     // 0.4.0: a file that is exactly a catalog model carries the catalog's name. The in-memory
     // catalog only; nothing is fetched.
     let rows = state.store.list_models().await?;
     let catalog = crate::hub::current_catalog(&app).await;
     crate::model_options::apply_catalog_names(&mut local, &rows, &catalog);
+    crate::model_options::apply_model_facts(&mut local, &rows);
+    // [0.6.0 D5.2a] Attach measured speeds per engine for each local model (offline, no probe).
+    let defaults = load::read_defaults(&state.store).await.settings;
+    for entry in &mut local {
+        let Some(path) = entry.option.reference.strip_prefix("local:") else {
+            continue;
+        };
+        let Some((file_name, size_bytes)) = load::file_identity(std::path::Path::new(path)) else {
+            continue;
+        };
+        let speedup = crate::hub::speedup_file::choice_for(&state.store, &catalog, path).await;
+        entry.measured_speed = crate::model_speed::read_for_model(
+            &state.store,
+            &file_name,
+            size_bytes,
+            &defaults,
+            probed.as_deref(),
+            speedup.path.is_some(),
+        )
+        .await;
+    }
     let mut endpoints = Vec::new();
+    // [0.6.0 CN1.8b] Paired computers come from live Connect link status, not cached lists.
+    if let Some(connect) = app.try_state::<std::sync::Arc<crate::connect::ConnectState>>() {
+        endpoints.extend(connect.model_options());
+    }
     for p in state.store.list_providers().await? {
+        if p.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND {
+            continue;
+        }
+        let place = crate::model_options::place_word(&p.base_url);
         let cached: Vec<ModelOptionDto> = state
             .store
             .get_setting(&settings::provider_models_key(p.id))
             .await?
             .unwrap_or_default();
-        endpoints.extend(
-            cached
-                .into_iter()
-                .map(crate::model_options::ModelOptionEntry::plain),
-        );
+        endpoints.extend(cached.into_iter().map(|opt| {
+            let mut entry = crate::model_options::ModelOptionEntry::plain(opt);
+            entry.place = Some(place);
+            entry
+        }));
     }
     Ok(crate::model_options::arrange(local, endpoints))
+}
+
+/// [0.6.0 CN1.13] Loads an installed chat model requested by a paired computer (OD-11d) through
+/// the same path as `load_local_model` with `when_idle = true`.
+pub async fn load_local_model_for_connect(app: &tauri::AppHandle, path: String) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let model = existing_model(&path)?;
+    let plan = load::plan(&state, &path, None).await;
+    let waited = after_backend_check(
+        state.runtime.check_backend(&plan.resolved),
+        state.runtime.before_change(&state.model_busy, true),
+    )
+    .await?;
+    let plan = if waited {
+        load::plan(&state, &path, None).await
+    } else {
+        plan
+    };
+    run_load(&state, model, &plan).await
 }
 
 /// "On this computer" for the chat's model list (`model_options::local_options`), with each

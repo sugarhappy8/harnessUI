@@ -276,7 +276,7 @@ pub async fn studio_setup_plan(
     choice: SetupChoice,
 ) -> AppResult<SetupPlanDto> {
     only_main_window(window.label())?;
-    let hf = crate::hub::hf_client(&app).await?;
+    let hf = crate::hub::hf_client_for(&app, net::Reason::StudioOnThisComputer).await?;
     setup_plan(&app_deps(&app, &studio, Some(hf)).await, &source, &choice).await
 }
 
@@ -307,7 +307,7 @@ pub async fn studio_set_model_files(
     choice: SetupChoice,
 ) -> AppResult<SetModelFilesDto> {
     only_main_window(window.label())?;
-    let hf = crate::hub::hf_client(&app).await?;
+    let hf = crate::hub::hf_client_for(&app, net::Reason::StudioOnThisComputer).await?;
     // Strict: the installed models' files guard which files the change keeps or removes.
     let deps = app_deps_for_writing(&app, &studio, Some(hf)).await?;
     let in_use = |id: &str| studio.local_uses_model(id);
