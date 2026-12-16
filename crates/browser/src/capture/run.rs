@@ -946,12 +946,27 @@ async fn work(
     let was_blocked = |e: &NetEntry| e.urls.iter().any(|u| blocked.iter().any(|(b, _)| b == u));
     for (kind, e) in candidates {
         let label = page_url(e.final_url());
+        let final_key = strip_fragment(e.final_url());
         if let Err(why) = usable(e, &checked, &plan.policy) {
             // Requests the checks refused are listed under "Not captured" with the reason;
-            // data the page failed to fetch is not part of its look.
-            if !was_blocked(e) && (!matches!(why, SkipReason::Failed(_)) || kind != Kind::Animation)
+            // data the page failed to fetch is not part of its look. If an earlier request
+            // for the exact same URL was already saved, do not report a redundant skip.
+            if !saved.contains_key(final_key)
+                && !was_blocked(e)
+                && (!matches!(why, SkipReason::Failed(_)) || kind != Kind::Animation)
             {
                 skipped.push((label, why.words(&plan.caps)));
+            }
+            continue;
+        }
+        // A page with `Cache-Control: no-store` (or a responsive `srcset` across capture
+        // widths) can fetch the same URL more than once; reuse the first saved file rather
+        // than writing duplicate `-2` copies and overwriting `saved[url]`.
+        if let Some(existing) = saved.get(final_key).cloned() {
+            for u in &e.urls {
+                saved
+                    .entry(strip_fragment(u).to_string())
+                    .or_insert_with(|| existing.clone());
             }
             continue;
         }

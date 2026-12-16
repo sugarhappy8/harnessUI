@@ -2042,8 +2042,19 @@ async fn a_download_in_a_chat_context_is_refused() {
         .await;
     let link = ref_of(&snap, "link \"Get file\"");
     let clicked = h.ok_in(40, "browser_click", json!({"ref": link})).await;
-    let snap2 = h.ok_in(40, "browser_snapshot", json!({})).await;
-    let combined = format!("{clicked}\n{snap2}");
+    let mut combined = clicked;
+    // Content-Disposition: attachment aborts the navigation (frameStoppedLoading) before
+    // Chromium's DownloadManager posts Browser.downloadWillBegin over CDP; poll briefly so
+    // slower runners (Windows) receive the note reliably.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(combined.contains("downloads are not supported") || combined.contains("payload.txt"))
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let snap2 = h.ok_in(40, "browser_snapshot", json!({})).await;
+        combined.push('\n');
+        combined.push_str(&snap2);
+    }
     assert!(
         combined.contains("downloads are not supported") || combined.contains("payload.txt"),
         "expected download denial note in chat 40's context:\n{combined}"

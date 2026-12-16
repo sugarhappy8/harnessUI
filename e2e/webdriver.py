@@ -229,21 +229,35 @@ class Session:
         """A real pointer click on `el` (as `find` returned it). A click refused because a
         dialog or menu that is closing still covers the element (its fade-out ends later on a
         busy machine) is tried again, with the element found afresh, until nothing covers it,
-        for up to `wait` seconds; a refused click sends no events, so none is doubled. Only
-        then, or for any other refusal (off screen), a DOM click: that reaches click handlers
-        only, and menu triggers and tabs act when the pointer goes down, so a covered click
-        that fell straight back to it did nothing."""
+        for up to `wait` seconds; a refused click sends no events, so none is doubled. If the
+        element is scrolled outside its scroll container (for example a lower Settings section
+        tab), scroll it into view once and retry the real pointer click before falling back to a
+        DOM click (menu triggers and tabs act on pointer down, not DOM click)."""
         end = time.time() + wait
+        scrolled = False
         while True:
             try:
                 self.click(next(iter(el.values())))
                 return
             except WebDriverError as e:
-                if "element click intercepted" not in str(e) or time.time() >= end:
-                    self.execute("arguments[0].click();", el)
-                    return
-            time.sleep(0.2)
-            el = find() or el
+                if "element click intercepted" in str(e) and time.time() < end:
+                    time.sleep(0.2)
+                    el = find() or el
+                    continue
+                if not scrolled:
+                    scrolled = True
+                    try:
+                        self.execute(
+                            "arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});",
+                            el,
+                        )
+                        time.sleep(0.1)
+                        el = find() or el
+                        continue
+                    except WebDriverError:
+                        pass
+                self.execute("arguments[0].click();", el)
+                return
 
     def click_button(self, label: str, timeout: float = 20):
         """Clicks (with a real pointer click) the first visible button or menu item whose
@@ -254,7 +268,7 @@ class Session:
                 """
                 const label = arguments[0];
                 const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
-                return [...document.querySelectorAll('button,[role=menuitem],[role=menuitemradio],[role=radio],[role=option]')]
+                return [...document.querySelectorAll('button,[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=radio],[role=option]')]
                   .find(b => visible(b) && ((b.innerText || '').includes(label) || (b.getAttribute('aria-label') || '') === label)) || null;
                 """,
                 label,
@@ -267,9 +281,9 @@ class Session:
 
 def settings_tab(s, tab: str):
     """Opens section `tab` of the open Settings dialog and waits until it shows. In wide windows
-    the tab is found among the dialog's own tabs and given a real pointer click; below 800 px
-    (`max-[800px]:hidden`, B15.3) the list gives way to the `Settings section` drop-down, which
-    this helper opens instead."""
+    the tab is found among the dialog's own tabs, scrolled into view and given a real pointer
+    click; below 800 px (`max-[800px]:hidden`, B15.3) the list gives way to the `Settings section`
+    drop-down, which this helper opens instead."""
 
     hidden = s.execute(
         """
@@ -312,6 +326,8 @@ def settings_tab(s, tab: str):
             return el or False
 
         el = s.wait_for(find, 10, f"settings tab {tab!r}")
+        s.execute("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", el)
+        time.sleep(0.1)
         s._pointer_click(find, el)
 
     # The page must really open, or a script would pass without loading it.

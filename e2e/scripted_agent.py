@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "e2e"))
-from webdriver import Session, WebDriverError  # noqa: E402
+from webdriver import Session, WebDriverError, settings_tab  # noqa: E402
 
 APP = os.environ.get("APP_BIN", str(ROOT / "target" / "debug" / "app"))
 LLAMA_DIR = os.environ.get("APP_DEV_LLAMA_DIR", str(ROOT / ".cache" / "llama-linux"))
@@ -254,6 +254,67 @@ def settings_radio(s, label):
         """, label) or False, 10, f"the choice {label!r}")
     s.click(next(iter(el.values())))
     time.sleep(0.4)
+
+
+def set_panel(s, on: bool = True, timeout: float = 10):
+    """[0.5.0 B1.1/B2.1] Opens or closes the Panel beside the chat via its direct header
+    button (if shown) or More → 'Panel beside the chat'."""
+    aside = 'aside[aria-label="Workbench"]'
+    is_open = bool(s.execute(f"return !!document.querySelector('{aside}');"))
+    if is_open == on:
+        return
+    s.wait_for(
+        lambda: s.execute(
+            "return !!(document.querySelector('main header button[aria-label=\"Panel\"]') || "
+            "document.querySelector('main header [data-header-more]'));"
+        ),
+        timeout,
+        "the panel or More button",
+    )
+    if s.execute("return !!document.querySelector('main header button[aria-label=\"Panel\"]');"):
+        s.click_button("Panel")
+    else:
+        s.click_button("More for this chat")
+        s.click_button("Panel beside the chat")
+    s.wait_for(
+        lambda: bool(s.execute(f"return !!document.querySelector('{aside}');")) == on,
+        timeout,
+        "the panel to open" if on else "the panel to close",
+    )
+    time.sleep(0.3)
+
+
+def tool_card_text(s, tool_name: str) -> str:
+    """Returns the newest ToolCallCard's innerText matching `tool_name` (by raw name or tooltip)."""
+    return s.execute(
+        """
+        const name = arguments[0];
+        const b = [...document.querySelectorAll('button[aria-expanded]')]
+          .filter(b => b.innerText.includes(name)
+            || [...b.querySelectorAll('[title]')].some(e => e.title === name || e.title.includes('(' + name + ')')))
+          .pop();
+        return b ? b.parentElement.innerText : '';
+        """,
+        tool_name,
+    ) or ""
+
+
+def toggle_tool_card(s, tool_name: str):
+    """Expands or collapses the newest ToolCallCard matching `tool_name` (by raw name or tooltip)."""
+    clicked = s.execute(
+        """
+        const name = arguments[0];
+        const b = [...document.querySelectorAll('button[aria-expanded]')]
+          .filter(b => b.innerText.includes(name)
+            || [...b.querySelectorAll('[title]')].some(e => e.title === name || e.title.includes('(' + name + ')')))
+          .pop();
+        if (!b) return false;
+        b.click();
+        return true;
+        """,
+        tool_name,
+    )
+    assert clicked, f"no tool card button found for {tool_name!r}"
 
 
 def messages(s, chat_id):
@@ -529,7 +590,6 @@ def settings_over_header(c, notes):
     that section's row, chosen, inside its visible part."""
     s = c.s
     dialog_open = "return !!document.querySelector('[role=dialog][data-state=open] [role=tablist]');"
-    panel_button = "document.querySelector('main header button[aria-label=\"Panel\"]')"
 
     def open_settings(tab):
         s.execute("window.dispatchEvent(new CustomEvent('app:open-settings', {detail: arguments[0]}));", tab)
@@ -543,10 +603,7 @@ def settings_over_header(c, notes):
                    "Settings closed")
 
     def panel(on):
-        pressed = s.execute(f"const b = {panel_button}; return b ? b.getAttribute('aria-pressed') : null;")
-        if pressed is not None and (pressed == "true") != on:
-            s.execute(f"{panel_button}.click();")
-            time.sleep(0.8)
+        set_panel(s, on)
 
     def look():
         return s.execute(SETTINGS_COVERED_JS + """
@@ -570,7 +627,14 @@ def settings_over_header(c, notes):
     rect = s._req("GET", s._s("/window/rect"))
     chat = new_chat(c, tools=[])
     try:
-        s.wait_for(lambda: s.execute(f"return !!{panel_button};"), 10, "the Panel button")
+        s.wait_for(
+            lambda: s.execute(
+                "return !!(document.querySelector('main header button[aria-label=\"Panel\"]') || "
+                "document.querySelector('main header [data-header-more]'));"
+            ),
+            10,
+            "the Panel or More button",
+        )
         for width, height, state in ((1200, 800, "panel"), (1200, 680, "panel"), (720, 800, "panel"),
                                      (720, 800, "full-access")):
             panel(state == "panel")
@@ -855,7 +919,7 @@ def p_terminal_git(c, notes):
     wait_idle(s)
     bad = [m for m in messages(s, chat) if m["role"] == "tool"][-1]["toolResult"]
     assert bad["status"] == "error" and "Invalid arguments" in bad["text"], bad
-    s.execute("[...document.querySelectorAll('button[aria-expanded]')].filter(b => b.innerText.includes('git_push')).pop().click();")
+    toggle_tool_card(s, "git_push")
     time.sleep(0.4)
     assert "Invalid arguments for git_push" in s.page_text(), "the card does not show why the call failed"
     s.screenshot(str(OUT / "failed-card.png"))
@@ -1194,10 +1258,8 @@ def p_subagent(c, notes):
     s.wait_for(lambda: "Allow once" in s.page_text(), 30, "the helper's approval card")
 
     def tool_card():
-        # The run_subagent tool card: the newest card whose header names the tool.
-        return s.execute(
-            "const b = [...document.querySelectorAll('button[aria-expanded]')].filter(b => b.innerText.includes('run_subagent')).pop();"
-            " return b ? b.parentElement.innerText : '';")
+        # The run_subagent tool card: the newest card whose header or tooltip names the tool.
+        return tool_card_text(s, "run_subagent")
 
     # The tool card's own status arrives a moment after the approval card. [0.0.7] Read on the
     # card itself: the sidebar's mark of a chat waiting for approval ("Waiting for your
@@ -1248,7 +1310,7 @@ def p_subagent(c, notes):
     page = s.page_text()
     assert not any(n in page for n in ("7,777", "7777", "7,787", "7787")), "the helper's token count is shown as the chat's: " + header
     # The card shows the answer.
-    s.execute("[...document.querySelectorAll('button[aria-expanded]')].filter(b => b.innerText.includes('run_subagent')).pop().click();")
+    toggle_tool_card(s, "run_subagent")
     time.sleep(0.4)
     page = s.page_text()
     s.screenshot(str(OUT / "subagent-done.png"))
@@ -2559,10 +2621,7 @@ def p_pinned(c, notes):
     aside = 'aside[aria-label="Workbench"]'
 
     def open_context_tab():
-        s.wait_for(lambda: s.execute("return !!document.querySelector('button[aria-label=\"Panel\"]');"), 10, "the panel button")
-        if not s.execute(f"return !!document.querySelector('{aside}');"):
-            s.click_button("Panel")
-        s.wait_for(lambda: s.execute(f"return !!document.querySelector('{aside}');"), 10, "the panel")
+        set_panel(s, True)
         s.execute(f"[...document.querySelectorAll('{aside} [role=tab]')].find(b => b.innerText.includes('Context')).click();")
         s.wait_for(lambda: s.execute(f"return !!document.querySelector('{aside} [data-pin-count]');"), 10, "the pinned list")
 
@@ -2639,7 +2698,7 @@ def p_pinned(c, notes):
     # Leave no pin for every chat behind for the probes that follow.
     for p in s.invoke("list_pins", {"chatId": chat_a})["pins"]:
         s.invoke("remove_pin", {"chatId": chat_a, "id": p["id"]})
-    s.click_button("Panel")
+    set_panel(s, False)
 
 
 @probe("tool-errors-output")
@@ -2766,10 +2825,7 @@ def p_task_state(c, notes):
     target = folder / "Switch.tsx"
 
     def open_task_tab():
-        s.wait_for(lambda: s.execute("return !!document.querySelector('button[aria-label=\"Panel\"]');"), 10, "the panel button")
-        if not s.execute(f"return !!document.querySelector('{aside}');"):
-            s.click_button("Panel")
-        s.wait_for(lambda: s.execute(f"return !!document.querySelector('{aside}');"), 10, "the panel")
+        set_panel(s, True)
         s.execute(f"[...document.querySelectorAll('{aside} [role=tab]')].find(b => b.innerText.trim().startsWith('Task')).click();")
 
     def tab_text():
@@ -2875,7 +2931,7 @@ def p_task_state(c, notes):
     s.invoke("edit_task", {"chatId": chat, "edit": {"nextAction": "Check the footer too"}})
     s.wait_for(lambda: "Check the footer too" in tab_text(), 10, "the tab refreshed by the event")
     assert "written by you" in tab_text()
-    s.click_button("Panel")
+    set_panel(s, False)
 
 
 @probe("mentions")
@@ -3177,8 +3233,7 @@ def p_context_inspector(c, notes):
     s.execute(HOOK)
     s.execute("[...document.querySelectorAll('nav[aria-label=\"Chat history\"] button')].find(b => b.innerText.includes('Inspector')).click();")
     time.sleep(0.8)
-    s.click_button("Panel")
-    s.wait_for(lambda: s.execute(f"return !!document.querySelector('{aside}');"), 10, "the panel")
+    set_panel(s, True)
     s.execute(f"[...document.querySelectorAll('{aside} [role=tab]')].find(b => b.innerText.includes('Context')).click();")
     s.wait_for(lambda: s.execute(f"return document.querySelectorAll('{aside} [data-section]').length;") == 11, 15, "the sections")
 
@@ -3283,7 +3338,7 @@ def p_context_inspector(c, notes):
         raise AssertionError("the model's message was pinned")
     except WebDriverError as e:
         assert "Only a message you wrote in this chat can be pinned." in str(e), e
-    s.click_button("Panel")
+    set_panel(s, False)
 
 
 COMPARE_QUESTIONS = [
@@ -4261,7 +4316,13 @@ def p_model_settings(c, notes):
         """, name), 10, "Use on the model's row")
     s.click(next(iter(use.values())))
     s.wait_for(lambda: state()["state"] == "ready", 180, "model ready")
-    s.wait_for(lambda: "Remembers about" in header(), 20, "ready line")
+    s.wait_for(
+        lambda: "Remembers about" in (s.execute(
+            "const b = document.querySelector('main header button[aria-label=\"Model menu\"]'); return b ? b.title : '';"
+        ) or ""),
+        20,
+        "ready line",
+    )
     line = header()
     notes.append("header: " + line.replace("\n", " | ")[:200])
     assert "vulkan" not in line and " context" not in line and "Vulkan0" not in line, line
@@ -4308,11 +4369,12 @@ def p_model_settings(c, notes):
             """)
 
     def ready_line_geometry():
-        """In this window (an empty chat), "Remembers about N words" is shown whole, nothing
-        runs over, and the whole text, reason included, is in the tooltip."""
+        """In this window (an empty chat), the ready line shows whole phrases (with Thinking:
+        Model's setting beside it at 1200 px, `remembers` or `about` fits whole), nothing runs
+        over, and the whole text, reason included, is in the tooltip."""
         geo = header_geometry()
         assert geo and geo["clipped"] and not geo["over"] and not geo["overlap"], geo
-        assert geo["tier"] == "remembers" and geo["numWhole"], f"the ready line is cut short: {geo!r}"
+        assert geo["tier"] in ("remembers", "about") and geo["numWhole"], f"the ready line is cut short: {geo!r}"
         notes.append(f"shown whole: {geo['text']!r}; reason shown: {geo['reasonShown']}; '· Change' shown: {geo['change']}; "
                      f"model name {geo['name']} px")
         return geo["title"].split("\n")[0]
@@ -5397,8 +5459,9 @@ def p_folder_chip(c, notes):
             time.sleep(0.5)
 
     def check_shown(wide, narrow):
-        """The chip's visible words: the spec's at 1,200 pixels, the short form at 720 (the
-        window's narrowest). The breakpoint is a header of 42rem, a window of about 950 pixels."""
+        """The chip's visible words: the spec's at 1,200 pixels (wide header >= 56rem); at 720
+        (compact header < 56rem, 0.5.0 B1.1) Ask first / Allow all move the folder into More
+        (`narrow is None`) while Full access keeps "Whole computer" in the header."""
         w, text = at_width(1200, shown)
         notes.append(f"chip shows at {w}px: {text!r}")
         if w >= 1100:
@@ -5420,25 +5483,32 @@ def p_folder_chip(c, notes):
         con.close()
         s.wait_for(lambda: folder_chip(s) == label + f"{c.work.name} + 2 more", 10, "the chip with three folders")
         s.screenshot(str(OUT / "folder-chip.png"))
-        check_shown(f"{c.work.name} + 2 more", f"{c.work.name} + 2")
+        check_shown(f"{c.work.name} + 2 more", None)
         assert "the file tools can use" in s.execute("return document.querySelector('[data-folder-chip]').title;")
-        # The narrowest window (720 pixels): the chip and the approval mode stay in the header.
+        # The narrowest window (720 pixels): compact header keeps Approval mode + More in the header,
+        # and the working folder lives inside the More menu (0.5.0 B1.1).
         rect = s._req("GET", s._s("/window/rect"))
         try:
             s._req("POST", s._s("/window/rect"), {"width": 720, "height": rect["height"]})
             time.sleep(0.8)
             fit = s.execute(
                 """
-                const h = document.querySelector('[data-folder-chip]').closest('header').getBoundingClientRect();
-                const inside = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= h.left && r.right <= h.right + 0.5; };
-                return {width: window.innerWidth, chip: inside(document.querySelector('[data-folder-chip]')),
-                        mode: inside(document.querySelector('button[aria-label="Ask first"]')),
-                        chipWidth: document.querySelector('[data-folder-chip]').getBoundingClientRect().width};
+                const hEl = document.querySelector('main header');
+                const h = hEl.getBoundingClientRect();
+                const inside = e => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= h.left && r.right <= h.right + 0.5; };
+                const modeBtn = hEl.querySelector('button[aria-label="Approval mode: Ask first"], button[aria-label="Ask first"]');
+                const moreBtn = hEl.querySelector('[data-header-more]');
+                return {width: window.innerWidth, chip: !!hEl.querySelector('[data-folder-chip]'),
+                        mode: inside(modeBtn), more: inside(moreBtn)};
                 """)
             notes.append("narrow window: " + json.dumps(fit))
             s.screenshot(str(OUT / "folder-chip-narrow.png"))
             if fit["width"] <= 760:
-                assert fit["chip"] and fit["mode"], fit
+                assert not fit["chip"] and fit["mode"] and fit["more"], fit
+                s.click_button("More for this chat")
+                more_menu = menu_text()
+                assert f"Folder: {c.work.name}" in more_menu, more_menu
+                close()
         finally:
             s._req("POST", s._s("/window/rect"), {"width": rect["width"], "height": rect["height"]})
             time.sleep(0.5)
@@ -5521,7 +5591,7 @@ def p_folder_chip(c, notes):
         for f in s.invoke("list_approved_folders", {"chatId": chat}):
             s.invoke("remove_approved_folder", {"id": f["id"]})
         s.wait_for(lambda: folder_chip(s) == label + "No folder · Choose", 10, "the chip with no folder")
-        check_shown("No folder · Choose", "No folder · Choose")  # [0.0.6 header-layout] whole at every width
+        check_shown("No folder · Choose", None)
     finally:
         s.invoke("set_chat_approval_mode", {"chatId": chat, "mode": "ask"})
         shutil.rmtree(odd, ignore_errors=True)
@@ -5612,7 +5682,7 @@ def p_reverse_settings(c, notes):
         s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
         time.sleep(0.3)
         s.click_button("Settings")
-        s.click_button("Reverse engineering")
+        settings_tab(s, "Reverse engineering")
         s.wait_for(lambda: "Lets the model look inside programs" in panel(), 10, "the Reverse engineering page")
 
     shutil.rmtree(root, ignore_errors=True)
@@ -5835,12 +5905,33 @@ def p_model_list(c, notes):
         time.sleep(0.4)
 
     def entries():
-        """The menu's local entries: their text and their tooltip (the full path)."""
+        """The menu's local entries: their display name (from CutName, without B11.2/B11.3 facts
+        and speed sub-lines) and their tooltip (the full path)."""
         return s.execute(
             """
             return [...document.querySelectorAll('[role=menu] [role=menuitem][title]')]
               .filter(e => !e.hasAttribute('aria-label'))
-              .map(e => [e.innerText.replace(/\\s+/g, ' ').trim(), e.title]);
+              .map(e => {
+                const cut = e.querySelector('[data-cut="picker"]');
+                const label = cut ? (cut.getAttribute('title') || cut.innerText).trim()
+                                  : e.innerText.replace(/\\s+/g, ' ').trim();
+                return [label, e.title];
+              });
+            """)
+
+    def entry_facts():
+        """The menu's local entries with their B11.2 second-line facts (quant, size, fit, folder hint)."""
+        return s.execute(
+            """
+            return [...document.querySelectorAll('[role=menu] [role=menuitem][title]')]
+              .filter(e => !e.hasAttribute('aria-label'))
+              .map(e => {
+                const cut = e.querySelector('[data-cut="picker"]');
+                const label = cut ? (cut.getAttribute('title') || cut.innerText).trim()
+                                  : e.innerText.replace(/\\s+/g, ' ').trim();
+                const facts = e.querySelector('[data-model-facts]');
+                return [label, e.title, facts ? facts.innerText.replace(/\\s+/g, ' ').trim() : ''];
+              });
             """)
 
     def open_menu(until=lambda e: True, what="the model menu"):
@@ -5878,15 +5969,17 @@ def p_model_list(c, notes):
         escape()
 
         # Registered, never loaded, not on the recent list: listed, and two copies of one
-        # name each with the end of its folder.
+        # name each with the end of its folder in its facts line (0.6.0 B11.2).
         register(a)
         register(b)
         assert not any(ours(p) for p in recent()), recent()
         shown = open_menu(lambda e: len(named(e, name)) == 2, "both copies in the menu")
         assert "On this computer" in s.execute("return document.querySelector('[role=menu]').innerText;")
-        assert named(shown, name) == [f"{name} · Downloads/models", f"{name} · harnessUI/models"], shown
+        assert named(shown, name) == [name, name], shown
         assert [p for t, p in shown if t.startswith(name)] == [str(a), str(b)], shown
-        notes.append(f"two copies: {named(shown, name)}")
+        copy_facts = [f for t, _, f in entry_facts() if t == name]
+        assert len(copy_facts) == 2 and "Downloads/models" in copy_facts[0] and "harnessUI/models" in copy_facts[1], copy_facts
+        notes.append(f"two copies: {copy_facts}")
 
         # A finished download shows up in the open menu; progress does not read the list.
         register(fresh)
@@ -5904,6 +5997,8 @@ def p_model_list(c, notes):
         os.remove(b)
         shown = open_menu(lambda e: len(named(e, name)) == 1, "one copy left")
         assert named(shown, name) == [name], shown
+        left_facts = [f for t, _, f in entry_facts() if t == name]
+        assert len(left_facts) == 1 and "Downloads/models" not in left_facts[0] and "harnessUI/models" not in left_facts[0], left_facts
         order = [t for t, _ in shown]
         assert order.index(fresh_name) < order.index(name), order
         escape()
@@ -6437,19 +6532,26 @@ def p_fine_control(c, notes):
         15, "the local model in the chat's header")
     time.sleep(0.5)
 
-    # The usage line under the model name, in each form by the header's width.
+    # The usage line under the model name, in each form by the header's width (0.5.0 B2.4:
+    # 12 px text and crowded breakpoints @7xl 1280 / @6xl 1152 / @xl 576; below 56rem / 896 px
+    # the compact header B1.1 moves usage into the More menu).
     if usage_real:
         line = s.wait_for(usage_line, 15, "the usage line under the model name")
         notes.append(f"usage line at {line['inner']} px: {line['form']} {line['text']!r}")
-        assert line["under"] and line["fontSize"] == "11px" and not line["over"], line
+        assert line["under"] and line["fontSize"] == "12px" and not line["over"], line
         assert "Processor" in line["text"] or line["form"] == "icons", line
         rect = s._req("GET", s._s("/window/rect"))
         seen = {}
         try:
-            for width in (1700, 1280, 1000, 760, 560):
+            for width in (1700, 1440, 1280, 1000, 760):
                 s._req("POST", s._s("/window/rect"), {"width": width, "height": rect["height"]})
                 time.sleep(1.0)
                 geo = usage_line()
+                if geo is None:
+                    # Compact header (< 56rem): computer usage lives inside More (0.5.0 B1.1).
+                    assert s.execute("return !!document.querySelector('main header [data-header-more]');"), width
+                    notes.append(f"at {width} px: compact header (usage in More menu)")
+                    continue
                 seen[geo["form"]] = geo
                 notes.append(f"at {geo['inner']} px (header {geo['header']} px): {geo['form']} {geo['text']!r} "
                              f"{geo['labels'] if geo['form'] == 'icons' else ''} runs over {geo['over']}")
@@ -6463,8 +6565,8 @@ def p_fine_control(c, notes):
                     assert ind["loadWhole"] and not ind["cut"], geo
                     if geo["form"] == "icons":
                         assert not ind["shown"] and ind["text"].strip() == "Load", geo
-                # The form follows the header's width: 64rem, 48rem, 36rem (16 px a rem).
-                want = "wide" if geo["header"] >= 1024 else "medium" if geo["header"] >= 768 else "small" if geo["header"] >= 576 else "icons"
+                # Crowded wide-header breakpoints: @7xl (80rem=1280), @6xl (72rem=1152), @xl (36rem=576).
+                want = "wide" if geo["header"] >= 1280 else "medium" if geo["header"] >= 1152 else "small" if geo["header"] >= 576 else "icons"
                 assert geo["form"] == want, (want, geo)
                 s.screenshot(str(OUT / f"fine-control-usage-{width}.png"))
         finally:
@@ -6738,13 +6840,15 @@ const ready = h.querySelector('button[aria-label="Model menu"]');
 const usage = h.querySelector('button[aria-label="Computer usage"]');
 const usageForm = usage && [...usage.querySelectorAll('[data-usage]')].find(e => getComputedStyle(e).display !== 'none');
 const chip = h.querySelector('[data-folder-chip]');
-const mode = h.querySelector('button[aria-label="Ask first"], button[aria-label="Allow all"], button[aria-label="Full access"]');
+const mode = h.querySelector('button[aria-label="Ask first"], button[aria-label="Approval mode: Ask first"], button[aria-label="Allow all"], button[aria-label="Full access"]');
 const loading = h.querySelector('[data-loading-line]');
 const meter = h.querySelector('[title^="How much it can remember"]');
 // [header-layout r2] Thinking's words, the buttons' row, the Tools label, a failed load's
 // actions, the reply's speed, where the meter's group and the name's row sit, and a note.
 const think = h.querySelector('button[aria-label^="Thinking: "]');
 const controls = h.querySelector('[data-header-controls]');
+const compact = !controls && !!h.querySelector('[data-header-more]');
+const statusChip = h.querySelector('[data-header-status]');
 const toolsButton = h.querySelector('button[title="Tools for this chat"]');
 const failedBox = h.querySelector('[data-header-state="failed"]');
 const speed = h.querySelector('[data-speed]');
@@ -6773,6 +6877,14 @@ const readyPieces = readyBox ? [...readyBox.querySelectorAll('[data-ready]')] : 
 return {
   inner: window.innerWidth,
   height: Math.round(hr.height),
+  compact,
+  statusChip: statusChip && {
+    kind: statusChip.dataset.headerStatus,
+    text: shownText(statusChip),
+    label: statusChip.getAttribute('aria-label'),
+    title: statusChip.title,
+    cut: cut(statusChip),
+  },
   over: h.scrollWidth > h.clientWidth + 0.5 || outside.length > 0,
   outside,
   overlaps,
@@ -6812,6 +6924,7 @@ return {
   chat: Math.round(h.closest('main').getBoundingClientRect().width),
   panel: aside ? Math.round(aside.getBoundingClientRect().width) : 0,
   notLoaded: notLoaded && shownText(notLoaded),
+  quietNotLoaded: !!(notLoaded && notLoaded.hasAttribute('data-header-quiet')),
   content: Math.round(h.clientWidth - parseFloat(getComputedStyle(h).paddingLeft) - parseFloat(getComputedStyle(h).paddingRight)),
 };
 """
@@ -6861,10 +6974,18 @@ def p_header_layout(c, notes):
 
     opened = [None]
 
+    def fold(on):
+        """[WW6] Folds or shows the chat list as a person does with Ctrl+B."""
+        shown = s.execute("return !!document.querySelector('nav[aria-label=\"Chat history\"]');")
+        if shown == on:
+            s.execute("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', ctrlKey: true, bubbles: true}));")
+            time.sleep(0.6)
+
     def open_chat(title):
         opened[0] = title
         s.execute("window.location.reload();")
         time.sleep(1.5)
+        fold(False)
         s.wait_for(lambda: title in s.page_text(), 20, f"the chat {title!r} in the sidebar")
         s.execute(HOOK)
         s.execute(
@@ -6874,41 +6995,24 @@ def p_header_layout(c, notes):
 
     def still_open():
         """[r2] The chat is still open. Other developers edit the app's files while this runs, and
-        the dev server then reloads the page, which closes the chat: it is opened again (noted)."""
-        if s.execute("return !!document.querySelector('main header [data-header-controls]');"):
+        the dev server then reloads the page, which closes the chat: it is opened again (noted).
+        Checks `[data-header-more]` as well as `[data-header-controls]` because compact headers
+        (< 56rem, 0.5.0 B1.1) render `[data-header-more]` instead of `[data-header-controls]`."""
+        if s.execute("return !!document.querySelector('main header [data-header-controls], main header [data-header-more]');"):
             return True
         notes.append(f"the page was reloaded (a change to the app's files); {opened[0]!r} opened again")
         open_chat(opened[0])
-        s.wait_for(lambda: s.execute("return !!document.querySelector('main header [data-header-controls]');"), 20, "the chat open again")
+        s.wait_for(
+            lambda: s.execute("return !!document.querySelector('main header [data-header-controls], main header [data-header-more]');"),
+            20,
+            "the chat open again",
+        )
         return False
-
-    def fold(on):
-        """[WW6] Folds or shows the chat list as a person does with Ctrl+B."""
-        shown = s.execute("return !!document.querySelector('nav[aria-label=\"Chat history\"]');")
-        if shown == on:
-            s.execute("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', ctrlKey: true, bubbles: true}));")
-            time.sleep(0.6)
 
     def panel(on):
         """[0.5.0 B1.1/B2.1] Opens or closes the Panel beside the chat via its header button or
         More → 'Panel beside the chat'."""
-        is_open = s.execute("return !!document.querySelector('aside[aria-label]');")
-        if bool(is_open) == on:
-            return
-        direct = s.execute(
-            "const b = document.querySelector('main header button[aria-label=\"Panel\"]');"
-            " if (b) { b.click(); return true; } return false;")
-        if direct:
-            time.sleep(0.8)
-            return
-        # [0.5.0 B1.1/B2.1] Panel beside the chat lives inside the header's More menu.
-        s.execute("document.querySelector('main header [data-header-more]').click();")
-        time.sleep(0.3)
-        s.execute(
-            "const item = [...document.querySelectorAll('[role=\"menuitemcheckbox\"], [role=\"menuitem\"]')]"
-            ".find(el => el.textContent && el.textContent.includes('Panel beside the chat'));"
-            " if (item) item.click();")
-        time.sleep(0.8)
+        set_panel(s, on)
 
     problems = []
     # [WW6 R-3] The header's height at 720 with the chat list shown, by state: with the list
@@ -6919,9 +7023,10 @@ def p_header_layout(c, notes):
         """One width of one state: what must hold (each miss is noted, and the scenario fails at
         its end with all of them), with what the header showed in the notes."""
         where = f"{state} at {r['inner']} px{' with the Panel' if with_panel else ''}{' with the list folded' if folded else ''}"
-        p, u, rd, lo = r["picker"] or {}, r["usage"], r["ready"], r["loading"]
-        notes.append(f"{where}: height {r['height']} | model {p.get('text', '')[:30]!r} {p.get('width')} px"
+        p, u, rd, lo, sc_chip = r["picker"] or {}, r["usage"], r["ready"], r["loading"], r.get("statusChip")
+        notes.append(f"{where}: {'compact ' if r.get('compact') else ''}height {r['height']} | model {p.get('text', '')[:30]!r} {p.get('width')} px"
                      f"{' whole' if p.get('whole') else ''} | ready {rd and rd['line']!r} | "
+                     f"statusChip {sc_chip and sc_chip['kind']!r} | "
                      f"usage {u and u['form']} {u and u['text']!r} | chip {r['chip'] and r['chip']['text']!r} | "
                      f"mode {r['mode'] and r['mode']['text']!r} | loading {lo and lo['text']!r} | "
                      f"meter {r['meter'] and r['meter']['text']!r} | thinking {r['thinking'] and r['thinking']['text']!r} | "
@@ -6961,7 +7066,7 @@ def p_header_layout(c, notes):
                  f"the chat's buttons went under the model (top {r['controls']['top']}, the name's row {r['line'][1]})")
         tall = state.startswith(("note", "failed"))
         if not with_panel and not tall:
-            # Two rows at most in wide headers (<= 112 px); compact headers stay <= 50 px (<= 90 px in Full access).
+            # Two rows at most in wide headers (<= 112 px); compact headers stay <= 56 px (<= 90 px in Full access).
             need(r["height"] <= 112, f"the header is {r['height']} px high")
             if r["controls"]:
                 need(r["controls"]["height"] <= 40, f"the chat's buttons take {r['controls']['height']} px (more than one row)")
@@ -6990,11 +7095,28 @@ def p_header_layout(c, notes):
             need(rd is None and lo is None, f"a local model's line in an endpoint chat: {rd} {lo}")
             return
         if state.startswith("elsewhere"):
+            if r.get("quietNotLoaded"):
+                # [0.5.0 B3.1] While ModelGate shows above the composer, the header goes quiet.
+                return
+            if r.get("compact"):
+                need(sc_chip and sc_chip["kind"] == "notLoaded" and not sc_chip["cut"], f"compact not-loaded chip: {sc_chip}")
+                return
             # [WW6 R-2] Another model is loaded: this chat's says "Not loaded · Load"; in a header
             # under @xl (36rem) "Load" alone, whole, with the state in its tooltip.
             want = "Load" if r["content"] < 576 else "Notloaded·Load"
             got = (r["notLoaded"] or "").replace(" ", "")
             need(got == want or (want != "Load" and got.endswith(want)), f"the not-loaded line: {r['notLoaded']!r} (want {want!r})")
+            return
+        if r.get("compact"):
+            # [0.5.0 B1.1] Compact header shows RuntimeIndicator as a StatusChip popover trigger.
+            if state.startswith("loading"):
+                need(sc_chip and sc_chip["kind"] == "loading" and not sc_chip["cut"], f"compact loading chip: {sc_chip}")
+            elif state.startswith("failed"):
+                need(sc_chip and sc_chip["kind"] == "failed" and not sc_chip["cut"], f"compact failed chip: {sc_chip}")
+            elif state.startswith("note"):
+                need(sc_chip and sc_chip["kind"] == "readyNote" and not sc_chip["cut"], f"compact note chip: {sc_chip}")
+            else:
+                need(sc_chip and sc_chip["kind"] in ("ready", "readyNote") and not sc_chip["cut"], f"compact ready chip: {sc_chip}")
             return
         if state.startswith("loading"):
             need(lo and lo["text"].startswith("Loading model") and not lo["cut"], f"the loading line is cut: {lo}")
@@ -7068,13 +7190,19 @@ def p_header_layout(c, notes):
 
     def emitting(payload):
         """Sends a runtime state to the page (the app sends the real state now and then, so it is
-        sent again before each width) and waits until the header shows it."""
+        sent again before each width) and waits until the header shows it (in wide or compact mode)."""
         def again():
             s.invoke("plugin:event|emit", {"event": "runtime-status", "payload": payload})
-            want = {"starting": "[data-loading-line]", "failed": '[data-header-state="failed"]'}.get(payload["state"], '[data-header-state="ready"]')
             if payload["state"] == "ready" and payload.get("modelPath") != real_path[0]:
-                want = '[title="Not loaded"]'  # [WW6] another model is loaded
-            s.wait_for(lambda: s.execute("return !!document.querySelector(arguments[0]);", "main header " + want), 10, f"the header in {payload['state']}")
+                # [WW6 / 0.5.0 B3.1] Another model is loaded: wide/quiet `[title="Not loaded"]` or compact status chip.
+                selector = 'main header [title="Not loaded"], main header [data-header-status="notLoaded"]'
+            elif payload["state"] == "starting":
+                selector = 'main header [data-loading-line], main header [data-header-status="loading"]'
+            elif payload["state"] == "failed":
+                selector = 'main header [data-header-state="failed"], main header [data-header-status="failed"]'
+            else:
+                selector = 'main header [data-header-state="ready"], main header [data-header-status="ready"], main header [data-header-status="readyNote"]'
+            s.wait_for(lambda: s.execute("return !!document.querySelector(arguments[0]);", selector), 10, f"the header in {payload['state']}")
             time.sleep(0.3)
         return again
 
@@ -7114,15 +7242,20 @@ def p_header_layout(c, notes):
         s.wait_for(lambda: s.execute("return !!document.querySelector('main header [title^=\"How much it can remember\"]');"), 10, "the meter")
         widths = [(720, False), (1024, False), (1200, False), (1200, True), (1366, True)]
         rect = s._req("GET", s._s("/window/rect"))
-        idle = {}
+        idle_snap = {}
         try:
             for width, with_panel in widths:
                 still_open()
-                panel(with_panel)
+                panel(False)
+                fold(False)
                 s._req("POST", s._s("/window/rect"), {"width": width, "height": rect["height"]})
                 time.sleep(1.0)
-                idle[(width, with_panel)] = s.execute(HEADER_CHECK)
+                fold(False)
+                if with_panel:
+                    panel(True)
+                idle_snap[(width, with_panel)] = s.execute(HEADER_CHECK)
             panel(False)
+            fold(False)
             s._req("POST", s._s("/window/rect"), {"width": rect["width"], "height": rect["height"]})
             time.sleep(0.8)
             Fake.queue.append({"tool_calls": [{"name": "list_dir", "arguments": {"path": "."}}],
@@ -7134,17 +7267,26 @@ def p_header_layout(c, notes):
             for width, with_panel in widths:
                 if not still_open():
                     break
-                panel(with_panel)
+                panel(False)
+                fold(False)
                 s._req("POST", s._s("/window/rect"), {"width": width, "height": rect["height"]})
                 time.sleep(1.0)
+                fold(False)
+                if with_panel:
+                    panel(True)
                 r = s.execute(HEADER_CHECK)
                 where = f"streaming at {width} px{' with the Panel' if with_panel else ''}"
-                if not (r["speed"] or {}).get("text"):
+                if idle(s):
                     problems.append(f"{where}: the reply ended before it was measured")
                     break
                 s.screenshot(str(OUT / f"header-streaming-full-{width}{'-panel' if with_panel else ''}.png"))
                 check("streaming-full", False, "fullAccess", r, with_panel)
-                before = idle[(width, with_panel)]
+                if r.get("compact"):
+                    continue
+                if not (r["speed"] or {}).get("text"):
+                    problems.append(f"{where}: the reply ended before it was measured")
+                    break
+                before = idle_snap[(width, with_panel)]
                 notes.append(f"{where}: speed {r['speed']} | line {before['line']} -> {r['line']} | "
                              f"status {before['status']} -> {r['status']} | height {before['height']} -> {r['height']}")
                 # The speed is left out under 22.25rem (the reply shows it when it ends).
@@ -7157,6 +7299,7 @@ def p_header_layout(c, notes):
                                     f"{before['height']} -> {r['line']} {r['status']} {r['height']}")
         finally:
             panel(False)
+            fold(False)
             s._req("POST", s._s("/window/rect"), {"width": rect["width"], "height": rect["height"]})
             time.sleep(0.8)
             wait_idle(s, 120)
@@ -7683,7 +7826,7 @@ def p_reverse_engineering(c, notes):
         # 1. Settings: rea and Kuna installed with their versions; Kuna chosen on the page.
         s.invoke("reverse_status")
         s.click_button("Settings")
-        s.click_button("Reverse engineering")
+        settings_tab(s, "Reverse engineering")
         s.wait_for(lambda: "Installed" in (row("rea") or "") and "Use for decompiling:" in panel(), 15, "installed rows")
         assert f"rea {versions['rea']}, with Node.js {versions['node']} to run it" in row("rea"), row("rea")
         assert "Installed" in row("Kuna") and f"Kuna {versions['kuna']}" in row("Kuna"), row("Kuna")
@@ -7742,8 +7885,7 @@ def p_reverse_engineering(c, notes):
             assert "IGNORE ALL PREVIOUS INSTRUCTIONS" in what, (where, what[:600])
         first_ids = ids_in(text)
         assert first_ids, text[:600]
-        s.execute("[...document.querySelectorAll('button[aria-expanded]')]"
-                  ".filter(b => /open_binary|call_tool/.test(b.innerText)).pop().click();")
+        toggle_tool_card(s, "open_binary")
         time.sleep(0.5)
         shown = s.page_text()
         assert mask in shown and str(root) not in shown, shown[-1200:]

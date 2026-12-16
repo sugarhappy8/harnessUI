@@ -96,7 +96,7 @@ class Plan(unittest.TestCase):
         arm = plan["slices"][0]["cmake_flags"]
         for flag in ("-DBUILD_SHARED_LIBS=OFF", "-DSD_BUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF",
                      "-DSD_METAL=ON", "-DGGML_METAL=ON", "-DGGML_METAL_EMBED_LIBRARY=ON",
-                     "-DSD_WEBP=ON", "-DSD_WEBM=ON", "-DSD_SERVER_BUILD_FRONTEND=OFF",
+                     "-DSD_WEBP=ON", "-DSD_WEBM=ON", "-DSD_OPENSSL=OFF", "-DSD_SERVER_BUILD_FRONTEND=OFF",
                      "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3", "-DCMAKE_BUILD_TYPE=Release",
                      "-DCMAKE_OSX_ARCHITECTURES=arm64"):
             self.assertIn(flag, arm)

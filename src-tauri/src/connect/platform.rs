@@ -42,12 +42,23 @@ impl PlatformHealth {
 
     /// Called when sharing is switched on or off.
     pub fn on_sharing_changed(&self, sharing: bool, now: Instant) {
+        let public = sharing && is_windows_public_network();
+        self.on_sharing_changed_with_profile(sharing, now, public);
+    }
+
+    /// Updates sharing state with an explicit `public_profile` probe result.
+    pub fn on_sharing_changed_with_profile(
+        &self,
+        sharing: bool,
+        now: Instant,
+        public_profile: bool,
+    ) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if sharing {
             g.sharing_started_at = Some(now);
             g.ever_reached_since_share = false;
             g.firewall_hint = false;
-            g.public_profile = is_windows_public_network();
+            g.public_profile = public_profile;
         } else {
             g.sharing_started_at = None;
             g.ever_reached_since_share = false;
@@ -217,7 +228,7 @@ mod tests {
     fn a_local_send_denied_sets_the_blocked_state() {
         let health = PlatformHealth::new();
         let now = Instant::now();
-        health.on_sharing_changed(true, now);
+        health.on_sharing_changed_with_profile(true, now, false);
         assert_eq!(health.status(true), (ConnectStateKindDto::Ready, None));
 
         // Injecting EHOSTUNREACH / LocalNetworkDenied marks the state blocked with localNetwork.
@@ -244,10 +255,27 @@ mod tests {
     }
 
     #[test]
+    fn windows_public_profile_blocks_sharing() {
+        let health = PlatformHealth::new();
+        let now = Instant::now();
+        health.on_sharing_changed_with_profile(true, now, true);
+        assert_eq!(
+            health.status(true),
+            (
+                ConnectStateKindDto::Blocked,
+                Some(ConnectBlockedReasonDto::PublicProfile)
+            )
+        );
+
+        health.on_sharing_changed_with_profile(false, now, false);
+        assert_eq!(health.status(false), (ConnectStateKindDto::Off, None));
+    }
+
+    #[test]
     fn windows_firewall_hint_activates_after_two_minutes_without_peer_contact() {
         let health = PlatformHealth::new();
         let t0 = Instant::now();
-        health.on_sharing_changed(true, t0);
+        health.on_sharing_changed_with_profile(true, t0, false);
         health.check_firewall_hint(true, true, t0 + Duration::from_secs(119));
         assert_eq!(health.status(true), (ConnectStateKindDto::Ready, None));
 

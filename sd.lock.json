@@ -341,6 +341,7 @@
           "-DGGML_METAL_EMBED_LIBRARY=ON",
           "-DSD_WEBP=ON",
           "-DSD_WEBM=ON",
+          "-DSD_OPENSSL=OFF",
           "-DSD_SERVER_BUILD_FRONTEND=OFF",
           "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3",
           "-DCMAKE_OSX_ARCHITECTURES=arm64",
@@ -363,6 +364,7 @@
         "-DGGML_NATIVE=OFF",
         "-DSD_WEBP=ON",
         "-DSD_WEBM=ON",
+        "-DSD_OPENSSL=OFF",
         "-DSD_SERVER_BUILD_FRONTEND=OFF",
         "-DCMAKE_BUILD_TYPE=Release"
       ]

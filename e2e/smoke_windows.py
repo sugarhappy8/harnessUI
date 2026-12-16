@@ -298,6 +298,7 @@ def run_smoke(allow_existing: bool = False) -> int:
     app_env = dict(env)
     app_env["TAURI_AUTOMATION"] = "true"
     app_env["TAURI_WEBVIEW_AUTOMATION"] = "true"
+    app_env["HARNESSUI_WINDOWS_SMOKE_CDP_PORT"] = str(debug_port)
     app_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = with_remote_debugging_port(
         env.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"),
         debug_port,

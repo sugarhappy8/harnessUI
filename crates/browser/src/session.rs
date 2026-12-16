@@ -1055,6 +1055,8 @@ impl Browser {
                     let chat_id = s.chat_id;
                     s.note_for(chat_id, msg);
                 }
+                drop(s);
+                self.bump();
             }
             "Fetch.requestPaused" => {
                 let this = self.clone();

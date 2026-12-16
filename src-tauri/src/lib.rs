@@ -98,8 +98,28 @@ const UNTRACKED_WINDOWS: &[&str] = &[OVERLAY_WINDOW, overlay::INDICATOR_WINDOW];
 /// uploaded (ARCHITECTURE.md 13.6). wry 0.57 does not expose WebView2's
 /// `IsCustomCrashReportingEnabled` option, which is the documented switch; see the
 /// M0 notes in CHANGELOG.md.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-breakpad --disable-crash-reporter";
+
+/// Debug-only environment variable used by `e2e/smoke_windows.py` to pass
+/// `--remote-debugging-port` through WebView2's `AdditionalBrowserArguments` API.
+/// WebView2 Runtime 150+ ignores `WEBVIEW2_*` environment variables in elevated processes
+/// (such as GitHub Actions `windows-2025` runners). Never read in release builds.
+#[cfg(any(all(windows, debug_assertions), test))]
+const WINDOWS_SMOKE_CDP_PORT_ENV: &str = "HARNESSUI_WINDOWS_SMOKE_CDP_PORT";
+
+#[cfg(any(windows, test))]
+fn webview2_args_with_smoke_port(smoke_port: Option<&str>, allow_smoke_port: bool) -> String {
+    if allow_smoke_port
+        && let Some(port) = smoke_port
+            .map(str::trim)
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|&p| p > 0)
+    {
+        return format!("{WEBVIEW2_ARGS} --remote-debugging-port={port}");
+    }
+    WEBVIEW2_ARGS.to_string()
+}
 
 /// File name of the app database inside the app data folder.
 const DATABASE_FILE: &str = "app.db";
@@ -1002,7 +1022,12 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         }
         #[cfg(windows)]
         {
-            builder = builder.additional_browser_args(WEBVIEW2_ARGS);
+            #[cfg(debug_assertions)]
+            let smoke_port = std::env::var(WINDOWS_SMOKE_CDP_PORT_ENV).ok();
+            #[cfg(not(debug_assertions))]
+            let smoke_port: Option<String> = None;
+            let args = webview2_args_with_smoke_port(smoke_port.as_deref(), cfg!(debug_assertions));
+            builder = builder.additional_browser_args(&args);
         }
         let window = builder.build()?;
         if config.label == MAIN_WINDOW {
@@ -1109,5 +1134,33 @@ mod tests {
             assert!(!caps.contains("notification:"));
             assert!(!caps.contains("window-state:"));
         }
+    }
+
+    #[test]
+    fn webview2_smoke_port_is_only_applied_when_allowed() {
+        assert_eq!(
+            super::WINDOWS_SMOKE_CDP_PORT_ENV,
+            "HARNESSUI_WINDOWS_SMOKE_CDP_PORT"
+        );
+        let base = super::WEBVIEW2_ARGS;
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some("9222"), true),
+            format!("{base} --remote-debugging-port=9222")
+        );
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some(" 9333 "), true),
+            format!("{base} --remote-debugging-port=9333")
+        );
+        // Never applied in release builds or for invalid / zero ports.
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some("9222"), false),
+            base
+        );
+        assert_eq!(super::webview2_args_with_smoke_port(Some("0"), true), base);
+        assert_eq!(
+            super::webview2_args_with_smoke_port(Some("9222 --evil"), true),
+            base
+        );
+        assert_eq!(super::webview2_args_with_smoke_port(None, true), base);
     }
 }

@@ -644,8 +644,10 @@ fn verify_own_subdir(
     if checked.was_symlink {
         return Err("The browser profile folder is a symbolic link, so it was not cleared.".into());
     }
-    let canon_parent = std::fs::canonicalize(data_dir)
-        .map_err(|e| format!("could not resolve the app data folder: {e}"))?;
+    let Some(root) = sandbox.roots().get(checked.root) else {
+        return Err("The path is not the app's own browser profile folder.".into());
+    };
+    let canon_parent = PathBuf::from(root.canonical.to_string());
     let canon_target = PathBuf::from(&checked.canonical);
     let ok_name = canon_target
         .file_name()
