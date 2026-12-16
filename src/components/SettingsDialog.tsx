@@ -16,6 +16,7 @@ import { PanelBoundary } from "./CrashNotice";
 import { askBeforeChange, backendWhenIdle, runChange } from "../store/modelChange";
 import { ErrorBanner } from "./ErrorBanner";
 import { ExportChatDialog } from "./ExportChatDialog";
+import { BackupRestore } from "./BackupRestore";
 import { visibleLines, visiblePath } from "./FolderChip";
 import { AuditLogView, PermissionsSettings } from "./PermissionsSettings";
 import { NetworkContacts } from "./NetworkContacts";
@@ -202,6 +203,7 @@ function YourChatsAndData() {
         )}
         {error && <ErrorBanner error={error} onDismiss={clearError} />}
       </div>
+      <BackupRestore />
       <ExportChatDialog
         mode="all"
         open={open}

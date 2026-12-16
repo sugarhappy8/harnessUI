@@ -205,6 +205,122 @@ pub fn copy_database(src: &Path, dest: &Path) -> Result<CopyInfo, CopyError> {
     result
 }
 
+/// One attachment row read from a backup snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupAttachment {
+    /// Expected lowercase hex SHA-256 of the attachment file.
+    pub sha256: String,
+    /// Stored path to the attachment bytes on disk.
+    pub bytes_path: String,
+}
+
+/// Metadata and file references extracted from a prepared backup database snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSnapshot {
+    /// Database `user_version` recorded in the snapshot.
+    pub schema: u32,
+    /// Total chats counted in the snapshot.
+    pub chats: u32,
+    /// Total custom voices counted in the snapshot.
+    pub voices: u32,
+    /// Voice row ids whose reference recordings should be included.
+    pub voice_ids: Vec<String>,
+    /// Relative paths of finished (`done`) voice clips.
+    pub done_clip_files: Vec<String>,
+    /// Attachment rows referenced by chats in the snapshot.
+    pub attachments: Vec<BackupAttachment>,
+}
+
+/// Copies `src` to `dest`, clears rebuildable library index tables if present, vacuums the
+/// snapshot, ensures no companion `-wal`/`-shm` files remain, and reads the snapshot's counts
+/// and referenced files for backup creation (0.6.5 C2.5b).
+pub fn prepare_backup_snapshot(src: &Path, dest: &Path) -> Result<BackupSnapshot, CopyError> {
+    let info = copy_database(src, dest)?;
+    let res = (|| -> Result<BackupSnapshot, CopyError> {
+        let conn = Connection::open_with_flags(
+            dest,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+
+        let has_table = |name: &str| -> bool {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [name],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+                != 0
+        };
+
+        let mut cleared_library = false;
+        if has_table("library_chunks") {
+            conn.execute("DELETE FROM library_chunks", [])?;
+            cleared_library = true;
+        }
+        if has_table("library_docs") {
+            conn.execute("DELETE FROM library_docs", [])?;
+            cleared_library = true;
+        }
+        if cleared_library {
+            conn.execute("VACUUM", [])?;
+        }
+        conn.pragma_update(None, "journal_mode", "DELETE")?;
+
+        let chats: i64 = conn.query_row("SELECT COUNT(*) FROM chats", [], |r| r.get(0))?;
+        let voices: i64 = if has_table("voices") {
+            conn.query_row("SELECT COUNT(*) FROM voices", [], |r| r.get(0))?
+        } else {
+            0
+        };
+        let voice_ids: Vec<String> = if has_table("voices") {
+            let mut stmt = conn.prepare("SELECT id FROM voices ORDER BY id")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        };
+        let done_clip_files: Vec<String> = if has_table("voice_clips") {
+            let mut stmt = conn.prepare(
+                "SELECT file FROM voice_clips WHERE state = 'done' AND file IS NOT NULL ORDER BY id",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        };
+        let attachments: Vec<BackupAttachment> = {
+            let mut stmt =
+                conn.prepare("SELECT sha256, bytes_path FROM attachments ORDER BY id")?;
+            let rows = stmt.query_map([], |r| {
+                Ok(BackupAttachment {
+                    sha256: r.get(0)?,
+                    bytes_path: r.get(1)?,
+                })
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        drop(conn);
+        let _ = remove_if_exists(&with_suffix(dest, "-wal"));
+        let _ = remove_if_exists(&with_suffix(dest, "-shm"));
+        Ok(BackupSnapshot {
+            schema: info.user_version,
+            chats: u32::try_from(chats).unwrap_or(u32::MAX),
+            voices: u32::try_from(voices).unwrap_or(u32::MAX),
+            voice_ids,
+            done_clip_files,
+            attachments,
+        })
+    })();
+    if res.is_err() {
+        let _ = remove_if_exists(dest);
+        let _ = remove_if_exists(&with_suffix(dest, "-wal"));
+        let _ = remove_if_exists(&with_suffix(dest, "-shm"));
+    }
+    res
+}
+
 /// Renames `db` and any companion `-wal` and `-shm` files to `new_name` (in the same folder).
 ///
 /// Idempotent for crash recovery: if a target already exists, that file is left untouched.

@@ -449,5 +449,51 @@ describe("Wave 1B commands (0.6.5 B13, A1.7)", () => {
   });
 });
 
+describe("Wave 2 commands (0.6.5 C2 step 2, B8)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes backup, restore, redo, and diff commands and listens to progress events", async () => {
+    const mod = await import("./ipc");
+    core.invoke.mockResolvedValueOnce({ galleryBytes: 100, galleryFiles: 2 });
+    await mod.backupOverview();
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_overview");
+
+    core.invoke.mockResolvedValueOnce({ path: "/tmp/b.zip", bytes: 123, files: 4, missing: 0 });
+    await mod.backupCreate(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_create", { includeGallery: true });
+
+    core.invoke.mockResolvedValueOnce({ token: "t1", info: { chats: 1 } });
+    await mod.backupInspect();
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_inspect");
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.backupRestore("t1");
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_restore", { token: "t1" });
+
+    core.invoke.mockResolvedValueOnce({ restored: ["/a"], removed: [], skipped: [] });
+    await mod.redoReplyChanges(4, 12);
+    expect(core.invoke).toHaveBeenLastCalledWith("redo_reply_changes", { chatId: 4, firstMessageId: 12 });
+
+    core.invoke.mockResolvedValueOnce("+line");
+    await mod.replyChangeDiff(4, 12, "/a");
+    expect(core.invoke).toHaveBeenLastCalledWith("reply_change_diff", {
+      chatId: 4,
+      firstMessageId: 12,
+      path: "/a",
+    });
+
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValue(unlisten);
+    await mod.onBackupProgress(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("backup-progress", expect.any(Function));
+    await mod.onRestoreProgress(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("restore-progress", expect.any(Function));
+  });
+});
+
+
 
 

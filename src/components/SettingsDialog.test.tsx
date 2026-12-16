@@ -493,4 +493,10 @@ describe("[0.5.0 C2.2] General → Your chats and data", () => {
     expect(screen.getByText("Saved 39 chats to /home/me/Documents/harnessUI chats 2026-12-15.")).toBeTruthy();
     expect(screen.getByText("These could not be saved: Trip plans.")).toBeTruthy();
   });
+
+  it("General has Back up my data and Restore from a backup", async () => {
+    await open("general");
+    expect(screen.getByRole("button", { name: EXPORT_WORDS.backup })).toBeTruthy();
+    expect(screen.getByRole("button", { name: EXPORT_WORDS.restore })).toBeTruthy();
+  });
 });

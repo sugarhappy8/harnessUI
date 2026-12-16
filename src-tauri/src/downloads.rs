@@ -1067,6 +1067,19 @@ pub struct DownloadManager {
     starting: tokio::sync::Mutex<()>,
 }
 
+impl DownloadManager {
+    /// Whether any model or engine download is currently active.
+    pub fn any_running(&self) -> bool {
+        let running = self
+            .running
+            .lock()
+            .map(|m| !m.is_empty())
+            .unwrap_or(false);
+        let live = self.live.lock().map(|m| !m.is_empty()).unwrap_or(false);
+        running || live
+    }
+}
+
 /// The unsigned resolve URL stored with each row (the signed CDN URL is never stored).
 fn resolve_url(repo: &str, commit: &str, file: &str) -> String {
     format!("https://huggingface.co/{repo}/resolve/{commit}/{file}")

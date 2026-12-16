@@ -30,6 +30,8 @@ mod models;
 mod outputs;
 mod pinned;
 mod projects;
+pub mod restore;
+pub mod restore_check;
 mod schema;
 pub mod secrets;
 mod sources;
@@ -100,3 +102,8 @@ pub use tools::{
     ToolCallStatus,
 };
 pub use voice::{ClipState, VoiceClipRow, VoiceFile, VoiceModelRow, VoiceRow, VoiceSource};
+
+/// Current SQLite schema version (`PRAGMA user_version`) after all shipped migrations.
+pub fn latest_schema_version() -> u32 {
+    MIGRATIONS.len() as u32
+}

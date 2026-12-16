@@ -92,6 +92,8 @@ connect = { workspace = true }
 keepawake = { workspace = true }
 gethostname = { workspace = true }
 zeroize = { workspace = true }
+# 0.6.5 C2 step 2: reading and writing full backup archives (.zip).
+zip = { workspace = true }
 
 [dev-dependencies]
 # Tests only: `HfClient::for_test`, so a Hub client can talk plain HTTP to a server on this

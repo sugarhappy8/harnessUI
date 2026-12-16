@@ -277,7 +277,7 @@ fn read_capped(path: &Path) -> std::io::Result<(Vec<u8>, u64)> {
     Ok((buf, size))
 }
 
-fn unified_diff(old: &str, new: &str, path: &str) -> String {
+pub(crate) fn unified_diff(old: &str, new: &str, path: &str) -> String {
     let diff = similar::TextDiff::from_lines(old, new);
     let mut out = diff
         .unified_diff()

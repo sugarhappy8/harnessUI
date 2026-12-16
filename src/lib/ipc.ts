@@ -702,4 +702,31 @@ export function onDbProblem(handler: () => void): Promise<UnlistenFn> {
   return listen<void>("db-problem", () => handler());
 }
 
+// 0.6.5 (C2 step 2): full backup & staged restore.
+export const backupInspect = () =>
+  invoke<import("./types").BackupInspectResult | null>("backup_inspect");
+export const backupOverview = () =>
+  invoke<import("./types").BackupOverview>("backup_overview");
+export const backupCreate = (includeGallery: boolean) =>
+  invoke<import("./types").BackupResult | null>("backup_create", { includeGallery });
+export const backupRestore = (token: string) =>
+  invoke<void>("backup_restore", { token });
+export function onBackupProgress(
+  handler: (p: import("./types").BackupProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").BackupProgress>("backup-progress", (e) => handler(e.payload));
+}
+export function onRestoreProgress(
+  handler: (p: import("./types").BackupProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").BackupProgress>("restore-progress", (e) => handler(e.payload));
+}
+
+// 0.6.5 (B8.2 + B8.4): Redo undone reply file changes and view per-file text diff.
+export const redoReplyChanges = (chatId: number, firstMessageId: number) =>
+  invoke<UndoReport>("redo_reply_changes", { chatId, firstMessageId });
+export const replyChangeDiff = (chatId: number, firstMessageId: number, path: string) =>
+  invoke<string>("reply_change_diff", { chatId, firstMessageId, path });
+
+
 

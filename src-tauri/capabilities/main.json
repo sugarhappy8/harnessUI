@@ -350,6 +350,12 @@
     "allow-connect-stop-now",
     "allow-connect-load-on",
     "allow-set-chat-pinned",
-    "allow-take-start-notices"
+    "allow-take-start-notices",
+    "allow-backup-inspect",
+    "allow-backup-overview",
+    "allow-backup-create",
+    "allow-backup-restore",
+    "allow-redo-reply-changes",
+    "allow-reply-change-diff"
   ]
 }

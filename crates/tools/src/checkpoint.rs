@@ -15,9 +15,11 @@
 //!
 //! No Tauri here: the app passes the folder in.
 
-use crate::files::{Disposal, sha256_hex, write_atomic};
+use crate::files::{Disposal, sha256_hex, unified_diff, write_atomic};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -55,6 +57,14 @@ enum Before {
     },
 }
 
+/// Copy of what the reply wrote, saved just before Undo overwrites or removes it (0.6.5 B8.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RedoCopy {
+    blob: String,
+    sha256: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
@@ -64,6 +74,9 @@ struct Entry {
     after: Option<String>,
     trashed: bool,
     undone: bool,
+    /// Optional copy kept during Undo so Redo can restore it (ignored by older app versions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    redo: Option<RedoCopy>,
 }
 
 impl Entry {
@@ -172,14 +185,29 @@ pub struct Skipped {
     pub why: SkipWhy,
 }
 
-/// What an undo did.
+/// What an undo or redo did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UndoReport {
     /// Files put back as they were.
     pub restored: Vec<String>,
-    /// Files the reply made, moved to the Trash.
+    /// Files the reply made (or deleted on redo), moved to the Trash.
     pub removed: Vec<String>,
     pub skipped: Vec<Skipped>,
+}
+
+/// Why a unified diff for one file of a reply could not be produced (0.6.5 B8.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DiffError {
+    #[error("file was not changed by this reply")]
+    NotInReply,
+    #[error("no copy of this file was kept")]
+    NoCopy,
+    #[error("file changed after the reply")]
+    ChangedSince,
+    #[error("file is not UTF-8 text")]
+    NotText,
+    #[error("file is too large to show its changes")]
+    TooLarge,
 }
 
 /// What the file looked like just before a change.
@@ -422,6 +450,7 @@ impl Checkpoints {
                 after,
                 trashed,
                 undone: false,
+                redo: None,
             }),
         }
         if let Err(e) = save_record(&turn.dir, &turn.record) {
@@ -513,7 +542,8 @@ impl Checkpoints {
     }
 
     /// Puts back what the reply starting with message `first_message_id` changed. A file
-    /// is touched only while it is exactly as the reply left it.
+    /// is touched only while it is exactly as the reply left it. Saves a redo copy of what
+    /// the reply wrote just before modifying or removing the file (0.6.5 B8.2).
     pub fn undo(&self, chat: i64, first_message_id: i64, disposal: &Disposal) -> UndoReport {
         let inner = self.lock();
         let mut report = UndoReport::default();
@@ -528,7 +558,7 @@ impl Checkpoints {
         if running.as_deref() == Some(record.key.as_str()) {
             return report;
         }
-        for e in record.entries.iter_mut().rev() {
+        for (idx, e) in record.entries.iter_mut().enumerate().rev() {
             if e.is_noop() {
                 continue;
             }
@@ -541,18 +571,49 @@ impl Checkpoints {
                 continue;
             }
             let path = PathBuf::from(&e.path);
-            if !still_as_left(&path, e.after.as_deref()) {
-                report.skipped.push(skip(SkipWhy::ChangedSince));
+            let as_left = read_as_left(&path, e.after.as_deref(), self.max_file);
+            let redo_bytes = match as_left {
+                AsLeft::Changed => {
+                    report.skipped.push(skip(SkipWhy::ChangedSince));
+                    continue;
+                }
+                AsLeft::Absent | AsLeft::TooLarge => None,
+                AsLeft::Bytes(bytes) => Some(bytes),
+            };
+            if matches!(e.before, Before::NotSaved { .. }) {
+                report.skipped.push(skip(SkipWhy::NoCopy));
                 continue;
             }
-            match &e.before {
-                Before::NotSaved { .. } => report.skipped.push(skip(SkipWhy::NoCopy)),
+            // Write redo copy BEFORE touching the user's file; a failed redo copy never stops Undo.
+            let pending_redo = match (redo_bytes, e.after.as_ref()) {
+                (Some(bytes), Some(after_hash)) => {
+                    let blob = format!("redo-{idx}.bin");
+                    match write_atomic(&dir.join(&blob), &bytes) {
+                        Ok(()) => Some(RedoCopy {
+                            blob,
+                            sha256: after_hash.clone(),
+                        }),
+                        Err(err) => {
+                            tracing::warn!("could not save redo copy before undo: {err}");
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+
+            let undo_ok = match &e.before {
+                Before::NotSaved { .. } => unreachable!(),
                 Before::Absent => match disposal.dispose(&path) {
                     Ok(()) => {
                         e.undone = true;
                         report.removed.push(e.path.clone());
+                        true
                     }
-                    Err(err) => report.skipped.push(skip(SkipWhy::Failed(err.to_string()))),
+                    Err(err) => {
+                        report.skipped.push(skip(SkipWhy::Failed(err.to_string())));
+                        false
+                    }
                 },
                 Before::Saved { blob, sha256, .. } => match std::fs::read(dir.join(blob)) {
                     Ok(bytes) if &sha256_hex(&bytes) == sha256 => {
@@ -560,14 +621,25 @@ impl Checkpoints {
                             Ok(()) => {
                                 e.undone = true;
                                 report.restored.push(e.path.clone());
+                                true
                             }
                             Err(err) => {
                                 report.skipped.push(skip(SkipWhy::Failed(err.to_string())));
+                                false
                             }
                         }
                     }
-                    _ => report.skipped.push(skip(SkipWhy::CopyMissing)),
+                    _ => {
+                        report.skipped.push(skip(SkipWhy::CopyMissing));
+                        false
+                    }
                 },
+            };
+
+            if undo_ok {
+                e.redo = pending_redo;
+            } else if let Some(rc) = pending_redo {
+                let _ = std::fs::remove_file(dir.join(rc.blob));
             }
         }
         if record.shown().all(|e| e.undone) {
@@ -577,6 +649,164 @@ impl Checkpoints {
             tracing::warn!("could not save the list of changes after an undo: {e}");
         }
         report
+    }
+
+    /// Re-applies changes of an undone reply (0.6.5 B8.2). A file is touched only while it is
+    /// still exactly as Undo left it (never following a symlink).
+    pub fn redo(&self, chat: i64, first_message_id: i64, disposal: &Disposal) -> UndoReport {
+        let inner = self.lock();
+        let mut report = UndoReport::default();
+        let running = inner.active.get(&chat).map(|t| t.record.key.clone());
+        let Some((dir, mut record)) = self
+            .turns_of(chat)
+            .into_iter()
+            .find(|(_, r)| r.first_message_id == Some(first_message_id))
+        else {
+            return report;
+        };
+        if running.as_deref() == Some(record.key.as_str()) {
+            return report;
+        }
+        let mut any_redone = false;
+        for e in record.entries.iter_mut() {
+            if e.is_noop() || !e.undone {
+                continue;
+            }
+            let skip = |why| Skipped {
+                path: e.path.clone(),
+                why,
+            };
+            let path = PathBuf::from(&e.path);
+            if !still_as_undone(&path, &e.before) {
+                report.skipped.push(skip(SkipWhy::ChangedSince));
+                continue;
+            }
+            match e.after.as_deref() {
+                None => {
+                    // The reply originally deleted this file: move it to Trash again.
+                    match disposal.dispose(&path) {
+                        Ok(()) => {
+                            e.undone = false;
+                            if let Some(rc) = e.redo.take() {
+                                let _ = std::fs::remove_file(dir.join(rc.blob));
+                            }
+                            report.removed.push(e.path.clone());
+                            any_redone = true;
+                        }
+                        Err(err) => report.skipped.push(skip(SkipWhy::Failed(err.to_string()))),
+                    }
+                }
+                Some(expected_after) => {
+                    let Some(rc) = e.redo.as_ref() else {
+                        report.skipped.push(skip(SkipWhy::NoCopy));
+                        continue;
+                    };
+                    if rc.sha256 != expected_after {
+                        report.skipped.push(skip(SkipWhy::CopyMissing));
+                        continue;
+                    }
+                    let blob_path = dir.join(&rc.blob);
+                    match std::fs::read(&blob_path) {
+                        Ok(bytes) if sha256_hex(&bytes) == rc.sha256 => {
+                            match write_atomic(&path, &bytes) {
+                                Ok(()) => {
+                                    e.undone = false;
+                                    let _ = std::fs::remove_file(&blob_path);
+                                    e.redo = None;
+                                    report.restored.push(e.path.clone());
+                                    any_redone = true;
+                                }
+                                Err(err) => {
+                                    report.skipped.push(skip(SkipWhy::Failed(err.to_string())));
+                                }
+                            }
+                        }
+                        _ => report.skipped.push(skip(SkipWhy::CopyMissing)),
+                    }
+                }
+            }
+        }
+        if any_redone {
+            record.undone_at = None;
+        }
+        if let Err(e) = save_record(&dir, &record) {
+            tracing::warn!("could not save the list of changes after a redo: {e}");
+        }
+        report
+    }
+
+    /// Produces a read-only unified diff for one file changed by the reply (0.6.5 B8.4).
+    /// Only paths recorded in that reply's own list are accepted.
+    pub fn diff(&self, chat: i64, first_message_id: i64, path: &str) -> Result<String, DiffError> {
+        let _inner = self.lock();
+        let (dir, record) = self
+            .turns_of(chat)
+            .into_iter()
+            .find(|(_, r)| r.first_message_id == Some(first_message_id))
+            .ok_or(DiffError::NotInReply)?;
+        let entry = record
+            .shown()
+            .find(|e| e.path == path)
+            .ok_or(DiffError::NotInReply)?;
+
+        let old_bytes = match &entry.before {
+            Before::Absent => Vec::new(),
+            Before::NotSaved {
+                why: NotSavedWhy::TooLarge,
+            } => return Err(DiffError::TooLarge),
+            Before::NotSaved {
+                why: NotSavedWhy::CannotCopy,
+            } => return Err(DiffError::NoCopy),
+            Before::Saved {
+                blob,
+                sha256,
+                bytes,
+            } => {
+                if *bytes > self.max_file {
+                    return Err(DiffError::TooLarge);
+                }
+                let data = std::fs::read(dir.join(blob)).map_err(|_| DiffError::NoCopy)?;
+                if &sha256_hex(&data) != sha256 {
+                    return Err(DiffError::NoCopy);
+                }
+                data
+            }
+        };
+
+        let new_bytes = match entry.after.as_deref() {
+            None => {
+                if !entry.undone && matches!(read_as_left(Path::new(&entry.path), None, self.max_file), AsLeft::Changed) {
+                    return Err(DiffError::ChangedSince);
+                }
+                Vec::new()
+            }
+            Some(expected_after) => {
+                if entry.undone {
+                    let rc = entry.redo.as_ref().ok_or(DiffError::NoCopy)?;
+                    if rc.sha256 != expected_after {
+                        return Err(DiffError::NoCopy);
+                    }
+                    let data = std::fs::read(dir.join(&rc.blob)).map_err(|_| DiffError::NoCopy)?;
+                    if sha256_hex(&data) != rc.sha256 {
+                        return Err(DiffError::NoCopy);
+                    }
+                    data
+                } else {
+                    match read_as_left(Path::new(&entry.path), Some(expected_after), self.max_file) {
+                        AsLeft::Bytes(b) => b,
+                        AsLeft::TooLarge => return Err(DiffError::TooLarge),
+                        AsLeft::Absent | AsLeft::Changed => return Err(DiffError::ChangedSince),
+                    }
+                }
+            }
+        };
+
+        if old_bytes.contains(&0) || new_bytes.contains(&0) {
+            return Err(DiffError::NotText);
+        }
+        let old_text = String::from_utf8(old_bytes).map_err(|_| DiffError::NotText)?;
+        let new_text = String::from_utf8(new_bytes).map_err(|_| DiffError::NotText)?;
+        Ok(unified_diff(&old_text, &new_text, &file_name_of(&entry.path)))
     }
 
     /// Removes every copy of `chat` (the chat was deleted).
@@ -660,14 +890,95 @@ impl Checkpoints {
     }
 }
 
-/// Whether `path` is still what a reply left: the content it last wrote (a regular file,
-/// not a link), or nothing when it deleted the file.
-fn still_as_left(path: &Path, after: Option<&str>) -> bool {
+enum AsLeft {
+    Absent,
+    Bytes(Vec<u8>),
+    TooLarge,
+    Changed,
+}
+
+/// Reads `path` once and verifies it is still exactly what the reply left (a regular file,
+/// not a symlink, matching `after`, or absent when `after` is `None`). Files over `max_file`
+/// are hashed while streaming without being buffered into memory.
+fn read_as_left(path: &Path, after: Option<&str>, max_file: u64) -> AsLeft {
     match (std::fs::symlink_metadata(path), after) {
-        (Err(e), None) => e.kind() == std::io::ErrorKind::NotFound,
-        (Ok(m), Some(h)) => {
+        (Err(e), None) if e.kind() == std::io::ErrorKind::NotFound => AsLeft::Absent,
+        (Ok(m), Some(expected)) if m.file_type().is_file() => {
+            let Ok(mut f) = std::fs::File::open(path) else {
+                return AsLeft::Changed;
+            };
+            if m.len() <= max_file {
+                let mut buf = Vec::with_capacity(m.len() as usize);
+                if f.by_ref()
+                    .take(max_file.saturating_add(1))
+                    .read_to_end(&mut buf)
+                    .is_err()
+                {
+                    return AsLeft::Changed;
+                }
+                if (buf.len() as u64) <= max_file {
+                    return if sha256_hex(&buf) == expected {
+                        AsLeft::Bytes(buf)
+                    } else {
+                        AsLeft::Changed
+                    };
+                }
+                // File grew past `max_file` while reading: finish streaming hash.
+                let mut hasher = Sha256::new();
+                hasher.update(&buf);
+                let mut chunk = [0u8; 64 * 1024];
+                loop {
+                    match f.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => hasher.update(&chunk[..n]),
+                        Err(_) => return AsLeft::Changed,
+                    }
+                }
+                let got = digest_hex(&hasher.finalize());
+                if got == expected {
+                    AsLeft::TooLarge
+                } else {
+                    AsLeft::Changed
+                }
+            } else {
+                let mut hasher = Sha256::new();
+                let mut chunk = [0u8; 64 * 1024];
+                loop {
+                    match f.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => hasher.update(&chunk[..n]),
+                        Err(_) => return AsLeft::Changed,
+                    }
+                }
+                let got = digest_hex(&hasher.finalize());
+                if got == expected {
+                    AsLeft::TooLarge
+                } else {
+                    AsLeft::Changed
+                }
+            }
+        }
+        _ => AsLeft::Changed,
+    }
+}
+
+fn digest_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Whether `path` is still exactly as Undo left it (absent for a created file, or a regular
+/// file matching the saved `before` hash for an edited/deleted file). Never follows symlinks.
+fn still_as_undone(path: &Path, before: &Before) -> bool {
+    match (std::fs::symlink_metadata(path), before) {
+        (Err(e), Before::Absent) => e.kind() == std::io::ErrorKind::NotFound,
+        (Ok(m), Before::Saved { sha256, .. }) => {
             m.file_type().is_file()
-                && std::fs::read(path).is_ok_and(|bytes| sha256_hex(&bytes) == h)
+                && std::fs::read(path).is_ok_and(|bytes| &sha256_hex(&bytes) == sha256)
         }
         _ => false,
     }
@@ -1039,5 +1350,177 @@ mod tests {
         )
         .unwrap();
         assert!(e.cp.replies(1).is_empty());
+    }
+
+    #[test]
+    fn undo_keeps_redo_copy_and_redo_puts_back_created_edited_and_deleted_files() {
+        let e = env();
+        let edited = e.work.join("edit.txt");
+        let created = e.work.join("new.txt");
+        let deleted = e.work.join("del.txt");
+        std::fs::write(&edited, "before").unwrap();
+        std::fs::write(&deleted, "gone").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &edited, Some("after"));
+            change(&e, 1, &created, Some("fresh"));
+            change(&e, 1, &deleted, None);
+        }
+
+        // Undo
+        let u = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(u.restored.len(), 2);
+        assert_eq!(u.removed.len(), 1);
+        assert_eq!(std::fs::read_to_string(&edited).unwrap(), "before");
+        assert!(!created.exists());
+        assert_eq!(std::fs::read_to_string(&deleted).unwrap(), "gone");
+        assert!(e.cp.replies(1)[0].undone);
+
+        // Redo puts everything back
+        let r = e.cp.redo(1, 11, &e.trash);
+        assert_eq!(r.restored.len(), 2);
+        assert_eq!(r.removed.len(), 1);
+        assert!(r.skipped.is_empty());
+        assert_eq!(std::fs::read_to_string(&edited).unwrap(), "after");
+        assert_eq!(std::fs::read_to_string(&created).unwrap(), "fresh");
+        assert!(!deleted.exists());
+        assert!(!e.cp.replies(1)[0].undone);
+
+        // Undo after Redo works again
+        let u2 = e.cp.undo(1, 11, &e.trash);
+        assert_eq!(u2.restored.len(), 2);
+        assert_eq!(u2.removed.len(), 1);
+    }
+
+    #[test]
+    fn redo_leaves_a_file_changed_after_undo_or_with_corrupt_redo_copy_or_symlink() {
+        let e = env();
+        let a = e.work.join("a.txt");
+        let b = e.work.join("b.txt");
+        let c = e.work.join("c.txt");
+        std::fs::write(&a, "a0").unwrap();
+        std::fs::write(&b, "b0").unwrap();
+        std::fs::write(&c, "c0").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &a, Some("a1"));
+            change(&e, 1, &b, Some("b1"));
+            change(&e, 1, &c, Some("c1"));
+        }
+        e.cp.undo(1, 11, &e.trash);
+
+        // 1. User modifies `a` after undo -> skipped as ChangedSince
+        std::fs::write(&a, "user edit").unwrap();
+        // 2. Corrupt redo blob for `b` -> skipped as CopyMissing
+        let (dir, rec) = e.cp.turns_of(1).remove(0);
+        let b_entry = rec.entries.iter().find(|x| x.path == b.display().to_string()).unwrap();
+        let b_blob = b_entry.redo.as_ref().unwrap().blob.clone();
+        std::fs::write(dir.join(&b_blob), "tampered").unwrap();
+        // 3. Replace `c` with symlink -> refused as ChangedSince
+        #[cfg(unix)]
+        {
+            let target = e.work.join("target.txt");
+            std::fs::write(&target, "c0").unwrap();
+            std::fs::remove_file(&c).unwrap();
+            std::os::unix::fs::symlink(&target, &c).unwrap();
+        }
+
+        let r = e.cp.redo(1, 11, &e.trash);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "user edit");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "b0");
+        assert!(r.skipped.iter().any(|s| s.path == a.display().to_string() && s.why == SkipWhy::ChangedSince));
+        assert!(r.skipped.iter().any(|s| s.path == b.display().to_string() && s.why == SkipWhy::CopyMissing));
+        #[cfg(unix)]
+        assert!(r.skipped.iter().any(|s| s.path == c.display().to_string() && s.why == SkipWhy::ChangedSince));
+    }
+
+    #[test]
+    fn redo_guards_running_reply_unknown_fields_and_size_limit() {
+        // Running reply cannot be redone
+        let e = env();
+        let f = e.work.join("f.txt");
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &f, Some("x"));
+            let r = e.cp.redo(1, 11, &e.trash);
+            assert!(r.restored.is_empty() && r.removed.is_empty() && r.skipped.is_empty());
+        }
+        // Without an undo, redo does nothing
+        let r = e.cp.redo(1, 11, &e.trash);
+        assert!(r.restored.is_empty() && r.removed.is_empty() && r.skipped.is_empty());
+
+        // File over max_file is not kept for redo (but still undoes)
+        let t = tempfile::tempdir().unwrap();
+        let work = t.path().join("work");
+        let trash = t.path().join("trash");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        let cp = Checkpoints::with_limits(t.path().join("cp"), 16);
+        let big = work.join("big.txt");
+        {
+            let _g = cp.begin_turn(1, 10);
+            cp.set_first_message(1, 11);
+            let p = cp.snapshot(1, &big, Prior::Absent).unwrap();
+            let content = "0123456789abcdefghijklmnopqrstuvwxyz";
+            std::fs::write(&big, content).unwrap();
+            cp.commit(p, Some(sha256_hex(content.as_bytes())), false);
+        }
+        let u = cp.undo(1, 11, &Disposal::Folder(trash.clone()));
+        assert_eq!(u.removed.len(), 1);
+        let r = cp.redo(1, 11, &Disposal::Folder(trash));
+        assert!(r.restored.is_empty());
+        assert_eq!(r.skipped.len(), 1);
+        assert_eq!(r.skipped[0].why, SkipWhy::NoCopy);
+
+        // Old turn.json without `redo` and with an unknown field still loads
+        let (dir, _) = e.cp.turns_of(1).remove(0);
+        let raw = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let with_extra = raw.replace("\"undone\": false", "\"undone\": false, \"futureField\": 42");
+        let parsed: TurnRecord = serde_json::from_str(&with_extra).unwrap();
+        assert_eq!(parsed.entries[0].redo, None);
+    }
+
+    #[test]
+    fn diff_shows_text_changes_after_reply_and_after_undo_and_refuses_bad_cases() {
+        let e = env();
+        let txt = e.work.join("note.txt");
+        let bin = e.work.join("pic.bin");
+        let other = e.work.join("other.txt");
+        std::fs::write(&txt, "line1\nold\nline3\n").unwrap();
+        std::fs::write(&bin, b"\x89PNG\r\n\x1a\n\0\0").unwrap();
+        std::fs::write(&other, "untouched").unwrap();
+        {
+            let _g = e.cp.begin_turn(1, 10);
+            e.cp.set_first_message(1, 11);
+            change(&e, 1, &txt, Some("line1\nnew\nline3\n"));
+            let p = e.cp.snapshot(1, &bin, Prior::Bytes(b"\x89PNG\r\n\x1a\n\0\0")).unwrap();
+            std::fs::write(&bin, b"\x89PNG\r\n\x1a\n\0\x01").unwrap();
+            e.cp.commit(p, Some(sha256_hex(b"\x89PNG\r\n\x1a\n\0\x01")), false);
+        }
+
+        // Valid text diff before undo
+        let d = e.cp.diff(1, 11, &txt.display().to_string()).unwrap();
+        assert!(d.contains("-old"));
+        assert!(d.contains("+new"));
+
+        // Binary file refused as NotText
+        assert_eq!(e.cp.diff(1, 11, &bin.display().to_string()), Err(DiffError::NotText));
+
+        // Unrelated path refused as NotInReply
+        assert_eq!(e.cp.diff(1, 11, &other.display().to_string()), Err(DiffError::NotInReply));
+
+        // After Undo, diff uses the saved redo copy
+        e.cp.undo(1, 11, &e.trash);
+        let d_undone = e.cp.diff(1, 11, &txt.display().to_string()).unwrap();
+        assert!(d_undone.contains("-old"));
+        assert!(d_undone.contains("+new"));
+
+        // Redo, then user modifies file -> ChangedSince
+        e.cp.redo(1, 11, &e.trash);
+        std::fs::write(&txt, "someone else edited").unwrap();
+        assert_eq!(e.cp.diff(1, 11, &txt.display().to_string()), Err(DiffError::ChangedSince));
     }
 }

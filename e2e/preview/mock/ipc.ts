@@ -1731,9 +1731,70 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
     case "continue_in_new_chat":
       return { chat: chatFor(Number(a.chatId)).chat };
-    // 0.4.0 B1: "Undo file changes".
+    // 0.4.0 B1 + 0.6.5 B8: "Undo file changes", Redo, and View changes diff.
     case "undo_reply_changes":
       return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
+    case "redo_reply_changes":
+      return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
+    case "reply_change_diff": {
+      const p = String(a.path ?? "");
+      if (p.endsWith(".png") || p.endsWith(".jpg")) {
+        throw { code: "diff_not_text", message: "This file is not text, so its changes can't be shown.", nextStep: "", details: "" };
+      }
+      return `--- ${p}\n+++ ${p}\n@@ -1,2 +1,3 @@\n # Notes\n-Old line\n+Updated line from reply\n+Extra details\n`;
+    }
+    // 0.6.5 C2 step 2: full backup & restore mocks (`?backup=new|broken`).
+    case "backup_overview":
+      return { galleryBytes: 42_500_000, galleryFiles: 18 };
+    case "backup_create": {
+      void emit("backup-progress", { done: 100, total: 100 });
+      return {
+        path: "/home/me/Desktop/harnessUI backup 2026-12-16.zip",
+        bytes: a.includeGallery ? 48_000_000 : 5_500_000,
+        files: a.includeGallery ? 32 : 14,
+        missing: 0,
+      };
+    }
+    case "backup_inspect": {
+      const flag = new URLSearchParams(window.location.search).get("backup");
+      if (flag === "broken") {
+        throw {
+          code: "backup_broken",
+          message: "This file is not a valid harnessUI backup or it is damaged.",
+          nextStep: "Choose another backup file.",
+          details: "mock broken backup",
+        };
+      }
+      if (flag === "new") {
+        return {
+          token: "",
+          info: {
+            createdAt: "2027-06-01T10:00:00Z",
+            appVersion: "1.2.0",
+            chats: 24,
+            voices: 3,
+            bytes: 12_400_000,
+            includesGallery: false,
+            tooNew: true,
+          },
+        };
+      }
+      return {
+        token: "preview-backup-token",
+        info: {
+          createdAt: "2026-12-16T09:30:00Z",
+          appVersion: "0.6.5",
+          chats: 12,
+          voices: 2,
+          bytes: 8_200_000,
+          includesGallery: true,
+          tooNew: false,
+        },
+      };
+    }
+    case "backup_restore":
+      void emit("restore-progress", { done: 100, total: 100 });
+      return null;
     case "stop_generation":
       stopReply();
       return null;

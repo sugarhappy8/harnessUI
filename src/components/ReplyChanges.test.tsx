@@ -1,4 +1,4 @@
-// [0.4.0 B1] The row under a reply that changed files, and the list its question shows.
+// [0.4.0 B1 / 0.6.5 B8] The card under a reply that changed files, Redo for 30s, and View changes diff.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChangedFile, ReplyChanges, UndoReport } from "../lib/types";
@@ -6,12 +6,14 @@ import { UNDO } from "../lib/words";
 
 const ipcMock = vi.hoisted(() => ({
   undoReplyChanges: vi.fn<(chatId: number, firstMessageId: number) => Promise<UndoReport>>(),
+  redoReplyChanges: vi.fn<(chatId: number, firstMessageId: number) => Promise<UndoReport>>(),
+  replyChangeDiff: vi.fn<(chatId: number, firstMessageId: number, path: string) => Promise<string>>(),
   getChat: vi.fn(async () => null),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
 const { useApp } = await import("../store/app");
-const { AgainDialog, ReplyChangesRow } = await import("./ReplyChanges");
+const { AgainDialog, ReplyChangesRow, _resetRedoDeadlinesForTest } = await import("./ReplyChanges");
 
 const file = (path: string, over: Partial<ChangedFile> = {}): ChangedFile => ({
   path,
@@ -27,11 +29,11 @@ const changes = (files: ChangedFile[], undone = false): ReplyChanges => ({ files
 const openChat = vi.fn(async () => undefined);
 const showError = vi.fn();
 
-function row(over: { changes?: ReplyChanges; ranCommands?: boolean; busy?: boolean } = {}) {
+function row(over: { changes?: ReplyChanges; ranCommands?: boolean; busy?: boolean; firstMessageId?: number } = {}) {
   return render(
     <ReplyChangesRow
       chatId={4}
-      firstMessageId={12}
+      firstMessageId={over.firstMessageId ?? 12}
       changes={over.changes ?? changes([file("/w/a.txt"), file("/w/b.txt", { change: "created" })])}
       ranCommands={over.ranCommands ?? false}
       busy={over.busy ?? false}
@@ -41,25 +43,44 @@ function row(over: { changes?: ReplyChanges; ranCommands?: boolean; busy?: boole
 
 beforeEach(() => {
   vi.clearAllMocks();
+  _resetRedoDeadlinesForTest();
   useApp.setState({ openChat, showError } as never);
 });
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
-describe("the row under a reply that changed files", () => {
-  it("says how many files and offers Undo file changes", () => {
-    row();
-    expect(screen.getByText("This reply changed 2 files")).toBeTruthy();
+describe("the card under a reply that changed files (B1 + B8)", () => {
+  it("B8: shows a card with 2 files changed, the names on one line, and Undo", () => {
+    const { container } = row();
+    expect(container.querySelector("[data-reply-changes-card]")).toBeTruthy();
+    expect(screen.getByText("2 files changed")).toBeTruthy();
+    const names = container.querySelector("[data-reply-changes-names]") as HTMLElement;
+    expect(names.textContent).toBe("a.txt, b.txt");
+    expect(names.className).toContain("truncate");
+    expect(names.getAttribute("title")).toBe("/w/a.txt\n/w/b.txt");
     expect(screen.getByRole("button", { name: UNDO.button })).toBeTruthy();
   });
 
-  it("shows folder deletes and moves with no Undo button when no file changed", () => {
-    row({
+  it("B8: a long list of names is cut short with every path in the tooltip", () => {
+    const many = Array.from({ length: 8 }, (_, i) => file(`/w/deep/folder/notes-${i + 1}.md`));
+    const { container } = row({ changes: changes(many) });
+    const names = container.querySelector("[data-reply-changes-names]") as HTMLElement;
+    expect(names.className).toContain("min-w-0");
+    expect(names.className).toContain("truncate");
+    expect(names.getAttribute("title")).toBe(many.map((f) => f.path).join("\n"));
+  });
+
+  it("B8: a reply that only removed folders keeps the plain line", () => {
+    const { container } = row({
       changes: {
         files: [],
         others: [{ kind: "folderDeleted", path: "/w/old", to: null }],
         undone: false,
       },
     });
+    expect(container.querySelector("[data-reply-changes-card]")).toBeNull();
     expect(screen.getByText(UNDO.othersOnly(1))).toBeTruthy();
     expect(screen.getByText("/w/old")).toBeTruthy();
     expect(screen.queryByRole("button", { name: UNDO.button })).toBeNull();
@@ -70,10 +91,11 @@ describe("the row under a reply that changed files", () => {
     expect((screen.getByRole("button", { name: UNDO.button }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("only says the changes are undone when they are", () => {
+  it("B8: a reply undone before the row appeared has no Redo", () => {
     row({ changes: changes([file("/w/a.txt", { undone: true })], true) });
-    expect(screen.getByText(UNDO.undone)).toBeTruthy();
+    expect(screen.getByText(UNDO.undoneShort)).toBeTruthy();
     expect(screen.queryByRole("button", { name: UNDO.button })).toBeNull();
+    expect(screen.queryByRole("button", { name: UNDO.redo })).toBeNull();
   });
 
   it("lists each file with what undoing does to it, and the commands line only when commands ran", () => {
@@ -122,6 +144,146 @@ describe("the row under a reply that changed files", () => {
     expect(screen.getByRole("status").textContent).toBe("Put back 1 file. Moved 1 to the Trash.");
   });
 
+  it("B8: after Undo shows Undone and Redo for 30 seconds", async () => {
+    vi.useFakeTimers();
+    ipcMock.undoReplyChanges.mockResolvedValue({
+      restored: ["/w/a.txt"],
+      removed: [],
+      skipped: [],
+    });
+    const baseFiles = [file("/w/a.txt")];
+    const { rerender } = render(
+      <ReplyChangesRow chatId={4} firstMessageId={12} changes={changes(baseFiles, false)} ranCommands={false} busy={false} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: UNDO.button }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.confirm }));
+      await Promise.resolve();
+    });
+
+    // Simulate openChat reloading with undone = true.
+    rerender(
+      <ReplyChangesRow
+        chatId={4}
+        firstMessageId={12}
+        changes={changes([file("/w/a.txt", { undone: true })], true)}
+        ranCommands={false}
+        busy={false}
+      />,
+    );
+    expect(screen.getByText(UNDO.undoneShort)).toBeTruthy();
+    expect(screen.getByRole("button", { name: UNDO.redo })).toBeTruthy();
+
+    // After 30 seconds, Redo disappears.
+    await act(async () => {
+      vi.advanceTimersByTime(30_001);
+    });
+    expect(screen.queryByRole("button", { name: UNDO.redo })).toBeNull();
+  });
+
+  it("B8: Redo is still offered when the chat is drawn again", async () => {
+    vi.useFakeTimers();
+    ipcMock.undoReplyChanges.mockResolvedValue({ restored: ["/w/a.txt"], removed: [], skipped: [] });
+    const { unmount } = render(
+      <ReplyChangesRow chatId={4} firstMessageId={12} changes={changes([file("/w/a.txt")], false)} ranCommands={false} busy={false} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: UNDO.button }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.confirm }));
+      await Promise.resolve();
+    });
+    unmount();
+
+    // Fresh mount (as if chat view remounted) still sees the 30s deadline.
+    render(
+      <ReplyChangesRow
+        chatId={4}
+        firstMessageId={12}
+        changes={changes([file("/w/a.txt", { undone: true })], true)}
+        ranCommands={false}
+        busy={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: UNDO.redo })).toBeTruthy();
+  });
+
+  it("B8: Redo calls redoReplyChanges and shows its report", async () => {
+    ipcMock.undoReplyChanges.mockResolvedValue({ restored: ["/w/a.txt"], removed: [], skipped: [] });
+    ipcMock.redoReplyChanges.mockResolvedValue({
+      restored: ["/w/a.txt"],
+      removed: [],
+      skipped: [],
+    });
+    const { rerender } = render(
+      <ReplyChangesRow chatId={4} firstMessageId={12} changes={changes([file("/w/a.txt")], false)} ranCommands={false} busy={false} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: UNDO.button }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.confirm }));
+    });
+    rerender(
+      <ReplyChangesRow
+        chatId={4}
+        firstMessageId={12}
+        changes={changes([file("/w/a.txt", { undone: true })], true)}
+        ranCommands={false}
+        busy={false}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.redo }));
+    });
+    await waitFor(() => expect(ipcMock.redoReplyChanges).toHaveBeenCalledWith(4, 12));
+    expect(screen.getByRole("status").textContent).toBe("Put back 1 file.");
+  });
+
+  it("B8: a file changed after the undo is named in the line", async () => {
+    ipcMock.undoReplyChanges.mockResolvedValue({ restored: ["/w/a.txt"], removed: [], skipped: [] });
+    ipcMock.redoReplyChanges.mockResolvedValue({
+      restored: [],
+      removed: [],
+      skipped: [{ path: "/w/a.txt", why: "changedSince", detail: null }],
+    });
+    const { rerender } = render(
+      <ReplyChangesRow chatId={4} firstMessageId={12} changes={changes([file("/w/a.txt")], false)} ranCommands={false} busy={false} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: UNDO.button }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.confirm }));
+    });
+    rerender(
+      <ReplyChangesRow
+        chatId={4}
+        firstMessageId={12}
+        changes={changes([file("/w/a.txt", { undone: true })], true)}
+        ranCommands={false}
+        busy={false}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.redo }));
+    });
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("a.txt");
+    expect(status.textContent).toContain(UNDO.changedSinceUndo);
+  });
+
+  it("B8: View changes shows the diff read-only", async () => {
+    ipcMock.replyChangeDiff.mockImplementation(async (_chat, _msg, path) => {
+      if (path.endsWith("a.txt")) return "--- a.txt\n+++ a.txt\n-old\n+new\n";
+      throw { code: "diff_not_text", message: "not text", nextStep: "", details: "" };
+    });
+    row();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.viewChanges }));
+    });
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.querySelector("pre")?.textContent).toContain("+new"));
+    expect(dialog.textContent).toContain(UNDO.notText);
+    expect(ipcMock.replyChangeDiff).toHaveBeenCalledWith(4, 12, "/w/a.txt");
+    expect(ipcMock.replyChangeDiff).toHaveBeenCalledWith(4, 12, "/w/b.txt");
+  });
+
   it("shows an error from the app instead of failing silently", async () => {
     const err = { code: "x", message: "No.", nextStep: "", details: "" };
     ipcMock.undoReplyChanges.mockRejectedValue(err);
@@ -136,11 +298,7 @@ describe("the row under a reply that changed files", () => {
 });
 
 // [0.5.0 E1.1] A question with a list of files in it (Undo file changes, and the one before
-// Regenerate or Edit and resend runs over changed files). The list had a cap of its own (15rem)
-// but the box did not: at 150% in the smallest window (320 px high) ten files made it 420 px, and
-// Undo changes was below the window's edge. The box is as tall as the window leaves it, a column:
-// the title and the two buttons keep their height and what is between them (the words and the
-// list) gives way, so the list is what scrolls.
+// Regenerate or Edit and resend runs over changed files).
 describe("the question with a list, in a window shorter than it", () => {
   const classes = (el: Element) => el.className.split(/\s+/);
   const many = Array.from({ length: 12 }, (_, i) => file(`/w/docs/notes-${i + 1}.md`));
@@ -151,10 +309,8 @@ describe("the question with a list, in a window shorter than it", () => {
     expect(classes(buttons)).toContain("shrink-0");
     const title = dialog.querySelector("h2")!;
     expect(classes(title)).toContain("shrink-0");
-    // What is between them is a column that may be shorter than its words, with a floor of nothing.
     const between = dialog.querySelector("[data-changes-list]")!.parentElement!;
     expect(classes(between)).toEqual(expect.arrayContaining(["min-h-0", "overflow-y-auto"]));
-    // The list keeps its own cap where the window is tall, and may shrink under it.
     const list = dialog.querySelector("[data-changes-list]")!;
     expect(classes(list)).toEqual(expect.arrayContaining(["max-h-60", "overflow-auto"]));
     expect(classes(list)).not.toContain("shrink-0");

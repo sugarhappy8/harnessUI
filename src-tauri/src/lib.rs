@@ -7,6 +7,7 @@ mod approvals;
 mod artifacts;
 mod attachments;
 mod attention;
+mod backup;
 mod browser_cmd;
 mod carry_over;
 mod chat;
@@ -52,6 +53,7 @@ mod packs_cmd;
 mod permissions;
 mod pinned;
 mod providers;
+mod restore_rules;
 mod reverse_cmd;
 mod reverse_drop;
 mod runtime_manager;
@@ -556,6 +558,13 @@ pub fn run() {
             // 0.6.5 Wave 1: pinned chats and start notices.
             chat::set_chat_pinned,
             start_notice::take_start_notices,
+            // 0.6.5 Wave 2: full backup & restore, reply redo & diff.
+            backup::format::backup_inspect,
+            backup::write::backup_overview,
+            backup::write::backup_create,
+            backup::restore::backup_restore,
+            checkpoints::redo_reply_changes,
+            checkpoints::reply_change_diff,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -577,10 +586,16 @@ pub fn run() {
                 );
             }
             app.manage(start_notice::DbProblem::default());
+            app.manage(backup::BackupState::default());
             // 0.6.5 A1.5b: finish any interrupted database recovery before opening app.db.
             if let Err(e) = startup_failure::finish_recovery(&data_dir, DATABASE_FILE) {
                 tracing::error!("could not finish database recovery: {e}");
             }
+            // 0.6.5 C2.5e: open keychain handle before Store::open_with so any staged
+            // restore can clear planned keys and swap app.db before SQLite touches it.
+            let secrets: Arc<dyn store::secrets::SecretStore> =
+                Arc::from(store::secrets::platform_default(&app.config().identifier));
+            let _ = backup::apply::apply_pending_restore(&data_dir, DATABASE_FILE, secrets.as_ref());
             // The reaper client needs a Tokio context.
             let children =
                 tauri::async_runtime::block_on(async { children::Children::init(&handle) });
@@ -613,8 +628,6 @@ pub fn run() {
                         return Ok(());
                     }
                 };
-            let secrets: Arc<dyn store::secrets::SecretStore> =
-                Arc::from(store::secrets::platform_default(&app.config().identifier));
             let runtime = Arc::new(runtime_manager::RuntimeManager::new(
                 handle.clone(),
                 runtime_manager::layout(&handle),

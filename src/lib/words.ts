@@ -4338,6 +4338,37 @@ export const UNDO = {
   othersOnly: (n: number) => (n === 1 ? "This reply moved or deleted 1 item" : `This reply moved or deleted ${n} items`),
   folderDeleted: "Folder moved to the Trash. Restore it from the Trash.",
   moved: "Moved. Move it back yourself.",
+  // [0.5.0 B8.1]
+  changed: (n: number) => (n === 1 ? "1 file changed" : `${n} files changed`),
+  undoneShort: "Undone",
+  redo: "Redo",
+  changedSinceUndo: "it changed after the undo",
+  redoReport: (r: UndoReport): string => {
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    const parts: string[] = [];
+    if (r.restored.length > 0) parts.push(`Put back ${files(r.restored.length)}.`);
+    if (r.removed.length > 0) parts.push(`Moved ${r.removed.length} to the Trash.`);
+    const left = r.skipped.filter((s) => s.why !== "alreadyUndone");
+    if (left.length > 0) {
+      const names = left.map((s) => s.path.split(/[/\\]/).pop() ?? s.path).join(", ");
+      const why = [
+        ...new Set(
+          left.map((s) => (s.why === "changedSince" ? UNDO.changedSinceUndo : UNDO.skipped[s.why])),
+        ),
+      ].join("; ");
+      parts.push(`Left ${names} alone: ${why}.`);
+    }
+    return parts.join(" ");
+  },
+  viewChanges: "View changes",
+  notText: "This file is not text, so its changes can't be shown.",
+  // [0.5.0 B8.4]
+  diffTitle: "Changes in this reply",
+  close: "Close",
+  diffChanged: "This file changed after the reply, so its changes can't be shown.",
+  diffNoCopy: "No copy of this file was kept, so its changes can't be shown.",
+  diffTooLarge: "This file is too large to show its changes.",
+  diffCut: "Only the start of the changes is shown.",
 } as const;
 
 /** [0.4.0 B1] The question before Regenerate or Edit and resend runs again over a reply that
@@ -4521,6 +4552,42 @@ export const EXPORT_WORDS = {
     untitled: "Chat",
     allFolder: "harnessUI chats",
   },
+  // [0.5.0 C2.6]
+  backup: "Back up my data…",
+  backupTitle: "Back up your data",
+  backupHint: "One file with your chats, the files attached to them and your voices.",
+  backupNote: "This file holds your chats and voices without a password. Keep it somewhere private.",
+  backupLeavesOut:
+    "Downloaded models, imported skills and saved keys (in your system's keychain) are not in the backup. You may need to add keys again after restoring.",
+  includeGallery: (size: string | null) =>
+    size ? `Include Studio pictures and videos (${size})` : "Include Studio pictures and videos",
+  save: "Save backup…",
+  backingUp: (pct: number) => `Backing up… ${pct}%`,
+  backedUp: (path: string, size: string) => `Saved backup (${size}) to ${path}.`,
+  missing: (n: number) =>
+    n === 1
+      ? "1 file was missing and is not in the backup."
+      : `${n} files were missing and are not in the backup.`,
+  restore: "Restore from a backup…",
+  restoreTitle: "Restore from a backup",
+  restoreSummary: (date: string, version: string, chats: number, voices: number) =>
+    `Backup from ${date} (version ${version}): ${chats === 1 ? "1 chat" : `${chats} chats`}, ${voices === 1 ? "1 voice" : `${voices} voices`}.`,
+  withGallery: "Studio pictures and videos are included.",
+  restoreAsk:
+    "Restore this backup? Your chats, voices and Studio history are replaced by the ones in the backup, and the app restarts. Instructions for every chat and most settings stay as they are. A copy of what you have now is kept next to it.",
+  restoreSafety:
+    "For safety, tool servers that differ from yours come back turned off and without saved keys, pages made in chats wait until you allow their scripts, and the model only gets folders already approved on this computer. Only restore a backup you made yourself.",
+  restoreButton: "Restore and restart",
+  restoreTooNew:
+    "This backup was made by a newer version of harnessUI. Update harnessUI first, then restore it.",
+  restoreBroken: "This file is not a valid harnessUI backup or it is damaged.",
+  restoreBusy: "Wait until the reply, Studio, Voice and downloads have finished, then restore.",
+  preparing: (pct: number) => `Getting the backup ready… ${pct}%`,
+  backupBusy: "A backup or restore is already running.",
+  restoreSpace: (size: string) =>
+    `There isn't enough free space to restore this backup. It needs ${size}.`,
+  chooseAgain: "Choose the backup again.",
+  voiceFolderMissing: "The Voice folder's drive isn't connected. Connect it, then restore.",
 } as const;
 
 /** [0.6.0 C17] "How it answers" in a local model's settings. */

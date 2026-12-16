@@ -1905,4 +1905,39 @@ export interface StartNoticesDto {
   dbProblem: boolean;
 }
 
+// ---- Full backup & restore (0.6.5 C2 step 2) ---------------------------------
+
+export interface BackupInfo {
+  createdAt: string;
+  appVersion: string;
+  chats: number;
+  voices: number;
+  bytes: number;
+  includesGallery: boolean;
+  tooNew: boolean;
+}
+
+export interface BackupInspectResult {
+  token: string;
+  info: BackupInfo;
+}
+
+export interface BackupOverview {
+  galleryBytes: number | null;
+  galleryFiles: number;
+}
+
+export interface BackupResult {
+  path: string;
+  bytes: number;
+  files: number;
+  missing: number;
+}
+
+export interface BackupProgress {
+  done: number;
+  total: number;
+}
+
+
 
