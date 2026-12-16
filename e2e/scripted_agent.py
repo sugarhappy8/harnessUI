@@ -6923,13 +6923,18 @@ return {
   over: h.scrollWidth > h.clientWidth + 0.5 || outside.length > 0,
   outside,
   overlaps,
-  picker: picker && {
-    title: picker.title,
-    text: name ? text(name) : '',
-    whole: !!name && !ellipsis(name),
-    width: name ? Math.round(name.clientWidth) : 0,
-    twelve: name ? Math.round(widthOf(getComputedStyle(name).font, text(name).slice(0, 12))) : 0,
-  },
+  picker: picker && (() => {
+    const sizer = name && name.querySelector('[data-cut-sizer]');
+    const fullName = (sizer && sizer.dataset.full) || (name ? text(name) : '');
+    const cutByComponent = !!(name && name.querySelector('.sr-only'));
+    return {
+      title: picker.title,
+      text: fullName,
+      whole: !!name && !cutByComponent && !ellipsis(name),
+      width: name ? Math.round(name.clientWidth) : 0,
+      twelve: name ? Math.round(widthOf(getComputedStyle(name).font, fullName.slice(0, 12))) : 0,
+    };
+  })(),
   ready: ready && {
     title: ready.title,
     shown: readyPieces.filter(shown).map(e => [e.dataset.ready, text(e)]),

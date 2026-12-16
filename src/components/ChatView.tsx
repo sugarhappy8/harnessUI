@@ -704,7 +704,9 @@ export function ChatView(
           {showChatsButton}
           {detail ? (
             <>
-              <div className="flex min-w-0 grow basis-[9.75rem] items-center gap-1">
+              {/* [0.5.0 B1.1] Reserve room for ModelPicker (min 9.75rem) plus the compact status
+                  chip beside it so wide Full access controls wrap cleanly before colliding. */}
+              <div className="flex min-w-[min(100%,15.5rem)] grow basis-[15.5rem] items-center gap-1">
                 <ModelPicker />
                 <CloudMark host={detail.chat.cloudHost} />
                 <ComputerChip computer={detail.chat.computer} compact />
