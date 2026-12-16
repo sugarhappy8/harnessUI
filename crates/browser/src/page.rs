@@ -1306,6 +1306,23 @@ impl Browser {
         Ok((data, dpr))
     }
 
+    /// Waits briefly for the background `about:blank` navigation triggered by a refused
+    /// real address (0.6.0 E4.3) to finish its CDP call so it cannot race with a subsequent
+    /// navigation on the same tab.
+    async fn wait_refused_blank(&self, tab: &str, target_seq: u64, cancel: &CancellationToken) {
+        if target_seq == 0 {
+            return;
+        }
+        let tab_id = tab.to_string();
+        let _ = self
+            .wait_for(
+                move |s| s.tab(&tab_id).is_none_or(|t| t.blanked_seq >= target_seq),
+                Instant::now() + Duration::from_secs(2),
+                cancel,
+            )
+            .await;
+    }
+
     /// Navigates the tab and waits for the page to load.
     pub(crate) async fn navigate(
         &self,
@@ -1315,11 +1332,15 @@ impl Browser {
     ) -> Result<Option<String>, String> {
         let session = self.tab_session(tab)?;
         let started = Instant::now();
-        let (stop_before, refused_before) = self
-            .lock()
-            .tab(tab)
-            .map(|t| (t.stop_seq, t.refused_seq))
-            .unwrap_or((0, 0));
+        let (stop_before, refused_before, was_refused) = {
+            let mut s = self.lock();
+            if let Some(t) = s.tab_mut(tab) {
+                t.explicit_nav_seq += 1;
+                (t.stop_seq, t.refused_seq, t.refused_address.is_some())
+            } else {
+                (0, 0, false)
+            }
+        };
         let budget = self.config.navigation_timeout + self.config.approval_timeout;
         let r = self
             .cdp
@@ -1332,11 +1353,13 @@ impl Browser {
             )
             .await
             .map_err(cdp_err)?;
-        if self
+        let fresh_refusal = self
             .lock()
             .tab(tab)
-            .is_some_and(|t| t.refused_seq > refused_before)
-        {
+            .filter(|t| t.refused_seq > refused_before)
+            .map(|t| t.refused_seq);
+        if let Some(seq) = fresh_refusal {
+            self.wait_refused_blank(tab, seq, cancel).await;
             return Err(crate::server::REFUSED_ADDRESS.into());
         }
         if let Some(error) = r
@@ -1352,6 +1375,8 @@ impl Browser {
             .map(str::to_string)
         else {
             if self.tab_refused_address(tab).is_some() {
+                let seq = self.lock().tab(tab).map(|t| t.refused_seq).unwrap_or(0);
+                self.wait_refused_blank(tab, seq, cancel).await;
                 return Err(crate::server::REFUSED_ADDRESS.into());
             }
             return Ok(None);
@@ -1364,13 +1389,16 @@ impl Browser {
                     s.tab(&tab_id).is_some_and(|t| {
                         t.refused_seq > refused_before
                             || t.loaded_loader.as_deref() == Some(loader.as_str())
-                            || t.stop_seq > stop_before
+                            || (t.stop_seq > stop_before
+                                && (!was_refused || t.refused_address.is_none()))
                     })
                 },
                 cancel,
             )
             .await;
         if self.tab_refused_address(tab).is_some() {
+            let seq = self.lock().tab(tab).map(|t| t.refused_seq).unwrap_or(0);
+            self.wait_refused_blank(tab, seq, cancel).await;
             return Err(crate::server::REFUSED_ADDRESS.into());
         }
         match done {

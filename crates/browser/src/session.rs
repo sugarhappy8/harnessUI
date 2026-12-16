@@ -137,6 +137,11 @@ pub(crate) struct Tab {
     /// Bumped each time `refused_address` is set, so an in-flight navigation wakes on a
     /// fresh refusal without mistaking an older one.
     pub refused_seq: u64,
+    /// Highest `refused_seq` whose blanking `Page.navigate("about:blank")` call has returned.
+    pub blanked_seq: u64,
+    /// Bumped when `Browser::navigate` begins an explicit navigation, so a background
+    /// `about:blank` blanking task from an earlier refusal never overwrites it.
+    pub explicit_nav_seq: u64,
     pub refs: RefTable,
     /// devicePixelRatio when the last screenshot was taken.
     pub screenshot_dpr: Option<f64>,
@@ -1123,7 +1128,7 @@ impl Browser {
             netpolicy::remote_address_verdict(&url, remote_ip, remote_port, &self.policy, proxied);
         match verdict {
             Err(why) => {
-                let page_session = {
+                let blank = {
                     let mut s = self.lock();
                     let Some(tab) = s.tab_of(session) else {
                         return;
@@ -1132,23 +1137,36 @@ impl Browser {
                     if let Some(t) = s.tab_mut(&tab) {
                         t.refused_address = Some(why);
                         t.refused_seq += 1;
-                        Some(t.session.clone())
+                        Some((tab, t.session.clone(), t.refused_seq, t.explicit_nav_seq))
                     } else {
                         None
                     }
                 };
                 self.bump();
-                if let Some(page_session) = page_session {
-                    let cdp = self.cdp.clone();
+                if let Some((tab, page_session, seq, nav_gen)) = blank {
+                    let me = Arc::clone(self);
                     tokio::spawn(async move {
-                        let _ = cdp
-                            .call(
-                                "Page.navigate",
-                                json!({"url": "about:blank"}),
-                                Some(&page_session),
-                                CMD,
-                            )
-                            .await;
+                        let still_current = me
+                            .lock()
+                            .tab(&tab)
+                            .is_some_and(|t| t.explicit_nav_seq == nav_gen);
+                        if still_current {
+                            let _ = me
+                                .cdp
+                                .call(
+                                    "Page.navigate",
+                                    json!({"url": "about:blank"}),
+                                    Some(&page_session),
+                                    CMD,
+                                )
+                                .await;
+                        }
+                        if let Some(t) = me.lock().tab_mut(&tab)
+                            && t.blanked_seq < seq
+                        {
+                            t.blanked_seq = seq;
+                        }
+                        me.bump();
                     });
                 }
             }
@@ -1294,6 +1312,8 @@ impl Browser {
                     crashed: false,
                     refused_address: None,
                     refused_seq: 0,
+                    blanked_seq: 0,
+                    explicit_nav_seq: 0,
                     refs: RefTable::default(),
                     screenshot_dpr: None,
                     nav_seq: 0,
@@ -2686,6 +2706,8 @@ mod tests {
             crashed: false,
             refused_address: None,
             refused_seq: 0,
+            blanked_seq: 0,
+            explicit_nav_seq: 0,
             refs: RefTable::default(),
             screenshot_dpr: None,
             nav_seq: 0,
@@ -2725,6 +2747,8 @@ mod tests {
             crashed: false,
             refused_address: None,
             refused_seq: 0,
+            blanked_seq: 0,
+            explicit_nav_seq: 0,
             refs: RefTable::default(),
             screenshot_dpr: None,
             nav_seq: 0,

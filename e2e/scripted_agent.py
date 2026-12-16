@@ -210,14 +210,47 @@ def send(s, text):
     s.type(box, "")
 
 
+def reload_and_show_sidebar(s, needle: str, timeout: float = 30, what: str = "sidebar after reload"):
+    """Reloads the webview, waits for the app shell to mount (`nav[aria-label="Chat history"]`
+    or the folded-sidebar `[data-show-chats]` trigger), unfolds the sidebar if a narrow window
+    started it folded, and waits for `needle` in the sidebar before re-installing HOOK."""
+    s.execute("window.location.reload();")
+    time.sleep(1.5)
+    s.wait_for(
+        lambda: s.execute(
+            "return !!(document.querySelector('nav[aria-label=\"Chat history\"]') "
+            "|| document.querySelector('[data-show-chats]'));"
+        ),
+        timeout,
+        f"app shell ({what})",
+    )
+    if not s.execute("return !!document.querySelector('nav[aria-label=\"Chat history\"]');"):
+        s.execute(
+            "const b = document.querySelector('[data-show-chats]'); "
+            "if (b) b.click(); else window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', ctrlKey: true, bubbles: true}));"
+        )
+        s.wait_for(
+            lambda: s.execute("return !!document.querySelector('nav[aria-label=\"Chat history\"]');"),
+            10,
+            f"sidebar shown ({what})",
+        )
+    s.wait_for(
+        lambda: s.execute(
+            "return [...document.querySelectorAll('nav[aria-label=\"Chat history\"] button')]"
+            ".some(b => (b.innerText || '').includes(arguments[0]));",
+            needle,
+        ),
+        timeout,
+        what,
+    )
+    s.execute(HOOK)
+
+
 def new_chat(c, tools=None):
     s = c.s
     chat = s.invoke("create_chat", {"modelRef": c.model_ref})
     s.invoke("set_chat_tools", {"chatId": chat["id"], "enabled": c.default_tools if tools is None else tools})
-    s.execute("window.location.reload();")
-    time.sleep(1.5)
-    s.wait_for(lambda: "New chat" in s.page_text(), 20, "sidebar after reload")
-    s.execute(HOOK)
+    reload_and_show_sidebar(s, "New chat", 30, "sidebar after reload")
     # Open the newest chat (first in the list).
     s.execute(
         """
@@ -2951,12 +2984,11 @@ def p_mentions(c, notes):
     con.commit()
     con.close()
     s.invoke("set_chat_working_folder", {"chatId": chat, "path": str(folder)})
-    s.execute("window.location.reload();")
-    time.sleep(1.5)
-    s.execute(HOOK)
+    s.invoke("rename_chat", {"chatId": chat, "title": "Mentions check"})
+    reload_and_show_sidebar(s, "Mentions check", 30, "Mentions check in sidebar")
     s.execute(
         """
-        const a = [...document.querySelectorAll('nav[aria-label="Chat history"] button')].find(b => b.innerText.includes('New chat'));
+        const a = [...document.querySelectorAll('nav[aria-label="Chat history"] button')].find(b => b.innerText.includes('Mentions check'));
         a && a.click();
         """
     )
@@ -2991,12 +3023,10 @@ def p_mentions(c, notes):
     user = [m for m in messages(s, chat) if m["role"] == "user"][-1]
     assert [m["label"] for m in user["mentions"]] == ["calc.py#add"], user["mentions"]
     assert user["documents"] == [], user["documents"]
-    s.execute("window.location.reload();")
-    time.sleep(1.5)
-    s.execute(HOOK)
+    reload_and_show_sidebar(s, "Mentions check", 30, "Mentions check after reload")
     s.execute(
         """
-        const a = [...document.querySelectorAll('nav[aria-label="Chat history"] button')].find(b => b.innerText.includes('What does'));
+        const a = [...document.querySelectorAll('nav[aria-label="Chat history"] button')].find(b => b.innerText.includes('Mentions check'));
         a && a.click();
         """
     )
@@ -4592,7 +4622,7 @@ def p_model_settings(c, notes):
             s.click_button("Stop")
         wait_idle(s, 60)
 
-    # Unload to free memory, then Load from the header.
+    # Unload to free memory, then Load again (from ModelGate when quiet, else the header).
     s.click_button("Model menu")
     s.click_menu_item("Unload to free memory")
     s.wait_for(lambda: state()["state"] == "stopped", 60, "unloaded")
@@ -4600,11 +4630,16 @@ def p_model_settings(c, notes):
     if st["unloadedPath"]:
         s.wait_for(lambda: "Unloaded to free memory" in header(), 10, "the unloaded line")
         placeholder = s.execute("return document.querySelector('textarea').placeholder;")
-        assert placeholder.startswith("The model was unloaded to free memory."), placeholder
+        # [0.5.0 B3.1/B3.2] While ModelGate shows above the composer, the placeholder reads
+        # "Load a model to continue." and ModelGate carries the "Load it" button.
+        assert placeholder == "Load a model to continue.", placeholder
     else:
         s.wait_for(lambda: "Not loaded" in header(), 10, "the not-loaded line")
         notes.append("integration: 'Unloaded to free memory' needs unloadedPath (WP1b)")
-    click_in_header("Load")
+    if s.execute("return !!document.querySelector('[data-model-gate]');"):
+        s.click_button("Load it")
+    else:
+        click_in_header("Load")
     s.wait_for(lambda: state()["state"] == "ready", 180, "loaded again")
 
     # Leave the next scenarios a free computer and no saved settings.
@@ -6983,11 +7018,7 @@ def p_header_layout(c, notes):
 
     def open_chat(title):
         opened[0] = title
-        s.execute("window.location.reload();")
-        time.sleep(1.5)
-        fold(False)
-        s.wait_for(lambda: title in s.page_text(), 20, f"the chat {title!r} in the sidebar")
-        s.execute(HOOK)
+        reload_and_show_sidebar(s, title, 30, f"the chat {title!r} in the sidebar")
         s.execute(
             "const a = [...document.querySelectorAll('nav[aria-label=\"Chat history\"] button')]"
             ".find(b => b.innerText.includes(arguments[0])); a && a.click();", title)

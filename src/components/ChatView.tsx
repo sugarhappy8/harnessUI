@@ -997,7 +997,13 @@ export function ChatView(
                 };
                 // [0.6.0 B9.1] While an approval card is open for this call, hide the waiting tool
                 // card so the action shows once; once answered, its status moves on and it returns.
-                if (waiting && stored.status === "running") return null;
+                // Keep `run_subagent` visible in "waiting" status: the approval card is for one of
+                // the helper's inner actions, not `run_subagent` itself, and the card carries its
+                // live progress line.
+                if (waiting && stored.status === "running") {
+                  if (stored.name !== "run_subagent") return null;
+                  return <ToolCallCard key={c.id} call={{ ...stored, status: "waiting" }} />;
+                }
                 return <ToolCallCard key={c.id} call={stored} />;
               })}
               {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
@@ -1013,12 +1019,12 @@ export function ChatView(
               {!liveContinues && <ReplyAuthor modelRef={null} />}
               {live.tools
                 .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
-                .map((t) =>
+                .map((t) => {
                   // [0.6.0 B9.1] Same rule for live tool calls waiting on an open approval card.
-                  t.status === "running" && chatApprovals.some((a) => a.callId === t.callId) ? null : (
-                    <ToolCallCard key={t.callId} call={t} />
-                  ),
-                )}
+                  const waiting = t.status === "running" && chatApprovals.some((a) => a.callId === t.callId);
+                  if (waiting && t.name !== "run_subagent") return null;
+                  return <ToolCallCard key={t.callId} call={waiting ? { ...t, status: "waiting" } : t} />;
+                })}
               {live.reasoning && (
                 // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
                 <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
