@@ -32,6 +32,7 @@ vi.mock("../lib/ipc", () => ({
   resolveApproval: vi.fn(async () => undefined),
   createChat: vi.fn(async (modelRef: string | null) => ({ ...detail.chat, id: 7, modelRef })),
   setChatModel: vi.fn(async () => undefined),
+  setChatPinned: vi.fn(async () => undefined),
 }));
 
 const ipc = await import("../lib/ipc");
@@ -488,5 +489,16 @@ describe("how many chats the list holds", () => {
     await pressed;
     expect(useApp.getState().chats.map((c) => c.id)).toEqual([9]);
     expect(useApp.getState().chatLimit).toBe(500);
+  });
+
+  it("pins a chat and refreshes the list", async () => {
+    vi.mocked(ipc.listChats).mockResolvedValue([
+      { id: 4, title: "Pinned one", updatedAt: 10, snippet: null, pinnedAt: 100 },
+    ]);
+    vi.mocked(ipc.countChats).mockResolvedValue(1);
+    await useApp.getState().setChatPinned(4, true);
+    expect(ipc.setChatPinned).toHaveBeenCalledWith(4, true);
+    expect(ipc.listChats).toHaveBeenCalled();
+    expect(useApp.getState().chats[0]?.pinnedAt).toBe(100);
   });
 });

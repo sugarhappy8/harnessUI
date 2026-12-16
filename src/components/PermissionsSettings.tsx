@@ -3,6 +3,7 @@ import { RadioGroup } from "radix-ui";
 import { FolderPlus, Trash2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ApprovedFolder, AuditRow, ErrorInfo, HotkeyStatus } from "../lib/types";
+import { AUDIT_REDACTED } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { useApprovalMode, type ApprovalModeName } from "../lib/approvalMode";
 import { APPROVAL_MODES, MODE_LOOK } from "./AllowAllButton";
@@ -351,8 +352,15 @@ export function AuditLogView() {
               <tr key={r.id} className="border-t border-border align-top">
                 <td className="px-2 py-1 whitespace-nowrap">{new Date(r.ts).toLocaleString()}</td>
                 <td className="px-2 py-1">{r.tool}</td>
-                <td className="max-w-xs truncate px-2 py-1" title={r.preview}>
-                  {r.preview}
+                <td
+                  className={
+                    r.redacted
+                      ? "max-w-xs truncate px-2 py-1 italic text-fg-muted"
+                      : "max-w-xs truncate px-2 py-1"
+                  }
+                  title={r.redacted ? AUDIT_REDACTED.tooltip : r.preview}
+                >
+                  {r.redacted ? AUDIT_REDACTED.label : r.preview}
                 </td>
                 <td className="px-2 py-1">
                   {decisionLabel(r.decision, r.note)}

@@ -62,3 +62,9 @@ export function dayGroup(updatedAt: number, now: number = Date.now()): string {
     ? CHAT_GROUP_WORDS.month(month)
     : CHAT_GROUP_WORDS.month(month, when.getFullYear());
 }
+
+/** [0.6.5 B13.4] The sidebar group heading for a chat: "Pinned" when pinned, else `dayGroup`. */
+export function chatGroup(chat: { updatedAt: number; pinnedAt?: number | null }, now: number = Date.now()): string {
+  if (chat.pinnedAt != null) return CHAT_GROUP_WORDS.pinned;
+  return dayGroup(chat.updatedAt, now);
+}

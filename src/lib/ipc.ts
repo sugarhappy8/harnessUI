@@ -77,6 +77,8 @@ export interface AppInfo {
   arch: string;
   /** The start of the commit the build was made from; empty when the build could not tell. */
   commit: string;
+  /** [0.6.5 E2.5] Whether pre-upgrade copies of app.db exist in the data folder. */
+  upgradeCopies?: boolean;
 }
 
 export function isTauri(): boolean {
@@ -96,6 +98,8 @@ export const createChat = (modelRef: string | null) => invoke<Chat>("create_chat
 export const getChat = (chatId: number) => invoke<ChatDetail>("get_chat", { chatId });
 export const renameChat = (chatId: number, title: string) =>
   invoke<void>("rename_chat", { chatId, title });
+export const setChatPinned = (chatId: number, pinned: boolean) =>
+  invoke<void>("set_chat_pinned", { chatId, pinned });
 export const deleteChat = (chatId: number) => invoke<void>("delete_chat", { chatId });
 export const setChatModel = (chatId: number, modelRef: string | null) =>
   invoke<void>("set_chat_model", { chatId, modelRef });
@@ -691,4 +695,11 @@ export function onConnectPairResult(handler: (r: import("./types").PairResultDto
 export function onConnectNotice(handler: (message: string) => void): Promise<UnlistenFn> {
   return listen<string>("connect:notice", (e) => handler(e.payload));
 }
+
+// 0.6.5 (A1.7): start-up recovery/crash notices and live database damage events.
+export const takeStartNotices = () => invoke<import("./types").StartNoticesDto>("take_start_notices");
+export function onDbProblem(handler: () => void): Promise<UnlistenFn> {
+  return listen<void>("db-problem", () => handler());
+}
+
 

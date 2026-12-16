@@ -122,6 +122,7 @@ interface AppState {
   openChat: (chatId: number | null) => Promise<void>;
   newChat: () => Promise<void>;
   renameChat: (chatId: number, title: string) => Promise<void>;
+  setChatPinned: (chatId: number, pinned: boolean) => Promise<void>;
   deleteChat: (chatId: number) => Promise<void>;
   /** [0.3.0 F3] Sends a message in the open chat (a new chat when none is open). Answers
    *  whether the app took it: `true` once it has stored the message and started the reply
@@ -661,6 +662,11 @@ export const useApp = create<AppState>((set, get) => {
       await ipc.renameChat(chatId, title);
       await get().refreshChats();
       if (get().activeChatId === chatId) await get().openChat(chatId);
+    },
+
+    setChatPinned: async (chatId, pinned) => {
+      await ipc.setChatPinned(chatId, pinned);
+      await get().refreshChats();
     },
 
     deleteChat: async (chatId) => {

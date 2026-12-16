@@ -427,4 +427,27 @@ describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
   });
 });
 
+describe("Wave 1B commands (0.6.5 B13, A1.7)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes set_chat_pinned and take_start_notices and listens to db-problem", async () => {
+    const { setChatPinned, takeStartNotices, onDbProblem } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await setChatPinned(42, true);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_pinned", { chatId: 42, pinned: true });
+
+    core.invoke.mockResolvedValue({ crashed: null, notices: [], dbProblem: false });
+    await expect(takeStartNotices()).resolves.toEqual({ crashed: null, notices: [], dbProblem: false });
+    expect(core.invoke).toHaveBeenLastCalledWith("take_start_notices");
+
+    const onProb = vi.fn();
+    await onDbProblem(onProb);
+    expect(events.listen).toHaveBeenLastCalledWith("db-problem", expect.any(Function));
+  });
+});
+
+
 

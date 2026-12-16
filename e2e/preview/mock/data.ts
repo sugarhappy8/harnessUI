@@ -1110,14 +1110,14 @@ export function sameNamedDownloads(): DownloadGroup[] {
 // ---- the chat side ---------------------------------------------------------------------------------
 
 export const CHATS: ChatSummary[] = [
-  { id: 7, title: "Refactor the download queue", updatedAt: now - minutes(25), snippet: "Split the queue into a scheduler and workers…" },
-  { id: 6, title: "Lisbon in March: 4-day plan", updatedAt: now - minutes(180), snippet: "Day 1: Alfama, the castle and a fado dinner" },
-  { id: 5, title: "Vulkan or ROCm on a 7600?", updatedAt: now - 26 * 3600_000, snippet: "For llama.cpp on an RX 7600, Vulkan is…" },
-  { id: 4, title: "Regex for nginx access logs", updatedAt: now - 30 * 3600_000, snippet: null },
-  { id: 3, title: "Summarise the release notes", updatedAt: now - 4 * 24 * 3600_000, snippet: "0.1.2 expands Studio's Hugging Face downloads" },
-  { id: 2, title: "Sourdough schedule", updatedAt: now - 9 * 24 * 3600_000, snippet: null },
-  { id: 1, title: "Autumn trip packing list", updatedAt: now - 40 * 24 * 3600_000, snippet: null },
-  { id: 0, title: "Home router VLAN notes", updatedAt: now - 400 * 24 * 3600_000, snippet: null },
+  { id: 6, title: "Lisbon in March: 4-day plan", updatedAt: now - minutes(180), snippet: "Day 1: Alfama, the castle and a fado dinner", pinnedAt: now - minutes(60) },
+  { id: 7, title: "Refactor the download queue", updatedAt: now - minutes(25), snippet: "Split the queue into a scheduler and workers…", pinnedAt: null },
+  { id: 5, title: "Vulkan or ROCm on a 7600?", updatedAt: now - 26 * 3600_000, snippet: "For llama.cpp on an RX 7600, Vulkan is…", pinnedAt: null },
+  { id: 4, title: "Regex for nginx access logs", updatedAt: now - 30 * 3600_000, snippet: null, pinnedAt: null },
+  { id: 3, title: "Summarise the release notes", updatedAt: now - 4 * 24 * 3600_000, snippet: "0.1.2 expands Studio's Hugging Face downloads", pinnedAt: null },
+  { id: 2, title: "Sourdough schedule", updatedAt: now - 9 * 24 * 3600_000, snippet: null, pinnedAt: null },
+  { id: 1, title: "Autumn trip packing list", updatedAt: now - 40 * 24 * 3600_000, snippet: null, pinnedAt: null },
+  { id: 0, title: "Home router VLAN notes", updatedAt: now - 400 * 24 * 3600_000, snippet: null, pinnedAt: null },
 ];
 
 /** [0.5.0 A6] `?chats=734`: that many chats in all. The six above come first; the rest are made-up
@@ -1153,6 +1153,7 @@ for (let k = 0; CHATS.length < wantedChats; k++) {
     title: round === 1 ? title : `${title} (${round})`,
     updatedAt: now - 10 * 24 * 3600_000 - k * 9 * 3600_000,
     snippet: null,
+    pinnedAt: null,
   });
 }
 

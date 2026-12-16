@@ -1,12 +1,22 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Boxes, Hand, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
+import { Boxes, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
-import { dayGroup } from "../lib/format";
+import { chatGroup } from "../lib/format";
+import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
-import { DELETE_CHAT, SECTION_TABS, SIDEBAR_WORDS, STUDIO_NAV, VOICE_NAV, backendWords, studioButtonLabel } from "../lib/words";
+import {
+  CHAT_GROUP_WORDS,
+  DELETE_CHAT,
+  SECTION_TABS,
+  SIDEBAR_WORDS,
+  STUDIO_NAV,
+  VOICE_NAV,
+  backendWords,
+  studioButtonLabel,
+} from "../lib/words";
 import { localModelName, runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
@@ -61,8 +71,8 @@ const CURRENT_ROW =
 const ROW_ACTIONS =
   "absolute inset-y-0 right-0 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
 /** The room the chat's own button leaves for them, only while they show: at rest a title has
- *  the whole row. */
-const ROW_ACTIONS_ROOM = "group-hover:pr-14 group-focus-within:pr-14 [@media(hover:none)]:pr-14";
+ *  the whole row. Three 28px icon buttons (Pin, Rename, Delete) take 5.25rem (`pr-21`). */
+const ROW_ACTIONS_ROOM = "group-hover:pr-21 group-focus-within:pr-21 [@media(hover:none)]:pr-21";
 
 /** A chat's own button in the chat list `list`. */
 function rowButton(list: HTMLElement | null, chatId: number): HTMLElement | null {
@@ -152,6 +162,7 @@ export function Sidebar(props: {
     openChat,
     newChat,
     renameChat,
+    setChatPinned,
     deleteChat,
     showError,
   } = useApp();
@@ -172,6 +183,8 @@ export function Sidebar(props: {
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [upgradeCopies, setUpgradeCopies] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   // What failed from this list (a chat opened, started, renamed or deleted) is said in the app's
   // error notice, never dropped. The list is as it was: the chat keeps its title, or stays.
@@ -181,6 +194,28 @@ export function Sidebar(props: {
   // falls to the page (the next Tab would start again from the top of the window).
   const listRef = useRef<HTMLUListElement>(null);
   const newChatRef = useRef<HTMLButtonElement>(null);
+  // [0.6.5 B13.4] Keep focus on a chat's Pin/Unpin button when pinning moves the row to/from Pinned.
+  const focusPinId = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (focusPinId.current === null) return;
+    const id = focusPinId.current;
+    focusPinId.current = null;
+    listRef.current?.querySelector<HTMLElement>(`[data-chat-pin="${id}"]`)?.focus();
+  }, [chats]);
+  // [0.6.5 E2.5] Show the upgrade-copies line in the delete dialog only when upgrade copies exist.
+  useEffect(() => {
+    if (confirmDelete === null || typeof ipc.appInfo !== "function") return;
+    let alive = true;
+    ipc
+      .appInfo()
+      .then((info) => {
+        if (alive) setUpgradeCopies(Boolean(info?.upgradeCopies));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [confirmDelete]);
   // A rename started from the Rename button and ended with Enter or Esc gives the focus back to
   // its chat. One started with a double click on the title is the mouse's, and one ended by a
   // click elsewhere leaves the focus where that click put it.
@@ -363,11 +398,11 @@ export function Sidebar(props: {
             // The open chat is the current page only while the chat is shown: while Studio is,
             // the Studio button is.
             const current = c.id === activeChatId && !studioShown && !voiceShown;
-            // Headings by day, except in search results, which are ordered by match.
-            const group = search ? null : dayGroup(c.updatedAt);
-            const heading =
-              group !== null &&
-              (index === 0 || dayGroup(chats[index - 1]?.updatedAt ?? 0) !== group);
+            // Headings by Pinned / day / month, except in search results, which are ordered by match.
+            const group = search ? null : chatGroup(c);
+            const prev = index > 0 ? chats[index - 1] : undefined;
+            const heading = group !== null && (prev === undefined || chatGroup(prev) !== group);
+            const pinned = c.pinnedAt != null;
             return (
               <Fragment key={c.id}>
                 {heading && (
@@ -434,6 +469,15 @@ export function Sidebar(props: {
                           <span className="min-w-0 flex-1 truncate text-sm">
                             {c.title}
                           </span>
+                          {pinned && (
+                            <span
+                              data-chat-mark="pinned"
+                              className="shrink-0 text-fg-muted"
+                            >
+                              <Pin size={12} aria-hidden />
+                              <span className="sr-only">{CHAT_GROUP_WORDS.pinnedLabel}</span>
+                            </span>
+                          )}
                           {waiting.some((a) => a.chatId === c.id) ? (
                             <span
                               data-chat-mark="waiting"
@@ -462,6 +506,18 @@ export function Sidebar(props: {
                         )}
                       </button>
                       <div className={ROW_ACTIONS}>
+                        <button
+                          type="button"
+                          data-chat-pin={c.id}
+                          aria-label={pinned ? CHAT_GROUP_WORDS.unpin(c.title) : CHAT_GROUP_WORDS.pin(c.title)}
+                          className={ICON_BUTTON}
+                          onClick={() => {
+                            focusPinId.current = c.id;
+                            setChatPinned(c.id, !pinned).catch(fail);
+                          }}
+                        >
+                          {pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+                        </button>
                         <button
                           type="button"
                           aria-label={`Rename ${c.title}`}
@@ -516,7 +572,9 @@ export function Sidebar(props: {
       </div>
       <AlertDialog.Root
         open={confirmDelete !== null}
-        onOpenChange={(o) => !o && setConfirmDelete(null)}
+        onOpenChange={(o) => {
+          if (!o && !deleting) setConfirmDelete(null);
+        }}
       >
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
@@ -537,23 +595,36 @@ export function Sidebar(props: {
             <AlertDialog.Title className="mb-2 text-base font-semibold">
               {DELETE_CHAT.title}
             </AlertDialog.Title>
-            <AlertDialog.Description className="mb-4 text-fg-muted">
-              {DELETE_CHAT.body}
+            <AlertDialog.Description asChild>
+              <div className="mb-4 max-h-[60vh] space-y-2 overflow-y-auto text-fg-muted">
+                <p>{DELETE_CHAT.body}</p>
+                <p>{DELETE_CHAT.audit}</p>
+                {upgradeCopies && <p>{DELETE_CHAT.copies}</p>}
+              </div>
             </AlertDialog.Description>
             <div className="flex justify-end gap-2">
-              <AlertDialog.Cancel className={SECONDARY_BUTTON}>
+              <AlertDialog.Cancel className={SECONDARY_BUTTON} disabled={deleting}>
                 {DELETE_CHAT.cancel}
               </AlertDialog.Cancel>
               <AlertDialog.Action
-                className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-danger-fg hover:bg-danger-hover ${FOCUS_RING}`}
-                onClick={() => {
-                  if (confirmDelete === null) return;
-                  const at = chats.findIndex((c) => c.id === confirmDelete);
+                disabled={deleting}
+                className={`rounded-lg bg-danger px-3 py-1.5 text-sm font-medium text-danger-fg hover:bg-danger-hover disabled:opacity-60 ${FOCUS_RING}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (confirmDelete === null || deleting) return;
+                  const id = confirmDelete;
+                  const at = chats.findIndex((c) => c.id === id);
                   afterDelete.current = (chats[at + 1] ?? chats[at - 1])?.id ?? null;
-                  deleteChat(confirmDelete).catch(fail);
+                  setDeleting(true);
+                  deleteChat(id)
+                    .catch(fail)
+                    .finally(() => {
+                      setDeleting(false);
+                      setConfirmDelete(null);
+                    });
                 }}
               >
-                {DELETE_CHAT.confirm}
+                {deleting ? DELETE_CHAT.deleting : DELETE_CHAT.confirm}
               </AlertDialog.Action>
             </div>
           </AlertDialog.Content>

@@ -1339,16 +1339,26 @@ export const SIDEBAR_WORDS = {
   showOlder: "Show older chats",
 } as const;
 
-// 0.5.0 (E2.1), changed in 0.6.0 (E2.5): the delete question in the chat list.
+// 0.6.5 (E2.1, E2.5): the delete question in the chat list.
 export const DELETE_CHAT = {
   title: "Delete this chat?",
-  /** What goes and what stays: the messages go, and the audit log keeps the record of each tool
-   *  the chat used, with what each tool was given. */
-  body:
-    "Its messages are removed from this computer. The audit log in Settings keeps a record of every tool this chat used, including what each tool was given. This cannot be undone.",
+  /** What goes: messages, attached files and pictures. */
+  body: "Its messages, attached files and pictures are removed from this computer. This cannot be undone.",
+  /** What the audit log keeps after E2.2 removes the chat's details. */
+  audit:
+    "The audit log keeps only that a tool was used, its decision and when — never what the tool was given or returned.",
+  /** Shown only when upgrade copies exist on disk (`appInfo.upgradeCopies`). */
+  copies: "Copies made before an app update may still hold this chat until newer copies replace them.",
   cancel: "Cancel",
-  /** Stays "Delete" in 0.5.0: the chat tests find the button by that name. */
-  confirm: "Delete",
+  confirm: "Delete chat",
+  deleting: "Deleting…",
+} as const;
+
+// 0.6.5 (E2.5): Settings → Audit log redacted rows after a chat is deleted.
+export const AUDIT_REDACTED = {
+  label: "Removed when the chat was deleted",
+  tooltip:
+    "When a chat is deleted, its tool arguments, previews, notes and result summaries are removed from the audit log. Only the time, tool name and decision are kept.",
 } as const;
 
 /** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */
@@ -2615,8 +2625,12 @@ export const TEXT_SIZE = {
   },
 } as const;
 
-/** [0.5.0 B13.1] Month headings for older chats in the sidebar list. */
+/** [0.5.0 B13.1, 0.6.5 B13.4] Group headings and pin labels in the sidebar chat list. */
 export const CHAT_GROUP_WORDS = {
+  pinned: "Pinned",
+  pin: (title: string) => `Pin ${title}`,
+  unpin: (title: string) => `Unpin ${title}`,
+  pinnedLabel: "Pinned",
   earlierThisMonth: "Earlier this month",
   month: (name: string, year?: number) => (year !== undefined ? `${name} ${year}` : name),
 } as const;
@@ -4798,6 +4812,51 @@ export const CONNECT = {
   blockedFirewall:
     "No paired computer has been able to reach this one. Check that Windows Firewall allows harnessUI on Private networks and that neither computer is on a VPN.",
 } as const;
+
+// 0.6.5 (A1.7): crash recovery and start-up notice bars in AppNotices.
+export const CRASH_NOTICE = {
+  title: "harnessUI quit unexpectedly last time.",
+  body: "Nothing you typed was sent anywhere. Details are in the log folder.",
+  openLogs: "Open logs folder",
+} as const;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export const START_NOTICE = {
+  dismiss: "Dismiss",
+  fromCopy: (date: string) =>
+    `The file that held your chats was damaged, so harnessUI started from the copy made on ${date}. The damaged file is kept in the app's data folder.`,
+  fresh:
+    "The file that held your chats was damaged, so harnessUI started fresh, with no chats or settings. The damaged file is kept in the app's data folder.",
+  setAside: "Files the chats no longer use were moved to set-aside folders, not deleted.",
+  dbProblem:
+    "harnessUI found damage in the file that holds your chats while copying it today. Your earlier copies were kept.",
+  restored: (date: string) =>
+    `Your data was restored from the backup made on ${date}. What you had before is kept in the app's data folder.`,
+  newServices: (list: string) =>
+    `Check these services before you use them. Their address is new on this computer: ${list}.`,
+  serversOff: (list: string) =>
+    `These tool servers came back turned off: ${list}. Turn them on in Settings if you trust them.`,
+  serversKeys: (list: string) =>
+    `These tool servers came back without their saved keys: ${list}. Add them again with their keys in Settings.`,
+  keysCleared: (list: string) =>
+    `Add the saved key again for ${list}: the address in the backup is different.`,
+  foldersDropped: (n: number) =>
+    `${plural(n, "approved folder", "approved folders")} from the backup ${n === 1 ? "was" : "were"} not kept. Approve ${n === 1 ? "it" : "them"} again if the model still needs ${n === 1 ? "it" : "them"}.`,
+  pathsCleared: (n: number) =>
+    `${plural(n, "Studio result or attached file", "Studio results or attached files")} ${n === 1 ? "is" : "are"} not on this computer and ${n === 1 ? "shows" : "show"} as missing.`,
+  keptExisting: (n: number) =>
+    `${plural(n, "file", "files")} ${n === 1 ? "was" : "were"} already here and ${n === 1 ? "was" : "were"} left as ${n === 1 ? "it is" : "they are"}.`,
+  notPlaced: (n: number) =>
+    `${plural(n, "file", "files")} could not be put back. They are in the app's data folder, in a folder named restore-leftover.`,
+  andMore: (n: number) => `and ${n} more`,
+  restoreFailed: "The restore could not finish, so nothing was changed.",
+  restoreFailedKeychain:
+    "harnessUI could not reach your system's keychain. Some saved keys may need to be added again.",
+  restorePartial:
+    "The restore was cut short. Your chats were restored, but some files may not have been put back. They are in the app's data folder, in a folder named restore-leftover.",
+} as const;
+
 
 
 

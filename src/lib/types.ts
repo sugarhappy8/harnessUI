@@ -13,6 +13,10 @@ export interface ChatSummary {
   title: string;
   updatedAt: number;
   snippet: string | null;
+  /** [0.6.5 B13] Unix ms when the chat was pinned; null/absent when not pinned. */
+  pinnedAt?: number | null;
+  /** [0.6.5 C3] The project this chat belongs to; null/absent for standalone chats. */
+  projectId?: number | null;
 }
 
 /** [0.6.0 C18] Per-chat thinking menu value sent to `set_chat_thinking_level`. */
@@ -43,6 +47,8 @@ export interface Chat {
   browserKeepSignins?: boolean;
   /** [0.6.0 CN1.8b] Paired computer mark when this chat's model runs on another of the owner's computers. */
   computer?: ChatComputerMark | null;
+  /** [0.6.5 C3] The project this chat belongs to; null/absent for standalone chats. */
+  projectId?: number | null;
 }
 
 export type Role = "system" | "user" | "assistant" | "tool";
@@ -835,6 +841,8 @@ export interface AuditRow {
   result_status: string | null;
   result_summary: string | null;
   duration_ms: number | null;
+  /** [0.6.5 E2.2] True when the row's arguments, preview, note and summary were removed on chat delete. */
+  redacted?: boolean;
 }
 
 export interface AuditFilter {
@@ -1853,4 +1861,48 @@ export interface ConnectOptionsPatch {
   autoStopMinutes?: number;
   keepAwake?: boolean;
 }
+
+// ---- Start notices (0.6.5 A1.7) ----------------------------------------------
+
+export interface CrashMarker {
+  at: number;
+  version: string;
+}
+
+export interface Shortlist {
+  names: string[];
+  more: number;
+}
+
+export interface ServiceLine {
+  name: string;
+  address: string;
+}
+
+export type RestoreFailedWhy = "keychain" | "incomplete" | "unreadable" | "partial";
+
+export type StartNotice =
+  | { kind: "fromCopy"; copyDate: string; damagedName: string }
+  | { kind: "fresh"; damagedName: string }
+  | {
+      kind: "fromBackup";
+      backupDate: string;
+      newServices: ServiceLine[];
+      newServicesMore: number;
+      serversOff: Shortlist;
+      serversKeys: Shortlist;
+      keysCleared: Shortlist;
+      foldersDropped: number;
+      pathsCleared: number;
+      keptExisting: number;
+      notPlaced: number;
+    }
+  | { kind: "restoreFailed"; why: RestoreFailedWhy };
+
+export interface StartNoticesDto {
+  crashed: CrashMarker | null;
+  notices: StartNotice[];
+  dbProblem: boolean;
+}
+
 

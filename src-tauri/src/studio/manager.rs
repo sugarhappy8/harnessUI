@@ -890,7 +890,13 @@ impl StudioManager {
     /// its watch limit counted from now, and downloaded, never sent again. A job that cannot
     /// be checked now (its endpoint or key is gone) ends `failed` with why (charged when it
     /// had finished, else unknown), keeping its remote id for *Get it anyway*.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn resume_interrupted(&self) {
+        self.resume_interrupted_with_mode(&crate::set_aside::SweepMode::Delete)
+            .await;
+    }
+
+    pub async fn resume_interrupted_with_mode(&self, mode: &crate::set_aside::SweepMode) {
         let inner = &self.inner;
         // Never beside a start: a run just recorded but not yet queued is not the app's leftover.
         let _no_start_now = inner.starting.lock().await;
@@ -898,7 +904,7 @@ impl StudioManager {
         if let Err(e) = inner.deps.store.purge_creation_stubs(today).await {
             tracing::warn!("yesterday's Studio spending stubs were not removed: {e}");
         }
-        inner.sweep_refs().await;
+        inner.sweep_refs(mode).await;
         let runs = match inner.deps.store.live_creation_runs().await {
             Ok(runs) => runs,
             Err(e) => {
@@ -1157,7 +1163,7 @@ impl Inner {
     /// kept run uses, in the gallery folder and in each earlier one; an earlier folder left
     /// with none is forgotten. No prompt tray holds one then (drafts are not kept), and a
     /// picture added meanwhile waits for this. A failure is only logged.
-    async fn sweep_refs(&self) {
+    async fn sweep_refs(&self, mode: &crate::set_aside::SweepMode) {
         let _alone = self.refs_sweep.write().await;
         let in_use = match self.deps.store.creation_ref_hashes().await {
             Ok(in_use) => in_use,
@@ -1167,9 +1173,10 @@ impl Inner {
             }
         };
         let galleries = self.galleries().await;
+        let mode = mode.clone();
         let swept = tokio::task::spawn_blocking(move || {
             for gallery in &galleries {
-                gallery.remove_unused_refs(&in_use);
+                gallery.remove_unused_refs_with_mode(&in_use, &mode);
             }
             // The earlier folders whose added pictures are all gone.
             galleries

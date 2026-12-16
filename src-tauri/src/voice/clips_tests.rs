@@ -1359,6 +1359,59 @@ async fn the_sweep_compares_many_clip_files_with_the_clips_at_once() {
     );
 }
 
+#[tokio::test]
+async fn unowned_clip_files_are_moved_aside_after_a_replacement() {
+    let s = setup().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let orphan = s.folder().join(format!("clips/2026-12/{id}.wav"));
+    std::fs::create_dir_all(orphan.parent().unwrap()).unwrap();
+    std::fs::write(&orphan, b"wav-data").unwrap();
+    age(&orphan, 15);
+    let partial = s.folder().join(".partial/half.wav");
+    std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+    std::fs::write(&partial, b"partial").unwrap();
+    age(&partial, 15);
+
+    let mode = crate::set_aside::SweepMode::SetAside("set-aside-20261216-091500".into());
+    let swept = sweep_with_mode(&s.store, &s.folder(), SystemTime::now(), &mode)
+        .await
+        .unwrap();
+    assert_eq!(swept, 2);
+    assert!(!orphan.exists());
+    assert!(!partial.exists(), "partial files are still removed");
+    assert!(
+        s.folder()
+            .join(format!("set-aside-20261216-091500/clips/2026-12/{id}.wav"))
+            .is_file()
+    );
+    assert!(
+        !s.folder()
+            .join("set-aside-20261216-091500/.partial/half.wav")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn unowned_clip_files_are_still_removed_without_a_replacement() {
+    let s = setup().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let orphan = s.folder().join(format!("clips/2026-12/{id}.wav"));
+    std::fs::create_dir_all(orphan.parent().unwrap()).unwrap();
+    std::fs::write(&orphan, b"wav-data").unwrap();
+    age(&orphan, 15);
+
+    let swept = sweep_with_mode(
+        &s.store,
+        &s.folder(),
+        SystemTime::now(),
+        &crate::set_aside::SweepMode::Delete,
+    )
+    .await
+    .unwrap();
+    assert_eq!(swept, 1);
+    assert!(!orphan.exists());
+}
+
 #[test]
 fn a_clip_whose_write_fails_halfway_leaves_no_partial_file() {
     let scratch = Scratch::new();

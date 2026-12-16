@@ -36,11 +36,8 @@ pub async fn list_approved_folders(
         }
         None => state
             .store
-            .list_approved_folders()
-            .await?
-            .into_iter()
-            .filter(|f| f.chat_id.is_none())
-            .collect(),
+            .global_approved_folders()
+            .await?,
     };
     Ok(rows
         .into_iter()

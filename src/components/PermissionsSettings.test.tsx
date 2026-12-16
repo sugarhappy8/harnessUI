@@ -231,4 +231,24 @@ describe("Audit log: decisions by the mode", () => {
     });
     expect(ipcMock.listAudit).toHaveBeenLastCalledWith({ tool: null, decision: "allowed_by_mode", limit: 500 });
   });
+
+  it("shows a removed audit row with its tool, decision and time only", async () => {
+    rows = [
+      {
+        ...row(9, "allowed_once", null, "read_file"),
+        preview: "",
+        arguments: { redacted: true, bytes: 120, sha256: "ab".repeat(32) },
+        redacted: true,
+      },
+    ];
+    ipcMock.listAudit.mockImplementation(async () => rows);
+    await act(async () => {
+      render(<AuditLogView />);
+    });
+    const cells = within(screen.getAllByRole("row")[1]!).getAllByRole("cell");
+    expect(cells[1]?.textContent).toBe("read_file");
+    expect(cells[2]?.textContent).toBe("Removed when the chat was deleted");
+    expect(cells[2]?.getAttribute("title")).toContain("arguments, previews, notes and result summaries are removed");
+    expect(cells[3]?.textContent).toBe("allowed once");
+  });
 });

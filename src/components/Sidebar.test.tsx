@@ -4,7 +4,20 @@ import type { RuntimeStatus } from "../lib/types";
 import type { Run } from "./studio/types";
 import { RUN } from "./studio/fixtures/models";
 
-vi.mock("../lib/ipc", () => ({ isTauri: () => false, listChats: vi.fn(), countChats: vi.fn() }));
+vi.mock("../lib/ipc", () => ({
+  isTauri: () => false,
+  listChats: vi.fn(),
+  countChats: vi.fn(),
+  appInfo: vi.fn(async () => ({
+    name: "harnessUI",
+    version: "0.6.5",
+    identifier: "app.harnessui",
+    os: "linux",
+    arch: "x86_64",
+    commit: "",
+    upgradeCopies: false,
+  })),
+}));
 vi.mock("./studio/api");
 // [0.5.0 B20.3] The one Mac check, switched by a test (the sidebar hands it to the words as it is).
 const platform = vi.hoisted(() => ({ mac: false }));
@@ -347,11 +360,13 @@ describe("a chat's Rename and Delete", () => {
     for (const when of ["group-hover", "group-focus-within", "[@media(hover:none)]"]) {
       expect(open.className.split(" ").some((c) => c.startsWith(`${when}:pr-`)), when).toBe(true);
     }
-    // Tab goes from the chat to its Rename, to its Delete, then to the next chat.
+    // Tab goes from the chat to its Pin, to its Rename, to its Delete, then to the next chat.
+    const pin = screen.getByRole("button", { name: "Pin Install the toolchain" });
     const order = screen.getAllByRole("button");
     const at = order.indexOf(open);
-    expect(order.slice(at, at + 4)).toEqual([
+    expect(order.slice(at, at + 5)).toEqual([
       open,
+      pin,
       rename,
       remove,
       screen.getByRole("button", { name: "Holiday plans" }),
@@ -389,7 +404,7 @@ describe("a chat's Rename and Delete", () => {
       show({ deleteChat });
       fireEvent.click(screen.getByRole("button", { name: "Delete Install the toolchain" }));
       await act(async () => {
-        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete chat" }));
       });
       expect(deleteChat).toHaveBeenCalledWith(1);
       expect(useApp.getState().error).toEqual(failure);
@@ -474,11 +489,11 @@ describe("where the focus goes after a rename or a delete", () => {
   /** The question's box hands the focus on a moment after it closes. */
   const closed = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
-  /** Delete on the chat's row, then Delete in the question. */
+  /** Delete on the chat's row, then Delete chat in the question. */
   async function deleteChat(title: string) {
     fireEvent.click(screen.getByRole("button", { name: `Delete ${title}` }));
     await act(async () => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete chat" }));
     });
     await closed();
     expect(screen.queryByRole("button", { name: title })).toBeNull();
@@ -727,14 +742,15 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     expect((heading as HTMLElement).className).not.toMatch(/uppercase|text-\[11px\]/);
   });
 
-  it("draws a chat's Rename and Delete as icon buttons that fit the room their row leaves", () => {
+  it("draws a chat's Pin, Rename and Delete as icon buttons that fit the room their row leaves", () => {
     show();
+    const pin = screen.getByRole("button", { name: "Pin Holiday plans" });
     const rename = screen.getByRole("button", { name: "Rename Holiday plans" });
     const remove = screen.getByRole("button", { name: "Delete Holiday plans" });
-    for (const b of [rename, remove]) for (const c of ICON_BUTTON.split(" ")) expect(classes(b), c).toContain(c);
-    // Two buttons of 1.75rem: the 3.5rem the chat's own button leaves while they show.
+    for (const b of [pin, rename, remove]) for (const c of ICON_BUTTON.split(" ")) expect(classes(b), c).toContain(c);
+    // Three buttons of 1.75rem: the 5.25rem the chat's own button leaves while they show.
     expect(classes(rename)).toContain("size-7");
-    expect(classes(screen.getByRole("button", { name: "Holiday plans" }))).toContain("group-hover:pr-14");
+    expect(classes(screen.getByRole("button", { name: "Holiday plans" }))).toContain("group-hover:pr-21");
     // Delete's icon takes the danger colour under the pointer. On the icon, by the button's own
     // group: a colour on the button would lose to the icon button's hover colour.
     expect(classes(remove)).toContain("group/delete");
@@ -747,26 +763,140 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete Holiday plans" }));
     const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
     expect(within(question).getByRole("button", { name: "Cancel" }).className).toBe(SECONDARY_BUTTON);
-    const remove = within(question).getByRole("button", { name: "Delete" });
+    const remove = within(question).getByRole("button", { name: "Delete chat" });
     // WW2 R2-24: the theme's words on the red (white was 2.8:1 on dark's light red).
     for (const c of ["rounded-lg", "bg-danger", "text-danger-fg", "font-medium", "focus-visible:ring-2"]) {
       expect(classes(remove), c).toContain(c);
     }
-    // Cancel first, then Delete, as before.
-    expect(within(question).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete"]);
+    // Cancel first, then Delete chat, as before.
+    expect(within(question).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete chat"]);
   });
 
-  // [0.5.0 E2.1] The question tells the whole truth: the messages go, and the audit log keeps a
-  // record of the tools the chat used, with what each tool was given (its words: DELETE_CHAT).
-  it("the delete question says the audit log keeps the tool record", () => {
+  // [0.6.5 E2.5] Replaces E2.1's interim test: after E2.2 removes tool details on delete,
+  // the delete dialog explains what is removed and what the audit log keeps.
+  it("the delete question says what the audit log keeps after a delete", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Delete Holiday plans" }));
     const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
-    expect(question.textContent).toContain("Its messages are removed from this computer.");
+    expect(question.textContent).toContain("Its messages, attached files and pictures are removed from this computer.");
     expect(question.textContent).toContain(
-      "The audit log in Settings keeps a record of every tool this chat used, including what each tool was given.",
+      "The audit log keeps only that a tool was used, its decision and when — never what the tool was given or returned.",
     );
     expect(question.textContent).toContain("This cannot be undone.");
+    expect(question.textContent).not.toContain("Copies made before an app update");
+  });
+
+  it("shows the copies line only when copies exist", async () => {
+    vi.mocked(ipc.appInfo).mockResolvedValueOnce({
+      name: "harnessUI",
+      version: "0.6.5",
+      identifier: "app.harnessui",
+      os: "linux",
+      arch: "x86_64",
+      commit: "",
+      upgradeCopies: true,
+    });
+    show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete Holiday plans" }));
+    });
+    const question = screen.getByRole("alertdialog", { name: "Delete this chat?" });
+    expect(question.textContent).toContain("Copies made before an app update may still hold this chat");
+  });
+});
+
+// [0.6.5 B13.4] Pinned group, pin/unpin row button, screen reader mark, and search order.
+describe("pinned chats in the sidebar", () => {
+  const original = useApp.getState();
+  afterEach(() => {
+    cleanup();
+    useApp.setState({ setChatPinned: original.setChatPinned, search: "" });
+  });
+
+  const now = Date.now();
+
+  it("shows a Pinned group first", () => {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: [
+        { id: 2, title: "Old pinned", updatedAt: now - 40 * 86_400_000, snippet: null, pinnedAt: now - 1000 },
+        { id: 1, title: "Fresh chat", updatedAt: now - 1000, snippet: null, pinnedAt: null },
+      ],
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+    const headings = Array.from(document.querySelectorAll("nav li[aria-hidden]")).map((el) => el.textContent);
+    expect(headings).toEqual(["Pinned", "Today"]);
+  });
+
+  it("pins and unpins from the row", async () => {
+    const setChatPinned = vi.fn(async (id: number, pinned: boolean) => {
+      const cur = useApp.getState().chats.map((c) => (c.id === id ? { ...c, pinnedAt: pinned ? now : null } : c));
+      useApp.setState({ chats: cur });
+    });
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: [{ id: 1, title: "Release checklist", updatedAt: now, snippet: null, pinnedAt: null }],
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      setChatPinned,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+    const pinBtn = screen.getByRole("button", { name: "Pin Release checklist" });
+    await act(async () => {
+      fireEvent.click(pinBtn);
+    });
+    expect(setChatPinned).toHaveBeenCalledWith(1, true);
+    const unpinBtn = screen.getByRole("button", { name: "Unpin Release checklist" });
+    expect(document.activeElement).toBe(unpinBtn);
+    await act(async () => {
+      fireEvent.click(unpinBtn);
+    });
+    expect(setChatPinned).toHaveBeenLastCalledWith(1, false);
+  });
+
+  it("marks a pinned row for screen readers", () => {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: [{ id: 1, title: "Release checklist", updatedAt: now, snippet: null, pinnedAt: now }],
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+    const row = document.querySelector('[data-chat-row="1"]')!;
+    const mark = row.querySelector('[data-chat-mark="pinned"]');
+    expect(mark).not.toBeNull();
+    expect(mark?.textContent).toBe("Pinned");
+  });
+
+  it("shows the title only outside search", () => {
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: [{ id: 1, title: "Release checklist", updatedAt: now, snippet: null, pinnedAt: now }],
+      activeChatId: null,
+      search: "release",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+    // No group headings during search, but the pinned mark stays on the row.
+    expect(document.querySelectorAll("nav li[aria-hidden]").length).toBe(0);
+    expect(document.querySelector('[data-chat-mark="pinned"]')).not.toBeNull();
   });
 });
 

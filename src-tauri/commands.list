@@ -318,3 +318,5 @@ connect_remove
 connect_set_device_allowed
 connect_stop_now
 connect_load_on
+set_chat_pinned
+take_start_notices

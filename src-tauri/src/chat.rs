@@ -282,6 +282,7 @@ pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
         endpoint_thinking_low: false,
         browser_keep_signins: prefs.browser_keep_signins,
         computer: None,
+        project_id: c.project_id,
     }
 }
 
@@ -426,8 +427,23 @@ pub async fn list_chats(
             title: c.title,
             updated_at: c.updated_at,
             snippet: c.snippet,
+            pinned_at: c.pinned_at,
+            project_id: c.project_id,
         })
         .collect())
+}
+
+/// [0.6.5 B13.3] Pins or unpins a chat to the top of the sidebar list. Main window only.
+#[tauri::command]
+pub async fn set_chat_pinned(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    chat_id: store::ChatId,
+    pinned: bool,
+) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    state.store.set_chat_pinned(chat_id, pinned).await?;
+    Ok(())
 }
 
 /// [0.5.0 A6] How many chats there are in all, the archived ones left out as the list leaves them
@@ -1100,12 +1116,21 @@ mod tests {
             created_at: 1,
             updated_at: 2,
             archived: false,
+            pinned_at: None,
+            project_id: None,
         };
         let v = serde_json::to_value(chat_dto(&chat)).unwrap();
         assert_eq!(v["workingFolder"], json!("/work/a"));
         chat.working_folder = None;
         let v = serde_json::to_value(chat_dto(&chat)).unwrap();
         assert_eq!(v["workingFolder"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn set_chat_pinned_is_for_the_main_window_only() {
+        assert!(crate::commands::only_main_window("overlay").is_err());
+        assert!(crate::commands::only_main_window("indicator").is_err());
+        assert!(crate::commands::only_main_window(crate::MAIN_WINDOW).is_ok());
     }
 
     /// [0.0.6] The summary is model output that can carry hidden text copied from a web page

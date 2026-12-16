@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { HotkeyStatus, UpdateInfo, UpdateStatus } from "../lib/types";
+import type { HotkeyStatus, StartNoticesDto, UpdateInfo, UpdateStatus } from "../lib/types";
 
 // The event handlers AppNotices (and the update box it draws) subscribes, and what the two
 // status commands answer.
 let onHotkey: (s: HotkeyStatus) => void = () => undefined;
 let onReady: (u: UpdateInfo) => void = () => undefined;
+let onDbProblemHandler: () => void = () => undefined;
 let hotkeyNow: HotkeyStatus;
 let updateNow: UpdateStatus;
+let startNoticesNow: StartNoticesDto;
+const openLogsFolderMock = vi.fn(async () => undefined);
 
 vi.mock("../lib/ipc", () => ({
   isTauri: () => true,
@@ -19,7 +22,13 @@ vi.mock("../lib/ipc", () => ({
     onReady = h;
     return () => undefined;
   }),
+  onDbProblem: vi.fn(async (h: () => void) => {
+    onDbProblemHandler = h;
+    return () => undefined;
+  }),
   stopHotkeyStatus: vi.fn(async () => hotkeyNow),
+  takeStartNotices: vi.fn(async () => startNoticesNow),
+  openLogsFolder: openLogsFolderMock,
   updateStatus: vi.fn(async () => updateNow),
   installUpdate: vi.fn(async () => undefined),
 }));
@@ -38,6 +47,8 @@ async function show(onOpenSettings = vi.fn()) {
 describe("AppNotices", () => {
   beforeEach(() => {
     hotkeyNow = { accelerator: "", registered: false, error: null };
+    startNoticesNow = { crashed: null, notices: [], dbProblem: false };
+    openLogsFolderMock.mockClear();
     updateNow = {
       configured: true,
       autoCheck: true,
@@ -97,5 +108,54 @@ describe("AppNotices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.queryByRole("region", { name: "Update ready" })).toBeNull();
     expect(screen.getByRole("alert").textContent).toMatch(HOTKEY_TEXT);
+  });
+
+  it("shows the crash notice with Open logs folder and Dismiss", async () => {
+    startNoticesNow = { crashed: { at: 1_700_000_000_000, version: "0.6.5" }, notices: [], dbProblem: false };
+    await show();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("harnessUI quit unexpectedly last time.");
+    fireEvent.click(screen.getByRole("button", { name: "Open logs folder" }));
+    expect(openLogsFolderMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the restored notice with its details", async () => {
+    startNoticesNow = {
+      crashed: null,
+      dbProblem: false,
+      notices: [
+        {
+          kind: "fromBackup",
+          backupDate: "2026-12-14",
+          newServices: [{ name: "OpenRouter", address: "https://openrouter.ai" }],
+          newServicesMore: 2,
+          serversOff: { names: ["github", "postgres", "linear"], more: 2 },
+          serversKeys: { names: ["slack"], more: 0 },
+          keysCleared: { names: ["OpenRouter"], more: 0 },
+          foldersDropped: 2,
+          pathsCleared: 3,
+          keptExisting: 1,
+          notPlaced: 1,
+        },
+      ],
+    };
+    await show();
+    const status = screen.getAllByRole("status").find((el) => el.textContent?.includes("2026-12-14"))!;
+    expect(status).toBeTruthy();
+    expect(status.textContent).toContain("OpenRouter (https://openrouter.ai), and 2 more");
+    expect(status.textContent).toContain("github, postgres, linear, and 2 more");
+    expect(status.textContent).toContain("2 approved folders from the backup were not kept");
+    expect(status.textContent).toContain("restore-leftover");
+  });
+
+  it("shows a live alert when db-problem arrives", async () => {
+    await show();
+    expect(screen.queryByRole("alert")).toBeNull();
+    act(() => onDbProblemHandler());
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("found damage in the file that holds your chats");
+    expect(screen.getByRole("button", { name: "Open logs folder" })).toBeTruthy();
   });
 });

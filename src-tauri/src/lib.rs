@@ -17,6 +17,7 @@ mod commands;
 mod computer_cmd;
 mod connect;
 mod context_cmd;
+mod daily_copy;
 mod diagnostics;
 mod dictate;
 mod downloads;
@@ -55,9 +56,11 @@ mod reverse_cmd;
 mod reverse_drop;
 mod runtime_manager;
 mod search_cmd;
+mod set_aside;
 mod settings;
 mod share;
 mod skills_cmd;
+mod start_notice;
 mod state;
 // 0.5.0 A1.2: the system box when the chat database can't be opened at start-up.
 mod startup_failure;
@@ -550,39 +553,63 @@ pub fn run() {
             connect::commands::connect_set_device_allowed,
             connect::commands::connect_stop_now,
             connect::commands::connect_load_on,
+            // 0.6.5 Wave 1: pinned chats and start notices.
+            chat::set_chat_pinned,
+            start_notice::take_start_notices,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             logging::init(&handle);
             tracing::info!(version = %app.package_info().version, "starting");
+            // The local (non-roaming) folder: SQLite's WAL mode does not work on the
+            // network shares roaming profiles are often redirected to (ARCHITECTURE.md 12).
+            let data_dir = app.path().app_local_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            // 0.6.5 A1.6: consume previous crash marker and install scrubbed panic hook
+            // before opening the database or starting background work.
+            let prev_crash = logging::take_previous_crash(&data_dir);
+            app.manage(logging::PreviousCrash::new(prev_crash));
+            if let Ok(log_dir) = app.path().app_log_dir() {
+                logging::install_panic_hook(
+                    log_dir,
+                    data_dir.clone(),
+                    app.package_info().version.to_string(),
+                );
+            }
+            app.manage(start_notice::DbProblem::default());
+            // 0.6.5 A1.5b: finish any interrupted database recovery before opening app.db.
+            if let Err(e) = startup_failure::finish_recovery(&data_dir, DATABASE_FILE) {
+                tracing::error!("could not finish database recovery: {e}");
+            }
             // The reaper client needs a Tokio context.
             let children =
                 tauri::async_runtime::block_on(async { children::Children::init(&handle) });
             app.manage(children);
 
-            // The local (non-roaming) folder: SQLite's WAL mode does not work on the
-            // network shares roaming profiles are often redirected to (ARCHITECTURE.md 12).
-            let data_dir = app.path().app_local_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join(DATABASE_FILE);
-            // 0.5.0 A1.1: a copy of app.db before a schema upgrade, when there is room.
+            // 0.5.0 A1.1 & 0.6.5 E2.4: copy before upgrade + disk-space probe for compaction.
             let options = store::OpenOptions {
                 copy_before_upgrade: upgrade_copy(
                     database_bytes(&db_path),
                     reverse::diskspace::free_bytes(&data_dir),
                     app.package_info().version.to_string(),
                 ),
+                free_bytes: Some(Arc::new(|p: &Path| reverse::diskspace::free_bytes(p))),
             };
-            // 0.5.0 A1.2: when the database can't be opened, a system box says so instead of
-            // the app vanishing. No window is made and nothing more is managed; the box's
-            // buttons restart or end the app (startup_failure.rs).
+            // 0.5.0 A1.2 & 0.6.5 A1.5b: when the database can't be opened, a system box says
+            // so (offering recovery from a copy or starting fresh when damaged).
             let store =
                 match tauri::async_runtime::block_on(store::Store::open_with(&db_path, options)) {
                     Ok(store) => store,
                     Err(e) => {
                         tracing::error!("could not open the database: {e}");
                         app.manage(startup_failure::StartupFailed);
-                        startup_failure::show(app.handle(), startup_failure::classify(&e));
+                        startup_failure::show(
+                            app.handle(),
+                            startup_failure::classify(&e),
+                            data_dir,
+                            DATABASE_FILE,
+                        );
                         return Ok(());
                     }
                 };
@@ -668,18 +695,55 @@ pub fn run() {
             if let Err(e) = tauri::async_runtime::block_on(voice::clips::repair(&store)) {
                 tracing::warn!("clips the app closed on could not be marked as failed: {e}");
             }
+            // 0.6.5 A1.5c: when the database was just replaced, sweeps run in set-aside mode
+            // and clear the marker once both Voice and Studio sweeps finish.
+            let replaced_marker = set_aside::read_replaced(&data_dir);
+            let sweep_mode = replaced_marker
+                .as_ref()
+                .map_or(set_aside::SweepMode::Delete, |m| m.sweep_mode());
+            let sweeps_left = Arc::new(std::sync::atomic::AtomicUsize::new(2));
+            let finish_sweep = |sweeps_left: &Arc<std::sync::atomic::AtomicUsize>,
+                                clear_dir: &Option<std::path::PathBuf>| {
+                if sweeps_left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1
+                    && let Some(dir) = clear_dir
+                {
+                    set_aside::clear_replaced(dir);
+                }
+            };
+            let clear_replaced_dir = replaced_marker.map(|_| data_dir.clone());
             // The Voice folder's files are swept off the start (Task RW3), as its disk may be
             // slow or not there: the files of clips left half written or that no clip owns,
             // and a voice's folder the app closed on before its row was saved.
             {
-                let (store, folder) = (store.clone(), voice_folder.clone());
+                let (store, folder, mode, sweeps_left, clear_dir) = (
+                    store.clone(),
+                    voice_folder.clone(),
+                    sweep_mode.clone(),
+                    sweeps_left.clone(),
+                    clear_replaced_dir.clone(),
+                );
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = voice::clips::sweep(&store, &folder, started).await {
+                    if let Err(e) =
+                        voice::clips::sweep_with_mode(&store, &folder, started, &mode).await
+                    {
                         tracing::warn!("the Voice folder's clip files could not be swept: {e}");
                     }
-                    voice::voices::sweep_orphans(&store, &folder).await;
+                    voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
+                    finish_sweep(&sweeps_left, &clear_dir);
                 });
             }
+            // 0.6.5 A1.5c: prune checkpoints.set-aside-* folders older than 30 days.
+            {
+                let cp_dir = data_dir.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    set_aside::remove_old_checkpoint_copies(
+                        &cp_dir,
+                        jiff::Timestamp::now().as_millisecond(),
+                    );
+                });
+            }
+            // 0.6.5 A1.5a: rolling daily copies of app.db in <data>/backups/.
+            daily_copy::start(handle.clone(), data_dir.clone(), db_path.clone());
             // So does a send's file the app closed on before it was given its name (Task RW2),
             // off this thread: the attachments folder holds every attached file.
             if let Ok(attached) = attachments::store_dir(&handle) {
@@ -870,9 +934,17 @@ pub fn run() {
                     }
                 });
             }
-            // 0.1.0: the Studio runs the app left unfinished, and yesterday's spending stubs.
-            tauri::async_runtime::spawn(async move { studio.resume_interrupted().await });
+            // 0.1.0 & 0.6.5 A1.5c: the Studio runs the app left unfinished, and yesterday's
+            // spending stubs (using set-aside mode when the database was just replaced).
+            tauri::async_runtime::spawn(async move {
+                studio.resume_interrupted_with_mode(&sweep_mode).await;
+                finish_sweep(&sweeps_left, &clear_replaced_dir);
+            });
             create_windows(app)?;
+            #[cfg(debug_assertions)]
+            if std::env::var_os("HARNESS_TEST_CRASH").is_some() {
+                panic!("HARNESS_TEST_CRASH requested");
+            }
             Ok(())
         });
 
@@ -968,6 +1040,10 @@ pub fn run() {
                     dictate::stop(handle).await;
                     runtime.shutdown().await;
                 });
+            }
+            // 0.6.5 A1.6: clean exit removes any crash marker left by a caught panic.
+            if let Ok(dir) = handle.path().app_local_data_dir() {
+                logging::clear_crash_marker(&dir);
             }
             tracing::info!("stopped");
         }

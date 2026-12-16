@@ -201,6 +201,8 @@ const state = {
   approval: {} as Record<number, string>,
   /** Model ref last chosen for a chat in preview mode. */
   chatModel: {} as Record<number, string | null>,
+  /** [0.6.5 B13] Pinned timestamps overridden in preview mode. */
+  pinned: {} as Record<number, number | null>,
   /** Chats created during preview interaction (e.g. picking a model from the Welcome screen). */
   createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
@@ -1495,7 +1497,71 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
 
     // ---- the app shell and chat ------------------------------------------------------------
     case "app_info":
-      return { name: "harnessUI", version: "0.1.2", identifier: "app.harnessui", os: "linux", arch: "x86_64", commit: "967f38f" };
+      return {
+        name: "harnessUI",
+        version: "0.6.5",
+        identifier: "app.harnessui",
+        os: "linux",
+        arch: "x86_64",
+        commit: "967f38f",
+        upgradeCopies: new URLSearchParams(location.search).get("upgradecopies") === "1",
+      };
+    case "take_start_notices": {
+      const flag = new URLSearchParams(location.search).get("startnotice");
+      if (flag === "crash") {
+        return { crashed: { at: Date.now() - 120_000, version: "0.6.5" }, notices: [], dbProblem: false };
+      }
+      if (flag === "fromCopy") {
+        return {
+          crashed: null,
+          notices: [{ kind: "fromCopy", copyDate: "2026-12-15", damagedName: "app.db.damaged-20261216-091500" }],
+          dbProblem: false,
+        };
+      }
+      if (flag === "fresh") {
+        return {
+          crashed: null,
+          notices: [{ kind: "fresh", damagedName: "app.db.damaged-20261216-091500" }],
+          dbProblem: false,
+        };
+      }
+      if (flag === "restored") {
+        return {
+          crashed: null,
+          notices: [
+            {
+              kind: "fromBackup",
+              backupDate: "2026-12-14",
+              newServices: [
+                { name: "OpenRouter", address: "https://openrouter.ai" },
+                { name: "Anthropic", address: "https://api.anthropic.com" },
+                { name: "Local Proxy", address: "http://192.168.1.40:8080" },
+              ],
+              newServicesMore: 2,
+              serversOff: { names: ["github", "postgres", "linear"], more: 2 },
+              serversKeys: { names: ["github", "slack", "stripe"], more: 1 },
+              keysCleared: { names: ["OpenRouter", "Anthropic", "Custom Lab"], more: 2 },
+              foldersDropped: 3,
+              pathsCleared: 4,
+              keptExisting: 2,
+              notPlaced: 1,
+            },
+          ],
+          dbProblem: false,
+        };
+      }
+      if (flag === "restoreFailed") {
+        return {
+          crashed: null,
+          notices: [{ kind: "restoreFailed", why: "keychain" }],
+          dbProblem: false,
+        };
+      }
+      if (flag === "dbProblem") {
+        return { crashed: null, notices: [], dbProblem: true };
+      }
+      return { crashed: null, notices: [], dbProblem: false };
+    }
     case "first_run_info":
       // `?firstrun=voice` (Task WW1): the chat's first run shows, and the file *I have a GGUF
       // file* picks is a voice model, which `import_model` refuses as the backend does.
@@ -1532,12 +1598,38 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "list_chats": {
       const q = a.query ? String(a.query).toLowerCase() : "";
       const all = [
-        ...state.createdChats.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, snippet: null })),
-        ...CHATS.map((c) => ({ ...c, snippet: null })),
+        ...state.createdChats.map((c) => ({
+          id: c.id,
+          title: c.title,
+          updatedAt: c.updatedAt,
+          snippet: null,
+          pinnedAt: state.pinned[c.id] ?? null,
+        })),
+        ...CHATS.map((c) => ({
+          ...c,
+          snippet: null,
+          pinnedAt: c.id in state.pinned ? state.pinned[c.id] : (c.pinnedAt ?? null),
+        })),
       ];
-      const found = q ? all.filter((c) => c.title.toLowerCase().includes(q)) : all;
+      const found = q
+        ? all.filter((c) => c.title.toLowerCase().includes(q))
+        : [...all].sort((x, y) => {
+            const xp = x.pinnedAt != null ? 0 : 1;
+            const yp = y.pinnedAt != null ? 0 : 1;
+            if (xp !== yp) return xp - yp;
+            if (x.pinnedAt != null && y.pinnedAt != null && x.pinnedAt !== y.pinnedAt) {
+              return y.pinnedAt - x.pinnedAt;
+            }
+            if (x.updatedAt !== y.updatedAt) return y.updatedAt - x.updatedAt;
+            return y.id - x.id;
+          });
       // [0.5.0 A6] As the app answers: the most recent `limit` chats, 500 when none is given.
       return found.slice(0, typeof a.limit === "number" ? a.limit : 500);
+    }
+    case "set_chat_pinned": {
+      const id = Number(a.chatId);
+      state.pinned[id] = a.pinned ? (state.pinned[id] ?? Date.now()) : null;
+      return null;
     }
     case "count_chats":
       // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).

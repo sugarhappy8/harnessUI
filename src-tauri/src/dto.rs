@@ -6,7 +6,7 @@ use agent::media::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use store::{ChatId, MessageId, ProviderId};
+use store::{ChatId, MessageId, ProjectId, ProviderId};
 
 use models::gen_catalog::GenRole;
 use models::sd::detect::SdVersion;
@@ -27,6 +27,8 @@ pub struct ChatSummaryDto {
     pub title: String,
     pub updated_at: i64,
     pub snippet: Option<String>,
+    pub pinned_at: Option<i64>,
+    pub project_id: Option<ProjectId>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +66,8 @@ pub struct ChatDto {
     /// owner's computers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computer: Option<ChatComputerMarkDto>,
+    /// [0.6.5 C3] The project this chat belongs to, if any.
+    pub project_id: Option<ProjectId>,
 }
 
 /// [0.6.0 CN1.8b] The paired computer running a chat's model (for the chat header chip).

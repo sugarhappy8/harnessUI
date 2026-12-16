@@ -182,10 +182,19 @@ pub struct ApprovedFolder {
     pub id: FolderId,
     /// The folder, as the user approved it (canonicalised by the caller).
     pub path: String,
-    /// `None` for a global folder, otherwise the chat it is approved for.
+    /// The chat it is approved for, if chat-scoped.
     pub chat_id: Option<ChatId>,
+    /// The project it is approved for, if project-scoped.
+    pub project_id: Option<crate::ids::ProjectId>,
     /// Unix ms.
     pub created_at: i64,
+}
+
+impl ApprovedFolder {
+    /// True for a folder approved for every chat (neither chat-scoped nor project-scoped).
+    pub fn is_global(&self) -> bool {
+        self.chat_id.is_none() && self.project_id.is_none()
+    }
 }
 
 fn folder_from_row(r: &Row<'_>) -> rusqlite::Result<ApprovedFolder> {
@@ -193,7 +202,8 @@ fn folder_from_row(r: &Row<'_>) -> rusqlite::Result<ApprovedFolder> {
         id: r.get(0)?,
         path: r.get(1)?,
         chat_id: r.get(2)?,
-        created_at: r.get(3)?,
+        project_id: r.get(3)?,
+        created_at: r.get(4)?,
     })
 }
 
@@ -210,7 +220,7 @@ fn add_approved_folder(
     }
     let existing: Option<FolderId> = conn
         .query_row(
-            "SELECT id FROM approved_folders WHERE path = ?1 AND chat_id IS ?2",
+            "SELECT id FROM approved_folders WHERE path = ?1 AND chat_id IS ?2 AND project_id IS NULL",
             params![path, chat],
             |r| r.get(0),
         )
@@ -219,15 +229,25 @@ fn add_approved_folder(
         return Ok(id);
     }
     conn.execute(
-        "INSERT INTO approved_folders (path, chat_id, created_at) VALUES (?1, ?2, ?3)",
+        "INSERT INTO approved_folders (path, chat_id, project_id, created_at) VALUES (?1, ?2, NULL, ?3)",
         params![path, chat, now_ms()],
     )?;
     Ok(FolderId(conn.last_insert_rowid()))
 }
 
 fn list_approved_folders(conn: &Connection) -> Result<Vec<ApprovedFolder>, StoreError> {
-    let mut stmt = conn
-        .prepare_cached("SELECT id, path, chat_id, created_at FROM approved_folders ORDER BY id")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, path, chat_id, project_id, created_at FROM approved_folders ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], folder_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn global_approved_folders(conn: &Connection) -> Result<Vec<ApprovedFolder>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, path, chat_id, project_id, created_at FROM approved_folders \
+         WHERE chat_id IS NULL AND project_id IS NULL ORDER BY id",
+    )?;
     let rows = stmt.query_map([], folder_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -237,8 +257,11 @@ fn approved_folders_for_chat(
     chat: ChatId,
 ) -> Result<Vec<ApprovedFolder>, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, path, chat_id, created_at FROM approved_folders \
-         WHERE chat_id IS NULL OR chat_id = ?1 ORDER BY id",
+        "SELECT id, path, chat_id, project_id, created_at FROM approved_folders \
+         WHERE (chat_id IS NULL AND project_id IS NULL) \
+            OR chat_id = ?1 \
+            OR project_id = (SELECT project_id FROM chats WHERE id = ?1) \
+         ORDER BY id",
     )?;
     let rows = stmt.query_map([chat], folder_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -580,12 +603,17 @@ impl Store {
             .await
     }
 
-    /// Every approved folder, global and per chat.
+    /// Every approved folder, global, per project, and per chat.
     pub async fn list_approved_folders(&self) -> Result<Vec<ApprovedFolder>, StoreError> {
         self.call(|c| list_approved_folders(c)).await
     }
 
-    /// The folders that apply to a chat: the global ones plus the chat's own.
+    /// Folders approved for every chat (neither chat-scoped nor project-scoped).
+    pub async fn global_approved_folders(&self) -> Result<Vec<ApprovedFolder>, StoreError> {
+        self.call(|c| global_approved_folders(c)).await
+    }
+
+    /// The folders that apply to a chat: the global ones, its project's folder, and its own.
     pub async fn approved_folders_for_chat(
         &self,
         chat_id: ChatId,

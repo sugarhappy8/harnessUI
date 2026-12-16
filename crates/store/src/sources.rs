@@ -17,7 +17,23 @@ use serde::{Deserialize, Serialize};
 use crate::Store;
 use crate::chats::ensure_chat;
 use crate::error::StoreError;
-use crate::ids::{ChatId, now_ms};
+use crate::ids::{ChatId, now_ms, sql_enum};
+
+sql_enum!(
+    /// Where a source came from (web search vs local library, 0.6.5 C1.3).
+    SourceKind, "source kind" {
+        /// A web page returned by search or `read_source`.
+        Web => "web",
+        /// A passage from the user's local document library (`Ask my folder`).
+        Library => "library",
+    }
+);
+
+impl Default for SourceKind {
+    fn default() -> Self {
+        Self::Web
+    }
+}
 
 /// What stands between two parts of an excerpt that were not next to each other on the
 /// page. New text is added to a stored excerpt with it.
@@ -43,11 +59,11 @@ pub const EXCERPT_FULL_NOTE: &str = "[More of this page was read than is kept he
 /// One hit of a search, as it was given to the model.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NewSource {
-    /// The page's address, without a fragment.
+    /// The page's address, without a fragment (or `library:<doc_id>#<ordinal>`).
     pub url: String,
-    /// Its title.
+    /// Its title (or file name for library sources).
     pub title: String,
-    /// The host, without `www.`.
+    /// The host, without `www.` (or folder name for library sources).
     pub site: String,
     /// The search service's summary.
     pub snippet: String,
@@ -61,6 +77,12 @@ pub struct NewSource {
     pub version_note: Option<String>,
     /// When the page was read, in Unix ms. `None` when it was not read.
     pub fetched_at: Option<i64>,
+    /// Whether this source is from the web or the local library.
+    pub kind: SourceKind,
+    /// Row id in `library_chunks` for library sources.
+    pub chunk_id: Option<i64>,
+    /// 1-based page number for paginated library documents (e.g. PDFs).
+    pub page: Option<u32>,
 }
 
 /// A row of `sources`.
@@ -95,10 +117,16 @@ pub struct Source {
     pub fetched_at: Option<i64>,
     /// When the source was first found, in Unix ms.
     pub created_at: i64,
+    /// Whether this source is from the web or the local library.
+    pub kind: SourceKind,
+    /// Row id in `library_chunks` for library sources.
+    pub chunk_id: Option<i64>,
+    /// 1-based page number for paginated library documents.
+    pub page: Option<u32>,
 }
 
 const COLUMNS: &str = "id, chat_id, n, url, title, site, snippet, excerpt, content_sha256, \
-                       official, version_note, query, fetched_at, created_at";
+                       official, version_note, query, fetched_at, created_at, kind, chunk_id, page";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Source> {
     Ok(Source {
@@ -116,6 +144,9 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Source> {
         query: r.get(11)?,
         fetched_at: r.get(12)?,
         created_at: r.get(13)?,
+        kind: r.get(14)?,
+        chunk_id: r.get(15)?,
+        page: r.get(16)?,
     })
 }
 
@@ -249,10 +280,13 @@ fn record(
                 } else {
                     known.title.clone()
                 };
+                let chunk_id = hit.chunk_id.or(known.chunk_id);
+                let page = hit.page.or(known.page);
                 tx.execute(
                     "UPDATE sources SET title = ?1, snippet = ?2, excerpt = ?3, query = ?4, \
-                     official = ?5, version_note = ?6, content_sha256 = ?7, fetched_at = ?8 \
-                     WHERE id = ?9",
+                     official = ?5, version_note = ?6, content_sha256 = ?7, fetched_at = ?8, \
+                     chunk_id = ?9, page = ?10 \
+                     WHERE id = ?11",
                     params![
                         title,
                         snippet,
@@ -262,6 +296,8 @@ fn record(
                         version_note.or(known.version_note),
                         hash,
                         fetched_at,
+                        chunk_id,
+                        page,
                         known.id
                     ],
                 )?;
@@ -273,8 +309,9 @@ fn record(
                 }
                 tx.execute(
                     "INSERT INTO sources (chat_id, n, url, title, site, snippet, excerpt, \
-                     content_sha256, official, version_note, query, fetched_at, created_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                     content_sha256, official, version_note, query, fetched_at, created_at, \
+                     kind, chunk_id, page) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     params![
                         chat,
                         next,
@@ -294,7 +331,10 @@ fn record(
                         version_note,
                         query,
                         hit.fetched_at,
-                        now
+                        now,
+                        hit.kind,
+                        hit.chunk_id,
+                        hit.page
                     ],
                 )?;
                 numbers.push(next);
