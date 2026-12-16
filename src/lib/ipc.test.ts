@@ -494,6 +494,119 @@ describe("Wave 2 commands (0.6.5 C2 step 2, B8)", () => {
   });
 });
 
+describe("Wave 3 commands (0.6.5 C5, C3)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes saved prompt, MCP prompt/resource, and project commands with expected payloads", async () => {
+    const mod = await import("./ipc");
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listSavedPrompts();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_saved_prompts");
+
+    const prompt = {
+      id: "",
+      name: "Translate",
+      text: "Translate to {language}:",
+      modelRef: null,
+      systemPrompt: null,
+      tools: null,
+      starterKey: null,
+    };
+    core.invoke.mockResolvedValueOnce({ ...prompt, id: "sp_1" });
+    await mod.saveSavedPrompt(prompt);
+    expect(core.invoke).toHaveBeenLastCalledWith("save_saved_prompt", { prompt });
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.deleteSavedPrompt("sp_1");
+    expect(core.invoke).toHaveBeenLastCalledWith("delete_saved_prompt", { id: "sp_1" });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.restoreStarterPrompts();
+    expect(core.invoke).toHaveBeenLastCalledWith("restore_starter_prompts");
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listPromptTools();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_prompt_tools");
+
+    core.invoke.mockResolvedValueOnce({ id: 9 });
+    await mod.startChatWithPrompt("sp_1");
+    expect(core.invoke).toHaveBeenLastCalledWith("start_chat_with_prompt", { id: "sp_1" });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listMcpPrompts();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_mcp_prompts");
+
+    core.invoke.mockResolvedValueOnce({ previewId: "p1", server: "s", name: "n", text: "t", truncated: false });
+    await mod.previewMcpPrompt("s", "n", { k: "v" });
+    expect(core.invoke).toHaveBeenLastCalledWith("preview_mcp_prompt", { server: "s", name: "n", arguments: { k: "v" } });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listMcpResources("guide");
+    expect(core.invoke).toHaveBeenLastCalledWith("list_mcp_resources", { query: "guide" });
+
+    core.invoke.mockResolvedValueOnce({ previewId: "p2", server: "s", name: "u", text: "t", truncated: false });
+    await mod.previewMcpResource("s", "docs://u");
+    expect(core.invoke).toHaveBeenLastCalledWith("preview_mcp_resource", { server: "s", uri: "docs://u" });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listProjects();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_projects");
+
+    core.invoke.mockResolvedValueOnce({ id: 1, name: "Book" });
+    await mod.createProject("Book");
+    expect(core.invoke).toHaveBeenLastCalledWith("create_project", { name: "Book" });
+
+    core.invoke.mockResolvedValueOnce({ id: 1, name: "Novel" });
+    await mod.updateProject(1, { name: "Novel", ownLibrary: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("update_project", {
+      id: 1,
+      patch: { name: "Novel", ownLibrary: true },
+    });
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.deleteProject(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("delete_project", { id: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 3, projectId: 1 });
+    await mod.setChatProject(3, 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_project", { chatId: 3, projectId: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 1, folder: "/book" });
+    await mod.approveProjectFolder(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("approve_project_folder", { id: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 1, folder: null });
+    await mod.removeProjectFolder(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("remove_project_folder", { id: 1 });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listProjectTools(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_project_tools", { projectId: 1 });
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.setProjectTools(1, ["read_file"]);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_project_tools", { projectId: 1, enabled: ["read_file"] });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listChats(null, 500, 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: null, limit: 500, projectId: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 10 });
+    await mod.createChat("local:/a.gguf", 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("create_chat", { modelRef: "local:/a.gguf", projectId: 1 });
+
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValueOnce(unlisten);
+    await mod.onProjectsChanged(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("projects-changed", expect.any(Function));
+  });
+});
+
+
 
 
 

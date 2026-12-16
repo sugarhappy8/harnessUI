@@ -119,7 +119,10 @@ mod tests {
         assert!(plain_setting_ok(settings::REMOTE_CONTEXT_LENGTH, "16384"));
         assert!(!plain_setting_ok(settings::REMOTE_CONTEXT_LENGTH, "null"));
         assert!(!plain_setting_ok(settings::REMOTE_CONTEXT_LENGTH, "0"));
-        assert!(!plain_setting_ok(settings::REMOTE_CONTEXT_LENGTH, r#""bad""#));
+        assert!(!plain_setting_ok(
+            settings::REMOTE_CONTEXT_LENGTH,
+            r#""bad""#
+        ));
 
         assert!(plain_setting_ok(settings::NOTIFICATIONS, "true"));
         assert!(plain_setting_ok(settings::NOTIFICATIONS, "false"));

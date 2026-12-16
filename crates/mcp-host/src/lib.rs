@@ -25,6 +25,7 @@ mod http;
 // WP9b).
 pub mod managed;
 pub mod names;
+pub mod prompts;
 mod result;
 pub mod schema;
 pub mod secrets;
@@ -50,6 +51,11 @@ pub use http::{CONNECT_TIMEOUT, MAX_SSE_EVENT_BYTES};
 pub use managed::{
     CANCEL_GRACE, CallOutcome, MAX_CALL_FACTOR, ManagedServer, ManagedSpec, STOP_AFTER_CANCEL,
     StopOutcome, ToolAllowList,
+};
+pub use prompts::{
+    MAX_ITEMS_PER_SERVER, MAX_LIST_DESCRIPTION_CHARS, MAX_LIST_NAME_CHARS, MAX_LIST_PAGES,
+    MAX_PREVIEW_BYTES, MAX_PROMPT_ARG_CHARS, MAX_PROMPT_ARGS, McpPrompt, McpPromptArg,
+    McpPromptResult, McpResource, McpResourceResult, PROMPT_CALL_TIMEOUT,
 };
 pub use result::MAX_RESULT_BYTES;
 pub use schema::{CompiledSchema, SchemaError, canonical_json, simplify_for_llama};

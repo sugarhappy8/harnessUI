@@ -1,5 +1,6 @@
-import { Braces, FileText } from "lucide-react";
-import type { MentionHit, MentionInput } from "../lib/types";
+import { Braces, FileText, Plug } from "lucide-react";
+import type { McpResourceInfo, MentionHit, MentionInput } from "../lib/types";
+import { COMPOSER_ACTION_WORDS } from "../lib/words";
 
 /** A mention chosen in the picker: its text in the message and what the app reads. */
 export interface MentionChip {
@@ -82,16 +83,20 @@ function fileOf(hit: MentionHit): string {
 
 export const optionId = (listId: string, i: number) => `${listId}-option-${i}`;
 
-/** The list of files and definitions shown above the message box while an `@` is typed. */
+/** The list of files, definitions, and MCP text resources shown above the message box while an `@` is typed. */
 export function MentionPicker(props: {
   id: string;
   hits: MentionHit[];
+  mcpResources?: readonly McpResourceInfo[];
   active: number;
   indexing: boolean;
   onChoose: (hit: MentionHit) => void;
+  onChooseResource?: (resource: McpResourceInfo) => void;
   onHover: (index: number) => void;
 }) {
-  if (props.hits.length === 0) {
+  const resources = props.mcpResources ?? [];
+  const total = props.hits.length + resources.length;
+  if (total === 0) {
     return (
       <div
         role="status"
@@ -144,6 +149,40 @@ export function MentionPicker(props: {
           </li>
         );
       })}
+      {resources.length > 0 && (
+        <>
+          <li
+            role="presentation"
+            aria-hidden
+            className="px-3 pt-1.5 pb-0.5 text-[0.6875rem] font-medium tracking-wide text-fg-muted uppercase"
+          >
+            {COMPOSER_ACTION_WORDS.mcpResourcesGroup}
+          </li>
+          {resources.map((res, rIndex) => {
+            const i = props.hits.length + rIndex;
+            const selected = i === props.active;
+            const label = res.name || res.uri;
+            return (
+              <li
+                key={`mcp:${res.server}:${res.uri}`}
+                id={optionId(props.id, i)}
+                role="option"
+                aria-selected={selected}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => props.onHover(i)}
+                onClick={() => props.onChooseResource?.(res)}
+                className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm ${
+                  selected ? "bg-bg-muted" : "hover:bg-bg-subtle"
+                }`}
+              >
+                <Plug size={13} className="shrink-0 text-accent" aria-hidden />
+                <span className="truncate text-xs font-medium">{label}</span>
+                <span className="ml-auto truncate text-xs text-fg-muted">{res.server}</span>
+              </li>
+            );
+          })}
+        </>
+      )}
     </ul>
   );
 }

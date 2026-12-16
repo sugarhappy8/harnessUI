@@ -176,9 +176,7 @@ pub fn is_sha256_hex(s: &str) -> bool {
 
 /// Returns `true` if `s` is 1..=64 ASCII letters, digits, or dashes.
 pub fn is_voice_or_clip_stem(s: &str) -> bool {
-    (1..=64).contains(&s.len())
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// Returns `true` if `s` looks like `YYYY-MM` (4 digits, `-`, 01..=12).
@@ -191,7 +189,10 @@ pub fn is_year_month(s: &str) -> bool {
     if !digits {
         return false;
     }
-    matches!(&s[5..], "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12")
+    matches!(
+        &s[5..],
+        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
+    )
 }
 
 /// Returns `true` if `part` is a Windows reserved device name (with or without an extension).
@@ -299,13 +300,17 @@ pub fn validate_entry_shape(
                 return Err(format!("invalid attachment name: {name:?}"));
             }
             if stem != sha256 {
-                return Err(format!("attachment name does not match manifest sha256: {name:?}"));
+                return Err(format!(
+                    "attachment name does not match manifest sha256: {name:?}"
+                ));
             }
             Ok(())
         }
         ["gallery", rest @ ..] => {
             if !includes_gallery {
-                return Err(format!("gallery entry present while includes_gallery is false: {name:?}"));
+                return Err(format!(
+                    "gallery entry present while includes_gallery is false: {name:?}"
+                ));
             }
             if rest.is_empty() || rest.len() > 8 {
                 return Err(format!("invalid gallery path depth: {name:?}"));
@@ -323,7 +328,9 @@ pub fn validate_entry_shape(
                     return Err(format!("invalid gallery ref name: {name:?}"));
                 }
                 if stem != sha256 {
-                    return Err(format!("gallery ref name does not match manifest sha256: {name:?}"));
+                    return Err(format!(
+                        "gallery ref name does not match manifest sha256: {name:?}"
+                    ));
                 }
             }
             Ok(())
@@ -500,7 +507,10 @@ pub fn validate_archive(path: &Path, allow_too_new: bool) -> Result<VerifiedArch
         }
         validate_entry_shape(&mf.name, &mf.sha256, manifest.includes_gallery)
             .map_err(InspectError::Broken)?;
-        if manifest_by_name.insert(mf.name.clone(), mf.clone()).is_some() {
+        if manifest_by_name
+            .insert(mf.name.clone(), mf.clone())
+            .is_some()
+        {
             return Err(InspectError::Broken(format!(
                 "duplicate manifest entry {:?}",
                 mf.name
@@ -629,7 +639,11 @@ mod tests {
         let ref_name = format!("gallery/refs/{ref_sha}.png");
         let manifest = good_manifest(
             vec![
-                ManifestFile { name: "app.db".into(), size: db.len() as u64, sha256: sha(db) },
+                ManifestFile {
+                    name: "app.db".into(),
+                    size: db.len() as u64,
+                    sha256: sha(db),
+                },
                 ManifestFile {
                     name: "voice/voices/v1/reference.wav".into(),
                     size: voice.len() as u64,
@@ -640,7 +654,11 @@ mod tests {
                     size: clip.len() as u64,
                     sha256: sha(clip),
                 },
-                ManifestFile { name: att_name.clone(), size: att.len() as u64, sha256: att_sha },
+                ManifestFile {
+                    name: att_name.clone(),
+                    size: att.len() as u64,
+                    sha256: att_sha,
+                },
                 ManifestFile {
                     name: "gallery/2026-12/out.png".into(),
                     size: 3,
@@ -651,7 +669,11 @@ mod tests {
                     size: 2,
                     sha256: sha(b"th"),
                 },
-                ManifestFile { name: ref_name.clone(), size: ref_img.len() as u64, sha256: ref_sha },
+                ManifestFile {
+                    name: ref_name.clone(),
+                    size: ref_img.len() as u64,
+                    sha256: ref_sha,
+                },
             ],
             true,
         );
@@ -692,7 +714,11 @@ mod tests {
             (FORMAT_VERSION + 1, 1),
         ] {
             let mut m = good_manifest(
-                vec![ManifestFile { name: "app.db".into(), size: 2, sha256: sha(b"db") }],
+                vec![ManifestFile {
+                    name: "app.db".into(),
+                    size: 2,
+                    sha256: sha(b"db"),
+                }],
                 false,
             );
             m.format = format;
@@ -732,24 +758,34 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let db = b"db";
         let m = good_manifest(
-            vec![ManifestFile { name: "app.db".into(), size: 2, sha256: sha(db) }],
+            vec![ManifestFile {
+                name: "app.db".into(),
+                size: 2,
+                sha256: sha(db),
+            }],
             false,
         );
         let mbytes = serde_json::to_vec(&m).unwrap();
 
         // Case twin
         let p = dir.path().join("twin.zip");
-        write_zip(&p, &[("app.db", db), ("APP.DB", db), (MANIFEST_NAME, &mbytes)]);
+        write_zip(
+            &p,
+            &[("app.db", db), ("APP.DB", db), (MANIFEST_NAME, &mbytes)],
+        );
         assert!(matches!(inspect_backup(&p), Err(InspectError::Broken(_))));
 
         // Folder entry
         let p = dir.path().join("dir.zip");
         {
             let mut w = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
-            w.add_directory("voice/", SimpleFileOptions::default()).unwrap();
-            w.start_file("app.db", SimpleFileOptions::default()).unwrap();
+            w.add_directory("voice/", SimpleFileOptions::default())
+                .unwrap();
+            w.start_file("app.db", SimpleFileOptions::default())
+                .unwrap();
             w.write_all(db).unwrap();
-            w.start_file(MANIFEST_NAME, SimpleFileOptions::default()).unwrap();
+            w.start_file(MANIFEST_NAME, SimpleFileOptions::default())
+                .unwrap();
             w.write_all(&mbytes).unwrap();
             w.finish().unwrap();
         }
@@ -759,10 +795,13 @@ mod tests {
         let p = dir.path().join("link.zip");
         {
             let mut w = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
-            w.add_symlink("voice/link", "/etc/passwd", SimpleFileOptions::default()).unwrap();
-            w.start_file("app.db", SimpleFileOptions::default()).unwrap();
+            w.add_symlink("voice/link", "/etc/passwd", SimpleFileOptions::default())
+                .unwrap();
+            w.start_file("app.db", SimpleFileOptions::default())
+                .unwrap();
             w.write_all(db).unwrap();
-            w.start_file(MANIFEST_NAME, SimpleFileOptions::default()).unwrap();
+            w.start_file(MANIFEST_NAME, SimpleFileOptions::default())
+                .unwrap();
             w.write_all(&mbytes).unwrap();
             w.finish().unwrap();
         }
@@ -788,7 +827,13 @@ mod tests {
             sha256: sha(b"v"),
         });
         let p = dir.path().join("missing.zip");
-        write_zip(&p, &[("app.db", db), (MANIFEST_NAME, &serde_json::to_vec(&m2).unwrap())]);
+        write_zip(
+            &p,
+            &[
+                ("app.db", db),
+                (MANIFEST_NAME, &serde_json::to_vec(&m2).unwrap()),
+            ],
+        );
         assert!(matches!(inspect_backup(&p), Err(InspectError::Broken(_))));
 
         // Oversized manifest (> 1 MiB)
@@ -814,12 +859,22 @@ mod tests {
         // includes_gallery = true without gallery_root refused
         let dir = TempDir::new().unwrap();
         let mut m = good_manifest(
-            vec![ManifestFile { name: "app.db".into(), size: 2, sha256: sha(b"db") }],
+            vec![ManifestFile {
+                name: "app.db".into(),
+                size: 2,
+                sha256: sha(b"db"),
+            }],
             true,
         );
         m.gallery_root = None;
         let p = dir.path().join("nogroot.zip");
-        write_zip(&p, &[("app.db", b"db"), (MANIFEST_NAME, &serde_json::to_vec(&m).unwrap())]);
+        write_zip(
+            &p,
+            &[
+                ("app.db", b"db"),
+                (MANIFEST_NAME, &serde_json::to_vec(&m).unwrap()),
+            ],
+        );
         assert!(matches!(inspect_backup(&p), Err(InspectError::Broken(_))));
     }
 
@@ -851,7 +906,10 @@ mod tests {
         let st = BackupState::default();
         let t0 = Instant::now();
         let tok = st.issue_token(PathBuf::from("/tmp/a.zip"), t0);
-        assert_eq!(st.resolve_token(&tok, t0).unwrap(), PathBuf::from("/tmp/a.zip"));
+        assert_eq!(
+            st.resolve_token(&tok, t0).unwrap(),
+            PathBuf::from("/tmp/a.zip")
+        );
         assert!(st.resolve_token("wrong", t0).is_err());
         assert!(
             st.resolve_token(&tok, t0 + TOKEN_TTL + std::time::Duration::from_secs(1))

@@ -9,11 +9,13 @@ import {
   CHAT_WORDS,
   COMPOSER_WORDS,
   EXPORT_WORDS,
+  PROJECT_WORDS,
   THINKING_HEADER,
   retryCanWork,
   switchWaitingReason,
 } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
+import { useProjects } from "../store/projects";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
@@ -305,6 +307,20 @@ export function ChatView(
   const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const projects = useProjects((s) => s.projects);
+  const activeProject =
+    detail?.chat.projectId != null ? (projects.find((p) => p.id === detail.chat.projectId) ?? null) : null;
+  // [0.6.5 B14.2] Composer's "+" menu and "/" list open the instructions dialog via this event.
+  useEffect(() => {
+    const onOpenInstructions = (event: Event) => {
+      const targetId = (event as CustomEvent<unknown>).detail;
+      if (detail && (targetId === detail.chat.id || targetId == null)) {
+        setPromptOpen(true);
+      }
+    };
+    window.addEventListener("app:open-chat-instructions", onOpenInstructions);
+    return () => window.removeEventListener("app:open-chat-instructions", onOpenInstructions);
+  }, [detail]);
   // [0.3.0 W4] Reading aloud follows the chat: the reply being written, with *Read replies
   // aloud* on, and what stops reading (a new send, Stop, another chat, leaving the chat).
   useEffect(() => followReplies(), []);
@@ -693,6 +709,19 @@ export function ChatView(
     </Tip>
   );
 
+  const projectLink = activeProject && (
+    <button
+      type="button"
+      data-project-link={activeProject.id}
+      onClick={() => useProjects.getState().openEditDialog(activeProject.id)}
+      title={PROJECT_WORDS.editProject}
+      className={`${HEADER_CONTROL} max-w-[10rem] px-2 text-xs text-fg-muted hover:text-fg`}
+    >
+      <span className="truncate">{visiblePath(activeProject.name)}</span>
+      <span aria-hidden>›</span>
+    </button>
+  );
+
   return (
     <main className="studio-page flex min-w-0 flex-1 flex-col">
       {!wide ? (
@@ -702,6 +731,7 @@ export function ChatView(
           className="glass @container z-10 flex flex-wrap items-center gap-1 border-b border-border px-3 py-2"
         >
           {showChatsButton}
+          {projectLink}
           {detail ? (
             <>
               {/* [0.5.0 B1.1] Reserve room for ModelPicker (min 9.75rem) plus the compact status
@@ -810,6 +840,7 @@ export function ChatView(
             data-model-line
             className="flex items-center gap-x-1.5 gap-y-1 has-[[data-lines-below]]:items-start @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
           >
+            {projectLink}
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />
             <ComputerChip computer={detail?.chat.computer} />
@@ -1204,7 +1235,9 @@ export function ChatView(
         talkChatFix={talkChatFix}
         picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
-        onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
+        onSend={(t, images, documents, mentions, mcpItems) =>
+          send(t, undefined, images, documents, mentions, undefined, mcpItems)
+        }
         onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
       />
       <SystemPromptDialog

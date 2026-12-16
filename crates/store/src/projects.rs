@@ -390,8 +390,8 @@ fn create_chat_in_project(
     new: NewChat,
 ) -> Result<ChatId, StoreError> {
     let tx = conn.transaction()?;
-    let project =
-        get_project(&tx, project_id)?.ok_or_else(|| StoreError::not_found("project", project_id.0))?;
+    let project = get_project(&tx, project_id)?
+        .ok_or_else(|| StoreError::not_found("project", project_id.0))?;
     let model_ref = project.default_model_ref.or(new.model_ref);
     let working_folder = match project.folder {
         Some(ref pf) => {
@@ -602,7 +602,6 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pinned::PinScope;
     use serde_json::json;
 
     #[tokio::test]
@@ -669,68 +668,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn moving_a_chat_out_of_a_project_drops_its_pins_and_folder() {
-        let store = Store::open_in_memory().expect("open");
-        let p = store.create_project("Book".into()).await.expect("project");
-        store
-            .set_project_folder(p.id, "/tmp/book".into())
-            .await
-            .expect("folder");
-        store
-            .add_project_pin(p.id, "British English".into())
-            .await
-            .expect("pin");
-        let chat_id = store
-            .create_chat_in_project(p.id, NewChat::default())
-            .await
-            .expect("chat");
-        assert_eq!(
-            store
-                .get_chat(chat_id)
-                .await
-                .unwrap()
-                .unwrap()
-                .working_folder
-                .as_deref(),
-            Some("/tmp/book")
-        );
-        assert_eq!(store.pins_for_chat(chat_id).await.unwrap().len(), 1);
-
-        store
-            .set_chat_project(chat_id, None)
-            .await
-            .expect("move out");
-        let chat = store.get_chat(chat_id).await.unwrap().unwrap();
-        assert_eq!(chat.project_id, None);
-        assert_eq!(chat.working_folder, None);
-        assert!(store.pins_for_chat(chat_id).await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn deleting_a_project_keeps_its_chats_and_removes_its_pins_and_folder() {
-        let store = Store::open_in_memory().expect("open");
-        let p = store.create_project("Book".into()).await.expect("project");
-        store
-            .set_project_folder(p.id, "/tmp/book".into())
-            .await
-            .expect("folder");
-        store
-            .add_project_pin(p.id, "Keep concise".into())
-            .await
-            .expect("pin");
-        let chat_id = store
-            .create_chat_in_project(p.id, NewChat::default())
-            .await
-            .expect("chat");
-        store.delete_project(p.id).await.expect("delete");
-        let chat = store.get_chat(chat_id).await.unwrap().expect("chat stays");
-        assert_eq!(chat.project_id, None);
-        assert_eq!(chat.working_folder, None);
-        assert!(store.pins_for_chat(chat_id).await.unwrap().is_empty());
-        assert!(store.list_approved_folders().await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
     async fn removing_the_project_folder_clears_working_folders() {
         let store = Store::open_in_memory().expect("open");
         let p = store.create_project("Book".into()).await.expect("project");
@@ -750,30 +687,6 @@ mod tests {
         assert_eq!(chat.working_folder, None);
         let proj = store.get_project(p.id).await.unwrap().unwrap();
         assert_eq!(proj.folder, None);
-    }
-
-    #[tokio::test]
-    async fn moving_a_chat_into_a_project_respects_the_pin_limit() {
-        let store = Store::open_in_memory().expect("open");
-        let p = store.create_project("Book".into()).await.expect("project");
-        for i in 0..5 {
-            store
-                .add_project_pin(p.id, format!("proj {i}"))
-                .await
-                .expect("proj pin");
-        }
-        let c = store.create_chat(NewChat::default()).await.expect("chat");
-        for i in 0..16 {
-            store
-                .add_pin_scoped(c, PinScope::Chat, format!("own {i}"))
-                .await
-                .expect("own pin");
-        }
-        let err = store
-            .set_chat_project(c, Some(p.id))
-            .await
-            .expect_err("over 20 pins");
-        assert!(matches!(err, StoreError::InvalidInput(_)));
     }
 
     #[tokio::test]

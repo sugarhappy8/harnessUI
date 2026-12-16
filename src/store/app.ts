@@ -14,6 +14,7 @@ import type {
   ErrorInfo,
   DocumentInput,
   ImageInput,
+  McpSendItem,
   MentionInput,
   ModelOption,
   RuntimeStatus,
@@ -136,6 +137,8 @@ interface AppState {
     mentions?: MentionInput[],
     /** [0.0.7 P6] Edit and resend: the attachments of the edited message the new one keeps. */
     copyAttachments?: ipc.CopyAttachments,
+    /** [0.6.5 C5.4b] Previewed MCP prompts and resources attached to this message. */
+    mcpItems?: McpSendItem[],
   ) => Promise<boolean>;
   /** Writes the reply again: to the message `messageId` answers, or [0.3.0 F3] to `messageId`
    *  itself when it is the person's own (the app answers the last message of the person's at or
@@ -680,7 +683,7 @@ export const useApp = create<AppState>((set, get) => {
       await get().refreshChats();
     },
 
-    send: async (text, parentId, images, documents, mentions, copyAttachments) => {
+    send: async (text, parentId, images, documents, mentions, copyAttachments, mcpItems) => {
       // [0.0.7 P6a review] The app writes one reply at a time: while one runs (also one this
       // window did not start), a send would only be refused, and must leave that reply's view,
       // its chat's notice and the error line as they are.
@@ -722,7 +725,7 @@ export const useApp = create<AppState>((set, get) => {
         const run = async () => {
           try {
             await ipc.sendMessage(
-              { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments },
+              { chatId: id, text, parentId: parent, images, documents, mentions, copyAttachments, mcpItems },
               (e) => {
                 if (e.type === "started") {
                   started = true;

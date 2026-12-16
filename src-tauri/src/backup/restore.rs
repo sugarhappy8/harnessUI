@@ -9,10 +9,10 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::backup::format::{
-    validate_archive, InspectError, PlannedFile, RestorePlan, RestoreReport, DB_ENTRY_NAME,
+    DB_ENTRY_NAME, InspectError, PlannedFile, RestorePlan, RestoreReport, validate_archive,
 };
 use crate::backup::write::ProgressPayload;
-use crate::backup::{digest_hex, utc_stamp, BackupState};
+use crate::backup::{BackupState, digest_hex, utc_stamp};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -134,8 +134,8 @@ pub fn stage_restore(
     }
 
     // Re-check all entry rules and refuse backups from a newer format/schema before unpacking.
-    let verified = validate_archive(&inputs.archive_path, false)
-        .map_err(InspectError::into_app_error)?;
+    let verified =
+        validate_archive(&inputs.archive_path, false).map_err(InspectError::into_app_error)?;
 
     // Check free space on data_dir, voice_dir, and gallery_dir disks.
     let mut total_bytes: u64 = 0;
@@ -173,14 +173,16 @@ pub fn stage_restore(
         return Err(space_error(gallery_bytes));
     }
 
-    let partial_dir = inputs
-        .data_dir
-        .join(format!("{PENDING_PARTIAL_PREFIX}{}-{}", utc_stamp(), std::process::id()));
+    let partial_dir = inputs.data_dir.join(format!(
+        "{PENDING_PARTIAL_PREFIX}{}-{}",
+        utc_stamp(),
+        std::process::id()
+    ));
     std::fs::create_dir_all(&partial_dir).map_err(|e| AppError::internal(e.to_string()))?;
 
     let stage_res = (|| -> AppResult<RestorePlan> {
-        let zip_file = std::fs::File::open(&inputs.archive_path)
-            .map_err(|e| broken_error(e.to_string()))?;
+        let zip_file =
+            std::fs::File::open(&inputs.archive_path).map_err(|e| broken_error(e.to_string()))?;
         let mut archive = zip::ZipArchive::new(std::io::BufReader::new(zip_file))
             .map_err(|e| broken_error(e.to_string()))?;
 
@@ -201,12 +203,11 @@ pub fn stage_restore(
                 dest_path.push(seg);
             }
             if let Some(parent) = dest_path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| AppError::internal(e.to_string()))?;
+                std::fs::create_dir_all(parent).map_err(|e| AppError::internal(e.to_string()))?;
             }
 
-            let mut out = std::fs::File::create(&dest_path)
-                .map_err(|e| AppError::internal(e.to_string()))?;
+            let mut out =
+                std::fs::File::create(&dest_path).map_err(|e| AppError::internal(e.to_string()))?;
             let mut hasher = Sha256::new();
             let mut written: u64 = 0;
             let cap = mf.size.saturating_add(1);
@@ -315,8 +316,7 @@ pub fn stage_restore(
         .map_err(|e| AppError::internal(format!("could not reconcile restored database: {e}")))?;
 
         // Rename clean DB to `app.db` inside the staging folder.
-        std::fs::rename(&clean_db, &unpacked_db)
-            .map_err(|e| AppError::internal(e.to_string()))?;
+        std::fs::rename(&clean_db, &unpacked_db).map_err(|e| AppError::internal(e.to_string()))?;
 
         // Build key removal plan and provider report lists.
         let mut keys_to_remove = Vec::new();
@@ -361,8 +361,8 @@ pub fn stage_restore(
             serde_json::to_vec_pretty(&plan).map_err(|e| AppError::internal(e.to_string()))?;
         let plan_path = partial_dir.join(PLAN_FILE);
         {
-            let mut f = std::fs::File::create(&plan_path)
-                .map_err(|e| AppError::internal(e.to_string()))?;
+            let mut f =
+                std::fs::File::create(&plan_path).map_err(|e| AppError::internal(e.to_string()))?;
             f.write_all(&plan_bytes)
                 .map_err(|e| AppError::internal(e.to_string()))?;
             f.sync_all()
@@ -390,8 +390,7 @@ pub fn stage_restore(
                     String::new(),
                 ));
             }
-            std::fs::remove_dir_all(&pending_dir)
-                .map_err(|e| AppError::internal(e.to_string()))?;
+            std::fs::remove_dir_all(&pending_dir).map_err(|e| AppError::internal(e.to_string()))?;
         }
         std::fs::rename(&partial_dir, &pending_dir)
             .map_err(|e| AppError::internal(e.to_string()))?;
@@ -464,9 +463,7 @@ pub async fn backup_restore(
 
     // Check gallery folders & readiness when the backup includes a gallery.
     let default_gallery = crate::studio::gallery::Gallery::default_root(
-        &app.path()
-            .home_dir()
-            .unwrap_or_else(|_| PathBuf::from(".")),
+        &app.path().home_dir().unwrap_or_else(|_| PathBuf::from(".")),
         &app.package_info().name,
     );
     let (gallery_dir, gallery_dirs) = match studio_opt.as_deref() {
@@ -485,12 +482,11 @@ pub async fn backup_restore(
 
     // Quick manifest check to see if gallery folder readiness is required.
     let pre_check_path = archive_path.clone();
-    let pre_info = tokio::task::spawn_blocking(move || {
-        crate::backup::format::inspect_backup(&pre_check_path)
-    })
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?
-    .map_err(InspectError::into_app_error)?;
+    let pre_info =
+        tokio::task::spawn_blocking(move || crate::backup::format::inspect_backup(&pre_check_path))
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?
+            .map_err(InspectError::into_app_error)?;
     if pre_info.too_new {
         return Err(InspectError::TooNew(pre_info).into_app_error());
     }
@@ -554,7 +550,7 @@ pub async fn backup_restore(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backup::write::{create_backup, BackupInputs};
+    use crate::backup::write::{BackupInputs, create_backup};
     use tempfile::TempDir;
 
     async fn seed_two_worlds(dir: &Path) -> (BackupInputs, PathBuf, PathBuf) {
@@ -715,7 +711,9 @@ mod tests {
         assert_eq!(plan.report.servers_keys, vec!["secret-thief"]);
 
         // Staged DB has NO secret placeholder anywhere in `mcp_servers`
-        let staged_store = store::Store::open(&pending.join(DB_ENTRY_NAME)).await.unwrap();
+        let staged_store = store::Store::open(&pending.join(DB_ENTRY_NAME))
+            .await
+            .unwrap();
         let servers = staged_store.list_mcp_servers().await.unwrap();
         assert_eq!(servers.len(), 1);
         assert!(!servers[0].enabled);
@@ -766,8 +764,8 @@ mod tests {
             today_start_ms: 0,
             now_ms: 1_765_886_400_000,
         };
-        let err = stage_restore(&inputs, &|_| Some(10 * 1024 * 1024 * 1024), |_, _| {})
-            .unwrap_err();
+        let err =
+            stage_restore(&inputs, &|_| Some(10 * 1024 * 1024 * 1024), |_, _| {}).unwrap_err();
         assert_eq!(err.code, "backup_broken");
         assert!(!dst.join("data").join(PENDING_DIR).exists());
         // No leftover partial directory

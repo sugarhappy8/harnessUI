@@ -11,14 +11,14 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
-use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
+use zip::write::SimpleFileOptions;
 
 use crate::backup::format::{
-    is_sha256_hex, is_voice_or_clip_stem, is_year_month, BackupManifest, ManifestFile,
-    ATTACHMENT_EXTS, DB_ENTRY_NAME, FORMAT_VERSION, MANIFEST_NAME, REF_EXTS,
+    ATTACHMENT_EXTS, BackupManifest, DB_ENTRY_NAME, FORMAT_VERSION, MANIFEST_NAME, ManifestFile,
+    REF_EXTS, is_sha256_hex, is_voice_or_clip_stem, is_year_month,
 };
-use crate::backup::{digest_hex, utc_stamp, BackupState};
+use crate::backup::{BackupState, digest_hex, utc_stamp};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -101,10 +101,7 @@ fn regular_inside(candidate: &Path, canonical_root: &Path) -> Option<(PathBuf, u
 
 /// Walks `gallery_dir`, collecting regular non-symlink files while skipping `.partial/` and
 /// `set-aside-*` folders and any hidden segment other than `.thumbs`.
-fn walk_gallery(
-    root: &Path,
-    deadline: Option<Instant>,
-) -> Result<Vec<(String, PathBuf, u64)>, ()> {
+fn walk_gallery(root: &Path, deadline: Option<Instant>) -> Result<Vec<(String, PathBuf, u64)>, ()> {
     if !root.is_dir() {
         return Ok(Vec::new());
     }
@@ -183,11 +180,7 @@ pub fn create_backup(
 ) -> AppResult<BackupResultDto> {
     let backups_dir = inputs.data_dir.join("backups");
     std::fs::create_dir_all(&backups_dir).map_err(|e| AppError::internal(e.to_string()))?;
-    let temp_db = backups_dir.join(format!(
-        ".backup-{}-{}.db",
-        utc_stamp(),
-        std::process::id()
-    ));
+    let temp_db = backups_dir.join(format!(".backup-{}-{}.db", utc_stamp(), std::process::id()));
 
     let partial_zip = {
         let mut os = inputs.target_zip.as_os_str().to_os_string();
@@ -251,9 +244,7 @@ pub fn create_backup(
             let valid_rel = match parts.as_slice() {
                 ["clips", ym, file] => {
                     is_year_month(ym)
-                        && file
-                            .strip_suffix(".wav")
-                            .is_some_and(is_voice_or_clip_stem)
+                        && file.strip_suffix(".wav").is_some_and(is_voice_or_clip_stem)
                 }
                 _ => false,
             };
@@ -567,12 +558,9 @@ pub async fn backup_create(
     if include_gallery {
         forbidden.push(gallery_dir.clone());
     }
-    let target_zip = crate::artifacts::export_target(
-        &chosen_path.to_string_lossy(),
-        "zip",
-        &forbidden,
-    )
-    .map_err(AppError::bad_request)?;
+    let target_zip =
+        crate::artifacts::export_target(&chosen_path.to_string_lossy(), "zip", &forbidden)
+            .map_err(AppError::bad_request)?;
 
     let inputs = BackupInputs {
         db_path: data_dir.join(crate::DATABASE_FILE),
@@ -831,7 +819,8 @@ mod tests {
         create_backup(&inputs, |_, _| {}).expect("create backup with gallery");
         let info2 = inspect_backup(&inputs.target_zip).expect("inspect with gallery");
         assert!(info2.includes_gallery);
-        let mut z2 = zip::ZipArchive::new(std::fs::File::open(&inputs.target_zip).unwrap()).unwrap();
+        let mut z2 =
+            zip::ZipArchive::new(std::fs::File::open(&inputs.target_zip).unwrap()).unwrap();
         let names2: Vec<String> = (0..z2.len())
             .map(|i| z2.by_index_raw(i).unwrap().name().unwrap().into_owned())
             .collect();
@@ -852,7 +841,10 @@ mod tests {
     fn backup_create_is_for_the_main_window_only() {
         assert!(include_str!("../../capabilities/main.json").contains("\"allow-backup-create\""));
         assert!(include_str!("../../capabilities/main.json").contains("\"allow-backup-overview\""));
-        for fn_sig in ["pub async fn backup_overview(", "pub async fn backup_create("] {
+        for fn_sig in [
+            "pub async fn backup_overview(",
+            "pub async fn backup_create(",
+        ] {
             let body = include_str!("write.rs")
                 .split_once(fn_sig)
                 .unwrap()

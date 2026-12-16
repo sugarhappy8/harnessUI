@@ -129,7 +129,10 @@ fn scrub_patterns() -> &'static ScrubPatterns {
         unc_path: Regex::new(r#"\\\\[^\s'"`<>|]+"#).unwrap(),
         home_path: Regex::new(r#"~[\\/][^\s'"`<>|]*"#).unwrap(),
         posix_path: Regex::new(r#"(^|[\s'"`(=:,])/(?:[^\s/'"`<>|]+/)+[^\s'"`<>|]*"#).unwrap(),
-        prefixed_key: Regex::new(r"(?i)\b(?:sk|pk|rk|hf|ghp|gho|ghs|github_pat|xox[a-z])[-_][A-Za-z0-9_-]{6,}").unwrap(),
+        prefixed_key: Regex::new(
+            r"(?i)\b(?:sk|pk|rk|hf|ghp|gho|ghs|github_pat|xox[a-z])[-_][A-Za-z0-9_-]{6,}",
+        )
+        .unwrap(),
         long_token: Regex::new(r"\b[A-Za-z0-9_-]{32,}\b").unwrap(),
         quoted_double: Regex::new(r#""[^"]{40,}""#).unwrap(),
         quoted_single: Regex::new(r"'[^']{40,}'").unwrap(),
@@ -184,8 +187,8 @@ pub fn shorten_location_file(file: &str) -> String {
         }
         return after.to_owned();
     }
-    let is_abs = normalized.starts_with('/')
-        || (normalized.len() >= 3 && normalized.as_bytes()[1] == b':');
+    let is_abs =
+        normalized.starts_with('/') || (normalized.len() >= 3 && normalized.as_bytes()[1] == b':');
     if !is_abs {
         return normalized;
     }
@@ -210,7 +213,14 @@ fn write_panic_record(
     let msg = scrub_panic_text(raw_msg);
     let loc = info
         .location()
-        .map(|l| format!("{}:{}:{}", shorten_location_file(l.file()), l.line(), l.column()))
+        .map(|l| {
+            format!(
+                "{}:{}:{}",
+                shorten_location_file(l.file()),
+                l.line(),
+                l.column()
+            )
+        })
         .unwrap_or_else(|| "unknown".into());
     let thread_name = std::thread::current()
         .name()
@@ -318,7 +328,10 @@ mod tests {
             "sk-1234567890abcdef",
             "0123456789012345678901234567890123456789",
         ] {
-            assert!(!cleaned.contains(secret), "{cleaned:?} still holds {secret}");
+            assert!(
+                !cleaned.contains(secret),
+                "{cleaned:?} still holds {secret}"
+            );
         }
         assert!(cleaned.chars().count() <= MAX_PANIC_MSG_CHARS);
     }

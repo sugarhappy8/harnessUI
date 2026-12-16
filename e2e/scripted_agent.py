@@ -463,7 +463,7 @@ def p_markdown(c, notes):
 def p_settings(c, notes):
     s = c.s
     s.click_button("Settings")
-    tabs = ["General", "Local models", "Endpoints", "Hugging Face", "MCP servers", "Skills", "Git", "Browser",
+    tabs = ["General", "Saved prompts", "Local models", "Endpoints", "Hugging Face", "MCP servers", "Skills", "Git", "Browser",
             "Computer use", "Permissions", "My computers", "Audit log", "What this app contacted", "Diagnostics"]
     for tab in tabs:
         s.click_button(tab)
@@ -3235,7 +3235,7 @@ def p_context_inspector(c, notes):
     tools = [t for t in ["read_file", "list_dir", "update_task"] if t in c.all_tools]
     chat = new_chat(c, tools=tools)
     s.invoke("rename_chat", {"chatId": chat, "title": "Inspector"})
-    s.invoke("add_pin", {"chatId": chat, "text": pin_text, "everyChat": False})
+    s.invoke("add_pin", {"chatId": chat, "text": pin_text, "scope": "chat"})
     notes_file = c.work / "inspector-notes.txt"
     notes_file.write_text("the meeting is on Tuesday\n")
 
@@ -5843,6 +5843,64 @@ PROBES = [p_markdown, p_settings, p_general, p_remote_ctx, p_folders, p_skills, 
 
 PROBES.append(p_folder_chip)  # [0.0.6 item 7]
 PROBES.append(p_reverse_settings)  # [0.0.6 item 5, WP9d]
+
+
+@probe("projects")
+def p_projects(c, notes):
+    """[0.6.5 C3.4c] A project's folder is isolated to that project's chats: a chat outside
+    the project cannot read a file in the project's folder, while a chat inside it can."""
+    s = c.s
+    proj_dir = pathlib.Path(tempfile.mkdtemp(prefix="harness-proj-"))
+    secret = proj_dir / "chapter1.txt"
+    secret.write_text("Chapter 1: project secret\n", encoding="utf-8")
+    proj_id = None
+    try:
+        proj = s.invoke("create_project", {"name": "Book E2E"})
+        proj_id = proj["id"]
+        con = sqlite3.connect(c.db)
+        now = int(time.time() * 1000)
+        con.execute("UPDATE projects SET folder = ? WHERE id = ?", (str(proj_dir), proj_id))
+        con.execute(
+            "INSERT INTO approved_folders(path, chat_id, project_id, created_at) VALUES (?, NULL, ?, ?)",
+            (str(proj_dir), proj_id, now),
+        )
+        con.commit()
+        con.close()
+
+        outside = s.invoke("create_chat", {"modelRef": c.model_ref})["id"]
+        inside = s.invoke("create_chat", {"modelRef": c.model_ref, "projectId": proj_id})["id"]
+        assert s.invoke("list_approved_folders", {"chatId": outside}) is not None
+        out_paths = [f["path"] for f in s.invoke("list_approved_folders", {"chatId": outside})]
+        in_paths = [f["path"] for f in s.invoke("list_approved_folders", {"chatId": inside})]
+        assert str(proj_dir) not in out_paths, f"outside chat saw project folder: {out_paths}"
+        assert str(proj_dir) in in_paths, f"inside chat missed project folder: {in_paths}"
+
+        # A chat outside the project trying to read the file is refused by policy.
+        Fake.queue.append({"tool_calls": [{"name": "read_file", "arguments": {"path": str(secret)}}]})
+        Fake.queue.append({"content": "Refused."})
+        s.execute_async(
+            """
+            const [chatId, done] = arguments;
+            const cb = window.__TAURI_INTERNALS__.transformCallback(() => {});
+            window.__TAURI_INTERNALS__.invoke('send_message', {chatId, text: 'Read chapter1', parentId: null,
+                onEvent: '__CHANNEL__:' + cb})
+              .then(() => done({ok: true}))
+              .catch(e => done({ok: false, error: e}));
+            """, outside)
+        detail = s.invoke("get_chat", {"chatId": outside})
+        tool_texts = [m["toolResult"]["text"] for m in detail["messages"] if m.get("toolResult")]
+        assert not any("Chapter 1: project secret" in t for t in tool_texts), tool_texts
+        notes.append("project folder isolated from outside chats")
+    finally:
+        if proj_id is not None:
+            try:
+                s.invoke("delete_project", {"id": proj_id})
+            except WebDriverError:
+                pass
+        shutil.rmtree(proj_dir, ignore_errors=True)
+
+
+PROBES.append(p_projects)  # [0.6.5 C3.4c]
 
 
 @probe("model-list")

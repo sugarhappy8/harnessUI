@@ -213,9 +213,7 @@ pub async fn take_start_notices(
     app: AppHandle,
 ) -> AppResult<StartNoticesDto> {
     crate::commands::only_main_window(window.label())?;
-    let crashed = app
-        .try_state::<PreviousCrash>()
-        .and_then(|c| c.take());
+    let crashed = app.try_state::<PreviousCrash>().and_then(|c| c.take());
     let notices = match app.path().app_local_data_dir() {
         Ok(dir) => take_notices(&dir),
         Err(_) => Vec::new(),

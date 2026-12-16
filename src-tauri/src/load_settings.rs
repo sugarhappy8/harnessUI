@@ -249,10 +249,35 @@ mod temp_tenths {
     }
 }
 
+/// [0.6.5 C23] Manual chat format override for one local model (`--chat-template <name>`).
+/// Left out of JSON while `Automatic`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatFormat {
+    /// Use the model file's own chat template metadata.
+    #[default]
+    Automatic,
+    /// Override with one of [`runtime::BUILTIN_TEMPLATES`].
+    Builtin(String),
+}
+
+impl ChatFormat {
+    pub fn is_automatic(&self) -> bool {
+        matches!(self, Self::Automatic)
+    }
+
+    pub fn builtin_name(&self) -> Option<&str> {
+        match self {
+            Self::Automatic => None,
+            Self::Builtin(name) => Some(name.as_str()),
+        }
+    }
+}
+
 /// One model's overrides (settings key [`settings_key`]). Every field defaults to
 /// "same as the defaults for all models", so `{}` and a missing key mean the same.
 /// JSON keys: `context`, `gpu`, `saveMemory`, `keepInMemory`, `device`, `thinkingLimit`,
-/// `fasterReplies`, `fine`, `sampling`.
+/// `fasterReplies`, `fine`, `sampling`, `chatFormat`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLoadSettings {
@@ -282,6 +307,9 @@ pub struct ModelLoadSettings {
     /// `same_launch`.
     #[serde(default, skip_serializing_if = "SamplingChoice::is_default")]
     pub sampling: SamplingChoice,
+    /// [0.6.5 C23] Manual chat format override; left out of JSON while `Automatic`.
+    #[serde(default, skip_serializing_if = "ChatFormat::is_automatic")]
+    pub chat_format: ChatFormat,
 }
 
 impl ModelLoadSettings {
@@ -624,6 +652,10 @@ pub struct ResolvedLoad {
     /// a value written before: none.
     #[serde(default)]
     pub speculation: Speculation,
+    /// [0.6.5 C23] Checked built-in `--chat-template` name when overridden; compared by
+    /// [`Self::same_launch`], since changing it requires restarting `llama-server`.
+    #[serde(default)]
+    pub chat_template: Option<String>,
 }
 
 /// One "How much it can remember" option with its fit mark.
@@ -802,6 +834,8 @@ pub struct ModelLoadInfo {
     /// [0.6.0 D5.2a] Measured reply and prompt speeds per engine (includes Faster replies before/after).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measured_speed: Option<crate::model_speed::MeasuredSpeedDto>,
+    /// [0.6.5 C23] Checked built-in chat format names offered in "More options".
+    pub chat_formats: Vec<String>,
 }
 
 fn most_copies() -> u32 {
@@ -824,6 +858,7 @@ impl ResolvedLoad {
             && self.mmproj == other.mmproj
             && self.fine == other.fine
             && self.speculation == other.speculation
+            && self.chat_template == other.chat_template
     }
 }
 
@@ -989,10 +1024,14 @@ fn overrides_from_stored(stored: Option<serde_json::Value>) -> ModelLoadSettings
     };
     let fine = row.remove("fine");
     let sampling = row.remove("sampling");
+    let chat_format = row.remove("chatFormat");
     let mut overrides: ModelLoadSettings =
         serde_json::from_value(serde_json::Value::Object(row)).unwrap_or_default();
     overrides.fine = lenient_fine(fine.as_ref());
     overrides.sampling = lenient_sampling(sampling.as_ref());
+    overrides.chat_format = chat_format
+        .and_then(|v| serde_json::from_value::<ChatFormat>(v).ok())
+        .unwrap_or_default();
     overrides
 }
 
@@ -1051,6 +1090,12 @@ fn sane_overrides(mut overrides: ModelLoadSettings) -> ModelLoadSettings {
         && !CTX_RANGE.contains(&n)
     {
         overrides.context = ContextChoice::Default;
+    }
+    if let ChatFormat::Builtin(ref name) = overrides.chat_format
+        && !runtime::is_builtin_template(name)
+    {
+        tracing::warn!("stored chat format is not in the built-in list; using automatic");
+        overrides.chat_format = ChatFormat::Automatic;
     }
     overrides.fine = sane_fine(overrides.fine);
     overrides
@@ -1838,6 +1883,11 @@ pub fn resolve_with_speedup(
         mmproj,
         fine,
         speculation,
+        chat_template: overrides
+            .chat_format
+            .builtin_name()
+            .filter(|name| runtime::is_builtin_template(name))
+            .map(str::to_owned),
     }
 }
 
@@ -2044,13 +2094,18 @@ pub fn build_info(
         speedup_bytes: 0,
         speedup_unreadable: false,
         measured_speed: None,
+        chat_formats: runtime::BUILTIN_TEMPLATES
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     }
 }
 
 /// Checks one model's overrides before they are saved: a fixed size must be one the
 /// panel offers (up to the trained length), a named graphics card one of the backend's
-/// devices, and each Fine control value inside its list or range. Every other value is
-/// already one of a fixed list when it is read.
+/// devices, a built-in chat format one of [`runtime::BUILTIN_TEMPLATES`], and each Fine
+/// control value inside its list or range. Every other value is already one of a fixed
+/// list when it is read.
 pub fn validate(
     overrides: &ModelLoadSettings,
     trained: Option<u32>,
@@ -2065,6 +2120,11 @@ pub fn validate(
         && !machine.devices.iter().any(|d| &d.name == name)
     {
         return Err("That graphics card is not available. Choose one from the list.");
+    }
+    if let ChatFormat::Builtin(name) = &overrides.chat_format
+        && !runtime::is_builtin_template(name)
+    {
+        return Err("That chat format is not in the list. Choose Automatic or a built-in format.");
     }
     validate_fine(&overrides.fine, None)
 }
@@ -2287,6 +2347,7 @@ mod tests {
             faster_replies: Toggle::On,
             fine: FineControl::default(),
             sampling: SamplingChoice::default(),
+            chat_format: ChatFormat::Automatic,
         };
         let v = serde_json::to_value(&all).unwrap();
         assert_eq!(
@@ -2752,6 +2813,7 @@ mod tests {
                 mmproj: Some("/models/mmproj.gguf".into()),
                 fine: FineLaunch::default(),
                 speculation: Speculation::None,
+                chat_template: None,
             }
         );
         // Its own choices win, field by field.
@@ -2765,6 +2827,7 @@ mod tests {
             faster_replies: Toggle::On,
             fine: FineControl::default(),
             sampling: SamplingChoice::default(),
+            chat_format: ChatFormat::Automatic,
         };
         let r = resolve(&own, &defaults, None, Some(&facts()), &machine);
         assert_eq!(
@@ -4384,6 +4447,59 @@ mod tests {
             "expected MTP file bytes ({}) to be added to model footprint ({off_model_bytes} -> {on_model_bytes})",
             3 * GB
         );
+    }
+
+    #[test]
+    fn an_unknown_chat_format_reads_as_automatic() {
+        let raw = json!({ "chatFormat": { "builtin": "not-a-real-template" } });
+        let loaded = sane_overrides(overrides_from_stored(Some(raw)));
+        assert_eq!(loaded.chat_format, ChatFormat::Automatic);
+
+        let valid = json!({ "chatFormat": { "builtin": "chatml" } });
+        let loaded_ok = sane_overrides(overrides_from_stored(Some(valid)));
+        assert_eq!(loaded_ok.chat_format, ChatFormat::Builtin("chatml".into()));
+    }
+
+    #[test]
+    fn a_chat_format_change_needs_a_restart() {
+        let defaults = LocalModelSettings::default();
+        let machine = Machine::default();
+        let auto = resolve(
+            &ModelLoadSettings::default(),
+            &defaults,
+            None,
+            Some(&facts()),
+            &machine,
+        );
+        let chatml = resolve(
+            &ModelLoadSettings {
+                chat_format: ChatFormat::Builtin("chatml".into()),
+                ..ModelLoadSettings::default()
+            },
+            &defaults,
+            None,
+            Some(&facts()),
+            &machine,
+        );
+        assert_eq!(auto.chat_template, None);
+        assert_eq!(chatml.chat_template.as_deref(), Some("chatml"));
+        assert!(!auto.same_launch(&chatml));
+    }
+
+    #[test]
+    fn set_local_model_settings_refuses_an_unknown_format() {
+        let machine = Machine::default();
+        let bad = ModelLoadSettings {
+            chat_format: ChatFormat::Builtin("../evil.jinja".into()),
+            ..ModelLoadSettings::default()
+        };
+        assert!(validate(&bad, Some(32_768), &machine).is_err());
+
+        let good = ModelLoadSettings {
+            chat_format: ChatFormat::Builtin("chatml".into()),
+            ..ModelLoadSettings::default()
+        };
+        assert!(validate(&good, Some(32_768), &machine).is_ok());
     }
 }
 

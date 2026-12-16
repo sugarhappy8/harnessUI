@@ -3,7 +3,7 @@ import { RadioGroup } from "radix-ui";
 import { FolderPlus, Trash2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ApprovedFolder, AuditRow, ErrorInfo, HotkeyStatus } from "../lib/types";
-import { AUDIT_REDACTED } from "../lib/words";
+import { AUDIT_REDACTED, PROJECT_WORDS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { useApprovalMode, type ApprovalModeName } from "../lib/approvalMode";
 import { APPROVAL_MODES, MODE_LOOK } from "./AllowAllButton";
@@ -41,9 +41,13 @@ export function PermissionsSettings() {
     }
   }
 
-  async function remove(id: number) {
+  async function remove(folder: ApprovedFolder) {
     try {
-      await ipc.removeApprovedFolder(id);
+      if (folder.projectId != null) {
+        await ipc.removeProjectFolder(folder.projectId);
+      } else {
+        await ipc.removeApprovedFolder(folder.id);
+      }
       setFolders(await ipc.listApprovedFolders(null));
     } catch (err) {
       setError(toErrorInfo(err));
@@ -76,10 +80,15 @@ export function PermissionsSettings() {
               <bdi dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs" title={visiblePath(f.path)}>
                 {visiblePath(f.path)}
               </bdi>
+              {f.projectId != null && (
+                <span className="shrink-0 rounded-full border border-border bg-bg-subtle px-2 py-0.5 text-xs text-fg-muted">
+                  {PROJECT_WORDS.projectTag(visiblePath(f.projectName ?? ""))}
+                </span>
+              )}
               <button
                 type="button"
                 aria-label={`Remove ${visiblePath(f.path)}`}
-                onClick={() => void remove(f.id)}
+                onClick={() => void remove(f)}
                 className="text-fg-muted hover:text-danger"
               >
                 <Trash2 size={13} aria-hidden />

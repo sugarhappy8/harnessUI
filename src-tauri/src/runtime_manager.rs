@@ -1406,6 +1406,8 @@ fn launch_config(
         ctx_checkpoints: settings.ctx_checkpoints,
         // 0.5.0 D1: Faster replies, on the processor as on a graphics card.
         speculation: settings.speculation.clone(),
+        // 0.6.5 C23: optional built-in --chat-template override.
+        chat_template: settings.chat_template.clone(),
         ..LaunchConfig::new(model, settings.ctx, port, api_key)
     }
 }
@@ -2241,6 +2243,7 @@ mod tests {
             mmproj: None,
             fine: Default::default(),
             speculation: Default::default(),
+            chat_template: None,
         }
     }
 

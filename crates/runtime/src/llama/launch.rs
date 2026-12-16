@@ -316,6 +316,10 @@ pub struct LaunchConfig {
     /// none, which adds nothing.
     #[serde(default)]
     pub speculation: Speculation,
+    /// Optional built-in chat format override (`--chat-template <name>`, 0.6.5 C23).
+    /// Only names in [`super::chat_formats::BUILTIN_TEMPLATES`] are ever emitted.
+    #[serde(default)]
+    pub chat_template: Option<String>,
 }
 
 fn default_alias() -> String {
@@ -349,6 +353,7 @@ impl Default for LaunchConfig {
             alias: default_alias(),
             fine: FineLaunch::default(),
             speculation: Speculation::None,
+            chat_template: None,
         }
     }
 }
@@ -409,6 +414,7 @@ impl std::fmt::Debug for LaunchConfig {
             .field("alias", &self.alias)
             .field("fine", &self.fine)
             .field("speculation", &self.speculation)
+            .field("chat_template", &self.chat_template)
             .finish()
     }
 }
@@ -466,6 +472,7 @@ pub const LLAMA_FLAGS: &[&str] = &[
     "--no-slots",
     "--offline",
     "--jinja",
+    "--chat-template",
     "--cors-origins",
     "--no-context-shift",
     "--video-ffmpeg-dir",
@@ -547,19 +554,33 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         "--no-slots",
         "--offline",
         "--jinja",
-        "--cors-origins",
-        CORS_ORIGINS_NONE,
-        "--no-context-shift",
-        "--video-ffmpeg-dir",
-        NO_FFMPEG_DIR,
-        "-a",
-        alias_arg(&cfg.alias),
-        "-m",
-        model.as_ref(),
     ]
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
+    if let Some(name) = cfg
+        .chat_template
+        .as_deref()
+        .filter(|n| super::chat_formats::is_builtin_template(n))
+    {
+        args.push("--chat-template".to_owned());
+        args.push(name.to_owned());
+    }
+    args.extend(
+        [
+            "--cors-origins",
+            CORS_ORIGINS_NONE,
+            "--no-context-shift",
+            "--video-ffmpeg-dir",
+            NO_FFMPEG_DIR,
+            "-a",
+            alias_arg(&cfg.alias),
+            "-m",
+            model.as_ref(),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned()),
+    );
     if let Some(mmproj) = &cfg.mmproj {
         args.push("--mmproj".to_owned());
         args.push(mmproj.to_string_lossy().into_owned());
@@ -1384,6 +1405,10 @@ mod tests {
                 ..config()
             });
         }
+        configs.push(LaunchConfig {
+            chat_template: Some("chatml".to_owned()),
+            ..config()
+        });
         configs
     }
 
@@ -2406,5 +2431,50 @@ mod tests {
             }
         }
         panic!("no port given was free: {last:?}");
+    }
+
+    #[test]
+    fn a_builtin_format_adds_chat_template_and_its_name() {
+        let mut cfg = config();
+        cfg.chat_template = Some("chatml".into());
+        let args = build_args(&cfg);
+        let jinja_idx = args.iter().position(|a| a == "--jinja").expect("--jinja");
+        let tpl_idx = args
+            .iter()
+            .position(|a| a == "--chat-template")
+            .expect("--chat-template");
+        assert!(
+            tpl_idx > jinja_idx,
+            "--chat-template must come after --jinja"
+        );
+        assert_eq!(args.get(tpl_idx + 1).map(String::as_str), Some("chatml"));
+
+        // Unknown or path-like names are silently ignored and never emitted.
+        for bad in [
+            "unknown-tpl",
+            "/etc/passwd",
+            "../evil.jinja",
+            "chatml --extra",
+        ] {
+            let mut bad_cfg = config();
+            bad_cfg.chat_template = Some(bad.into());
+            let bad_args = build_args(&bad_cfg);
+            assert!(
+                !bad_args.iter().any(|a| a == "--chat-template"),
+                "{bad:?} must not emit --chat-template"
+            );
+        }
+    }
+
+    #[test]
+    fn never_emits_chat_template_file() {
+        let mut cfg = config();
+        cfg.chat_template = Some("chatml".into());
+        assert!(
+            !build_args(&cfg)
+                .iter()
+                .any(|a| a.contains("chat-template-file"))
+        );
+        assert!(!LLAMA_FLAGS.iter().any(|f| f.contains("chat-template-file")));
     }
 }

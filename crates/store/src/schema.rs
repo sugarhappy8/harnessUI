@@ -2583,11 +2583,8 @@ mod tests {
             .is_err()
         );
         assert!(
-            conn.execute(
-                "UPDATE audit_log SET redacted_at = 30 WHERE id = ?1",
-                [id]
-            )
-            .is_err()
+            conn.execute("UPDATE audit_log SET redacted_at = 30 WHERE id = ?1", [id])
+                .is_err()
         );
         // Late completion with result_summary is refused on redacted row.
         assert!(

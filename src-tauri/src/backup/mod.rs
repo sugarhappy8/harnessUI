@@ -61,10 +61,7 @@ impl BackupState {
 
     /// Validates `token` against the currently held inspect entry and TTL, returning its path.
     pub fn resolve_token(&self, token: &str, now: Instant) -> Result<PathBuf, AppError> {
-        let mut guard = self
-            .inspected
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inspected.lock().unwrap_or_else(|e| e.into_inner());
         let Some(held) = guard.as_ref() else {
             return Err(token_expired_error());
         };

@@ -372,6 +372,7 @@ mod tests {
             mmproj: None,
             fine: Default::default(),
             speculation: Default::default(),
+            chat_template: None,
         }
     }
 

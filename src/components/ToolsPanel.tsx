@@ -7,7 +7,7 @@ import type { ApprovedFolder, CodingAppsStatus, ToolDto } from "../lib/types";
 import { useApp, toErrorInfo } from "../store/app";
 import { useHeader } from "../store/header";
 import { useChatMode } from "../lib/approvalMode";
-import { BROWSER_CHATS, HEADER } from "../lib/words";
+import { BROWSER_CHATS, HEADER, PROJECT_WORDS } from "../lib/words";
 import { visiblePath } from "./FolderChip";
 import { HEADER_CONTROL } from "./ui/styles";
 
@@ -700,9 +700,13 @@ export function ToolsPanel(props: {
                       <bdi dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs">
                         {visiblePath(f.path)}
                       </bdi>
-                      {f.chatId === null && <span className="shrink-0 text-xs text-fg-muted">all chats</span>}
+                      {f.projectId != null ? (
+                        <span className="shrink-0 text-xs text-fg-muted">{PROJECT_WORDS.fromProject}</span>
+                      ) : (
+                        f.chatId === null && <span className="shrink-0 text-xs text-fg-muted">all chats</span>
+                      )}
                     </label>
-                    {f.chatId === props.chatId && (
+                    {f.chatId === props.chatId && f.projectId == null && (
                       <button
                         type="button"
                         aria-label={`Remove ${visiblePath(f.path)} from this chat`}
@@ -740,5 +744,100 @@ export function ToolsPanel(props: {
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/** [0.6.5 C3.4b] Project-mode tools list for ProjectDialog: switches tools for new chats in the
+ *  project without chat-only controls (folders, skills, browser sign-ins, grants). */
+export function ProjectToolsList(props: { projectId: number }) {
+  const [tools, setTools] = useState<ToolDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const showError = useApp((s) => s.showError);
+
+  const refresh = useCallback(() => {
+    let alive = true;
+    ipc
+      .listProjectTools(props.projectId)
+      .then((list) => {
+        if (alive) {
+          setTools(list);
+          setLoading(false);
+        }
+      })
+      .catch((e) => {
+        if (alive) {
+          setLoading(false);
+          showError(toErrorInfo(e));
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [props.projectId, showError]);
+
+  useEffect(() => refresh(), [refresh]);
+
+  const groups = useMemo(() => {
+    const m = new Map<string, ToolDto[]>();
+    for (const t of tools) {
+      if (!t.companion) m.set(t.server, [...(m.get(t.server) ?? []), t]);
+    }
+    const all = [...m.entries()];
+    return [...all.filter(([s]) => !LAST_GROUPS.includes(s)), ...all.filter(([s]) => LAST_GROUPS.includes(s))];
+  }, [tools]);
+
+  async function toggle(names: string[], on: boolean) {
+    const next = switched(tools, names, on);
+    try {
+      await ipc.setProjectTools(props.projectId, next);
+      const updated = await ipc.listProjectTools(props.projectId);
+      setTools(updated);
+    } catch (e) {
+      showError(toErrorInfo(e));
+    }
+  }
+
+  if (loading) {
+    return <p className="text-xs text-fg-muted">Loading tools…</p>;
+  }
+  if (groups.length === 0) {
+    return <p className="text-xs text-fg-muted">No tools available.</p>;
+  }
+
+  return (
+    <div className="max-h-56 space-y-2.5 overflow-y-auto rounded-lg border border-border bg-bg p-3 text-sm">
+      {groups.map(([server, list]) => {
+        const names = list.filter((t) => t.available && !t.schemaError).map((t) => t.exposed);
+        const allOn = names.length > 0 && names.every((n) => list.find((t) => t.exposed === n)?.enabledInChat);
+        return (
+          <section key={server}>
+            <label className="flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={allOn}
+                disabled={names.length === 0}
+                onChange={(e) => void toggle(names, e.target.checked)}
+              />
+              <span>{SERVER_LABEL[server] ?? server}</span>
+            </label>
+            <ul className="mt-1 space-y-1 pl-6">
+              {list.map((t) => (
+                <li key={t.exposed}>
+                  <label className="flex items-center gap-2" title={t.description}>
+                    <input
+                      type="checkbox"
+                      checked={t.enabledInChat && t.available}
+                      disabled={!t.available || t.schemaError !== null}
+                      onChange={(e) => void toggle([t.exposed], e.target.checked)}
+                    />
+                    <span className="truncate font-mono text-xs">{t.exposed}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
   );
 }

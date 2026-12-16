@@ -156,10 +156,7 @@ pub fn move_aside(path: &Path, root: &Path, folder_name: &str) -> std::io::Resul
 
 /// Moves `<data>/checkpoints` to `<data>/checkpoints.set-aside-<stamp>` if it exists.
 /// Placed beside `checkpoints/` (never inside it) so checkpoint pruning never touches it.
-pub fn set_aside_checkpoints(
-    data_dir: &Path,
-    stamp: &str,
-) -> std::io::Result<Option<PathBuf>> {
+pub fn set_aside_checkpoints(data_dir: &Path, stamp: &str) -> std::io::Result<Option<PathBuf>> {
     let src = data_dir.join(CHECKPOINTS_DIR);
     if !src.exists() {
         return Ok(None);

@@ -1,0 +1,104 @@
+{
+  "cases": [
+    {
+      "name": "no blanks",
+      "text": "Summarise this in three bullet points.",
+      "ok": true,
+      "blanks": [],
+      "values": {},
+      "filled": "Summarise this in three bullet points."
+    },
+    {
+      "name": "one blank",
+      "text": "Translate this into {language}.",
+      "ok": true,
+      "blanks": ["language"],
+      "values": { "language": "French" },
+      "filled": "Translate this into French."
+    },
+    {
+      "name": "repeated blank appears once in order",
+      "text": "Compare {first} with {second} and say why {first} fits best.",
+      "ok": true,
+      "blanks": ["first", "second"],
+      "values": { "first": "Rust", "second": "Go" },
+      "filled": "Compare Rust with Go and say why Rust fits best."
+    },
+    {
+      "name": "blank with spaces and digits",
+      "text": "Write a {tone 2} reply for {target audience}.",
+      "ok": true,
+      "blanks": ["tone 2", "target audience"],
+      "values": { "tone 2": "friendly", "target audience": "new readers" },
+      "filled": "Write a friendly reply for new readers."
+    },
+    {
+      "name": "escaped braces become literal braces",
+      "text": "Return JSON like {{\"name\": \"{value}\"}}.",
+      "ok": true,
+      "blanks": ["value"],
+      "values": { "value": "Ada" },
+      "filled": "Return JSON like {\"name\": \"Ada\"}."
+    },
+    {
+      "name": "escaped braces only",
+      "text": "Use {{braces}} around keys.",
+      "ok": true,
+      "blanks": [],
+      "values": {},
+      "filled": "Use {braces} around keys."
+    },
+    {
+      "name": "five distinct blanks allowed",
+      "text": "{a} {b} {c} {d} {e}",
+      "ok": true,
+      "blanks": ["a", "b", "c", "d", "e"],
+      "values": { "a": "1", "b": "2", "c": "3", "d": "4", "e": "5" },
+      "filled": "1 2 3 4 5"
+    },
+    {
+      "name": "six distinct blanks refused",
+      "text": "{a} {b} {c} {d} {e} {f}",
+      "ok": false,
+      "error": "tooManyBlanks"
+    },
+    {
+      "name": "lone opening brace refused",
+      "text": "Hello {world",
+      "ok": false,
+      "error": "badBrace"
+    },
+    {
+      "name": "empty braces refused",
+      "text": "Hello {}",
+      "ok": false,
+      "error": "badBrace"
+    },
+    {
+      "name": "punctuation inside braces refused",
+      "text": "Hello {foo-bar}",
+      "ok": false,
+      "error": "badBrace"
+    },
+    {
+      "name": "name longer than 30 chars refused",
+      "text": "{1234567890123456789012345678901}",
+      "ok": false,
+      "error": "badBrace"
+    },
+    {
+      "name": "spaces only inside braces refused",
+      "text": "Hello {   }",
+      "ok": false,
+      "error": "badBrace"
+    },
+    {
+      "name": "lone closing brace stays literal",
+      "text": "Done } ok",
+      "ok": true,
+      "blanks": [],
+      "values": {},
+      "filled": "Done } ok"
+    }
+  ]
+}

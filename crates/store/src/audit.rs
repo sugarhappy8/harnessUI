@@ -188,7 +188,10 @@ pub(crate) fn redacted_arguments_json(raw_args_json: &str) -> String {
     obj.insert("redacted".into(), Value::Bool(true));
     obj.insert("bytes".into(), json!(raw_args_json.len()));
     if KEEP_FINGERPRINT {
-        obj.insert("sha256".into(), Value::String(sha256_hex(raw_args_json.as_bytes())));
+        obj.insert(
+            "sha256".into(),
+            Value::String(sha256_hex(raw_args_json.as_bytes())),
+        );
     }
     serde_json::to_string(&Value::Object(obj)).unwrap_or_else(|_| "{\"redacted\":true}".into())
 }
@@ -1023,9 +1026,17 @@ mod tests {
         let id = store.append_audit(e).await.expect("append");
         let row = store.get_audit(id).await.expect("get").expect("row");
         let serialized = serde_json::to_string(&row.arguments).expect("json");
-        assert!(serialized.len() <= MAX_AUDIT_ARGS_BYTES, "len={}", serialized.len());
+        assert!(
+            serialized.len() <= MAX_AUDIT_ARGS_BYTES,
+            "len={}",
+            serialized.len()
+        );
         assert_eq!(row.arguments["truncated"], json!(true));
-        assert!(row.arguments["keys"].as_array().is_some_and(|a| !a.is_empty()));
+        assert!(
+            row.arguments["keys"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        );
     }
 
     #[tokio::test]

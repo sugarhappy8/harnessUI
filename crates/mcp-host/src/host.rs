@@ -878,6 +878,56 @@ impl Host {
         }
     }
 
+    /// Every external server that is currently ready, with its live connection, in
+    /// registration order (0.6.5 C5.4a). Built-in servers are never returned.
+    pub(crate) async fn ready_externals(&self) -> Vec<(String, Arc<Connection>)> {
+        let mut externals: Vec<Arc<External>> = {
+            let reg = self.inner.registry();
+            reg.servers
+                .values()
+                .filter_map(|slot| match slot {
+                    ServerSlot::External(ext) => Some(ext.clone()),
+                    ServerSlot::Builtin { .. } => None,
+                })
+                .collect()
+        };
+        externals.sort_by_key(|ext| ext.order);
+        let mut out = Vec::new();
+        for ext in externals {
+            let ready = {
+                let status = ext.status();
+                matches!(status.state, ServerState::Ready) && !status.restart_pending
+            };
+            if !ready {
+                continue;
+            }
+            let slot = ext.slot.lock().await;
+            if let Some(conn) = slot.as_ref() {
+                out.push((ext.name.clone(), conn.clone()));
+            }
+        }
+        out
+    }
+
+    /// One external server's live connection, restarting it first if a cancelled call left
+    /// it pending restart (0.6.5 C5.4a). Built-in or unknown server names are refused.
+    pub(crate) async fn external_connection(
+        &self,
+        server: &str,
+    ) -> Result<Arc<Connection>, HostError> {
+        let ext = {
+            let reg = self.inner.registry();
+            match reg.servers.get(server) {
+                Some(ServerSlot::External(ext)) => ext.clone(),
+                Some(ServerSlot::Builtin { .. }) | None => {
+                    return Err(HostError::NotFound(server.to_owned()));
+                }
+            }
+        };
+        let (conn, _) = self.connection_for_call(&ext).await?;
+        Ok(conn)
+    }
+
     /// Connects (or reconnects) an external server and registers its tools. With
     /// `only_if_pending`, does nothing unless a cancelled call marked it for restart (so
     /// concurrent calls restart it once).

@@ -162,8 +162,11 @@ mod tests {
             .is_damaged()
         );
         assert!(
-            !StoreError::Migration(Box::new(MigrationError::TooNew { found: 99, known: 11 }))
-                .is_damaged()
+            !StoreError::Migration(Box::new(MigrationError::TooNew {
+                found: 99,
+                known: 11
+            }))
+            .is_damaged()
         );
         assert!(
             !StoreError::Migration(Box::new(MigrationError::Step {

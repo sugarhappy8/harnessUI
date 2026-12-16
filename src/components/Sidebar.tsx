@@ -1,15 +1,18 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Boxes, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
+import { Boxes, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
+import { useProjects } from "../store/projects";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
 import { chatGroup } from "../lib/format";
 import * as ipc from "../lib/ipc";
+import type { ChatSummary } from "../lib/types";
 import { isMac } from "../lib/shortcut";
 import {
   CHAT_GROUP_WORDS,
   DELETE_CHAT,
+  PROJECT_WORDS,
   SECTION_TABS,
   SIDEBAR_WORDS,
   STUDIO_NAV,
@@ -20,6 +23,8 @@ import {
 import { localModelName, runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { visiblePath } from "./FolderChip";
+import { MoveToProjectMenu } from "./MoveToProjectMenu";
+import { ProjectList } from "./ProjectList";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
@@ -271,6 +276,161 @@ export function Sidebar(props: {
     return () => window.removeEventListener("app:focus-search", onFocusSearch);
   }, []);
 
+  const projects = useProjects((s) => s.projects);
+  const openNewProject = useProjects((s) => s.openNewDialog);
+  const projectNames = new Map(projects.map((p) => [p.id, visiblePath(p.name)]));
+  const hasProjects = projects.length > 0;
+  const actionsRoom = hasProjects
+    ? "group-hover:pr-28 group-focus-within:pr-28 [@media(hover:none)]:pr-28"
+    : ROW_ACTIONS_ROOM;
+
+  const searching = search.trim().length > 0;
+  // Outside search: Pinned holds every pinned chat (including project chats), while day/month
+  // groups below hold only chats that do not belong to a project. Inside search: one flat list.
+  const listChats = searching
+    ? chats
+    : chats.filter((c) => c.pinnedAt != null || c.projectId == null);
+
+  function renderChatRow(c: ChatSummary, keyPrefix = "") {
+    // The open chat is the current page only while the chat is shown: while Studio is,
+    // the Studio button is.
+    const current = c.id === activeChatId && !studioShown && !voiceShown;
+    const pinned = c.pinnedAt != null;
+    const searchProjectName = searching && c.projectId != null ? projectNames.get(c.projectId) : undefined;
+    return (
+      <li key={`${keyPrefix}${c.id}`} className="group">
+        {editing === c.id ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const title = draft.trim();
+              if (title) renameChat(c.id, title).catch(fail);
+              endRename(c.id);
+            }}
+          >
+            <input
+              autoFocus
+              aria-label="Chat title"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => setEditing(null)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                // Esc here cancels the rename only. Marked as taken, as a dialog's
+                // is, so the window's Esc leaves the reply being written alone.
+                e.preventDefault();
+                endRename(c.id);
+              }}
+              className="w-full rounded-md border border-accent bg-bg px-2 py-1.5 text-sm"
+            />
+          </form>
+        ) : (
+          <div
+            className={
+              "relative flex items-center rounded-lg transition-colors duration-150 " +
+              // [0.3.0 C4] The open chat is a card on the list (the surface, a soft
+              // shadow and a hairline), with its accent bar.
+              (current
+                ? `${CURRENT_ROW} before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent`
+                : "hover:bg-bg-muted/70")
+            }
+          >
+            <button
+              type="button"
+              data-chat-row={c.id}
+              onClick={() => {
+                showChat();
+                openChat(c.id).catch(fail);
+              }}
+              onDoubleClick={() => {
+                renameFromButton.current = false;
+                setEditing(c.id);
+                setDraft(c.title);
+              }}
+              className={`min-w-0 flex-1 px-2.5 py-1.5 text-left ${actionsRoom}`}
+              aria-current={current ? "page" : undefined}
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate text-sm">{c.title}</span>
+                {pinned && (
+                  <span data-chat-mark="pinned" className="shrink-0 text-fg-muted">
+                    <Pin size={12} aria-hidden />
+                    <span className="sr-only">{CHAT_GROUP_WORDS.pinnedLabel}</span>
+                  </span>
+                )}
+                {waiting.some((a) => a.chatId === c.id) ? (
+                  <span
+                    data-chat-mark="waiting"
+                    title="Waiting for your approval"
+                    className="shrink-0 text-warning"
+                  >
+                    <Hand size={12} aria-hidden />
+                    <span className="sr-only">Waiting for your approval</span>
+                  </span>
+                ) : (
+                  turnChat === c.id && (
+                    <span
+                      data-chat-mark="running"
+                      title="A reply is running"
+                      className="pulse h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                    >
+                      <span className="sr-only">A reply is running</span>
+                    </span>
+                  )
+                )}
+              </span>
+              {searchProjectName && (
+                <span className="block truncate text-[0.6875rem] text-fg-muted">{searchProjectName}</span>
+              )}
+              {c.snippet && <span className="block truncate text-xs text-fg-muted">{c.snippet}</span>}
+            </button>
+            <div className={ROW_ACTIONS}>
+              <button
+                type="button"
+                data-chat-pin={c.id}
+                aria-label={pinned ? CHAT_GROUP_WORDS.unpin(c.title) : CHAT_GROUP_WORDS.pin(c.title)}
+                className={ICON_BUTTON}
+                onClick={() => {
+                  focusPinId.current = c.id;
+                  setChatPinned(c.id, !pinned).catch(fail);
+                }}
+              >
+                {pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+              </button>
+              {hasProjects && <MoveToProjectMenu chat={c} />}
+              <button
+                type="button"
+                aria-label={`Rename ${c.title}`}
+                className={ICON_BUTTON}
+                onClick={() => {
+                  renameFromButton.current = true;
+                  setEditing(c.id);
+                  setDraft(c.title);
+                }}
+              >
+                <Pencil size={13} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete ${c.title}`}
+                // Its icon takes the danger colour under the pointer (a colour on
+                // the button itself would lose to the icon button's own).
+                className={`group/delete ${ICON_BUTTON}`}
+                onClick={(e) => {
+                  deleteAsked.current = e.currentTarget;
+                  afterDelete.current = undefined;
+                  setConfirmDelete(c.id);
+                }}
+              >
+                <Trash2 size={13} aria-hidden className="group-hover/delete:text-danger" />
+              </button>
+            </div>
+          </div>
+        )}
+      </li>
+    );
+  }
+
   return (
     <aside
       className="flex w-64 shrink-0 flex-col border-r border-border bg-bg-subtle"
@@ -352,23 +512,34 @@ export function Sidebar(props: {
         </button>
       </div>
       <div className="space-y-2 px-3">
-        <button
-          ref={newChatRef}
-          type="button"
-          onClick={() => {
-            showChat();
-            newChat().catch(fail);
-          }}
-          // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
-          // quiet button there.
-          className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
-            studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
-          }`}
-          title={SIDEBAR_WORDS.newChat(isMac)}
-        >
-          <Plus size={16} aria-hidden />
-          New chat
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            ref={newChatRef}
+            type="button"
+            onClick={() => {
+              showChat();
+              newChat().catch(fail);
+            }}
+            // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
+            // quiet button there.
+            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
+              studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
+            }`}
+            title={SIDEBAR_WORDS.newChat(isMac)}
+          >
+            <Plus size={16} aria-hidden />
+            New chat
+          </button>
+          <button
+            type="button"
+            aria-label={PROJECT_WORDS.newProject}
+            title={PROJECT_WORDS.newProject}
+            onClick={openNewProject}
+            className={`grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-surface text-fg-muted shadow-soft hover:border-border-strong hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+          >
+            <FolderPlus size={15} aria-hidden />
+          </button>
+        </div>
         <label className="flex items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-1.5 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
           <Search size={14} className="text-fg-muted" aria-hidden />
           <span className="sr-only">Search chats</span>
@@ -388,21 +559,20 @@ export function Sidebar(props: {
         style={{ paddingBottom: `calc(0.75rem + var(${UPDATE_BOX_SPACE}, 0px))` }}
         aria-label="Chat history"
       >
+        {!searching && (
+          <ProjectList chats={chats} renderChatRow={(c) => renderChatRow(c, "proj-")} />
+        )}
         {chats.length === 0 && (
           <p className="px-2 py-4 text-xs text-fg-muted">
             {search ? "No chats match." : "No chats yet."}
           </p>
         )}
         <ul ref={listRef} className="space-y-0.5">
-          {chats.map((c, index) => {
-            // The open chat is the current page only while the chat is shown: while Studio is,
-            // the Studio button is.
-            const current = c.id === activeChatId && !studioShown && !voiceShown;
+          {listChats.map((c, index) => {
             // Headings by Pinned / day / month, except in search results, which are ordered by match.
-            const group = search ? null : chatGroup(c);
-            const prev = index > 0 ? chats[index - 1] : undefined;
+            const group = searching ? null : chatGroup(c);
+            const prev = index > 0 ? listChats[index - 1] : undefined;
             const heading = group !== null && (prev === undefined || chatGroup(prev) !== group);
-            const pinned = c.pinnedAt != null;
             return (
               <Fragment key={c.id}>
                 {heading && (
@@ -413,141 +583,7 @@ export function Sidebar(props: {
                     {group}
                   </li>
                 )}
-                <li className="group">
-                  {editing === c.id ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const title = draft.trim();
-                        if (title) renameChat(c.id, title).catch(fail);
-                        endRename(c.id);
-                      }}
-                    >
-                      <input
-                        autoFocus
-                        aria-label="Chat title"
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onBlur={() => setEditing(null)}
-                        onKeyDown={(e) => {
-                          if (e.key !== "Escape") return;
-                          // Esc here cancels the rename only. Marked as taken, as a dialog's
-                          // is, so the window's Esc leaves the reply being written alone.
-                          e.preventDefault();
-                          endRename(c.id);
-                        }}
-                        className="w-full rounded-md border border-accent bg-bg px-2 py-1.5 text-sm"
-                      />
-                    </form>
-                  ) : (
-                    <div
-                      className={
-                        "relative flex items-center rounded-lg transition-colors duration-150 " +
-                        // [0.3.0 C4] The open chat is a card on the list (the surface, a soft
-                        // shadow and a hairline), with its accent bar.
-                        (current
-                          ? `${CURRENT_ROW} before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent`
-                          : "hover:bg-bg-muted/70")
-                      }
-                    >
-                      <button
-                        type="button"
-                        data-chat-row={c.id}
-                        onClick={() => {
-                          showChat();
-                          openChat(c.id).catch(fail);
-                        }}
-                        onDoubleClick={() => {
-                          renameFromButton.current = false;
-                          setEditing(c.id);
-                          setDraft(c.title);
-                        }}
-                        className={`min-w-0 flex-1 px-2.5 py-1.5 text-left ${ROW_ACTIONS_ROOM}`}
-                        aria-current={current ? "page" : undefined}
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <span className="min-w-0 flex-1 truncate text-sm">
-                            {c.title}
-                          </span>
-                          {pinned && (
-                            <span
-                              data-chat-mark="pinned"
-                              className="shrink-0 text-fg-muted"
-                            >
-                              <Pin size={12} aria-hidden />
-                              <span className="sr-only">{CHAT_GROUP_WORDS.pinnedLabel}</span>
-                            </span>
-                          )}
-                          {waiting.some((a) => a.chatId === c.id) ? (
-                            <span
-                              data-chat-mark="waiting"
-                              title="Waiting for your approval"
-                              className="shrink-0 text-warning"
-                            >
-                              <Hand size={12} aria-hidden />
-                              <span className="sr-only">Waiting for your approval</span>
-                            </span>
-                          ) : (
-                            turnChat === c.id && (
-                              <span
-                                data-chat-mark="running"
-                                title="A reply is running"
-                                className="pulse h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
-                              >
-                                <span className="sr-only">A reply is running</span>
-                              </span>
-                            )
-                          )}
-                        </span>
-                        {c.snippet && (
-                          <span className="block truncate text-xs text-fg-muted">
-                            {c.snippet}
-                          </span>
-                        )}
-                      </button>
-                      <div className={ROW_ACTIONS}>
-                        <button
-                          type="button"
-                          data-chat-pin={c.id}
-                          aria-label={pinned ? CHAT_GROUP_WORDS.unpin(c.title) : CHAT_GROUP_WORDS.pin(c.title)}
-                          className={ICON_BUTTON}
-                          onClick={() => {
-                            focusPinId.current = c.id;
-                            setChatPinned(c.id, !pinned).catch(fail);
-                          }}
-                        >
-                          {pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Rename ${c.title}`}
-                          className={ICON_BUTTON}
-                          onClick={() => {
-                            renameFromButton.current = true;
-                            setEditing(c.id);
-                            setDraft(c.title);
-                          }}
-                        >
-                          <Pencil size={13} aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${c.title}`}
-                          // Its icon takes the danger colour under the pointer (a colour on
-                          // the button itself would lose to the icon button's own).
-                          className={`group/delete ${ICON_BUTTON}`}
-                          onClick={(e) => {
-                            deleteAsked.current = e.currentTarget;
-                            afterDelete.current = undefined;
-                            setConfirmDelete(c.id);
-                          }}
-                        >
-                          <Trash2 size={13} aria-hidden className="group-hover/delete:text-danger" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </li>
+                {renderChatRow(c)}
               </Fragment>
             );
           })}

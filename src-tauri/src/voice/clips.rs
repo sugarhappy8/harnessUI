@@ -1464,7 +1464,13 @@ pub async fn sweep(
     default_folder: &Path,
     started: std::time::SystemTime,
 ) -> AppResult<usize> {
-    sweep_with_mode(store, default_folder, started, &crate::set_aside::SweepMode::Delete).await
+    sweep_with_mode(
+        store,
+        default_folder,
+        started,
+        &crate::set_aside::SweepMode::Delete,
+    )
+    .await
 }
 
 /// Like [`sweep`], but in [`crate::set_aside::SweepMode::SetAside`] moves orphaned clip

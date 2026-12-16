@@ -310,9 +310,8 @@ fn create_library(conn: &Connection, name: &str) -> Result<i64, StoreError> {
 }
 
 fn list_libraries(conn: &Connection) -> Result<Vec<Library>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, name, model_id, dims, created_at FROM libraries ORDER BY id",
-    )?;
+    let mut stmt = conn
+        .prepare_cached("SELECT id, name, model_id, dims, created_at FROM libraries ORDER BY id")?;
     let rows = stmt.query_map([], library_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -412,7 +411,10 @@ fn add_library_folder(
     })
 }
 
-fn list_library_folders(conn: &Connection, library_id: i64) -> Result<Vec<LibraryFolder>, StoreError> {
+fn list_library_folders(
+    conn: &Connection,
+    library_id: i64,
+) -> Result<Vec<LibraryFolder>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, library_id, path, added_at, scanned_at FROM library_folders \
          WHERE library_id = ?1 ORDER BY id",
@@ -568,9 +570,11 @@ fn bump_tries(conn: &Connection, doc_id: i64) -> Result<u32, StoreError> {
     if n == 0 {
         return Err(StoreError::not_found("library document", doc_id));
     }
-    let tries: i64 = conn.query_row("SELECT tries FROM library_docs WHERE id = ?1", [doc_id], |r| {
-        r.get(0)
-    })?;
+    let tries: i64 = conn.query_row(
+        "SELECT tries FROM library_docs WHERE id = ?1",
+        [doc_id],
+        |r| r.get(0),
+    )?;
     Ok(u32::try_from(tries).unwrap_or(u32::MAX))
 }
 
@@ -631,8 +635,7 @@ fn delete_missing_docs(
         let to_delete: Vec<i64> = existing
             .into_iter()
             .filter(|(_, rel)| {
-                under.iter().any(|dir| path_is_under(rel, dir))
-                    && !seen_set.contains(rel.as_str())
+                under.iter().any(|dir| path_is_under(rel, dir)) && !seen_set.contains(rel.as_str())
             })
             .map(|(id, _)| id)
             .collect();
@@ -838,7 +841,10 @@ fn chunk_neighbours(
          ORDER BY c.ordinal ASC"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(params![center.doc_id, start_ord, end_ord], chunk_detail_from_row)?;
+    let rows = stmt.query_map(
+        params![center.doc_id, start_ord, end_ord],
+        chunk_detail_from_row,
+    )?;
     let all: Vec<LibraryChunkDetail> = rows.collect::<Result<_, _>>()?;
 
     let mut total_chars = 0usize;
@@ -1038,7 +1044,9 @@ impl Store {
     /// Removes one folder and all its indexed passages using secure delete, FTS5 optimize,
     /// and WAL truncation.
     pub async fn remove_library_folder(&self, folder_id: i64) -> Result<bool, StoreError> {
-        let removed = self.call(move |c| remove_library_folder(c, folder_id)).await?;
+        let removed = self
+            .call(move |c| remove_library_folder(c, folder_id))
+            .await?;
         if removed {
             self.compact_after_delete().await;
         }
@@ -1046,11 +1054,7 @@ impl Store {
     }
 
     /// Records the last scan time (Unix ms) on a library folder.
-    pub async fn mark_folder_scanned(
-        &self,
-        folder_id: i64,
-        at_ms: i64,
-    ) -> Result<(), StoreError> {
+    pub async fn mark_folder_scanned(&self, folder_id: i64, at_ms: i64) -> Result<(), StoreError> {
         self.call(move |c| mark_folder_scanned(c, folder_id, at_ms))
             .await
     }
@@ -1397,11 +1401,25 @@ mod tests {
             .await
             .expect("folder");
         store
-            .upsert_library_doc(folder.id, "a/keep.md".into(), LibraryDocKind::Md, 1, 1, false)
+            .upsert_library_doc(
+                folder.id,
+                "a/keep.md".into(),
+                LibraryDocKind::Md,
+                1,
+                1,
+                false,
+            )
             .await
             .unwrap();
         store
-            .upsert_library_doc(folder.id, "a/gone.md".into(), LibraryDocKind::Md, 1, 1, false)
+            .upsert_library_doc(
+                folder.id,
+                "a/gone.md".into(),
+                LibraryDocKind::Md,
+                1,
+                1,
+                false,
+            )
             .await
             .unwrap();
         store
@@ -1417,11 +1435,7 @@ mod tests {
             .unwrap();
 
         let deleted = store
-            .delete_missing_library_docs(
-                folder.id,
-                vec!["a".into()],
-                vec!["a/keep.md".into()],
-            )
+            .delete_missing_library_docs(folder.id, vec!["a".into()], vec!["a/keep.md".into()])
             .await
             .expect("delete missing");
         assert_eq!(deleted, 1);

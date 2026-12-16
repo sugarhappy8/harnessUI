@@ -824,6 +824,10 @@ export interface ApprovedFolder {
   id: number;
   path: string;
   chatId: number | null;
+  /** [0.6.5 C3] Set when this folder is approved for a project. */
+  projectId?: number | null;
+  /** [0.6.5 C3] Project name for Settings → Permissions display. */
+  projectName?: string | null;
 }
 
 export interface AuditRow {
@@ -1137,6 +1141,9 @@ export interface InEffectTemp {
   from: "profile" | "model";
 }
 
+/** [0.6.5 C23] Model chat format override: Automatic (the file's own template) or a checked built-in name. */
+export type ChatFormat = "automatic" | { builtin: string };
+
 /** One model's overrides; every field "default" means "Same as default (…)". */
 export interface ModelLoadSettings {
   context: ContextChoice;
@@ -1151,6 +1158,8 @@ export interface ModelLoadSettings {
   fine?: FineControl;
   /** 0.6.0 C17: "How it answers" (temperature and Avoid repeating); absent means unset. */
   sampling?: SamplingChoice;
+  /** 0.6.5 C23: Model chat format override; absent means "automatic". */
+  chatFormat?: ChatFormat;
 }
 
 /** Why the loaded context is the size it is (the ready line's reason). */
@@ -1174,6 +1183,8 @@ export interface ResolvedLoad {
   /** 0.5.0 D1: what Faster replies comes to. `ngram` guesses from text already in the chat;
    *  `mtp` (a model's own guessing head, with or without a separate file) is for a later step. */
   speculation: Speculation;
+  /** 0.6.5 C23: checked built-in chat template name to pass via --chat-template, or null for automatic. */
+  chatTemplate?: string | null;
 }
 
 /** How the engine guesses ahead (src-tauri: `runtime::Speculation`, tagged by `kind`). */
@@ -1250,6 +1261,8 @@ export interface ModelLoadInfo {
   speedupUnreadable?: boolean;
   /** 0.6.0 D5.2a: Measured reply and prompt speeds per engine. */
   measuredSpeed?: MeasuredSpeed | null;
+  /** 0.6.5 C23: Checked built-in chat format names offered in More options. */
+  chatFormats?: string[];
 }
 
 /** What is using the local model now (D3). */
@@ -1938,6 +1951,84 @@ export interface BackupProgress {
   done: number;
   total: number;
 }
+
+// ---- Saved prompts & MCP prompts/resources (0.6.5 C5) ------------------------
+
+export interface SavedPrompt {
+  id: string;
+  name: string;
+  text: string;
+  modelRef?: string | null;
+  systemPrompt?: string | null;
+  tools?: string[] | null;
+  starterKey?: string | null;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description?: string | null;
+  required: boolean;
+}
+
+export interface McpPromptInfo {
+  server: string;
+  name: string;
+  title?: string | null;
+  description?: string | null;
+  arguments: McpPromptArgument[];
+}
+
+export interface McpPromptPreview {
+  previewId: string;
+  server: string;
+  name: string;
+  title?: string | null;
+  text: string;
+  truncated: boolean;
+}
+
+export interface McpResourceInfo {
+  server: string;
+  uri: string;
+  name: string;
+  title?: string | null;
+  description?: string | null;
+  mimeType?: string | null;
+}
+
+export interface McpResourcePreview {
+  previewId: string;
+  server: string;
+  uri: string;
+  name: string;
+  text: string;
+  truncated: boolean;
+}
+
+export interface McpSendItem {
+  previewId: string;
+}
+
+// ---- Projects (0.6.5 C3) -----------------------------------------------------
+
+export interface Project {
+  id: number;
+  name: string;
+  folder: string | null;
+  defaultModelRef: string | null;
+  folded: boolean;
+  chats: number;
+  /** [0.6.5 C3.9] Library id when the project has its own library (C1). */
+  libraryId?: number | null;
+}
+
+export interface ProjectPatch {
+  name?: string;
+  defaultModelRef?: string | null;
+  folded?: boolean;
+  ownLibrary?: boolean;
+}
+
 
 
 

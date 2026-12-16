@@ -168,6 +168,47 @@ const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: fals
 const refused = new Set<string>(REFUSED_MODELS);
 const refusedList = () => [...refused].sort();
 
+const projectsFlag = Number(new URLSearchParams(location.search).get("projects") || "0");
+function defaultSavedPrompts() {
+  return [
+    { id: "sp_summarise", name: "Summarise", text: "Summarise the following in clear bullet points:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "summarise" },
+    { id: "sp_proofread", name: "Proofread", text: "Fix spelling, grammar, and clarity while keeping my voice:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "proofread" },
+    { id: "sp_explain", name: "Explain simply", text: "Explain this in plain language for someone new to the topic:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "explain" },
+    { id: "sp_translate", name: "Translate", text: "Translate the following into {language}:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "translate" },
+    { id: "sp_review", name: "Review my code", text: "Review this code for bugs, edge cases, and readability:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "review" },
+  ];
+}
+function initialProjects() {
+  if (!Number.isFinite(projectsFlag) || projectsFlag <= 0) return [];
+  if (projectsFlag === 1) {
+    return [
+      { id: 1, name: "Book", folder: "/home/me/Projects/book", defaultModelRef: null as string | null, folded: false, chats: 2, libraryId: null as number | null },
+      { id: 2, name: "Home budget", folder: null as string | null, defaultModelRef: null as string | null, folded: true, chats: 1, libraryId: null as number | null },
+    ];
+  }
+  const list = [];
+  for (let i = 1; i <= projectsFlag; i++) {
+    list.push({
+      id: i,
+      name: `Project ${i}`,
+      folder: i % 3 === 0 ? `/home/me/Projects/project-${i}` : null,
+      defaultModelRef: null as string | null,
+      folded: i > 2,
+      chats: i <= 2 ? 1 : 0,
+      libraryId: null as number | null,
+    });
+  }
+  return list;
+}
+const wave3State = {
+  savedPrompts: defaultSavedPrompts(),
+  nextPromptId: 10,
+  nextPreviewId: 1,
+  projects: initialProjects(),
+  nextProjectId: Math.max(10, Number.isFinite(projectsFlag) ? projectsFlag : 0),
+  chatProject: (projectsFlag > 0 ? { 1: 1, 2: 1 } : {}) as Record<number, number | null>,
+};
+
 const state = {
   prefs: (empty ? { ...PREFS, lastModel: {}, setups: [] } : { ...PREFS }) as StudioPrefs,
   local:
@@ -1597,6 +1638,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "list_chats": {
       const q = a.query ? String(a.query).toLowerCase() : "";
+      const filterProjectId = typeof a.projectId === "number" ? a.projectId : null;
       const all = [
         ...state.createdChats.map((c) => ({
           id: c.id,
@@ -1604,16 +1646,19 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           updatedAt: c.updatedAt,
           snippet: null,
           pinnedAt: state.pinned[c.id] ?? null,
+          projectId: wave3State.chatProject[c.id] ?? null,
         })),
         ...CHATS.map((c) => ({
           ...c,
           snippet: null,
           pinnedAt: c.id in state.pinned ? state.pinned[c.id] : (c.pinnedAt ?? null),
+          projectId: c.id in wave3State.chatProject ? wave3State.chatProject[c.id] : null,
         })),
       ];
+      const scoped = filterProjectId !== null ? all.filter((c) => c.projectId === filterProjectId) : all;
       const found = q
-        ? all.filter((c) => c.title.toLowerCase().includes(q))
-        : [...all].sort((x, y) => {
+        ? scoped.filter((c) => c.title.toLowerCase().includes(q))
+        : [...scoped].sort((x, y) => {
             const xp = x.pinnedAt != null ? 0 : 1;
             const yp = y.pinnedAt != null ? 0 : 1;
             if (xp !== yp) return xp - yp;
@@ -1637,10 +1682,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "create_chat": {
       const now = Date.now();
       const id = 9000 + state.createdChats.length + 1;
-      const modelRef = typeof a.modelRef === "string" ? a.modelRef : null;
+      const projectId = typeof a.projectId === "number" ? a.projectId : null;
+      const proj = projectId !== null ? wave3State.projects.find((p) => p.id === projectId) : undefined;
+      const modelRef = proj?.defaultModelRef ?? (typeof a.modelRef === "string" ? a.modelRef : null);
       const created = { id, title: "New chat", updatedAt: now, modelRef };
       state.createdChats.unshift(created);
       state.chatModel[id] = modelRef;
+      if (projectId !== null) {
+        wave3State.chatProject[id] = projectId;
+        if (proj) proj.chats += 1;
+      }
       const computer =
         modelRef && modelRef.startsWith("provider:9")
           ? { name: connectState.devices.find((d) => d.iUseTheirs)?.name ?? "Desk PC", route: "lan" as const }
@@ -1655,6 +1706,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         updatedAt: now,
         thinking: true,
         thinkingLevel: null,
+        projectId,
+        ...(proj?.folder ? { workingFolder: proj.folder } : {}),
         ...(computer ? { computer } : {}),
       };
     }
@@ -2569,6 +2622,184 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       return { ok: false, reason: "not_allowed" };
     }
+    // [0.6.5 C5] Saved prompts & MCP prompts/resources.
+    case "list_saved_prompts":
+      return wave3State.savedPrompts;
+    case "save_saved_prompt": {
+      const p = (a.prompt as Record<string, unknown> | undefined) ?? {};
+      const id = typeof p.id === "string" && p.id ? p.id : `sp_mock_${++wave3State.nextPromptId}`;
+      const saved = {
+        id,
+        name: String(p.name ?? "Prompt"),
+        text: String(p.text ?? ""),
+        modelRef: typeof p.modelRef === "string" ? p.modelRef : null,
+        systemPrompt: typeof p.systemPrompt === "string" ? p.systemPrompt : null,
+        tools: Array.isArray(p.tools) ? (p.tools as string[]) : null,
+        starterKey: typeof p.starterKey === "string" ? p.starterKey : null,
+      };
+      const idx = wave3State.savedPrompts.findIndex((x) => x.id === id);
+      if (idx >= 0) wave3State.savedPrompts[idx] = saved;
+      else wave3State.savedPrompts.push(saved);
+      return saved;
+    }
+    case "delete_saved_prompt": {
+      const id = String(a.id ?? "");
+      wave3State.savedPrompts = wave3State.savedPrompts.filter((x) => x.id !== id);
+      return null;
+    }
+    case "restore_starter_prompts":
+      wave3State.savedPrompts = defaultSavedPrompts();
+      return wave3State.savedPrompts;
+    case "list_prompt_tools":
+      return [
+        { exposed: "read_file", server: "files", original: "read_file", description: "Read a file", enabledInChat: true, available: true, ready: true, builtin: true, companion: false, changed: false, shown: true, tokenEstimate: 120, guideTokens: 0, schemaError: null },
+        { exposed: "load_skill", server: "skills", original: "load_skill", description: "Load a skill", enabledInChat: true, available: true, ready: true, builtin: true, companion: false, changed: false, shown: true, tokenEstimate: 90, guideTokens: 0, schemaError: null },
+      ];
+    case "start_chat_with_prompt": {
+      const id = String(a.id ?? "");
+      const found = wave3State.savedPrompts.find((x) => x.id === id);
+      const now = Date.now();
+      const chatId = 9000 + state.createdChats.length + 1;
+      const modelRef = found?.modelRef ?? null;
+      const created = { id: chatId, title: "New chat", updatedAt: now, modelRef };
+      state.createdChats.unshift(created);
+      state.chatModel[chatId] = modelRef;
+      return {
+        id: chatId,
+        title: created.title,
+        modelRef,
+        systemPrompt: found?.systemPrompt ?? null,
+        leafMessageId: null,
+        createdAt: now,
+        updatedAt: now,
+        thinking: true,
+        thinkingLevel: null,
+        projectId: null,
+      };
+    }
+    case "list_mcp_prompts":
+      return [
+        {
+          server: "docs",
+          name: "review_pr",
+          title: "Review PR",
+          description: "Review a pull request diff for risks",
+          arguments: [{ name: "pr", description: "PR number", required: true }],
+        },
+      ];
+    case "preview_mcp_prompt": {
+      const server = String(a.server ?? "docs");
+      const name = String(a.name ?? "prompt");
+      return {
+        previewId: `prev_${++wave3State.nextPreviewId}`,
+        server,
+        name,
+        text: `user: Previewed prompt ${name} from ${server}.`,
+        truncated: false,
+      };
+    }
+    case "list_mcp_resources": {
+      const q = String(a.query ?? "").toLowerCase();
+      const all = [
+        { server: "docs", uri: "docs://guide/style", name: "Style guide", description: "Writing conventions", mimeType: "text/markdown" },
+      ];
+      return q ? all.filter((r) => r.name.toLowerCase().includes(q) || r.uri.toLowerCase().includes(q)) : all;
+    }
+    case "preview_mcp_resource": {
+      const server = String(a.server ?? "docs");
+      const uri = String(a.uri ?? "");
+      return {
+        previewId: `prev_${++wave3State.nextPreviewId}`,
+        server,
+        name: uri,
+        text: `Resource contents for ${uri}`,
+        truncated: false,
+      };
+    }
+    // [0.6.5 C3] Projects.
+    case "list_projects":
+      return wave3State.projects;
+    case "create_project": {
+      const name = String(a.name ?? "Project").trim();
+      const created = {
+        id: ++wave3State.nextProjectId,
+        name,
+        folder: null as string | null,
+        defaultModelRef: null as string | null,
+        folded: false,
+        chats: 0,
+        libraryId: null as number | null,
+      };
+      wave3State.projects.push(created);
+      void emit("projects-changed", null);
+      return created;
+    }
+    case "update_project": {
+      const id = Number(a.id);
+      const patch = (a.patch as Record<string, unknown> | undefined) ?? {};
+      let updated = wave3State.projects.find((p) => p.id === id);
+      if (updated) {
+        if (typeof patch.name === "string") updated.name = patch.name.trim();
+        if ("defaultModelRef" in patch) {
+          updated.defaultModelRef = typeof patch.defaultModelRef === "string" ? patch.defaultModelRef : null;
+        }
+        if (typeof patch.folded === "boolean") updated.folded = patch.folded;
+        updated = { ...updated };
+        wave3State.projects = wave3State.projects.map((p) => (p.id === id ? updated! : p));
+        void emit("projects-changed", null);
+      }
+      return updated ?? null;
+    }
+    case "delete_project": {
+      const id = Number(a.id);
+      wave3State.projects = wave3State.projects.filter((p) => p.id !== id);
+      for (const [chatId, pid] of Object.entries(wave3State.chatProject)) {
+        if (pid === id) delete wave3State.chatProject[Number(chatId)];
+      }
+      void emit("projects-changed", null);
+      return null;
+    }
+    case "set_chat_project": {
+      const chatId = Number(a.chatId);
+      const pid = a.projectId == null ? null : Number(a.projectId);
+      wave3State.chatProject[chatId] = pid;
+      void emit("projects-changed", null);
+      return {
+        id: chatId,
+        title: CHATS.find((c) => c.id === chatId)?.title ?? "Chat",
+        modelRef: state.chatModel[chatId] ?? null,
+        systemPrompt: null,
+        leafMessageId: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        thinking: true,
+        thinkingLevel: null,
+        projectId: pid,
+      };
+    }
+    case "approve_project_folder": {
+      const id = Number(a.id);
+      const p = wave3State.projects.find((x) => x.id === id);
+      if (!p) return null;
+      p.folder = `/home/me/Projects/${p.name.toLowerCase().replace(/\s+/g, "-")}`;
+      void emit("projects-changed", null);
+      return { ...p };
+    }
+    case "remove_project_folder": {
+      const id = Number(a.id);
+      const p = wave3State.projects.find((x) => x.id === id);
+      if (!p) return null;
+      p.folder = null;
+      void emit("projects-changed", null);
+      return { ...p };
+    }
+    case "list_project_tools":
+      return [
+        { exposed: "read_file", server: "files", original: "read_file", description: "Read a file", enabledInChat: true, available: true, ready: true, builtin: true, companion: false, changed: false, shown: true, tokenEstimate: 120, guideTokens: 0, schemaError: null },
+        { exposed: "run_command", server: "terminal", original: "run_command", description: "Run a shell command", enabledInChat: false, available: true, ready: true, builtin: true, companion: false, changed: false, shown: false, tokenEstimate: 160, guideTokens: 0, schemaError: null },
+      ];
+    case "set_project_tools":
+      return null;
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

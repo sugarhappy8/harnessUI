@@ -775,7 +775,12 @@ impl Checkpoints {
 
         let new_bytes = match entry.after.as_deref() {
             None => {
-                if !entry.undone && matches!(read_as_left(Path::new(&entry.path), None, self.max_file), AsLeft::Changed) {
+                if !entry.undone
+                    && matches!(
+                        read_as_left(Path::new(&entry.path), None, self.max_file),
+                        AsLeft::Changed
+                    )
+                {
                     return Err(DiffError::ChangedSince);
                 }
                 Vec::new()
@@ -792,7 +797,8 @@ impl Checkpoints {
                     }
                     data
                 } else {
-                    match read_as_left(Path::new(&entry.path), Some(expected_after), self.max_file) {
+                    match read_as_left(Path::new(&entry.path), Some(expected_after), self.max_file)
+                    {
                         AsLeft::Bytes(b) => b,
                         AsLeft::TooLarge => return Err(DiffError::TooLarge),
                         AsLeft::Absent | AsLeft::Changed => return Err(DiffError::ChangedSince),
@@ -806,7 +812,11 @@ impl Checkpoints {
         }
         let old_text = String::from_utf8(old_bytes).map_err(|_| DiffError::NotText)?;
         let new_text = String::from_utf8(new_bytes).map_err(|_| DiffError::NotText)?;
-        Ok(unified_diff(&old_text, &new_text, &file_name_of(&entry.path)))
+        Ok(unified_diff(
+            &old_text,
+            &new_text,
+            &file_name_of(&entry.path),
+        ))
     }
 
     /// Removes every copy of `chat` (the chat was deleted).
@@ -1415,7 +1425,11 @@ mod tests {
         std::fs::write(&a, "user edit").unwrap();
         // 2. Corrupt redo blob for `b` -> skipped as CopyMissing
         let (dir, rec) = e.cp.turns_of(1).remove(0);
-        let b_entry = rec.entries.iter().find(|x| x.path == b.display().to_string()).unwrap();
+        let b_entry = rec
+            .entries
+            .iter()
+            .find(|x| x.path == b.display().to_string())
+            .unwrap();
         let b_blob = b_entry.redo.as_ref().unwrap().blob.clone();
         std::fs::write(dir.join(&b_blob), "tampered").unwrap();
         // 3. Replace `c` with symlink -> refused as ChangedSince
@@ -1430,10 +1444,22 @@ mod tests {
         let r = e.cp.redo(1, 11, &e.trash);
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "user edit");
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "b0");
-        assert!(r.skipped.iter().any(|s| s.path == a.display().to_string() && s.why == SkipWhy::ChangedSince));
-        assert!(r.skipped.iter().any(|s| s.path == b.display().to_string() && s.why == SkipWhy::CopyMissing));
+        assert!(
+            r.skipped
+                .iter()
+                .any(|s| s.path == a.display().to_string() && s.why == SkipWhy::ChangedSince)
+        );
+        assert!(
+            r.skipped
+                .iter()
+                .any(|s| s.path == b.display().to_string() && s.why == SkipWhy::CopyMissing)
+        );
         #[cfg(unix)]
-        assert!(r.skipped.iter().any(|s| s.path == c.display().to_string() && s.why == SkipWhy::ChangedSince));
+        assert!(
+            r.skipped
+                .iter()
+                .any(|s| s.path == c.display().to_string() && s.why == SkipWhy::ChangedSince)
+        );
     }
 
     #[test]
@@ -1478,7 +1504,10 @@ mod tests {
         // Old turn.json without `redo` and with an unknown field still loads
         let (dir, _) = e.cp.turns_of(1).remove(0);
         let raw = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
-        let with_extra = raw.replace("\"undone\": false", "\"undone\": false, \"futureField\": 42");
+        let with_extra = raw.replace(
+            "\"undone\": false",
+            "\"undone\": false, \"futureField\": 42",
+        );
         let parsed: TurnRecord = serde_json::from_str(&with_extra).unwrap();
         assert_eq!(parsed.entries[0].redo, None);
     }
@@ -1496,7 +1525,9 @@ mod tests {
             let _g = e.cp.begin_turn(1, 10);
             e.cp.set_first_message(1, 11);
             change(&e, 1, &txt, Some("line1\nnew\nline3\n"));
-            let p = e.cp.snapshot(1, &bin, Prior::Bytes(b"\x89PNG\r\n\x1a\n\0\0")).unwrap();
+            let p =
+                e.cp.snapshot(1, &bin, Prior::Bytes(b"\x89PNG\r\n\x1a\n\0\0"))
+                    .unwrap();
             std::fs::write(&bin, b"\x89PNG\r\n\x1a\n\0\x01").unwrap();
             e.cp.commit(p, Some(sha256_hex(b"\x89PNG\r\n\x1a\n\0\x01")), false);
         }
@@ -1507,10 +1538,16 @@ mod tests {
         assert!(d.contains("+new"));
 
         // Binary file refused as NotText
-        assert_eq!(e.cp.diff(1, 11, &bin.display().to_string()), Err(DiffError::NotText));
+        assert_eq!(
+            e.cp.diff(1, 11, &bin.display().to_string()),
+            Err(DiffError::NotText)
+        );
 
         // Unrelated path refused as NotInReply
-        assert_eq!(e.cp.diff(1, 11, &other.display().to_string()), Err(DiffError::NotInReply));
+        assert_eq!(
+            e.cp.diff(1, 11, &other.display().to_string()),
+            Err(DiffError::NotInReply)
+        );
 
         // After Undo, diff uses the saved redo copy
         e.cp.undo(1, 11, &e.trash);
@@ -1521,6 +1558,9 @@ mod tests {
         // Redo, then user modifies file -> ChangedSince
         e.cp.redo(1, 11, &e.trash);
         std::fs::write(&txt, "someone else edited").unwrap();
-        assert_eq!(e.cp.diff(1, 11, &txt.display().to_string()), Err(DiffError::ChangedSince));
+        assert_eq!(
+            e.cp.diff(1, 11, &txt.display().to_string()),
+            Err(DiffError::ChangedSince)
+        );
     }
 }

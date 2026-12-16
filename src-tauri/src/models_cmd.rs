@@ -706,6 +706,48 @@ pub async fn list_model_options(
     Ok(crate::model_options::arrange(local, endpoints))
 }
 
+/// [0.6.5 C5.2/C3.3a] All model references currently listed by the app (local, paired
+/// computers, and cached endpoint models), without making any network request.
+pub(crate) async fn listed_model_refs(
+    state: &AppState,
+    connect: Option<&std::sync::Arc<crate::connect::ConnectState>>,
+) -> AppResult<std::collections::HashSet<String>> {
+    let mut refs = std::collections::HashSet::new();
+    let status = state.runtime.status();
+    let loaded = matches!(
+        status.state,
+        crate::dto::RuntimeStateDto::Ready | crate::dto::RuntimeStateDto::Starting
+    )
+    .then_some(status.model_path)
+    .flatten();
+    let probed = state.runtime.probed_backends();
+    let newer = crate::hub::newer_kinds_for_lists(&state.store, probed.as_deref()).await;
+    let local =
+        crate::model_options::local_options(&state.store, loaded.as_deref(), None, newer).await?;
+    for entry in local {
+        refs.insert(entry.option.reference);
+    }
+    if let Some(conn) = connect {
+        for entry in conn.model_options() {
+            refs.insert(entry.option.reference);
+        }
+    }
+    for p in state.store.list_providers().await? {
+        if p.kind == crate::connect::provider::COMPUTER_PROVIDER_KIND {
+            continue;
+        }
+        let cached: Vec<ModelOptionDto> = state
+            .store
+            .get_setting(&settings::provider_models_key(p.id))
+            .await?
+            .unwrap_or_default();
+        for opt in cached {
+            refs.insert(opt.reference);
+        }
+    }
+    Ok(refs)
+}
+
 /// [0.6.0 CN1.13] Loads an installed chat model requested by a paired computer (OD-11d) through
 /// the same path as `load_local_model` with `when_idle = true`.
 pub async fn load_local_model_for_connect(app: &tauri::AppHandle, path: String) -> AppResult<()> {
@@ -1132,6 +1174,7 @@ fn diagnostic_load(backend: &str, device: Option<String>) -> load::ResolvedLoad 
         mmproj: None,
         fine: runtime::FineLaunch::default(),
         speculation: runtime::Speculation::None,
+        chat_template: None,
     }
 }
 

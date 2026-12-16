@@ -769,9 +769,8 @@ fn siblings_by_parent(
     conn: &Connection,
     chat: ChatId,
 ) -> Result<HashMap<Option<MessageId>, Vec<MessageId>>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT parent_id, id FROM messages WHERE chat_id = ?1 ORDER BY id",
-    )?;
+    let mut stmt =
+        conn.prepare_cached("SELECT parent_id, id FROM messages WHERE chat_id = ?1 ORDER BY id")?;
     let mut grouped: HashMap<Option<MessageId>, Vec<MessageId>> = HashMap::new();
     let rows = stmt.query_map([chat], |r| {
         Ok((r.get::<_, Option<MessageId>>(0)?, r.get::<_, MessageId>(1)?))
@@ -1746,10 +1745,19 @@ mod tests {
         let a = chat(&store, "a").await;
         let b = chat(&store, "b").await;
         let c = chat(&store, "c").await;
-        store.set_chat_pinned_at(a, true, 1_000).await.expect("pin a");
-        store.set_chat_pinned_at(b, true, 2_000).await.expect("pin b");
+        store
+            .set_chat_pinned_at(a, true, 1_000)
+            .await
+            .expect("pin a");
+        store
+            .set_chat_pinned_at(b, true, 2_000)
+            .await
+            .expect("pin b");
         // Pinning twice keeps the first timestamp.
-        store.set_chat_pinned_at(a, true, 9_000).await.expect("re-pin a");
+        store
+            .set_chat_pinned_at(a, true, 9_000)
+            .await
+            .expect("re-pin a");
         let list = store.list_chats(ListChats::default()).await.expect("list");
         assert_eq!(list.iter().map(|x| x.id).collect::<Vec<_>>(), vec![b, a, c]);
         assert_eq!(list[0].pinned_at, Some(2_000));
@@ -1772,8 +1780,14 @@ mod tests {
         let before = store.get_chat(first).await.unwrap().unwrap().updated_at;
         let _second = chat(&store, "second").await;
         let _third = chat(&store, "third").await;
-        store.set_chat_pinned_at(first, true, 5_000).await.expect("pin");
-        assert_eq!(store.get_chat(first).await.unwrap().unwrap().updated_at, before);
+        store
+            .set_chat_pinned_at(first, true, 5_000)
+            .await
+            .expect("pin");
+        assert_eq!(
+            store.get_chat(first).await.unwrap().unwrap().updated_at,
+            before
+        );
         let limited = store
             .list_chats(ListChats {
                 limit: 1,
@@ -1877,17 +1891,35 @@ mod tests {
     async fn siblings_on_path_matches_siblings_for_every_message() {
         let store = Store::open_in_memory().expect("open");
         let c = chat(&store, "tree").await;
-        let r1 = store.insert_message(msg(c, None, Role::User, "r1")).await.unwrap();
-        let _r2 = store.insert_message(msg(c, None, Role::User, "r2")).await.unwrap();
-        let a1 = store.insert_message(msg(c, Some(r1), Role::Assistant, "a1")).await.unwrap();
-        let a2 = store.insert_message(msg(c, Some(r1), Role::Assistant, "a2")).await.unwrap();
-        let u2 = store.insert_message(msg(c, Some(a2), Role::User, "u2")).await.unwrap();
+        let r1 = store
+            .insert_message(msg(c, None, Role::User, "r1"))
+            .await
+            .unwrap();
+        let _r2 = store
+            .insert_message(msg(c, None, Role::User, "r2"))
+            .await
+            .unwrap();
+        let a1 = store
+            .insert_message(msg(c, Some(r1), Role::Assistant, "a1"))
+            .await
+            .unwrap();
+        let a2 = store
+            .insert_message(msg(c, Some(r1), Role::Assistant, "a2"))
+            .await
+            .unwrap();
+        let u2 = store
+            .insert_message(msg(c, Some(a2), Role::User, "u2"))
+            .await
+            .unwrap();
         store.set_leaf(c, u2).await.unwrap();
 
         let path = store.current_path(c).await.unwrap();
         let bulk = store.siblings_on_path(c, None).await.unwrap();
         for m in &path {
-            assert_eq!(bulk.get(&m.id).unwrap(), &store.siblings(m.id).await.unwrap());
+            assert_eq!(
+                bulk.get(&m.id).unwrap(),
+                &store.siblings(m.id).await.unwrap()
+            );
         }
 
         let after = store
@@ -1895,7 +1927,10 @@ mod tests {
             .await
             .unwrap()
             .expect("on path");
-        assert_eq!(after.messages.iter().map(|m| m.id).collect::<Vec<_>>(), vec![a2, u2]);
+        assert_eq!(
+            after.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+            vec![a2, u2]
+        );
         assert_eq!(after.siblings.get(&a2).unwrap(), &vec![a1, a2]);
 
         // Off-path message returns None.

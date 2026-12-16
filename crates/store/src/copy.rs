@@ -125,13 +125,17 @@ fn check_sqlite_header(path: &Path) -> Result<u64, CopyError> {
         return Err(CopyError::Damaged("not a regular file".into()));
     }
     if meta.len() < SQLITE_MIN_BYTES {
-        return Err(CopyError::Damaged("file is too short to be a SQLite database".into()));
+        return Err(CopyError::Damaged(
+            "file is too short to be a SQLite database".into(),
+        ));
     }
     let mut header = [0u8; 16];
     let mut file = std::fs::File::open(path)?;
     file.read_exact(&mut header)?;
     if &header != SQLITE_HEADER_MAGIC {
-        return Err(CopyError::Damaged("file does not have a SQLite header".into()));
+        return Err(CopyError::Damaged(
+            "file does not have a SQLite header".into(),
+        ));
     }
     Ok(meta.len())
 }

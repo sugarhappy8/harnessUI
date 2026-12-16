@@ -18,8 +18,10 @@ import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
 import { UsingBar } from "./components/connect/UsingBar";
 import { HostPairRequestDialog } from "./components/connect/PairDialog";
+import { ProjectDialog } from "./components/ProjectDialog";
 import { followApprovals, followRunningTurn, followToolsRefused, turnChatId, useApp, toErrorInfo } from "./store/app";
 import { followConnect } from "./store/connect";
+import { followProjects } from "./store/projects";
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import * as ipc from "./lib/ipc";
@@ -317,6 +319,12 @@ export default function App() {
     return followConnect();
   }, []);
 
+  // Projects (0.6.5 C3): projects list and live updates on projects-changed.
+  useEffect(() => {
+    if (!ipc.isTauri()) return;
+    return followProjects();
+  }, []);
+
   useEffect(() => {
     if (!ipc.isTauri()) return;
     const unlisten = listenInEffect(() => ipc.onRuntimeStatus(setRuntime));
@@ -337,6 +345,7 @@ export default function App() {
 
   useEffect(() => {
     const onOpenModels = () => setModelsOpen(true);
+    const onOpenShortcuts = () => setShortcutsOpen(true);
     // A component deep in the tree asks for Settings on one page (detail: the tab name).
     const onOpenSettings = (event: Event) => {
       const tab: unknown = (event as CustomEvent<unknown>).detail;
@@ -364,12 +373,14 @@ export default function App() {
     // Studio's top bar shows or hides the chat list, as Ctrl/⌘ B does.
     const onToggleSidebar = () => toggleList();
     window.addEventListener("app:open-models", onOpenModels);
+    window.addEventListener("app:open-shortcuts", onOpenShortcuts);
     window.addEventListener("app:open-settings", onOpenSettings);
     window.addEventListener("app:open-studio", onOpenStudio);
     window.addEventListener("app:open-voice", onOpenVoice);
     window.addEventListener("app:toggle-sidebar", onToggleSidebar);
     return () => {
       window.removeEventListener("app:open-models", onOpenModels);
+      window.removeEventListener("app:open-shortcuts", onOpenShortcuts);
       window.removeEventListener("app:open-settings", onOpenSettings);
       window.removeEventListener("app:open-studio", onOpenStudio);
       window.removeEventListener("app:open-voice", onOpenVoice);
@@ -439,6 +450,7 @@ export default function App() {
       <SettingsDialog open={settingsOpen} onOpenChange={onSettingsOpenChange} initialTab={settingsTab} />
       <ModelsDialog open={modelsOpen} onOpenChange={setModelsOpen} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <ProjectDialog />
       {/* Asked when the window is closed, or the app quit, while a local Studio job works. */}
       <QuitWhileMaking />
       {/* Asked on the host when another computer tries to pair with it (CN1.11a). */}

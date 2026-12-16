@@ -32,19 +32,18 @@ use crate::state::AppState;
 /// the list again.
 const CHANGED: &str = "pinned-changed";
 
-/// One pin, as the Context tab shows it.
+/// One pin, as the Context tab or Project dialog shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinDto {
     pub id: i64,
     /// The instruction. The user's own text: shown as plain text.
     pub text: String,
-    /// For every chat (`true`) or for this chat only.
-    pub every_chat: bool,
+    /// Which chats this pin applies to: `"chat"`, `"project"`, or `"everyChat"`.
+    pub scope: store::PinScope,
 }
 
-/// The pins that apply to a chat, in the order the model gets them: those for every chat,
-/// then the chat's own.
+/// The pins that apply to a chat (every-chat, project, then chat's own) or a project's own pins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinsDto {
@@ -58,9 +57,28 @@ pub struct PinsDto {
 impl From<store::Pin> for PinDto {
     fn from(pin: store::Pin) -> Self {
         Self {
-            every_chat: pin.for_every_chat(),
+            scope: pin.scope(),
             id: pin.id,
             text: pin.text,
+        }
+    }
+}
+
+/// Exactly one target: a chat or a project (never both, never neither).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PinTarget {
+    Chat(i64),
+    Project(i64),
+}
+
+impl PinTarget {
+    fn from_options(chat_id: Option<i64>, project_id: Option<i64>) -> AppResult<Self> {
+        match (chat_id, project_id) {
+            (Some(c), None) => Ok(Self::Chat(c)),
+            (None, Some(p)) => Ok(Self::Project(p)),
+            _ => Err(AppError::bad_request(
+                "Pass either chatId or projectId, not both.",
+            )),
         }
     }
 }
@@ -79,6 +97,9 @@ fn shown(error: store::StoreError) -> AppError {
         store::StoreError::NotFound { what: "chat", .. } => {
             AppError::bad_request("That chat no longer exists.")
         }
+        store::StoreError::NotFound {
+            what: "project", ..
+        } => AppError::bad_request("That project no longer exists."),
         store::StoreError::NotFound {
             what: "message", ..
         } => AppError::bad_request("Only a message you wrote in this chat can be pinned."),
@@ -100,10 +121,20 @@ fn only_main_window(label: &str) -> AppResult<()> {
 }
 
 async fn listing(store: &store::Store, chat_id: i64) -> AppResult<PinsDto> {
-    let pins = store
-        .pins_for_chat(store::ChatId(chat_id))
-        .await
-        .map_err(shown)?;
+    listing_for(store, PinTarget::Chat(chat_id)).await
+}
+
+async fn listing_for(store: &store::Store, target: PinTarget) -> AppResult<PinsDto> {
+    let pins = match target {
+        PinTarget::Chat(chat_id) => store
+            .pins_for_chat(store::ChatId(chat_id))
+            .await
+            .map_err(shown)?,
+        PinTarget::Project(project_id) => store
+            .pins_for_project(store::ProjectId(project_id))
+            .await
+            .map_err(shown)?,
+    };
     Ok(PinsDto {
         pins: pins.into_iter().map(PinDto::from).collect(),
         max: store::MAX_PINS_PER_CHAT,
@@ -196,31 +227,63 @@ pub fn next_step(local: bool) -> &'static str {
 pub async fn list_pins(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
-    chat_id: i64,
+    chat_id: Option<i64>,
+    project_id: Option<i64>,
 ) -> AppResult<PinsDto> {
     only_main_window(window.label())?;
-    listing(&state.store, chat_id).await
+    let target = PinTarget::from_options(chat_id, project_id)?;
+    listing_for(&state.store, target).await
 }
 
-/// Pins what the user typed, for this chat or for every chat. Returns the chat's pins.
+/// Pins what the user typed, for a chat (in any of the three scopes) or for a project.
 #[tauri::command]
 pub async fn add_pin(
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
-    chat_id: i64,
+    chat_id: Option<i64>,
+    project_id: Option<i64>,
     text: String,
-    every_chat: bool,
+    scope: Option<store::PinScope>,
 ) -> AppResult<PinsDto> {
     only_main_window(window.label())?;
-    state
-        .store
-        .add_pin(store::ChatId(chat_id), every_chat, text)
-        .await
-        .map_err(shown)?;
-    tracing::info!(chat_id, every_chat, "an instruction was pinned by the user");
-    tell_window(&app, (!every_chat).then_some(chat_id));
-    listing(&state.store, chat_id).await
+    let target = PinTarget::from_options(chat_id, project_id)?;
+    match target {
+        PinTarget::Chat(cid) => {
+            let scope = scope.unwrap_or(store::PinScope::Chat);
+            state
+                .store
+                .add_pin_scoped(store::ChatId(cid), scope, text)
+                .await
+                .map_err(shown)?;
+            tracing::info!(
+                chat_id = cid,
+                ?scope,
+                "an instruction was pinned by the user"
+            );
+            tell_window(&app, (scope == store::PinScope::Chat).then_some(cid));
+        }
+        PinTarget::Project(pid) => {
+            if let Some(s) = scope
+                && s != store::PinScope::Project
+            {
+                return Err(AppError::bad_request(
+                    "Project pins must use the project scope.",
+                ));
+            }
+            state
+                .store
+                .add_project_pin(store::ProjectId(pid), text)
+                .await
+                .map_err(shown)?;
+            tracing::info!(
+                project_id = pid,
+                "a project instruction was pinned by the user"
+            );
+            tell_window(&app, None);
+        }
+    }
+    listing_for(&state.store, target).await
 }
 
 /// Pins one of the user's own messages for this chat. Takes the message's id only: the text
@@ -246,67 +309,94 @@ pub async fn pin_message(
     listing(&state.store, chat_id).await
 }
 
-/// Replaces a pin's text with what the user typed. Returns the chat's pins.
+/// Replaces a pin's text with what the user typed. Returns the target's pins.
 #[tauri::command]
 pub async fn edit_pin(
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
-    chat_id: i64,
+    chat_id: Option<i64>,
+    project_id: Option<i64>,
     id: i64,
     text: String,
 ) -> AppResult<PinsDto> {
     only_main_window(window.label())?;
-    let pin = state
-        .store
-        .edit_pin(store::ChatId(chat_id), id, text)
-        .await
-        .map_err(shown)?;
+    let target = PinTarget::from_options(chat_id, project_id)?;
+    let pin = match target {
+        PinTarget::Chat(cid) => state
+            .store
+            .edit_pin(store::ChatId(cid), id, text)
+            .await
+            .map_err(shown)?,
+        PinTarget::Project(pid) => state
+            .store
+            .edit_project_pin(store::ProjectId(pid), id, text)
+            .await
+            .map_err(shown)?,
+    };
     tell_window(&app, pin.chat_id.map(|chat| chat.0));
-    listing(&state.store, chat_id).await
+    listing_for(&state.store, target).await
 }
 
-/// Removes a pin. Returns the chat's pins.
+/// Removes a pin. Returns the target's pins.
 #[tauri::command]
 pub async fn remove_pin(
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
-    chat_id: i64,
+    chat_id: Option<i64>,
+    project_id: Option<i64>,
     id: i64,
 ) -> AppResult<PinsDto> {
     only_main_window(window.label())?;
-    state
-        .store
-        .remove_pin(store::ChatId(chat_id), id)
-        .await
-        .map_err(shown)?;
+    let target = PinTarget::from_options(chat_id, project_id)?;
+    match target {
+        PinTarget::Chat(cid) => state
+            .store
+            .remove_pin(store::ChatId(cid), id)
+            .await
+            .map_err(shown)?,
+        PinTarget::Project(pid) => state
+            .store
+            .remove_project_pin(store::ProjectId(pid), id)
+            .await
+            .map_err(shown)?,
+    }
     // Which kind it was is gone with it: every list is read again.
     tell_window(&app, None);
-    listing(&state.store, chat_id).await
+    listing_for(&state.store, target).await
 }
 
-/// Moves a pin one place up or down among the pins of its kind. Returns the chat's pins.
+/// Moves a pin one place up or down among the pins of its kind. Returns the target's pins.
 #[tauri::command]
 pub async fn move_pin(
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
-    chat_id: i64,
+    chat_id: Option<i64>,
+    project_id: Option<i64>,
     id: i64,
     up: bool,
 ) -> AppResult<PinsDto> {
     only_main_window(window.label())?;
-    state
-        .store
-        .move_pin(store::ChatId(chat_id), id, up)
-        .await
-        .map_err(shown)?;
+    let target = PinTarget::from_options(chat_id, project_id)?;
+    match target {
+        PinTarget::Chat(cid) => state
+            .store
+            .move_pin(store::ChatId(cid), id, up)
+            .await
+            .map_err(shown)?,
+        PinTarget::Project(pid) => state
+            .store
+            .move_project_pin(store::ProjectId(pid), id, up)
+            .await
+            .map_err(shown)?,
+    }
     tell_window(&app, None);
-    listing(&state.store, chat_id).await
+    listing_for(&state.store, target).await
 }
 
-/// Makes a pin one for every chat, or one for this chat only. Returns the chat's pins.
+/// Changes a pin's scope among This chat, This project, and Every chat. Chat-only.
 #[tauri::command]
 pub async fn set_pin_scope(
     window: tauri::WebviewWindow,
@@ -314,15 +404,14 @@ pub async fn set_pin_scope(
     state: State<'_, AppState>,
     chat_id: i64,
     id: i64,
-    every_chat: bool,
+    scope: store::PinScope,
 ) -> AppResult<PinsDto> {
     only_main_window(window.label())?;
     state
         .store
-        .set_pin_scope(store::ChatId(chat_id), id, every_chat)
+        .set_pin_scope_to(store::ChatId(chat_id), id, scope)
         .await
         .map_err(shown)?;
-    // Either way the pins for every chat changed.
     tell_window(&app, None);
     listing(&state.store, chat_id).await
 }

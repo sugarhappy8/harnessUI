@@ -1187,3 +1187,61 @@ describe("ModelSettings: speed-up file for Faster replies (0.6.0 D1.5)", () => {
   });
 });
 
+describe("ModelSettings: Chat format (0.6.5 C23)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.modelBusy.mockResolvedValue(IDLE);
+    ipcMock.setModelLoadSettings.mockImplementation(async (path, overrides) => ({
+      ...opened,
+      path,
+      overrides,
+      olderSettingsLoaded: opened.loaded && Boolean(overrides.chatFormat && overrides.chatFormat !== "automatic"),
+    }));
+    ipcMock.previewModelLoadSettings.mockImplementation(async (path, overrides) => ({
+      ...opened,
+      path,
+      overrides,
+      olderSettingsLoaded: opened.loaded && Boolean(overrides.chatFormat && overrides.chatFormat !== "automatic"),
+    }));
+    useApp.setState({ runtime: null, pickModel: vi.fn(async () => undefined) });
+  });
+  afterEach(cleanup);
+
+  it("Chat format offers Automatic and the built-in names only", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      thinking: false,
+      chatFormats: ["chatml"],
+    };
+    await openPanel(info);
+    const select = screen.getByLabelText("Chat format") as HTMLSelectElement;
+    expect(select.tagName).toBe("SELECT");
+    const labels = Array.from(select.options).map((o) => o.text);
+    expect(labels).toEqual(["Automatic", "chatml"]);
+    expect(select.value).toBe("automatic");
+    expect(document.body.textContent).toContain(
+      "Only needed if a model's own template is broken. Changing it may stop tools from working.",
+    );
+  });
+
+  it("choosing one asks to apply and restart", async () => {
+    const info: ModelLoadInfo = {
+      ...sample(),
+      loaded: true,
+      chatFormats: ["chatml"],
+    };
+    useApp.setState({ runtime: ready(info.path), pickModel: vi.fn(async () => undefined) });
+    await openPanel(info);
+    await choose("Chat format", "builtin:chatml");
+    const apply = screen.getByRole("button", { name: "Apply and restart" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(false);
+    await click("Apply and restart");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith(
+      info.path,
+      expect.objectContaining({ chatFormat: { builtin: "chatml" } }),
+    );
+    expect(ipcMock.reloadLocalModel).toHaveBeenCalled();
+  });
+});
+
+

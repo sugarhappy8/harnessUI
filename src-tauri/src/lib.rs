@@ -38,6 +38,7 @@ mod load_settings;
 mod load_tracker;
 mod logging;
 mod mcp_cmd;
+mod mcp_prompts;
 mod mentions;
 mod mic_permission;
 mod model_options;
@@ -52,11 +53,13 @@ mod overlay;
 mod packs_cmd;
 mod permissions;
 mod pinned;
+mod projects;
 mod providers;
 mod restore_rules;
 mod reverse_cmd;
 mod reverse_drop;
 mod runtime_manager;
+mod saved_prompts;
 mod search_cmd;
 mod set_aside;
 mod settings;
@@ -565,6 +568,25 @@ pub fn run() {
             backup::restore::backup_restore,
             checkpoints::redo_reply_changes,
             checkpoints::reply_change_diff,
+            saved_prompts::list_saved_prompts,
+            saved_prompts::save_saved_prompt,
+            saved_prompts::delete_saved_prompt,
+            saved_prompts::restore_starter_prompts,
+            saved_prompts::list_prompt_tools,
+            saved_prompts::start_chat_with_prompt,
+            mcp_prompts::list_mcp_prompts,
+            mcp_prompts::preview_mcp_prompt,
+            mcp_prompts::list_mcp_resources,
+            mcp_prompts::preview_mcp_resource,
+            projects::list_projects,
+            projects::create_project,
+            projects::update_project,
+            projects::delete_project,
+            projects::set_chat_project,
+            projects::approve_project_folder,
+            projects::remove_project_folder,
+            mcp_cmd::list_project_tools,
+            mcp_cmd::set_project_tools,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -848,6 +870,7 @@ pub fn run() {
                 usage: Default::default(),
                 checkpoints,
                 tools_refused: Default::default(),
+                mcp_previews: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
             app.manage(attention::Attention::default());

@@ -4924,6 +4924,126 @@ export const START_NOTICE = {
     "The restore was cut short. Your chats were restored, but some files may not have been put back. They are in the app's data folder, in a folder named restore-leftover.",
 } as const;
 
+// [0.6.5 C23] Choose a model's chat format by hand in More options.
+export const CHAT_FORMAT = {
+  label: "Chat format",
+  automatic: "Automatic",
+  hint: "Only needed if a model's own template is broken. Changing it may stop tools from working.",
+} as const;
+
+// [0.6.5 B14] Composer "+" menu, "/" list, and empty-chat links.
+export const COMPOSER_ACTION_WORDS = {
+  addLabel: "Add to this message",
+  addWord: "Add",
+  attach: "Attach files…",
+  attachHint: "Pictures, PDFs or text files",
+  folder: "Add a folder…",
+  folderHint: "Let this chat read and edit files in a folder",
+  skill: "Use a skill",
+  skillHint: "Insert a skill instruction",
+  skillsOff: "Skills are off in this chat.",
+  openTools: "Open Tools…",
+  noSkills: "No enabled skills.",
+  tools: "Tools…",
+  toolsHint: "Turn tools and folders on or off for this chat",
+  instructions: "Instructions for this chat…",
+  instructionsHint: "Set a system prompt for this chat",
+  whatCanItDo: "What can this chat do?",
+  shortcuts: "Keyboard shortcuts",
+  placeholderNoFolder: "Ask anything, type / for actions, or @ to mention a file",
+  slashLabel: "Actions and prompts",
+  groupActions: "Actions",
+  groupSkills: "Skills",
+  groupSavedPrompts: "Saved prompts",
+  groupMcpFrom: (server: string) => `From ${server}`,
+  noMatches: "Nothing matches.",
+  mcpResourcesGroup: "From MCP servers",
+  defaultMcpMessage: "Please use the attached prompt.",
+} as const;
+
+// [0.6.5 C5] Saved prompts and MCP prompts/resources.
+export const SAVED_PROMPT_WORDS = {
+  tab: "Saved prompts",
+  heading: "Saved prompts",
+  lead: "Reusable starting messages you pick from / in any chat. Unlike pinned instructions — which stay in the background of every reply — a saved prompt puts text in the message box for you to edit and send.",
+  add: "New prompt",
+  restoreStarters: "Put the starters back",
+  edit: "Edit",
+  duplicate: "Duplicate",
+  delete: "Delete",
+  deleteConfirm: (name: string) => `Delete "${name}"?`,
+  startsNewChat: "Starts a new chat",
+  startsNewChatWith: (model: string) => `Starts a new chat with ${model}`,
+  empty: "No saved prompts yet.",
+  nameLabel: "Name",
+  textLabel: "Prompt text",
+  textHint: "Use {blank} for a word to fill in each time (up to 5). Write {{ or }} for literal braces.",
+  personaHeading: "Start a new chat (optional)",
+  personaHint: "Leave these blank to insert into your current chat. Pick a model or write instructions to start a new chat instead.",
+  modelLabel: "Model",
+  modelNone: "Current chat's model",
+  instructionsLabel: "Instructions for the new chat",
+  toolsLabel: "Tools for the new chat",
+  toolsHint: "Optional. Does not change the tools other new chats start with.",
+  save: "Save",
+  cancel: "Cancel",
+  fillSubmit: "Insert",
+  fillStartChat: "Start chat",
+  mcpFromOutside: (server: string) => `From ${server}, outside text`,
+  mcpPreviewNote: "Exactly the text shown here will be attached as outside text.",
+  mcpTruncated: "This text was cut at 64 KB.",
+  mcpAttach: "Attach",
+  mcpArgsPreview: "Preview",
+  badBrace: "An opening brace { needs a matching } with 1 to 30 letters, digits or spaces. Write {{ for a literal brace.",
+  tooManyBlanks: "A saved prompt can have at most 5 blanks.",
+  modelGone: "That model is no longer available. Edit the saved prompt to pick another model.",
+  tooLongForModel: "That attached item is too long for this model's memory.",
+} as const;
+
+// [0.6.5 C3] Projects.
+export const PROJECT_WORDS = {
+  newProject: "New project",
+  projects: "Projects",
+  editProject: "Edit project…",
+  deleteProject: "Delete project…",
+  moveToProject: "Move to project…",
+  removeFromProject: "Remove from project",
+  newChatIn: (name: string) => `New chat in ${name}`,
+  showAll: (n: number) => `Show all (${n})`,
+  showLess: "Show less",
+  fromProject: "From the project",
+  projectHeading: (name: string) => `From the project "${name}"`,
+  projectTag: (name: string) => `Project: ${name}`,
+  scopeChat: "This chat",
+  scopeProject: "This project",
+  scopeEveryChat: "Every chat",
+  newChatsOnlyNote: "Changes to the default model or tools affect new chats in this project only.",
+  deleteConfirmTitle: (name: string) => `Delete "${name}"?`,
+  deleteConfirmBody: "Its chats stay in your chat list. Its project pins and folder approval are removed.",
+  moveFolderConfirmTitle: (name: string) => `Move chat to "${name}"?`,
+  moveFolderConfirmBody: (folder: string) =>
+    `This chat will receive the project's pinned instructions and access to ${folder}.`,
+  tooManyPins: "This chat would have more than 20 pinned instructions in that project. Remove some pins first.",
+  nameLabel: "Name",
+  folderLabel: "Folder",
+  chooseFolder: "Choose folder…",
+  removeFolder: "Remove folder",
+  noFolder: "None",
+  modelLabel: "Default model",
+  modelNone: "No default model",
+  toolsLabel: "Tools for new chats",
+  pinsLabel: "Pinned instructions",
+  libraryLabel: "Library",
+  libraryShared: "Use Your library (shared across chats)",
+  libraryOwn: "Own library for this project",
+  libraryOwnHint: "Chats in this project search only the folders added here. Switching back removes the project's index; your files are never touched.",
+  save: "Save",
+  create: "Create project",
+  cancel: "Cancel",
+} as const;
+
+
+
 
 
 

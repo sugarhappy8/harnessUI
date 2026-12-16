@@ -168,9 +168,19 @@ pub fn reconcile(
         tx.execute("DELETE FROM main.library_docs", [])?;
 
         // 2. Keep this computer's local-only tables.
-        for table in ["models", "downloads", "gen_models", "gen_loras", "license_acceptances", "skills"] {
+        for table in [
+            "models",
+            "downloads",
+            "gen_models",
+            "gen_loras",
+            "license_acceptances",
+            "skills",
+        ] {
             tx.execute(&format!("DELETE FROM main.{table}"), [])?;
-            tx.execute(&format!("INSERT INTO main.{table} SELECT * FROM cur.{table}"), [])?;
+            tx.execute(
+                &format!("INSERT INTO main.{table} SELECT * FROM cur.{table}"),
+                [],
+            )?;
         }
 
         // 3. voice_models: delete backup rows absent on this computer (voice_clips.model_id
@@ -246,9 +256,14 @@ pub fn reconcile(
                 let (id, url) = row?;
                 cur_urls.insert(id, url);
             }
-            let mut stmt = tx.prepare("SELECT id, name, base_url FROM main.providers ORDER BY id ASC")?;
+            let mut stmt =
+                tx.prepare("SELECT id, name, base_url FROM main.providers ORDER BY id ASC")?;
             for row in stmt.query_map([], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })? {
                 let (id, name, backup_url) = row?;
                 let current_url = cur_urls.get(&id).cloned();
@@ -576,7 +591,9 @@ fn reconcile_approved_folders(tx: &rusqlite::Transaction<'_>) -> Result<u32, Rec
     for (id, path, chat_id, project_id) in bak_rows {
         let allowed = match (chat_id, project_id) {
             (None, None) => cur_global.contains(&path),
-            (Some(cid), None) => cur_global.contains(&path) || cur_chat.contains(&(path.clone(), cid)),
+            (Some(cid), None) => {
+                cur_global.contains(&path) || cur_chat.contains(&(path.clone(), cid))
+            }
             (None, Some(pid)) => {
                 cur_global.contains(&path) || cur_project.contains(&(path.clone(), pid))
             }
@@ -940,12 +957,17 @@ mod tests {
         assert_eq!(report.servers_keys, vec!["diff"]);
         assert_eq!(report.folders_dropped, 2);
         assert_eq!(report.providers.len(), 2);
-        assert_eq!(report.providers[0].current_url.as_deref(), Some("https://openrouter.ai"));
+        assert_eq!(
+            report.providers[0].current_url.as_deref(),
+            Some("https://openrouter.ai")
+        );
         assert_eq!(report.providers[1].current_url, None);
 
         let c = Connection::open(&clean).unwrap();
         // Local model table preserved from `cur`
-        let m: String = c.query_row("SELECT path FROM models", [], |r| r.get(0)).unwrap();
+        let m: String = c
+            .query_row("SELECT path FROM models", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(m, "/local/model.gguf");
         // Identical server kept local state (enabled=0) and local tool prefs (allow_any_args=0, always_ask=1)
         let (same_en, same_allow, same_ask): (i64, i64, i64) = c
@@ -998,8 +1020,10 @@ mod tests {
 
         // Settings: notifications from backup, theme & defaultSystemPrompt from cur
         let get_s = |k: &str| -> String {
-            c.query_row("SELECT value FROM settings WHERE key = ?1", [k], |r| r.get(0))
-                .unwrap()
+            c.query_row("SELECT value FROM settings WHERE key = ?1", [k], |r| {
+                r.get(0)
+            })
+            .unwrap()
         };
         assert_eq!(get_s("notifications"), "false");
         assert_eq!(get_s("theme"), "\"dark\"");
@@ -1007,10 +1031,18 @@ mod tests {
 
         // Voice clip c1 kept vm-shared (with updated name); c2 became NULL
         let c1m: Option<String> = c
-            .query_row("SELECT model_id FROM voice_clips WHERE id = 'c1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT model_id FROM voice_clips WHERE id = 'c1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let c2m: Option<String> = c
-            .query_row("SELECT model_id FROM voice_clips WHERE id = 'c2'", [], |r| r.get(0))
+            .query_row(
+                "SELECT model_id FROM voice_clips WHERE id = 'c2'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(c1m.as_deref(), Some("vm-shared"));
         assert!(c2m.is_none());
@@ -1037,10 +1069,18 @@ mod tests {
 
         // Sequences never went back
         let chat_seq: i64 = c
-            .query_row("SELECT seq FROM sqlite_sequence WHERE name = 'chats'", [], |r| r.get(0))
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'chats'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let prov_seq: i64 = c
-            .query_row("SELECT seq FROM sqlite_sequence WHERE name = 'providers'", [], |r| r.get(0))
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'providers'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert!(chat_seq >= 50);
         assert!(prov_seq >= 10);

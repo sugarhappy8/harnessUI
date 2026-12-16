@@ -3,6 +3,7 @@ import { AlertDialog, Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type {
+  ChatFormat,
   ContextChoice,
   ContextSize,
   DeviceChoice,
@@ -23,6 +24,7 @@ import {
   ANSWER_STYLE,
   automaticResult,
   busyQuestion,
+  CHAT_FORMAT,
   customPlacementWords,
   CUSTOM_PLACEMENT_HELP,
   deviceLabel,
@@ -119,6 +121,15 @@ function deviceChoice(v: string): DeviceChoice {
   return { named: v.slice("named:".length) };
 }
 
+function chatFormatValue(c: ChatFormat | undefined): string {
+  return !c || c === "automatic" ? "automatic" : `builtin:${c.builtin}`;
+}
+
+function chatFormatChoice(v: string): ChatFormat | undefined {
+  if (v === "automatic") return undefined;
+  return { builtin: v.slice("builtin:".length) };
+}
+
 function sameAs(words: string): string {
   return `Same as default (${words})`;
 }
@@ -131,14 +142,16 @@ function samplingIsDefault(s: SamplingChoice | undefined): boolean {
   return !s || (s.temperature === undefined && s.avoidRepeating === undefined);
 }
 
-/** The choices without empty Fine control or empty sampling (absent means default). */
+/** The choices without empty Fine control, empty sampling, or automatic chat format (absent means default). */
 function tidy(s: ModelLoadSettings): ModelLoadSettings {
   const dropFine = s.fine !== undefined && fineIsAuto(s.fine);
   const dropSampling = s.sampling !== undefined && samplingIsDefault(s.sampling);
-  if (!dropFine && !dropSampling) return s;
+  const dropChatFormat = s.chatFormat === "automatic";
+  if (!dropFine && !dropSampling && !dropChatFormat) return s;
   const next = { ...s };
   if (dropFine) delete next.fine;
   if (dropSampling) delete next.sampling;
+  if (dropChatFormat) delete next.chatFormat;
   return next;
 }
 
@@ -884,6 +897,20 @@ function Controls(props: {
                 disabled={disabled}
                 onChange={(v) => onChange({ thinkingLimit: v as ThinkingChoice })}
                 help={<p>{HELP.thinking}</p>}
+              />
+            )}
+            {local && (
+              <Field
+                id="model-chat-format"
+                label={CHAT_FORMAT.label}
+                value={chatFormatValue(draft.chatFormat)}
+                options={[
+                  { value: "automatic", label: CHAT_FORMAT.automatic },
+                  ...(info.chatFormats ?? []).map((name) => ({ value: `builtin:${name}`, label: name })),
+                ]}
+                disabled={disabled}
+                onChange={(v) => onChange({ chatFormat: chatFormatChoice(v) })}
+                help={<p>{CHAT_FORMAT.hint}</p>}
               />
             )}
             {local && (

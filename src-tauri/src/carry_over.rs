@@ -81,13 +81,15 @@ async fn carry_over(
     old: &store::Chat,
     summary: String,
 ) -> AppResult<store::Chat> {
-    let new = store
-        .create_chat(store::NewChat {
-            title: continued_title(&old.title),
-            model_ref: old.model_ref.clone(),
-            system_prompt: old.system_prompt.clone(),
-        })
-        .await?;
+    let new_chat = store::NewChat {
+        title: continued_title(&old.title),
+        model_ref: old.model_ref.clone(),
+        system_prompt: old.system_prompt.clone(),
+    };
+    let new = match old.project_id {
+        Some(project_id) => store.create_chat_in_project(project_id, new_chat).await?,
+        None => store.create_chat(new_chat).await?,
+    };
     match fill(store, old, new, summary).await {
         Ok(()) => store
             .get_chat(new)
@@ -110,6 +112,9 @@ async fn fill(
         .update_chat(
             new,
             store::ChatPatch {
+                // [0.6.5 C3.3b] Keep the model that wrote the summary even if the project's
+                // default model is different.
+                model_ref: Some(old.model_ref.clone()),
                 tool_prefs: Some(old.tool_prefs.clone()),
                 working_folder: Some(old.working_folder.clone()),
                 ..Default::default()

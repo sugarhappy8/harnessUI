@@ -40,6 +40,9 @@ pub struct AppState {
     /// down, so quitting the app forgets it; saving or deleting the endpoint forgets its
     /// models (`providers::forget_refusals`). See `tools_refused`.
     pub tools_refused: Arc<Mutex<HashSet<String>>>,
+    /// 0.6.5 C5.4b: in-memory cache of previewed MCP prompts and resources so send attaches
+    /// exactly the text shown to the user.
+    pub mcp_previews: crate::mcp_prompts::PreviewCache,
 }
 
 /// What holds a [`BusyGuard`].

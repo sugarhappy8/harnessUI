@@ -14,6 +14,7 @@ import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import type { ApprovedFolder } from "../lib/types";
 import { useChatMode, type ApprovalModeName } from "../lib/approvalMode";
+import { COMPOSER_ACTION_WORDS, PROJECT_WORDS } from "../lib/words";
 import { MODE_LOOK } from "./AllowAllButton";
 import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 import { toErrorInfo, useApp } from "../store/app";
@@ -110,7 +111,7 @@ export function chipText(
 
 /** The message box's placeholder: it names the working folder when there is one. */
 export function messagePlaceholder(workingName: string | null): string {
-  return workingName ? `Ask anything. Files: ${workingName}` : "Ask anything, or type @ to mention a file";
+  return workingName ? `Ask anything. Files: ${workingName}` : COMPOSER_ACTION_WORDS.placeholderNoFolder;
 }
 
 // ---- The folders of each chat, as the window last read them --------------------------------
@@ -126,7 +127,16 @@ interface ChatFoldersState {
 const reads: Record<number, number> = {};
 
 function sameFolders(a: readonly ApprovedFolder[], b: readonly ApprovedFolder[]): boolean {
-  return a.length === b.length && a.every((f, i) => f.id === b[i]?.id && f.path === b[i]?.path && f.chatId === b[i]?.chatId);
+  return (
+    a.length === b.length &&
+    a.every(
+      (f, i) =>
+        f.id === b[i]?.id &&
+        f.path === b[i]?.path &&
+        f.chatId === b[i]?.chatId &&
+        (f.projectId ?? null) === (b[i]?.projectId ?? null),
+    )
+  );
 }
 
 export const useChatFolders = create<ChatFoldersState>((set, get) => ({
@@ -339,6 +349,8 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
           {list.map((f) => {
             const shown = visiblePath(f.path);
             const isWorking = f.id === working?.id;
+            const isProject = f.projectId != null;
+            const isGlobal = f.chatId === null && !isProject;
             return (
               <DropdownMenu.Group key={f.id} className="mb-1" aria-label={shown}>
                 <div className="px-2.5 py-1" data-folder-path={f.id}>
@@ -352,8 +364,9 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
                         <span className="text-accent">Working folder</span>
                       </>
                     )}
-                    {isWorking && f.chatId === null && <span aria-hidden>·</span>}
-                    {f.chatId === null && <span>all chats</span>}
+                    {isWorking && (isGlobal || isProject) && <span aria-hidden>·</span>}
+                    {isProject && <span>{PROJECT_WORDS.fromProject}</span>}
+                    {isGlobal && <span>all chats</span>}
                   </span>
                 </div>
                 {!isWorking && (
@@ -366,7 +379,7 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
                     Make this the working folder
                   </DropdownMenu.Item>
                 )}
-                {f.chatId === chatId && (
+                {f.chatId === chatId && !isProject && (
                   <DropdownMenu.Item
                     className={ITEM + " pl-6 data-[highlighted]:text-danger"}
                     aria-label={`Remove ${shown} from this chat`}
@@ -379,7 +392,7 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
               </DropdownMenu.Group>
             );
           })}
-          {list.some((f) => f.chatId === null) && (
+          {list.some((f) => f.chatId === null && f.projectId == null) && (
             <p className="px-2.5 pb-1 text-xs text-fg-muted">{ALL_CHATS_NOTE}</p>
           )}
           <DropdownMenu.Separator className="my-1 h-px bg-border" />

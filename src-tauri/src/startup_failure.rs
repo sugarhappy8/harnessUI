@@ -143,9 +143,11 @@ pub fn body(kind: Kind) -> &'static str {
 pub fn buttons(kind: Kind) -> MessageDialogButtons {
     match kind {
         Kind::TooNew => MessageDialogButtons::OkCancelCustom(OPEN_LOGS.into(), QUIT.into()),
-        Kind::Damaged => {
-            MessageDialogButtons::YesNoCancelCustom(START_FRESH.into(), OPEN_LOGS.into(), QUIT.into())
-        }
+        Kind::Damaged => MessageDialogButtons::YesNoCancelCustom(
+            START_FRESH.into(),
+            OPEN_LOGS.into(),
+            QUIT.into(),
+        ),
         Kind::CannotOpen => {
             MessageDialogButtons::YesNoCancelCustom(TRY_AGAIN.into(), OPEN_LOGS.into(), QUIT.into())
         }
@@ -430,7 +432,10 @@ mod tests {
 
     #[test]
     fn too_new_gets_its_own_words() {
-        let err = StoreError::Migration(Box::new(MigrationError::TooNew { found: 99, known: 11 }));
+        let err = StoreError::Migration(Box::new(MigrationError::TooNew {
+            found: 99,
+            known: 11,
+        }));
         assert_eq!(classify(&err), Kind::TooNew);
         assert!(body(Kind::TooNew).contains("newer version"));
         assert!(matches!(
@@ -583,7 +588,11 @@ mod tests {
         // replaced marker + start notice written.
         assert!(copy_path.exists());
         assert!(dir.path().join("app.db.damaged-20251216-120000").exists());
-        assert!(dir.path().join("app.db.damaged-20251216-120000-wal").exists());
+        assert!(
+            dir.path()
+                .join("app.db.damaged-20251216-120000-wal")
+                .exists()
+        );
         assert!(!dir.path().join("checkpoints").exists());
         assert!(crate::set_aside::read_replaced(dir.path()).is_some());
         let notices = crate::start_notice::take_notices(dir.path());

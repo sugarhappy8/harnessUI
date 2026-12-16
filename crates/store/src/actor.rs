@@ -294,7 +294,8 @@ fn configure(conn: &mut Connection, file: Option<DbFile<'_>>) -> Result<(), Stor
     // and tables are created so deletes never need a full-file VACUUM later.
     if file.is_some() {
         let user_version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let objects: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+        let objects: i64 =
+            conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
         if user_version == 0 && objects == 0 {
             conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         }

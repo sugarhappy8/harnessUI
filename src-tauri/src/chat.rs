@@ -418,8 +418,17 @@ pub async fn list_chats(
     state: State<'_, AppState>,
     query: Option<String>,
     limit: Option<u32>,
+    project_id: Option<store::ProjectId>,
 ) -> AppResult<Vec<ChatSummaryDto>> {
-    let rows = state.store.list_chats(list_request(query, limit)).await?;
+    let rows = match project_id {
+        Some(pid) if query.as_deref().map_or(true, |q| q.trim().is_empty()) => {
+            state
+                .store
+                .list_project_chats(pid, list_limit(limit), 0)
+                .await?
+        }
+        _ => state.store.list_chats(list_request(query, limit)).await?,
+    };
     Ok(rows
         .into_iter()
         .map(|c| ChatSummaryDto {
@@ -460,17 +469,21 @@ pub async fn count_chats(
 
 #[tauri::command]
 pub async fn create_chat(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     model_ref: Option<String>,
+    project_id: Option<store::ProjectId>,
 ) -> AppResult<ChatDto> {
-    let id = state
-        .store
-        .create_chat(store::NewChat {
-            title: NEW_CHAT_TITLE.to_string(),
-            model_ref,
-            system_prompt: None,
-        })
-        .await?;
+    crate::commands::only_main_window(window.label())?;
+    let new = store::NewChat {
+        title: NEW_CHAT_TITLE.to_string(),
+        model_ref,
+        system_prompt: None,
+    };
+    let id = match project_id {
+        Some(pid) => state.store.create_chat_in_project(pid, new).await?,
+        None => state.store.create_chat(new).await?,
+    };
     let chat = state
         .store
         .get_chat(id)
@@ -734,6 +747,7 @@ pub async fn send_message(
     images: Option<Vec<crate::attachments::ImageInput>>,
     documents: Option<Vec<crate::attachments::DocumentInput>>,
     mentions: Option<Vec<tools::symbols::resolve::MentionRequest>>,
+    mcp_items: Option<Vec<crate::mcp_prompts::McpSendItem>>,
     copy_attachments: Option<CopyAttachments>,
     on_event: Channel<TurnStreamEvent>,
 ) -> AppResult<()> {
@@ -741,12 +755,19 @@ pub async fn send_message(
     let images = images.unwrap_or_default();
     let documents = documents.unwrap_or_default();
     let mentions = mentions.unwrap_or_default();
+    let mcp_items = mcp_items.unwrap_or_default();
     copied_alone(
         copy_attachments.as_ref(),
         images.len(),
-        documents.len(),
+        documents.len() + mcp_items.len(),
         mentions.len(),
     )?;
+    // [0.6.5 C5.4b] Validate every preview id up front before anything is stored.
+    let resolved_mcp = if mcp_items.is_empty() {
+        Vec::new()
+    } else {
+        state.mcp_previews.peek_all(&mcp_items)?
+    };
     // [0.0.7 P6] One reply at a time: a send while another runs (in any chat, also one the
     // window does not know of after a reload) is refused before anything is stored. [0.0.7
     // P6a review] Taken before anything slow too (below, a remote endpoint is asked about its
@@ -761,6 +782,7 @@ pub async fn send_message(
         && images.is_empty()
         && documents.is_empty()
         && mentions.is_empty()
+        && resolved_mcp.is_empty()
         && copied.is_empty()
     {
         return Err(AppError::bad_request("The message is empty."));
@@ -788,11 +810,39 @@ pub async fn send_message(
         .n_ctx
         .unwrap_or(crate::settings::DEFAULT_REMOTE_CONTEXT) as usize;
     // [0.0.5 memory] A document's share of the context counts the message's mentions too,
-    // and [0.0.6] a mention's share counts its documents: 40% of the context for them all.
-    let shared_by = documents.len() + mentions.len();
+    // [0.0.6] a mention's share counts its documents, and [0.6.5 C5.4b] MCP items share the
+    // same 40% document budget.
+    let shared_by = documents.len() + mentions.len() + resolved_mcp.len();
     // [0.0.6] A local model's server counts each share in its own tokens, documents' and
     // mentions' alike.
     let counter = target.local.then_some(&target.client);
+    let docs_and_mcp = async {
+        let mut doc_parts = crate::attachments::save_documents(
+            &app, &state, chat_id, &documents, n_ctx, shared_by, counter,
+        )
+        .await?;
+        if !resolved_mcp.is_empty() {
+            let dir = crate::attachments::store_dir(&app)?;
+            match crate::mcp_prompts::save_items_in(
+                &state.store,
+                &dir,
+                chat_id,
+                &resolved_mcp,
+                n_ctx,
+                shared_by,
+                counter,
+            )
+            .await
+            {
+                Ok(mcp_parts) => doc_parts.extend(mcp_parts),
+                Err(e) => {
+                    crate::attachments::take_back(&state.store, &doc_parts).await;
+                    return Err(e);
+                }
+            }
+        }
+        Ok(doc_parts)
+    };
     let user_id = save_then_store(
         &state.store,
         copied,
@@ -802,19 +852,22 @@ pub async fn send_message(
             chat_id,
             mentions,
             n_ctx,
-            documents.len(),
+            documents.len() + resolved_mcp.len(),
             counter,
         ),
         crate::attachments::save_images(&app, &state, chat_id, &images),
-        crate::attachments::save_documents(
-            &app, &state, chat_id, &documents, n_ctx, shared_by, counter,
-        ),
+        docs_and_mcp,
         |parts| {
             let content = user_content(&text, parts);
             store_user_message(&state.store, &slot, parent_id, content, text.clone())
         },
     )
     .await?;
+    // Evict preview cache entries only after the user message has been stored.
+    if !resolved_mcp.is_empty() {
+        let used_ids: Vec<String> = resolved_mcp.into_iter().map(|(id, _)| id).collect();
+        state.mcp_previews.evict(&used_ids);
+    }
     if chat.title == NEW_CHAT_TITLE {
         let first = if text.is_empty() {
             "Image"

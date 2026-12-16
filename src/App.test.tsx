@@ -45,6 +45,8 @@ const ipcMock = vi.hoisted(() => {
     onConnectPairRequest: delayed("connect:pair-request"),
     onConnectPairResult: delayed("connect:pair-result"),
     onConnectNotice: delayed("connect:notice"),
+    onProjectsChanged: delayed("projects-changed"),
+    listProjects: vi.fn(async () => []),
     connectStatus: vi.fn(async () => null),
     runningTurn: vi.fn(async () => null as number | null),
     toolsRefusedModels: vi.fn(async () => [] as string[]),
@@ -113,6 +115,7 @@ const NAMES = [
   "connect:pair-request",
   "connect:pair-result",
   "connect:notice",
+  "projects-changed",
 ];
 
 async function flush() {

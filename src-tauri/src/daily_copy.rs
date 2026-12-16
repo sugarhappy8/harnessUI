@@ -111,9 +111,7 @@ pub fn start(app: AppHandle, data_dir: PathBuf, db_path: PathBuf) {
             let now_ms = jiff::Timestamp::now().as_millisecond();
             let today = utc_date(now_ms);
             let outcome = tokio::task::spawn_blocking(move || {
-                take_daily_copy_if_needed(&dir, &db, &today, &|p| {
-                    reverse::diskspace::free_bytes(p)
-                })
+                take_daily_copy_if_needed(&dir, &db, &today, &|p| reverse::diskspace::free_bytes(p))
             })
             .await;
             match outcome {
@@ -191,7 +189,11 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            vec!["app-2026-12-13.db", "app-2026-12-14.db", "app-2026-12-15.db"]
+            vec![
+                "app-2026-12-13.db",
+                "app-2026-12-14.db",
+                "app-2026-12-15.db"
+            ]
         );
     }
 
@@ -204,7 +206,12 @@ mod tests {
 
         let out = take_daily_copy_if_needed(dir.path(), &db, "2026-12-16", &tight);
         assert_eq!(out, DailyCopyOutcome::SkippedSpace);
-        assert!(!dir.path().join(BACKUPS_DIR).join("app-2026-12-16.db").exists());
+        assert!(
+            !dir.path()
+                .join(BACKUPS_DIR)
+                .join("app-2026-12-16.db")
+                .exists()
+        );
     }
 
     #[tokio::test]
@@ -224,10 +231,18 @@ mod tests {
         let out = take_daily_copy_if_needed(dir.path(), &db, "2026-12-16", &plenty);
         assert!(matches!(out, DailyCopyOutcome::Damaged(_)), "{out:?}");
         assert!(
-            dir.path().join(BACKUPS_DIR).join("app-2026-12-15.db").exists(),
+            dir.path()
+                .join(BACKUPS_DIR)
+                .join("app-2026-12-15.db")
+                .exists(),
             "earlier daily copy must be preserved"
         );
-        assert!(!dir.path().join(BACKUPS_DIR).join("app-2026-12-16.db").exists());
+        assert!(
+            !dir.path()
+                .join(BACKUPS_DIR)
+                .join("app-2026-12-16.db")
+                .exists()
+        );
     }
 
     #[tokio::test]

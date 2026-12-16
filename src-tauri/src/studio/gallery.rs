@@ -1293,7 +1293,11 @@ mod tests {
         std::fs::create_dir_all(&refs).unwrap();
         let (a, b) = ("a".repeat(64), "b".repeat(64));
         std::fs::write(refs.join(format!("{a}.png")), png(2, 2)).unwrap();
-        std::fs::write(refs.join(format!("{b}.jpg")), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2]).unwrap();
+        std::fs::write(
+            refs.join(format!("{b}.jpg")),
+            [0xFF, 0xD8, 0xFF, 0xE0, 1, 2],
+        )
+        .unwrap();
 
         let in_use = BTreeSet::from([b.clone()]);
         let mode = crate::set_aside::SweepMode::SetAside("set-aside-20261216-091500".into());

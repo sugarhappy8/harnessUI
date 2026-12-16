@@ -17,6 +17,7 @@ import { askBeforeChange, backendWhenIdle, runChange } from "../store/modelChang
 import { ErrorBanner } from "./ErrorBanner";
 import { ExportChatDialog } from "./ExportChatDialog";
 import { BackupRestore } from "./BackupRestore";
+import { SavedPrompts } from "./settings/SavedPrompts";
 import { visibleLines, visiblePath } from "./FolderChip";
 import { AuditLogView, PermissionsSettings } from "./PermissionsSettings";
 import { NetworkContacts } from "./NetworkContacts";
@@ -897,6 +898,7 @@ function SettingsBody(props: {
       </div>
       <div className="min-w-0 flex-1 overflow-y-auto p-5">
         <Tabs.Content value="general"><Page><General /></Page></Tabs.Content>
+        <Tabs.Content value="prompts"><Page><SavedPrompts /></Page></Tabs.Content>
         <Tabs.Content value="runtime"><Page><LocalModels /><ModelCheck /></Page></Tabs.Content>
         <Tabs.Content value="endpoints"><Page><Endpoints /></Page></Tabs.Content>
         <Tabs.Content value="huggingface"><Page><HuggingFace /></Page></Tabs.Content>

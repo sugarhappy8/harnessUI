@@ -231,7 +231,7 @@ describe("the chip's text", () => {
     );
     expect(fullAccessLine(null)).toBe(`${FULL_ACCESS_LEAD} Working folder: your home folder.`);
     expect(messagePlaceholder("harnessUI")).toBe("Ask anything. Files: harnessUI");
-    expect(messagePlaceholder(null)).toBe("Ask anything, or type @ to mention a file");
+    expect(messagePlaceholder(null)).toBe("Ask anything, type / for actions, or @ to mention a file");
   });
 });
 
@@ -646,7 +646,7 @@ describe("the message box names the working folder", () => {
     await act(async () => {
       useChatFolders.setState({ byChat: { [CHAT]: [] } });
     });
-    expect(box.placeholder).toBe("Ask anything, or type @ to mention a file");
+    expect(box.placeholder).toBe("Ask anything, type / for actions, or @ to mention a file");
     cleanup();
     // A reason the box is off still wins.
     render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
@@ -664,5 +664,14 @@ describe("the message box names the working folder", () => {
     expect(bdi.className).toBe("max-w-[5rem] truncate @3xl:max-w-[8rem]");
     expect(trigger.getAttribute("aria-label")).toContain(longName);
     expect(trigger.getAttribute("title")).toContain(longName);
+  });
+
+  it("shows the project's folder without Remove", async () => {
+    folders = [{ id: 0, path: "/work/book", chatId: null, projectId: 4 }];
+    await show();
+    expect(chip().textContent).toBe("book");
+    const menu = await openMenu();
+    expect(menu.textContent).toContain("From the project");
+    expect(within(menu).queryByRole("menuitem", { name: /^Remove/ })).toBeNull();
   });
 });

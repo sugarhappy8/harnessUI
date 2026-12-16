@@ -1,15 +1,19 @@
 // What the pinned-instruction commands (src-tauri/src/pinned.rs) return.
 
+/** Which chats a pinned instruction applies to (0.6.5 C3.2b). */
+export type PinScope = "chat" | "project" | "everyChat";
+
+/** Exactly one target for pin commands: a chat or a project. */
+export type PinTarget = { chatId: number } | { projectId: number };
+
 /** One pinned instruction. The user's own text, shown as plain text. */
 export interface Pin {
   id: number;
   text: string;
-  /** For every chat, or for this chat only. */
-  everyChat: boolean;
+  scope: PinScope;
 }
 
-/** The pins that apply to a chat, in the order the model gets them: those for every chat,
- *  then the chat's own. */
+/** The pins that apply to a chat (every-chat, project, then chat's own) or a project's own pins. */
 export interface PinList {
   pins: Pin[];
   /** The most pins that may apply to one chat. */

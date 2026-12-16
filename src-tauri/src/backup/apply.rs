@@ -9,14 +9,14 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::backup::format::{PlannedFile, RestorePlan, DB_ENTRY_NAME};
+use crate::backup::format::{DB_ENTRY_NAME, PlannedFile, RestorePlan};
 use crate::backup::restore::{
     APPLYING_FILE, PENDING_DIR, PENDING_PARTIAL_PREFIX, PLAN_FILE, READY_FILE,
 };
 use crate::backup::{digest_hex, utc_stamp};
 use crate::set_aside::{self, ReplacedWhy};
 use crate::start_notice::{
-    add_notice, clean_notice_name, RestoreFailedWhy, ServiceLine, Shortlist, StartNotice,
+    RestoreFailedWhy, ServiceLine, Shortlist, StartNotice, add_notice, clean_notice_name,
 };
 
 const DONE_PREFIX: &str = "restore-done-";
@@ -173,7 +173,11 @@ pub fn short_service_address(raw: &str) -> String {
     clean_notice_name(raw)
 }
 
-fn build_from_backup_notice(plan: &RestorePlan, kept_existing: u32, not_placed: u32) -> StartNotice {
+fn build_from_backup_notice(
+    plan: &RestorePlan,
+    kept_existing: u32,
+    not_placed: u32,
+) -> StartNotice {
     let mut new_services = Vec::new();
     let mut new_services_more = 0u32;
     for (name, addr) in &plan.report.new_services {
@@ -222,7 +226,12 @@ fn inspect_file_state(pf: &PlannedFile, roots: &[PathBuf]) -> PlaceOutcome {
     }
 }
 
-fn place_one_file(pending: &Path, pf: &PlannedFile, roots: &[PathBuf], stamp: &str) -> PlaceOutcome {
+fn place_one_file(
+    pending: &Path,
+    pf: &PlannedFile,
+    roots: &[PathBuf],
+    stamp: &str,
+) -> PlaceOutcome {
     if !target_under_roots(&pf.target, roots) {
         return PlaceOutcome::NotPlaced;
     }
@@ -650,10 +659,16 @@ mod tests {
                     sha256: sha(f2),
                 },
             ],
-            keys_to_remove: vec!["provider-api-key:2".into(), "provider-api-key:missing".into()],
+            keys_to_remove: vec![
+                "provider-api-key:2".into(),
+                "provider-api-key:missing".into(),
+            ],
             report: RestoreReport {
                 new_services: vec![
-                    ("One\x07".into(), "https://a.example:8443/v1/chat?k=1".into()),
+                    (
+                        "One\x07".into(),
+                        "https://a.example:8443/v1/chat?k=1".into(),
+                    ),
                     ("Two".into(), "https://b.example/v1".into()),
                     ("Three".into(), "https://c.example/v1".into()),
                     ("Four".into(), "https://d.example/v1".into()),
@@ -736,11 +751,17 @@ mod tests {
         assert!(!data.join("checkpoints").exists());
 
         // Keys
-        assert_eq!(secrets.get("provider-api-key:1").unwrap(), Some("keep".into()));
+        assert_eq!(
+            secrets.get("provider-api-key:1").unwrap(),
+            Some("keep".into())
+        );
         assert_eq!(secrets.get("provider-api-key:2").unwrap(), None);
 
         // Files placed
-        assert_eq!(std::fs::read(data.join("attachments/f1.txt")).unwrap(), b"file-one");
+        assert_eq!(
+            std::fs::read(data.join("attachments/f1.txt")).unwrap(),
+            b"file-one"
+        );
         assert_eq!(
             std::fs::read(dir.path().join("voice/voices/v1/reference.wav")).unwrap(),
             b"file-two"
@@ -818,7 +839,15 @@ mod tests {
 
     #[test]
     fn apply_after_crash_halfway_finishes_and_fresh_data_folder_works() {
-        for stop in ["journal", "keys", "marker", "db", "files_mid", "files", "notice"] {
+        for stop in [
+            "journal",
+            "keys",
+            "marker",
+            "db",
+            "files_mid",
+            "files",
+            "notice",
+        ] {
             let dir = TempDir::new().unwrap();
             seed_pending(dir.path(), true);
             let data = dir.path().join("data");
@@ -829,14 +858,24 @@ mod tests {
                 apply_pending_restore_inner(&data, "app.db", &secrets, Some(stop)),
                 Applied::None
             );
-            assert_eq!(apply_pending_restore(&data, "app.db", &secrets), Applied::Applied);
+            assert_eq!(
+                apply_pending_restore(&data, "app.db", &secrets),
+                Applied::Applied
+            );
             assert_eq!(std::fs::read(data.join("app.db")).unwrap(), b"new-db");
-            assert_eq!(std::fs::read(data.join("attachments/f1.txt")).unwrap(), b"file-one");
+            assert_eq!(
+                std::fs::read(data.join("attachments/f1.txt")).unwrap(),
+                b"file-one"
+            );
             assert_eq!(
                 std::fs::read(dir.path().join("voice/voices/v1/reference.wav")).unwrap(),
                 b"file-two"
             );
-            assert_eq!(take_notices(&data).len(), 1, "notice shown once after stop={stop}");
+            assert_eq!(
+                take_notices(&data).len(),
+                1,
+                "notice shown once after stop={stop}"
+            );
         }
 
         // Fresh data folder (no existing app.db) + crash right after db swap
@@ -848,12 +887,19 @@ mod tests {
             apply_pending_restore_inner(&data, "app.db", &secrets, Some("db")),
             Applied::None
         );
-        assert_eq!(apply_pending_restore(&data, "app.db", &secrets), Applied::Applied);
+        assert_eq!(
+            apply_pending_restore(&data, "app.db", &secrets),
+            Applied::Applied
+        );
         assert_eq!(std::fs::read(data.join("app.db")).unwrap(), b"new-db");
         let before: Vec<_> = std::fs::read_dir(&data)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with("app.db.before-restore-"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("app.db.before-restore-")
+            })
             .collect();
         assert!(before.is_empty(), "must not treat restored db as old db");
     }
@@ -870,7 +916,10 @@ mod tests {
         );
         // Corrupt plan.json after DB swap
         std::fs::write(data.join(PENDING_DIR).join(PLAN_FILE), b"corrupt").unwrap();
-        assert_eq!(apply_pending_restore(&data, "app.db", &secrets), Applied::Partial);
+        assert_eq!(
+            apply_pending_restore(&data, "app.db", &secrets),
+            Applied::Partial
+        );
         let leftovers: Vec<_> = std::fs::read_dir(&data)
             .unwrap()
             .flatten()

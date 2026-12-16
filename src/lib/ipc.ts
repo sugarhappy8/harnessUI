@@ -90,11 +90,16 @@ export const appInfo = () => invoke<AppInfo>("app_info");
 // Chats
 /** The most recent chats, or the chats a search finds. [0.5.0 A6] `limit` is how many of them to
  *  list (the app lists 500 when it is left out); a search is called without it. */
-export const listChats = (query: string | null, limit?: number) =>
-  invoke<ChatSummary[]>("list_chats", limit === undefined ? { query } : { query, limit });
+export const listChats = (query: string | null, limit?: number, projectId?: number | null) => {
+  const args: Record<string, unknown> = { query };
+  if (limit !== undefined) args.limit = limit;
+  if (projectId !== undefined && projectId !== null) args.projectId = projectId;
+  return invoke<ChatSummary[]>("list_chats", args);
+};
 /** [0.5.0 A6] How many chats there are in all, the archived ones left out: the search box says it. */
 export const countChats = () => invoke<number>("count_chats");
-export const createChat = (modelRef: string | null) => invoke<Chat>("create_chat", { modelRef });
+export const createChat = (modelRef: string | null, projectId?: number | null) =>
+  invoke<Chat>("create_chat", projectId === undefined ? { modelRef } : { modelRef, projectId });
 export const getChat = (chatId: number) => invoke<ChatDetail>("get_chat", { chatId });
 export const renameChat = (chatId: number, title: string) =>
   invoke<void>("rename_chat", { chatId, title });
@@ -123,6 +128,8 @@ export interface SendOptions {
   documents?: DocumentInput[];
   /** Mentions chosen in the picker. */
   mentions?: MentionInput[];
+  /** [0.6.5 C5.4b] Previewed MCP prompts or resources attached to this message. */
+  mcpItems?: import("./types").McpSendItem[];
   /** [0.0.7 P6] Edit and resend: the attachments of the edited message the new one keeps. */
   copyAttachments?: CopyAttachments;
 }
@@ -727,6 +734,46 @@ export const redoReplyChanges = (chatId: number, firstMessageId: number) =>
   invoke<UndoReport>("redo_reply_changes", { chatId, firstMessageId });
 export const replyChangeDiff = (chatId: number, firstMessageId: number, path: string) =>
   invoke<string>("reply_change_diff", { chatId, firstMessageId, path });
+
+// 0.6.5 (C5.2): Saved prompts.
+export const listSavedPrompts = () => invoke<import("./types").SavedPrompt[]>("list_saved_prompts");
+export const saveSavedPrompt = (prompt: import("./types").SavedPrompt) =>
+  invoke<import("./types").SavedPrompt>("save_saved_prompt", { prompt });
+export const deleteSavedPrompt = (id: string) => invoke<void>("delete_saved_prompt", { id });
+export const restoreStarterPrompts = () =>
+  invoke<import("./types").SavedPrompt[]>("restore_starter_prompts");
+export const listPromptTools = () => invoke<ToolDto[]>("list_prompt_tools");
+export const startChatWithPrompt = (id: string) => invoke<Chat>("start_chat_with_prompt", { id });
+
+// 0.6.5 (C5.4b): MCP prompts and resources.
+export const listMcpPrompts = () => invoke<import("./types").McpPromptInfo[]>("list_mcp_prompts");
+export const previewMcpPrompt = (server: string, name: string, args: Record<string, string>) =>
+  invoke<import("./types").McpPromptPreview>("preview_mcp_prompt", { server, name, arguments: args });
+export const listMcpResources = (query: string) =>
+  invoke<import("./types").McpResourceInfo[]>("list_mcp_resources", { query });
+export const previewMcpResource = (server: string, uri: string) =>
+  invoke<import("./types").McpResourcePreview>("preview_mcp_resource", { server, uri });
+
+// 0.6.5 (C3): Projects.
+export const listProjects = () => invoke<import("./types").Project[]>("list_projects");
+export const createProject = (name: string) => invoke<import("./types").Project>("create_project", { name });
+export const updateProject = (id: number, patch: import("./types").ProjectPatch) =>
+  invoke<import("./types").Project>("update_project", { id, patch });
+export const deleteProject = (id: number) => invoke<void>("delete_project", { id });
+export const setChatProject = (chatId: number, projectId: number | null) =>
+  invoke<Chat>("set_chat_project", { chatId, projectId });
+export const approveProjectFolder = (id: number) =>
+  invoke<import("./types").Project | null>("approve_project_folder", { id });
+export const removeProjectFolder = (id: number) =>
+  invoke<import("./types").Project>("remove_project_folder", { id });
+export const listProjectTools = (projectId: number) =>
+  invoke<ToolDto[]>("list_project_tools", { projectId });
+export const setProjectTools = (projectId: number, enabled: string[]) =>
+  invoke<void>("set_project_tools", { projectId, enabled });
+export function onProjectsChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen<void>("projects-changed", () => handler());
+}
+
 
 
 

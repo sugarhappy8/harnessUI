@@ -54,5 +54,11 @@ name = "managed_e2e"
 path = "tests/managed_e2e.rs"
 harness = false
 
+# Fake MCP servers for prompts and resources (0.6.5 C5.4a).
+[[test]]
+name = "prompts"
+path = "tests/prompts.rs"
+harness = false
+
 [lints]
 workspace = true

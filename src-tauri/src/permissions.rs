@@ -18,8 +18,12 @@ use crate::state::AppState;
 pub struct FolderDto {
     pub id: i64,
     pub path: String,
-    /// `None` = approved for every chat.
+    /// `None` = approved for every chat (or for a project when `project_id` is set).
     pub chat_id: Option<i64>,
+    /// [0.6.5 C3.3a] Set when this folder is approved for a project.
+    pub project_id: Option<i64>,
+    /// [0.6.5 C3.3a] Project display name for Settings → Permissions.
+    pub project_name: Option<String>,
 }
 
 #[tauri::command]
@@ -27,6 +31,14 @@ pub async fn list_approved_folders(
     state: State<'_, AppState>,
     chat_id: Option<i64>,
 ) -> AppResult<Vec<FolderDto>> {
+    let project_names: std::collections::HashMap<i64, String> = state
+        .store
+        .list_projects()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.id.0, p.name))
+        .collect();
     let rows = match chat_id {
         Some(id) => {
             state
@@ -34,17 +46,29 @@ pub async fn list_approved_folders(
                 .approved_folders_for_chat(store::ChatId(id))
                 .await?
         }
-        None => state
-            .store
-            .global_approved_folders()
-            .await?,
+        None => {
+            // Settings → Permissions lists every-chat rows and project rows, never chat rows.
+            state
+                .store
+                .list_approved_folders()
+                .await?
+                .into_iter()
+                .filter(|f| f.chat_id.is_none())
+                .collect()
+        }
     };
     Ok(rows
         .into_iter()
-        .map(|f| FolderDto {
-            id: f.id.0,
-            path: f.path,
-            chat_id: f.chat_id.map(|c| c.0),
+        .map(|f| {
+            let pid = f.project_id.map(|p| p.0);
+            let pname = pid.and_then(|id| project_names.get(&id).cloned());
+            FolderDto {
+                id: f.id.0,
+                path: f.path,
+                chat_id: f.chat_id.map(|c| c.0),
+                project_id: pid,
+                project_name: pname,
+            }
         })
         .collect())
 }
@@ -162,13 +186,9 @@ pub fn forbidden_for_tools(app: &AppHandle) -> Vec<String> {
         .collect()
 }
 
-/// Opens a folder picker and approves the chosen folder, globally or for one chat.
-#[tauri::command]
-pub async fn approve_folder(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    chat_id: Option<i64>,
-) -> AppResult<Option<FolderDto>> {
+/// [0.6.5 C3.3a] Shared native folder picker + forbidden/broad checks used by both
+/// `approve_folder` and `projects::approve_project_folder`.
+pub(crate) async fn pick_approvable_folder(app: &AppHandle) -> AppResult<Option<PathBuf>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
@@ -184,7 +204,7 @@ pub async fn approve_folder(
         .map_err(|e| AppError::internal(e.to_string()))?;
     let path = dunce::canonicalize(&path).unwrap_or(path);
     // The app's own folders can never be approved.
-    for f in forbidden_folders(&app) {
+    for f in forbidden_folders(app) {
         let f = dunce::canonicalize(&f).unwrap_or(f);
         if overlaps(&path, &f) {
             return Err(AppError::bad_request(
@@ -192,7 +212,7 @@ pub async fn approve_folder(
             ));
         }
     }
-    if is_broad(&app, &path) {
+    if is_broad(app, &path) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.dialog()
             .message(format!(
@@ -209,6 +229,19 @@ pub async fn approve_folder(
             return Ok(None);
         }
     }
+    Ok(Some(path))
+}
+
+/// Opens a folder picker and approves the chosen folder, globally or for one chat.
+#[tauri::command]
+pub async fn approve_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    chat_id: Option<i64>,
+) -> AppResult<Option<FolderDto>> {
+    let Some(path) = pick_approvable_folder(&app).await? else {
+        return Ok(None);
+    };
     let id = state
         .store
         .add_approved_folder(path.display().to_string(), chat_id.map(store::ChatId))
@@ -222,6 +255,8 @@ pub async fn approve_folder(
         id: id.0,
         path: path.display().to_string(),
         chat_id,
+        project_id: None,
+        project_name: None,
     }))
 }
 
@@ -264,10 +299,27 @@ async fn set_working_folder(
 
 #[tauri::command]
 pub async fn remove_approved_folder(state: State<'_, AppState>, id: i64) -> AppResult<()> {
-    state
-        .store
-        .remove_approved_folder(store::FolderId(id))
-        .await?;
+    remove_approved_folder_inner(&state.store, store::FolderId(id)).await
+}
+
+pub(crate) async fn remove_approved_folder_inner(
+    store: &store::Store,
+    id: store::FolderId,
+) -> AppResult<()> {
+    // [0.6.5 C3.3a] A project's folder must be removed through `remove_project_folder` so
+    // `projects.folder` and chat working folders stay consistent.
+    if let Some(row) = store
+        .list_approved_folders()
+        .await?
+        .into_iter()
+        .find(|f| f.id == id)
+        && row.project_id.is_some()
+    {
+        return Err(AppError::bad_request(
+            "This folder belongs to a project. Remove it from the project's settings instead.",
+        ));
+    }
+    store.remove_approved_folder(id).await?;
     Ok(())
 }
 

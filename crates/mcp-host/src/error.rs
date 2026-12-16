@@ -131,6 +131,9 @@ pub enum HostError {
     /// The server exists but is not connected.
     #[error("the server is not available: {0}")]
     NotReady(String),
+    /// A prompt or resource request failed or was refused.
+    #[error("{0}")]
+    Call(String),
 }
 
 #[cfg(test)]

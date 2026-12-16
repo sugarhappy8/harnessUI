@@ -36,6 +36,7 @@ pub use llama::backend::{
     Backend, BackendKind, BackendSource, RuntimeLayout, VULKAN_FALLBACK_DIR, VULKAN_RUNTIME_FILE,
     discover,
 };
+pub use llama::chat_formats::{BUILTIN_TEMPLATES, is_builtin_template};
 pub use llama::devices::{
     Device, ProbeError, ProbeResult, backend_of, parse_list_devices, pick_device, probe,
     probe_with_env,

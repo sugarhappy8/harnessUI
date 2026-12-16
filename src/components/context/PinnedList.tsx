@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { FOCUS_RING } from "../ui/styles";
 import { ArrowDown, ArrowUp, Pencil, Pin as PinIcon, X } from "lucide-react";
+import { PROJECT_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import * as api from "./api";
-import type { Pin, PinList } from "./types";
+import type { Pin, PinList, PinScope, PinTarget } from "./types";
 
 /** Characters as the app counts them: code points, so "🙂" is one, as in the store. */
 export function charCount(text: string): number {
@@ -31,15 +32,24 @@ function keepable(text: string, max: number): boolean {
   return text.trim() !== "" && charCount(text) <= max;
 }
 
-function ScopeSwitch(props: { pin: Pin; busy: boolean; onChange: (everyChat: boolean) => void }) {
-  const option = (everyChat: boolean, label: string) => {
-    const on = props.pin.everyChat === everyChat;
+function dataScope(scope: PinScope): string {
+  return scope === "everyChat" ? "every" : scope;
+}
+
+function ScopeSwitch(props: {
+  pin: Pin;
+  inProject: boolean;
+  busy: boolean;
+  onChange: (scope: PinScope) => void;
+}) {
+  const option = (scope: PinScope, label: string) => {
+    const on = props.pin.scope === scope;
     return (
       <button
         type="button"
         aria-pressed={on}
         disabled={props.busy}
-        onClick={() => !on && props.onChange(everyChat)}
+        onClick={() => !on && props.onChange(scope)}
         className={
           "px-2 py-0.5 text-xs " +
           (on ? "bg-bg-muted font-medium text-fg" : "text-fg-muted hover:bg-bg-muted/70 hover:text-fg")
@@ -54,10 +64,11 @@ function ScopeSwitch(props: { pin: Pin; busy: boolean; onChange: (everyChat: boo
       role="group"
       aria-label="Applies to"
       className="inline-flex overflow-hidden rounded-md border border-border"
-      data-scope={props.pin.everyChat ? "every" : "chat"}
+      data-scope={dataScope(props.pin.scope)}
     >
-      {option(false, "This chat")}
-      {option(true, "Every chat")}
+      {option("chat", PROJECT_WORDS.scopeChat)}
+      {props.inProject && option("project", PROJECT_WORDS.scopeProject)}
+      {option("everyChat", PROJECT_WORDS.scopeEveryChat)}
     </span>
   );
 }
@@ -85,16 +96,18 @@ function PinItem(props: {
   last: boolean;
   busy: boolean;
   run: (call: () => Promise<PinList>) => Promise<boolean>;
-  chatId: number;
+  target: PinTarget;
+  inProject: boolean;
 }) {
-  const { pin, chatId, run } = props;
+  const { pin, target, run } = props;
   const [draft, setDraft] = useState<string | null>(null);
   const editing = draft !== null;
   const counterId = `pin-${pin.id}-count`;
+  const chatId = "chatId" in target ? target.chatId : null;
 
   const keep = async () => {
     if (draft === null || !keepable(draft, props.maxChars)) return;
-    if (await run(() => api.editPin(chatId, pin.id, draft))) setDraft(null);
+    if (await run(() => api.editPin(target, pin.id, draft))) setDraft(null);
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape") {
@@ -110,7 +123,7 @@ function PinItem(props: {
     <li
       className="rounded-xl border border-border bg-surface p-3 text-sm shadow-soft"
       data-pin={pin.id}
-      data-scope={pin.everyChat ? "every" : "chat"}
+      data-scope={dataScope(pin.scope)}
       aria-label={`Pinned instruction ${props.index + 1}`}
     >
       {editing ? (
@@ -152,23 +165,26 @@ function PinItem(props: {
       )}
       {!editing && (
         <div className="mt-2 flex flex-wrap items-center gap-1">
-          <ScopeSwitch
-            pin={pin}
-            busy={props.busy}
-            onChange={(everyChat) => void run(() => api.setPinScope(chatId, pin.id, everyChat))}
-          />
+          {chatId !== null && (
+            <ScopeSwitch
+              pin={pin}
+              inProject={props.inProject}
+              busy={props.busy}
+              onChange={(scope) => void run(() => api.setPinScope(chatId, pin.id, scope))}
+            />
+          )}
           <div className="flex-1" />
           <IconButton
             label="Move up"
             disabled={props.busy || props.first}
-            onClick={() => void run(() => api.movePin(chatId, pin.id, true))}
+            onClick={() => void run(() => api.movePin(target, pin.id, true))}
           >
             <ArrowUp size={14} aria-hidden />
           </IconButton>
           <IconButton
             label="Move down"
             disabled={props.busy || props.last}
-            onClick={() => void run(() => api.movePin(chatId, pin.id, false))}
+            onClick={() => void run(() => api.movePin(target, pin.id, false))}
           >
             <ArrowDown size={14} aria-hidden />
           </IconButton>
@@ -178,7 +194,7 @@ function PinItem(props: {
           <IconButton
             label="Unpin"
             disabled={props.busy}
-            onClick={() => void run(() => api.removePin(chatId, pin.id))}
+            onClick={() => void run(() => api.removePin(target, pin.id))}
           >
             <X size={14} aria-hidden />
           </IconButton>
@@ -188,29 +204,41 @@ function PinItem(props: {
   );
 }
 
-/** The pinned instructions of a chat: those for every chat, then the chat's own, as the
- *  model gets them. Add, edit in place, reorder, unpin, and switch between this chat and
- *  every chat. */
-export function PinnedList(props: { chatId: number }) {
-  const { chatId } = props;
+/** The pinned instructions of a chat (every-chat, project, then chat's own) or of a project
+ *  (in the Edit project dialog). */
+export function PinnedList(props: { chatId?: number; projectId?: number; projectName?: string | null }) {
+  const isProjectMode = props.projectId !== undefined && props.chatId === undefined;
+  const chatId = props.chatId;
+  const projectId = props.projectId;
+  const inProject = !isProjectMode && Boolean(props.projectName);
+
   const [list, setList] = useState<PinList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
-  const [everyChat, setEveryChat] = useState(false);
+  const [scope, setScope] = useState<PinScope>(isProjectMode ? "project" : "chat");
+
+  const target: PinTarget = isProjectMode
+    ? { projectId: projectId! }
+    : { chatId: chatId! };
+
+  useEffect(() => {
+    setScope(isProjectMode ? "project" : "chat");
+  }, [isProjectMode, chatId, projectId]);
 
   useEffect(() => {
     let gone = false;
     let unlisten: (() => void) | undefined;
+    const req: PinTarget = isProjectMode ? { projectId: projectId! } : { chatId: chatId! };
     const reload = () =>
-      api.listPins(chatId).then(
+      api.listPins(req).then(
         (pins) => !gone && setList(pins),
         (err: unknown) => !gone && setError(toErrorInfo(err).message),
       );
     void reload();
     void api
       .onPinsChanged((changed) => {
-        if (changed === null || changed === chatId) void reload();
+        if (changed === null || (!isProjectMode && changed === chatId)) void reload();
       })
       .then((u) => {
         if (gone) u();
@@ -220,7 +248,7 @@ export function PinnedList(props: { chatId: number }) {
       gone = true;
       unlisten?.();
     };
-  }, [chatId]);
+  }, [isProjectMode, chatId, projectId]);
 
   /** Runs one change; true when it went through. */
   const run = useCallback(async (call: () => Promise<PinList>) => {
@@ -241,43 +269,64 @@ export function PinnedList(props: { chatId: number }) {
   const maxChars = list?.maxChars ?? 1000;
   const pins = list?.pins ?? [];
   const full = pins.length >= max;
+  const activeScope: PinScope = isProjectMode
+    ? "project"
+    : !inProject && scope === "project"
+      ? "chat"
+      : scope;
 
   const add = async () => {
     if (!keepable(text, maxChars) || full) return;
-    if (await run(() => api.addPin(chatId, text, everyChat))) setText("");
+    if (await run(() => api.addPin(target, text, activeScope))) setText("");
   };
 
+  const firstProjectIdx = !isProjectMode && props.projectName ? pins.findIndex((p) => p.scope === "project") : -1;
+
   return (
-    <section className="space-y-3 p-4" aria-labelledby="pinned-heading">
-      <header className="flex items-baseline gap-2">
-        <h2 id="pinned-heading" className="flex items-center gap-1.5 text-sm font-medium">
-          <PinIcon size={14} aria-hidden className="text-accent" />
-          Pinned instructions
-        </h2>
-        <span className="text-xs text-fg-muted tabular-nums" data-pin-count>
-          {pins.length} of {max}
-        </span>
-      </header>
-      <p className="text-xs text-fg-muted">
-        Sent with every message, right after the system prompt. Stored as plain text: do not put passwords or keys in
-        a pin.
-      </p>
+    <section className={isProjectMode ? "space-y-3" : "space-y-3 p-4"} aria-labelledby="pinned-heading">
+      {!isProjectMode && (
+        <>
+          <header className="flex items-baseline gap-2">
+            <h2 id="pinned-heading" className="flex items-center gap-1.5 text-sm font-medium">
+              <PinIcon size={14} aria-hidden className="text-accent" />
+              Pinned instructions
+            </h2>
+            <span className="text-xs text-fg-muted tabular-nums" data-pin-count>
+              {pins.length} of {max}
+            </span>
+          </header>
+          <p className="text-xs text-fg-muted">
+            Sent with every message, right after the system prompt. Stored as plain text: do not put passwords or keys in
+            a pin.
+          </p>
+        </>
+      )}
 
       {pins.length === 0 && list !== null && <p className="text-sm text-fg-muted">Nothing is pinned yet.</p>}
       {pins.length > 0 && (
         <ol className="space-y-2" aria-label="Pinned instructions">
           {pins.map((pin, i) => (
-            <PinItem
-              key={pin.id}
-              pin={pin}
-              index={i}
-              chatId={chatId}
-              maxChars={maxChars}
-              first={i === 0 || pins[i - 1]!.everyChat !== pin.everyChat}
-              last={i === pins.length - 1 || pins[i + 1]!.everyChat !== pin.everyChat}
-              busy={busy}
-              run={run}
-            />
+            <div key={pin.id} className="contents">
+              {i === firstProjectIdx && props.projectName && (
+                <p
+                  data-project-pins-heading
+                  className="pt-1 text-xs font-medium text-fg-muted"
+                >
+                  {PROJECT_WORDS.projectHeading(props.projectName)}
+                </p>
+              )}
+              <PinItem
+                pin={pin}
+                index={i}
+                target={target}
+                inProject={inProject}
+                maxChars={maxChars}
+                first={i === 0 || pins[i - 1]!.scope !== pin.scope}
+                last={i === pins.length - 1 || pins[i + 1]!.scope !== pin.scope}
+                busy={busy}
+                run={run}
+              />
+            </div>
           ))}
         </ol>
       )}
@@ -308,17 +357,40 @@ export function PinnedList(props: { chatId: number }) {
         <div className="flex flex-wrap items-center gap-3">
           <CharCounter text={text} max={maxChars} id="new-pin-count" />
           <div className="flex-1" />
-          <fieldset className="flex items-center gap-3 text-xs" disabled={full}>
-            <legend className="sr-only">Pin for</legend>
-            <label className="flex items-center gap-1">
-              <input type="radio" name="pin-scope" checked={!everyChat} onChange={() => setEveryChat(false)} />
-              This chat
-            </label>
-            <label className="flex items-center gap-1">
-              <input type="radio" name="pin-scope" checked={everyChat} onChange={() => setEveryChat(true)} />
-              Every chat
-            </label>
-          </fieldset>
+          {!isProjectMode && (
+            <fieldset className="flex items-center gap-3 text-xs" disabled={full}>
+              <legend className="sr-only">Pin for</legend>
+              <label className="flex items-center gap-1">
+                <input
+                  type="radio"
+                  name="pin-scope"
+                  checked={activeScope === "chat"}
+                  onChange={() => setScope("chat")}
+                />
+                {PROJECT_WORDS.scopeChat}
+              </label>
+              {inProject && (
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="pin-scope"
+                    checked={activeScope === "project"}
+                    onChange={() => setScope("project")}
+                  />
+                  {PROJECT_WORDS.scopeProject}
+                </label>
+              )}
+              <label className="flex items-center gap-1">
+                <input
+                  type="radio"
+                  name="pin-scope"
+                  checked={activeScope === "everyChat"}
+                  onChange={() => setScope("everyChat")}
+                />
+                {PROJECT_WORDS.scopeEveryChat}
+              </label>
+            </fieldset>
+          )}
           <button
             type="button"
             disabled={busy || full || !keepable(text, maxChars)}

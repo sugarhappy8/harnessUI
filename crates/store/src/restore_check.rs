@@ -67,12 +67,16 @@ fn open_backup_readonly(path: &Path) -> Result<Connection, RebuildError> {
     use std::io::Read;
     let meta = std::fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.len() < 100 {
-        return Err(RebuildError::Broken("backup database file is truncated".into()));
+        return Err(RebuildError::Broken(
+            "backup database file is truncated".into(),
+        ));
     }
     let mut magic = [0u8; 16];
     std::fs::File::open(path)?.read_exact(&mut magic)?;
     if &magic != SQLITE_HEADER_MAGIC {
-        return Err(RebuildError::Broken("backup file is not a SQLite database".into()));
+        return Err(RebuildError::Broken(
+            "backup file is not a SQLite database".into(),
+        ));
     }
     let conn = Connection::open_with_flags(
         path,
@@ -129,7 +133,9 @@ fn read_table_kinds(conn: &Connection) -> Result<BTreeMap<String, String>, Rebui
 }
 
 /// Reads `(type, name, tbl_name)` from `sqlite_master`, excluding `sqlite_*` objects.
-fn read_master_objects(conn: &Connection) -> Result<BTreeSet<(String, String, String)>, RebuildError> {
+fn read_master_objects(
+    conn: &Connection,
+) -> Result<BTreeSet<(String, String, String)>, RebuildError> {
     let mut stmt = conn.prepare(
         "SELECT type, name, tbl_name FROM sqlite_master
          WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
@@ -270,7 +276,10 @@ fn split_clean_parts(raw: &str) -> Option<(String, Vec<String>)> {
     let (prefix, rest) = if let Some(after) = norm.strip_prefix("//") {
         // UNC-like prefix `//server/share`
         ("//".to_string(), after)
-    } else if norm.len() >= 2 && norm.as_bytes()[0].is_ascii_alphabetic() && norm.as_bytes()[1] == b':' {
+    } else if norm.len() >= 2
+        && norm.as_bytes()[0].is_ascii_alphabetic()
+        && norm.as_bytes()[1] == b':'
+    {
         let drive = norm[..2].to_ascii_lowercase();
         let after = norm[2..].strip_prefix('/').unwrap_or(&norm[2..]);
         (drive, after)
@@ -302,7 +311,11 @@ fn relative_under(raw: &str, root: &str) -> Option<Vec<String>> {
     }
     let ci = bp.len() == 2 && bp.ends_with(':');
     for (a, b) in rparts.iter().zip(bparts.iter()) {
-        let eq = if ci { a.eq_ignore_ascii_case(b) } else { a == b };
+        let eq = if ci {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        };
         if !eq {
             return None;
         }
@@ -833,7 +846,8 @@ mod tests {
             seed_at_latest(&bak);
             let conn = Connection::open(&bak).unwrap();
             conn.execute("DROP TABLE skills", []).unwrap();
-            conn.execute("CREATE VIEW skills AS SELECT 1 AS id", []).unwrap();
+            conn.execute("CREATE VIEW skills AS SELECT 1 AS id", [])
+                .unwrap();
             drop(conn);
             let err = rebuild_from_backup(
                 &bak,
@@ -850,7 +864,8 @@ mod tests {
             let bak = dir.path().join("bak.db");
             seed_at_latest(&bak);
             let conn = Connection::open(&bak).unwrap();
-            conn.execute("DROP TRIGGER audit_log_no_delete", []).unwrap();
+            conn.execute("DROP TRIGGER audit_log_no_delete", [])
+                .unwrap();
             drop(conn);
             let err = rebuild_from_backup(
                 &bak,
@@ -901,15 +916,21 @@ mod tests {
         let conn = Connection::open(&dest).unwrap();
         // Attachment 1 from Windows path repointed cleanly into attachments_dir
         let a1: String = conn
-            .query_row("SELECT bytes_path FROM attachments WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT bytes_path FROM attachments WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(
             PathBuf::from(&a1),
-            places.attachments_dir.join(format!("{}.png", "a".repeat(64)))
+            places
+                .attachments_dir
+                .join(format!("{}.png", "a".repeat(64)))
         );
         // Forged attachment 2 pointed to missing-2
         let a2: String = conn
-            .query_row("SELECT bytes_path FROM attachments WHERE id = 2", [], |r| r.get(0))
+            .query_row("SELECT bytes_path FROM attachments WHERE id = 2", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(PathBuf::from(&a2), places.attachments_dir.join("missing-2"));
 
@@ -921,7 +942,10 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(PathBuf::from(p1), places.gallery_dirs[0].join("2026-12/pic.png"));
+        assert_eq!(
+            PathBuf::from(p1),
+            places.gallery_dirs[0].join("2026-12/pic.png")
+        );
         assert_eq!(
             t1.map(PathBuf::from),
             Some(places.gallery_dirs[0].join(".thumbs/t.jpg"))
@@ -956,7 +980,11 @@ mod tests {
 
         // Restored artifact version marked after_outside = 1
         let outside: i64 = conn
-            .query_row("SELECT after_outside FROM artifact_versions WHERE id = 1", [], |r| r.get(0))
+            .query_row(
+                "SELECT after_outside FROM artifact_versions WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(outside, 1);
 
