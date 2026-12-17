@@ -167,6 +167,40 @@ impl Store {
         rx.await.map_err(|_| StoreError::Closed)?
     }
 
+    /// Writes a consistent, verified copy of this database to `dest` via `VACUUM INTO` on the
+    /// store's own database thread (0.6.5 A1.5a).
+    ///
+    /// Running the snapshot through the single live connection avoids opening and closing a second
+    /// file descriptor on `app.db` in the same process, which on POSIX cancels SQLite's `fcntl`
+    /// locks and lets other connections unlink `-wal`/`-shm` out from under the running store.
+    pub async fn copy_to(
+        &self,
+        dest: &Path,
+    ) -> Result<crate::copy::CopyInfo, crate::copy::CopyError> {
+        let dest = dest.to_path_buf();
+        let (tx, rx) = oneshot::channel();
+        let job: Job = Box::new(move |conn: &mut Connection| {
+            let result = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+                crate::copy::copy_from_connection(conn, &dest)
+            })) {
+                Ok(res) => res,
+                Err(_) => {
+                    roll_back_after_panic(conn);
+                    Err(crate::copy::CopyError::Io(std::io::Error::other(
+                        "database thread panicked",
+                    )))
+                }
+            };
+            let _ = tx.send(result);
+        });
+        self.tx.send(job).map_err(|_| {
+            crate::copy::CopyError::Io(std::io::Error::other("database thread is closed"))
+        })?;
+        rx.await.map_err(|_| {
+            crate::copy::CopyError::Io(std::io::Error::other("database thread is closed"))
+        })?
+    }
+
     /// Reclaims deleted space and truncates the WAL on file-backed databases after a chat
     /// deletion (0.6.5 E2.4). Best-effort: logs warnings without paths and never fails the
     /// caller's delete.
@@ -1393,5 +1427,79 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(av_roomy, 2);
+    }
+
+    #[tokio::test]
+    async fn copy_to_preserves_wal_and_external_visibility() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.db");
+        let store = Store::open_with(
+            &path,
+            OpenOptions {
+                copy_before_upgrade: None,
+                free_bytes: Some(Arc::new(|_| Some(1024 * 1024 * 1024))),
+            },
+        )
+        .await
+        .expect("open");
+        let c1 = store
+            .create_chat(crate::chats::NewChat {
+                title: "before-copy".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat 1");
+
+        let copy_path = dir.path().join("backups").join("app-2026-12-17.db");
+        let info = store.copy_to(&copy_path).await.expect("copy_to");
+        assert_eq!(info.user_version, crate::latest_schema_version());
+        assert!(copy_path.exists());
+
+        // WAL and SHM stay alive after copy_to, and an independent connection opening, writing,
+        // and closing must not unlink them out from under the running Store.
+        {
+            let ext = Connection::open(&path).expect("ext 1");
+            ext.execute(
+                "INSERT INTO approved_folders (path, chat_id, created_at) VALUES (?1, ?2, 1)",
+                rusqlite::params!["/ext-1", c1.0],
+            )
+            .expect("ext insert 1");
+        }
+        assert!(
+            dir.path().join("app.db-wal").exists(),
+            "app.db-wal must remain while Store is open"
+        );
+        let folders1 = store.approved_folders_for_chat(c1).await.expect("list 1");
+        assert_eq!(folders1.len(), 1);
+        assert_eq!(folders1[0].path, "/ext-1");
+
+        // A second external write after a Store write and a chat delete must still be visible.
+        let c2 = store
+            .create_chat(crate::chats::NewChat {
+                title: "to-delete".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat 2");
+        store.delete_chat(c2).await.expect("delete");
+
+        let c3 = store
+            .create_chat(crate::chats::NewChat {
+                title: "after-delete".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat 3");
+        {
+            let ext = Connection::open(&path).expect("ext 2");
+            ext.execute(
+                "INSERT INTO approved_folders (path, chat_id, created_at) VALUES (?1, ?2, 2)",
+                rusqlite::params!["/ext-2", c3.0],
+            )
+            .expect("ext insert 2");
+        }
+        let folders3 = store.approved_folders_for_chat(c3).await.expect("list 3");
+        assert_eq!(folders3.len(), 1);
+        assert_eq!(folders3[0].path, "/ext-2");
     }
 }

@@ -151,7 +151,58 @@ pub fn inspect_copy(path: &Path) -> Result<CopyInfo, CopyError> {
     })
 }
 
-/// Writes a consistent, verified copy of `src` to `dest` via `VACUUM INTO` + atomic rename.
+/// Writes a consistent, verified copy from an already-open SQLite `conn` to `dest` via
+/// `VACUUM INTO` + `PRAGMA quick_check` + `sync_all` + atomic rename.
+///
+/// Using the live [`crate::Store`]'s own connection avoids opening and closing a second file
+/// descriptor on `app.db` in the same process, which on POSIX cancels SQLite's `fcntl` locks
+/// and causes other connections to unlink `-wal`/`-shm` out from under the running store.
+pub fn copy_from_connection(conn: &Connection, dest: &Path) -> Result<CopyInfo, CopyError> {
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let partial = partial_path(dest);
+    remove_if_exists(&partial)?;
+
+    let result = (|| -> Result<CopyInfo, CopyError> {
+        let partial_str = partial.to_str().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "destination path is not valid UTF-8",
+            )
+        })?;
+        conn.execute("VACUUM INTO ?1", [partial_str])?;
+        finalize_partial_copy(&partial, dest)
+    })();
+
+    if result.is_err() {
+        let _ = remove_if_exists(&partial);
+    }
+    result
+}
+
+/// Validates `partial` with `PRAGMA quick_check`, flushes it to disk, and atomically renames it
+/// to `dest`.
+fn finalize_partial_copy(partial: &Path, dest: &Path) -> Result<CopyInfo, CopyError> {
+    let info = inspect_copy(partial)?;
+    // Flush to disk before rename; Windows requires write access for sync_all.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(partial)?
+        .sync_all()?;
+    std::fs::rename(partial, dest)?;
+    #[cfg(unix)]
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Ok(dir) = std::fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(info)
+}
+
+/// Writes a consistent, verified copy of a closed database file `src` to `dest` via
+/// `VACUUM INTO` + atomic rename. For an open [`crate::Store`], prefer [`crate::Store::copy_to`]
+/// so no second file descriptor is opened on the live database file.
 pub fn copy_database(src: &Path, dest: &Path) -> Result<CopyInfo, CopyError> {
     let _ = check_sqlite_header(src)?;
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -187,20 +238,7 @@ pub fn copy_database(src: &Path, dest: &Path) -> Result<CopyInfo, CopyError> {
             conn.execute("VACUUM INTO ?1", [partial_str])?;
         }
 
-        let info = inspect_copy(&partial)?;
-        // Flush to disk before rename; Windows requires write access for sync_all.
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&partial)?
-            .sync_all()?;
-        std::fs::rename(&partial, dest)?;
-        #[cfg(unix)]
-        if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty())
-            && let Ok(dir) = std::fs::File::open(parent)
-        {
-            let _ = dir.sync_all();
-        }
-        Ok(info)
+        finalize_partial_copy(&partial, dest)
     })();
 
     if result.is_err() {
@@ -235,11 +273,20 @@ pub struct BackupSnapshot {
     pub attachments: Vec<BackupAttachment>,
 }
 
-/// Copies `src` to `dest`, clears rebuildable library index tables if present, vacuums the
-/// snapshot, ensures no companion `-wal`/`-shm` files remain, and reads the snapshot's counts
-/// and referenced files for backup creation (0.6.5 C2.5b).
+/// Copies a closed database file `src` to `dest`, clears rebuildable library index tables if
+/// present, vacuums the snapshot, ensures no companion `-wal`/`-shm` files remain, and reads the
+/// snapshot's counts and referenced files for backup creation (0.6.5 C2.5b).
+///
+/// For an open [`crate::Store`], use [`crate::Store::prepare_backup_snapshot`] instead.
 pub fn prepare_backup_snapshot(src: &Path, dest: &Path) -> Result<BackupSnapshot, CopyError> {
     let info = copy_database(src, dest)?;
+    finalize_backup_snapshot(info, dest)
+}
+
+/// Scrubs rebuildable library index tables out of an already-copied snapshot at `dest`, switches
+/// it to `DELETE` journal mode with no companion `-wal`/`-shm` files, and reads its manifest
+/// metadata (0.6.5 C2.5b).
+pub fn finalize_backup_snapshot(info: CopyInfo, dest: &Path) -> Result<BackupSnapshot, CopyError> {
     let res = (|| -> Result<BackupSnapshot, CopyError> {
         let conn = Connection::open_with_flags(
             dest,

@@ -843,7 +843,7 @@ pub fn run() {
                 });
             }
             // 0.6.5 A1.5a: rolling daily copies of app.db in <data>/backups/.
-            daily_copy::start(handle.clone(), data_dir.clone(), db_path.clone());
+            daily_copy::start(handle.clone(), store.clone(), data_dir.clone(), db_path.clone());
             // So does a send's file the app closed on before it was given its name (Task RW2),
             // off this thread: the attachments folder holds every attached file.
             if let Ok(attached) = attachments::store_dir(&handle) {

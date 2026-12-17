@@ -637,7 +637,7 @@ def settings_section_list(s, notes):
                      f"{geo['dialogBottom']:.0f}, list {geo['listTop']:.0f}-{geo['listBottom']:.0f}, last tab ends at "
                      f"{geo['tabs'][-1]['bottom']:.0f}; on two lines: {wrapped}; outside: {outside}")
         s.screenshot(str(OUT / "settings-sections-1200x800.png"))
-        assert len(labels) == 19 and labels[-1] == "Diagnostics", labels
+        assert len(labels) == 21 and labels[-1] == "Diagnostics", labels
         assert geo["dialogTop"] >= 0 and geo["dialogBottom"] <= geo["inner"] + 0.5, geo
         assert geo["uncovered"], f"the dialog's title or Close button is covered at 1200x800: {geo['covered']}"
         for label in labels:
@@ -1532,10 +1532,19 @@ def p_step_limit(c, notes):
         s.click_button("Settings")
         s.click_button("General")
         time.sleep(0.5)
-        radios = "[...document.querySelectorAll('[aria-label=\"Steps per turn\"] [role=radio]')]"
-        chosen = s.execute(f"return {radios}.filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.innerText);")
+        chips = (
+            "(() => { const g = [...document.querySelectorAll('[role=group]')].find(el => {"
+            " const lbl = el.getAttribute('aria-label');"
+            " const id = el.getAttribute('aria-labelledby');"
+            " const text = lbl || (id && document.getElementById(id)?.innerText) || '';"
+            " return text.trim() === 'Steps per turn'; });"
+            " return g ? [...g.querySelectorAll('button,[role=button],[role=radio]')] : []; })()"
+        )
+        chosen = s.execute(
+            f"return {chips}.filter(b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true').map(b => b.innerText.trim());"
+        )
         assert chosen == ["5"], chosen
-        s.execute(f"{radios}.find(b => b.innerText === '100').click();")
+        s.execute(f"{chips}.find(b => b.innerText.trim() === '100').click();")
         s.wait_for(lambda: s.invoke("get_setting", {"key": "stepsPerTurn"}) == 100, 10, "the choice is saved")
     finally:
         s.invoke("set_setting", {"key": "stepsPerTurn", "value": 50})
@@ -2790,7 +2799,7 @@ def p_pinned(c, notes):
             const box = document.querySelector('{aside} textarea[aria-label="New pinned instruction"]');
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, arguments[0]);
             box.dispatchEvent(new Event('input', {{bubbles: true}}));
-            const radio = [...document.querySelectorAll('{aside} [role="radiogroup"][aria-label="Pin for"] [role="radio"]')][arguments[1] ? 1 : 0];
+            const radio = [...document.querySelectorAll('{aside} [aria-label="Pin for"] button, {aside} [role="radiogroup"][aria-label="Pin for"] [role="radio"]')][arguments[1] ? 1 : 0];
             radio.click();
             """, text, every_chat)
         time.sleep(0.3)
@@ -3900,7 +3909,33 @@ def p_compare_models(c, notes):
         # "Compare at": the default option names the defaults' size (Automatic on a fresh
         # profile: 32,768 tokens); a different size checks the fit again at that size.
         default_ctx = s.invoke("compare_facts", {"items": [{"catalogId": suggestions[0]["catalog"]["id"]}], "ctx": None})[0]["ctx"]
-        default_option = lambda: s.execute("return document.getElementById('compare-ctx').options[0].textContent;")
+        def default_option():
+            direct = s.execute(
+                """
+                const el = document.getElementById('compare-ctx');
+                if (!el) return null;
+                if (el.tagName === 'SELECT') return el.options[0]?.textContent || null;
+                if ((el.getAttribute('data-value') || '') === '__default__') return el.innerText.trim();
+                return false;
+                """
+            )
+            if direct is not False:
+                return direct
+            s.execute(
+                "document.getElementById('compare-ctx').dispatchEvent("
+                "new PointerEvent('pointerdown', {button: 0, pointerType: 'mouse', bubbles: true}));"
+            )
+            text = s.wait_for(
+                lambda: s.execute(
+                    "const o = document.querySelector('[role=option][data-value=\"__default__\"]');"
+                    " return o ? o.innerText.trim() : false;"
+                ),
+                5,
+                "the default option in #compare-ctx",
+            )
+            s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
+            time.sleep(0.2)
+            return text
         s.wait_for(lambda: default_option() == f"Same as your default ({words_tokens(default_ctx)})", 15,
                    f"the default option at {default_ctx}")
         notes.append(f"Compare at: {default_option()}")
@@ -3917,7 +3952,7 @@ def p_compare_models(c, notes):
             s.wait_for(lambda: f"Estimate for this computer at {words_tokens(chosen)}"
                        in answer("Will it fit on this computer?", 1), 30, f"the fit at {chosen}")
         settle()
-        assert s.execute("return document.getElementById('compare-ctx').value;") == str(chosen)
+        assert s.execute("const e = document.getElementById('compare-ctx'); return e ? (e.getAttribute('data-value') || e.value) : null;") == str(chosen)
         assert default_option() == f"Same as your default ({words_tokens(default_ctx)})", default_option()
         if before is not None:
             after = answer("Will it fit on this computer?", 1)
@@ -4560,9 +4595,15 @@ def p_model_settings(c, notes):
                   "Not recommended with 16 GB or less.",
                   "Apply and restart"):
         assert words in page, (words, page[-900:])
-    # Option text is not part of innerText: read what each select shows.
+    # Option text is not part of innerText: read what each visible default-inheriting select shows.
     # [0.0.6 item 6] Fine control's own settings start at Automatic (they have no defaults).
-    shown = s.execute("return [...document.querySelectorAll('[role=dialog] [role=combobox]:not([data-fine])')].map(e => e.innerText.trim());")
+    # [0.6.5 C23] Comboboxes inside closed <details> ("More options") have empty innerText, and
+    # #model-chat-format starts at "Automatic" rather than "Same as default (...)".
+    shown = s.execute(
+        "return [...document.querySelectorAll('[role=dialog] [role=combobox]:not([data-fine])')]"
+        ".filter(e => !e.closest('details:not([open])') && e.id !== 'model-chat-format')"
+        ".map(e => e.innerText.trim());"
+    )
     notes.append("panel shows: " + " | ".join(shown))
     assert shown and all(t.startswith("Same as default (") for t in shown), shown
     options = select_options(s, "#model-context")
@@ -6834,8 +6875,8 @@ def p_fine_control(c, notes):
         s.click(next(iter(click_reset.values())))
         time.sleep(0.4)
         assert " · changed" not in summary(), summary()
-        assert s.execute("return document.querySelector('#fine-threads').value;") == "auto"
-        assert s.execute("return document.querySelector('#fine-fast-attention').value;") == "auto"
+        assert s.execute("const e = document.querySelector('#fine-threads'); return e ? (e.getAttribute('data-value') || e.value) : null;") == "auto"
+        assert s.execute("const e = document.querySelector('#fine-fast-attention'); return e ? (e.getAttribute('data-value') || e.value) : null;") == "auto"
         # Nothing was saved.
         assert "fine" not in s.invoke("model_load_info", {"path": model})["overrides"]
         escape()

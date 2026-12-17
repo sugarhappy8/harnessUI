@@ -174,14 +174,29 @@ pub fn measure_gallery(gallery_dir: &Path, timeout: Duration) -> BackupOverviewD
 }
 
 /// Builds a full backup archive at `inputs.target_zip` atomically via `<target>.partial-<pid>`.
+/// Copies `inputs.db_path` directly (for offline/test callers). Live Tauri commands should use
+/// [`create_backup_from_copy`] with a snapshot taken through [`store::Store::copy_to`].
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn create_backup(
     inputs: &BackupInputs,
-    mut on_progress: impl FnMut(u64, u64),
+    on_progress: impl FnMut(u64, u64),
 ) -> AppResult<BackupResultDto> {
     let backups_dir = inputs.data_dir.join("backups");
     std::fs::create_dir_all(&backups_dir).map_err(|e| AppError::internal(e.to_string()))?;
     let temp_db = backups_dir.join(format!(".backup-{}-{}.db", utc_stamp(), std::process::id()));
+    let copy_info = store::copy::copy_database(&inputs.db_path, &temp_db)
+        .map_err(|e| AppError::internal(format!("could not copy database for backup: {e}")))?;
+    create_backup_from_copy(inputs, temp_db, copy_info, on_progress)
+}
 
+/// Builds a full backup archive from an already-taken database snapshot at `temp_db` (which this
+/// function always removes before returning).
+pub fn create_backup_from_copy(
+    inputs: &BackupInputs,
+    temp_db: PathBuf,
+    copy_info: store::copy::CopyInfo,
+    mut on_progress: impl FnMut(u64, u64),
+) -> AppResult<BackupResultDto> {
     let partial_zip = {
         let mut os = inputs.target_zip.as_os_str().to_os_string();
         os.push(format!(".partial-{}", std::process::id()));
@@ -189,8 +204,9 @@ pub fn create_backup(
     };
 
     let result = (|| -> AppResult<BackupResultDto> {
-        let snapshot = store::copy::prepare_backup_snapshot(&inputs.db_path, &temp_db)
-            .map_err(|e| AppError::internal(format!("could not copy database for backup: {e}")))?;
+        let snapshot = store::copy::finalize_backup_snapshot(copy_info, &temp_db).map_err(|e| {
+            AppError::internal(format!("could not prepare database for backup: {e}"))
+        })?;
         let db_size = std::fs::metadata(&temp_db)
             .map_err(|e| AppError::internal(e.to_string()))?
             .len();
@@ -562,6 +578,15 @@ pub async fn backup_create(
         crate::artifacts::export_target(&chosen_path.to_string_lossy(), "zip", &forbidden)
             .map_err(AppError::bad_request)?;
 
+    let backups_dir = data_dir.join("backups");
+    std::fs::create_dir_all(&backups_dir).map_err(|e| AppError::internal(e.to_string()))?;
+    let temp_db = backups_dir.join(format!(".backup-{}-{}.db", utc_stamp(), std::process::id()));
+    let copy_info = state
+        .store
+        .copy_to(&temp_db)
+        .await
+        .map_err(|e| AppError::internal(format!("could not copy database for backup: {e}")))?;
+
     let inputs = BackupInputs {
         db_path: data_dir.join(crate::DATABASE_FILE),
         data_dir,
@@ -574,7 +599,7 @@ pub async fn backup_create(
     };
     let app_handle = app.clone();
     let res = tokio::task::spawn_blocking(move || {
-        create_backup(&inputs, |done, total| {
+        create_backup_from_copy(&inputs, temp_db, copy_info, |done, total| {
             let _ = app_handle.emit_to(
                 crate::MAIN_WINDOW,
                 "backup-progress",

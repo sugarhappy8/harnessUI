@@ -505,9 +505,22 @@ pub async fn backup_restore(
     }
 
     let attachments_dir = crate::attachments::store_dir(&app)?;
+    let backups_dir = data_dir.join("backups");
+    std::fs::create_dir_all(&backups_dir).map_err(|e| AppError::internal(e.to_string()))?;
+    let cur_snapshot = backups_dir.join(format!(
+        ".restore-cur-{}-{}.db",
+        jiff::Timestamp::now().as_millisecond(),
+        std::process::id()
+    ));
+    state
+        .store
+        .copy_to(&cur_snapshot)
+        .await
+        .map_err(|e| AppError::internal(format!("could not snapshot current database: {e}")))?;
+
     let inputs = StageInputs {
         archive_path,
-        current_db_path: data_dir.join(crate::DATABASE_FILE),
+        current_db_path: cur_snapshot.clone(),
         data_dir,
         attachments_dir,
         voice_dir,
@@ -518,7 +531,7 @@ pub async fn backup_restore(
     };
 
     let app_handle = app.clone();
-    tokio::task::spawn_blocking(move || {
+    let stage_res = tokio::task::spawn_blocking(move || {
         stage_restore(
             &inputs,
             &|p| reverse::diskspace::free_bytes(p),
@@ -532,7 +545,9 @@ pub async fn backup_restore(
         )
     })
     .await
-    .map_err(|e| AppError::internal(e.to_string()))??;
+    .map_err(|e| AppError::internal(e.to_string()));
+    let _ = std::fs::remove_file(&cur_snapshot);
+    stage_res??;
 
     backup_state.clear_token();
 

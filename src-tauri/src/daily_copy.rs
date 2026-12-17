@@ -42,7 +42,48 @@ fn daily_filename(date: &str) -> String {
     format!("app-{date}.db")
 }
 
-/// Runs one daily-copy check synchronously (call on a blocking thread).
+/// Runs one daily-copy check through the live [`store::Store`]'s own connection so no second
+/// file descriptor is opened on `app.db` (which on POSIX would cancel SQLite's `fcntl` locks).
+pub async fn take_daily_copy_from_store(
+    store: &store::Store,
+    data_dir: &Path,
+    db_path: &Path,
+    today: &str,
+    free_bytes: &(dyn Fn(&Path) -> Option<u64> + Sync),
+) -> DailyCopyOutcome {
+    let backups_dir = data_dir.join(BACKUPS_DIR);
+    let dest = backups_dir.join(daily_filename(today));
+    if dest.exists() {
+        return DailyCopyOutcome::AlreadyToday;
+    }
+
+    let db_size = database_bytes(db_path);
+    if db_size == 0 {
+        return DailyCopyOutcome::SkippedSpace;
+    }
+    let Some(free) = free_bytes(data_dir) else {
+        return DailyCopyOutcome::SkippedSpace;
+    };
+    let Some(needed) = db_size.checked_mul(2) else {
+        return DailyCopyOutcome::SkippedSpace;
+    };
+    if free < needed {
+        return DailyCopyOutcome::SkippedSpace;
+    }
+
+    match store.copy_to(&dest).await {
+        Ok(_) => {
+            prune_old_daily_copies(&backups_dir, KEEP_DAILY_COPIES);
+            DailyCopyOutcome::Copied(dest)
+        }
+        Err(CopyError::Damaged(msg)) => DailyCopyOutcome::Damaged(msg),
+        Err(err) => DailyCopyOutcome::Failed(err.to_string()),
+    }
+}
+
+/// Runs one daily-copy check synchronously on a closed database file (used by tests and offline
+/// callers). Live code must use [`take_daily_copy_from_store`].
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn take_daily_copy_if_needed(
     data_dir: &Path,
     db_path: &Path,
@@ -103,31 +144,27 @@ fn prune_old_daily_copies(backups_dir: &Path, keep: usize) {
 }
 
 /// Starts the background task that takes a daily copy after startup and rechecks every 6h.
-pub fn start(app: AppHandle, data_dir: PathBuf, db_path: PathBuf) {
+pub fn start(app: AppHandle, store: store::Store, data_dir: PathBuf, db_path: PathBuf) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(INITIAL_DELAY).await;
         loop {
-            let (dir, db, handle) = (data_dir.clone(), db_path.clone(), app.clone());
             let now_ms = jiff::Timestamp::now().as_millisecond();
             let today = utc_date(now_ms);
-            let outcome = tokio::task::spawn_blocking(move || {
-                take_daily_copy_if_needed(&dir, &db, &today, &|p| reverse::diskspace::free_bytes(p))
+            let outcome = take_daily_copy_from_store(&store, &data_dir, &db_path, &today, &|p| {
+                reverse::diskspace::free_bytes(p)
             })
             .await;
             match outcome {
-                Ok(DailyCopyOutcome::Copied(_)) => {
+                DailyCopyOutcome::Copied(_) => {
                     tracing::info!("daily database copy written");
                 }
-                Ok(DailyCopyOutcome::AlreadyToday | DailyCopyOutcome::SkippedSpace) => {}
-                Ok(DailyCopyOutcome::Damaged(msg)) => {
+                DailyCopyOutcome::AlreadyToday | DailyCopyOutcome::SkippedSpace => {}
+                DailyCopyOutcome::Damaged(msg) => {
                     tracing::error!("daily database copy found damage: {msg}");
-                    crate::start_notice::report_db_problem(&handle);
+                    crate::start_notice::report_db_problem(&app);
                 }
-                Ok(DailyCopyOutcome::Failed(msg)) => {
+                DailyCopyOutcome::Failed(msg) => {
                     tracing::warn!("daily database copy failed: {msg}");
-                }
-                Err(err) => {
-                    tracing::warn!("daily database copy task failed: {err}");
                 }
             }
             // Stop if the app is shutting down (no AppState means startup failed).
@@ -253,5 +290,24 @@ mod tests {
         let out = take_daily_copy_if_needed(dir.path(), &db, "2026-12-16", &zero);
         assert_eq!(out, DailyCopyOutcome::SkippedSpace);
         assert!(!matches!(out, DailyCopyOutcome::Damaged(_)));
+    }
+
+    #[tokio::test]
+    async fn live_store_daily_copy_writes_verified_copy() {
+        let dir = TempDir::new().expect("dir");
+        let db = dir.path().join("app.db");
+        let s = Store::open(&db).await.expect("open");
+        s.create_chat(NewChat {
+            title: "Live".into(),
+            ..Default::default()
+        })
+        .await
+        .expect("chat");
+        let plenty = |_: &Path| Some(1024 * 1024 * 1024);
+
+        let first = take_daily_copy_from_store(&s, dir.path(), &db, "2026-12-17", &plenty).await;
+        assert!(matches!(first, DailyCopyOutcome::Copied(_)), "{first:?}");
+        let second = take_daily_copy_from_store(&s, dir.path(), &db, "2026-12-17", &plenty).await;
+        assert_eq!(second, DailyCopyOutcome::AlreadyToday);
     }
 }

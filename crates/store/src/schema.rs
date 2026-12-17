@@ -1974,10 +1974,32 @@ mod tests {
         assert_eq!(every_table(&conn), every_table(&stepwise));
         assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
 
-        // Both on to the latest version, where they still end alike.
+        // Both on to the latest version, where they still end alike. Migration v9 seeds the
+        // default library's `created_at` with `strftime('%s', 'now')`, which can tick by a second
+        // between the two upgrades, so verify the seeded row separately and compare every other
+        // table verbatim.
         migrate_to_latest(&mut conn);
         migrate_to_latest(&mut stepwise);
-        assert_eq!(every_table(&conn), every_table(&stepwise));
+        let mut conn_tables = every_table(&conn);
+        let mut stepwise_tables = every_table(&stepwise);
+        assert_eq!(
+            dump(&conn, "SELECT id, name, model_id, dims FROM libraries"),
+            dump(&stepwise, "SELECT id, name, model_id, dims FROM libraries"),
+        );
+        let conn_lib_ts: i64 = conn
+            .query_row("SELECT created_at FROM libraries WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .expect("conn library created_at");
+        let step_lib_ts: i64 = stepwise
+            .query_row("SELECT created_at FROM libraries WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .expect("stepwise library created_at");
+        assert!(conn_lib_ts > 0 && step_lib_ts > 0);
+        conn_tables.remove("libraries");
+        stepwise_tables.remove("libraries");
+        assert_eq!(conn_tables, stepwise_tables);
         assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
     }
 
