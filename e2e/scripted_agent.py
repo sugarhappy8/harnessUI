@@ -1547,6 +1547,8 @@ def p_step_limit(c, notes):
         s.execute(f"{chips}.find(b => b.innerText.trim() === '100').click();")
         s.wait_for(lambda: s.invoke("get_setting", {"key": "stepsPerTurn"}) == 100, 10, "the choice is saved")
     finally:
+        s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
+        time.sleep(0.3)
         s.invoke("set_setting", {"key": "stepsPerTurn", "value": 50})
 
 
@@ -1680,7 +1682,24 @@ def p_allow_all(c, notes):
 
         # "Forget everything I allowed in this chat" ends Allow all in the chat too.
         s.click_button("Tools")
-        s.wait_text("Forget everything I allowed in this chat", 10)
+        # Wait for the Tools popover's async folders list to render before scrolling to the
+        # button at the bottom of the popover, so layout growth cannot shift it under the click.
+        s.wait_for(
+            lambda: "Forget everything I allowed in this chat" in s.page_text()
+            and str(c.work) in s.page_text(),
+            10,
+            "the Tools popover settled",
+        )
+        s.execute(
+            """
+            const b = [...document.querySelectorAll('button')]
+              .find(b => b.innerText.trim() === 'Forget everything I allowed in this chat');
+            const p = b && b.closest('[role=dialog]');
+            if (p) p.scrollTop = p.scrollHeight;
+            if (b) b.scrollIntoView({block: 'center', inline: 'nearest'});
+            """
+        )
+        time.sleep(0.3)
         s.click_button("Forget everything I allowed in this chat")
         s.wait_for(lambda: mode() is False, 10, "the chat back in Ask mode after Forget")
         s.wait_for(lambda: s.execute("return !!document.querySelector('button[aria-label=\"Ask first\"]');"), 10,
