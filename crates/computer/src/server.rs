@@ -447,6 +447,15 @@ impl ComputerServer {
         Ok(ms)
     }
 
+    /// [0.6.5 E9.3] The primary monitor's geometry (for generating a synthetic click-test
+    /// picture at the right size and scale without capturing anything from the screen).
+    pub async fn primary_monitor(&self) -> Result<MonitorInfo, String> {
+        let ms = self.monitors().await?;
+        ms.into_iter()
+            .next()
+            .ok_or_else(|| "no monitor was found".into())
+    }
+
     async fn target_at(&self, p: GlobalPoint) -> Result<Target, String> {
         let inj = self.guard.injector().clone();
         Self::blocking(move || inj.target_at(p))

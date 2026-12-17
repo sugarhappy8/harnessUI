@@ -164,8 +164,28 @@ fn terminal(shell: TerminalShell) -> TerminalServer {
         shell,
         base_env,
         pass_through: vec![],
+        confinement: tools::TerminalConfinement::Off,
+        confinement_check: tools::ConfinementCheck::NotOnThisSystem,
     })
 }
+
+fn confined_terminal(shell: TerminalShell) -> TerminalServer {
+    let base_env: BTreeMap<String, String> = std::env::vars()
+        .filter(|(k, _)| k == "PATH" || k == "HOME")
+        .collect();
+    TerminalServer::new(TerminalConfig {
+        shell,
+        base_env,
+        pass_through: vec![],
+        confinement: tools::TerminalConfinement::Chat,
+        confinement_check: tools::ConfinementCheck::Available,
+    })
+}
+
+const NEEDS_INTERNET: Decision = Decision::Ask {
+    card: CardKind::OnceOnly,
+    reason: AskReason::NeedsInternet,
+};
 
 #[tokio::test]
 async fn the_terminal_carries_the_classifiers_allow_all_facts() {
@@ -263,6 +283,82 @@ async fn the_terminal_carries_the_classifiers_allow_all_facts() {
             Decision::Denied { .. }
         ));
     }
+}
+
+#[tokio::test]
+async fn confined_terminal_asks_for_internet_on_network_and_package_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let c = chat(&root);
+    let sh = confined_terminal(TerminalShell::Zsh);
+
+    // Network programs and package installs raise NeedsInternet in Ask and Allow all.
+    for cmd in [
+        "curl https://example.com",
+        "npm install lodash",
+        "git fetch origin",
+    ] {
+        let action = describe(&sh, "run_command", json!({ "command": cmd }), &c).await;
+        assert_eq!(action.risk, Risk::NeedsInternet, "{cmd}");
+        assert_eq!(decide(&action, false, false), NEEDS_INTERNET, "{cmd}");
+        assert_eq!(decide(&action, true, false), NEEDS_INTERNET, "{cmd}");
+    }
+
+    // Always-ask + internet (e.g. git push or explicit internet: true on eval) keeps
+    // "Always asks: ..." at the top of the preview AND raises NeedsInternet.
+    let push = describe(
+        &sh,
+        "run_command",
+        json!({ "command": "git push origin main" }),
+        &c,
+    )
+    .await;
+    assert_eq!(push.risk, Risk::NeedsInternet);
+    assert!(
+        push.preview.starts_with("Always asks: "),
+        "{}",
+        push.preview
+    );
+    assert_eq!(decide(&push, true, false), NEEDS_INTERNET);
+
+    // Explicit `internet: true` from the model also raises NeedsInternet on a plain command.
+    let explicit = describe(
+        &sh,
+        "run_command",
+        json!({ "command": "python3 fetch.py", "internet": true }),
+        &c,
+    )
+    .await;
+    assert_eq!(explicit.risk, Risk::NeedsInternet);
+    assert_eq!(decide(&explicit, true, false), NEEDS_INTERNET);
+
+    // Plain local commands stay Normal and run in Allow all.
+    let local = describe(&sh, "run_command", json!({ "command": "cargo test" }), &c).await;
+    assert_eq!(local.risk, Risk::Normal);
+    assert_eq!(decide(&local, true, false), Decision::AllowedByMode);
+
+    // Benchmark confinement refuses `internet: true` with a hard limit.
+    let bench_tmp = tempfile::tempdir().unwrap();
+    let bench = TerminalServer::new(TerminalConfig {
+        shell: TerminalShell::Zsh,
+        base_env: BTreeMap::new(),
+        pass_through: vec![],
+        confinement: tools::TerminalConfinement::Benchmark {
+            temp_dir: bench_tmp.path().to_path_buf(),
+        },
+        confinement_check: tools::ConfinementCheck::Available,
+    });
+    let refused = describe(
+        &bench,
+        "run_command",
+        json!({ "command": "curl https://example.com", "internet": true }),
+        &c,
+    )
+    .await;
+    assert_eq!(
+        refused.hard_limit.as_deref(),
+        Some(tools::terminal::BENCHMARK_NO_INTERNET_REFUSAL)
+    );
 }
 
 fn git_server() -> Option<GitServer> {

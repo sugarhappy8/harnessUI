@@ -197,6 +197,14 @@ let cancelPreviewSpeedtest: (() => void) | null = null;
  *  row, and Save and Reset to defaults keep and clear the choices. */
 const modelSettingsOn =
   new URLSearchParams(location.search).get("modelsettings") === "1" || speedupFlag !== null;
+/** `?unconfined=1` (0.6.5 E3.6): terminal commands run unconfined (shows red Unconfined badge).
+ *  `?confinement=none`: system without OS confinement (shows single notice line in Settings). */
+const previewConfinement = {
+  available: new URLSearchParams(location.search).get("confinement") !== "none",
+  unconfined: new URLSearchParams(location.search).get("unconfined") === "1",
+};
+/** `?sealed=0` (0.6.5 E5.5): simulate open preview network (macOS 13 / unbound proxy). */
+const previewSealed = new URLSearchParams(location.search).get("sealed") !== "0";
 const LONG_MODEL = MODEL_OPTIONS[2]!;
 const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
@@ -3018,6 +3026,29 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "library_model_download":
       return "library-dl-1";
+    // [0.6.5 E3.6, E5.5, E9.5] Terminal confinement, sealed preview status, synthetic click test.
+    case "get_terminal_confinement":
+      return { ...previewConfinement };
+    case "set_terminal_unconfined": {
+      previewConfinement.unconfined = Boolean(a.on);
+      const next = { ...previewConfinement };
+      void emit("terminal-confinement-changed", next);
+      return next;
+    }
+    case "preview_network_status":
+      return { sealed: previewSealed };
+    case "test_clicks": {
+      const round = Number(a.round ?? 1);
+      return {
+        answered: true,
+        hits: {
+          pixels: round <= 2,
+          grid1000: true,
+          box1000: round <= 3,
+          box1000Yx: false,
+        },
+      };
+    }
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

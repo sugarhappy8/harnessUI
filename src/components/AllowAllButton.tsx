@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Check, ShieldAlert, ShieldCheck, ShieldOff, type LucideIcon } from "lucide-react";
+import { Check, LockOpen, ShieldAlert, ShieldCheck, ShieldOff, type LucideIcon } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ApprovalModeName } from "../lib/ipc";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
-import { HEADER } from "../lib/words";
+import { CONFINE, HEADER } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
+import { useTerminalConfinement } from "../store/terminalConfinement";
 import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
 
 /** The three modes, safest first, as the header menu and Settings list them. */
@@ -88,6 +89,7 @@ const MODE_TITLE: Record<ApprovalModeName, string> = {
 export function ApprovalModeMenu(props: { chatId: number; compact?: boolean }) {
   const { chatId, compact = false } = props;
   const mode = useChatMode(chatId);
+  const unconfined = useTerminalConfinement((s) => s.unconfined);
 
   useEffect(() => {
     void useApprovalMode
@@ -95,6 +97,26 @@ export function ApprovalModeMenu(props: { chatId: number; compact?: boolean }) {
       .load(chatId)
       .catch((e) => useApp.getState().showError(toErrorInfo(e)));
   }, [chatId]);
+  // [0.6.5 E3.6] Read global terminal confinement status once and stay in sync with Settings.
+  useEffect(() => {
+    void useTerminalConfinement.getState().load();
+    let off: (() => void) | undefined;
+    let gone = false;
+    try {
+      const listen = ipc.onTerminalConfinementChanged;
+      if (typeof listen === "function") {
+        void listen((status) => useTerminalConfinement.getState().apply(status))
+          .then((unlisten) => (gone ? unlisten() : (off = unlisten)))
+          .catch(() => undefined);
+      }
+    } catch {
+      // Partial ipc mock in unrelated tests.
+    }
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
   // The app says when a mode changed elsewhere ("Forget everything I allowed in this
   // chat", the choice in Settings): read it again, so the button never shows a stale mode.
   useEffect(() => {
@@ -171,6 +193,18 @@ export function ApprovalModeMenu(props: { chatId: number; compact?: boolean }) {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      {unconfined && (
+        <span
+          data-unconfined-badge
+          role="status"
+          aria-label={CONFINE.badge}
+          title={CONFINE.badgeTitle}
+          className={`${HEADER_CONTROL_BOX} bg-danger/10 text-danger px-2`}
+        >
+          <LockOpen size={15} aria-hidden />
+          <span className={compact ? "hidden @3xl:inline" : ""}>{CONFINE.badge}</span>
+        </span>
+      )}
     </>
   );
 }

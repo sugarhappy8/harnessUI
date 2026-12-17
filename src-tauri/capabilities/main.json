@@ -391,6 +391,10 @@
     "allow-library-model-download",
     "allow-library-model-remove",
     "allow-keep-chat-model-awake",
-    "allow-get-messages-after"
+    "allow-get-messages-after",
+    "allow-get-terminal-confinement",
+    "allow-set-terminal-unconfined",
+    "allow-preview-network-status",
+    "allow-test-clicks"
   ]
 }

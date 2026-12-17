@@ -808,6 +808,8 @@ export interface PackProgress {
 
 // ---- Tools, approvals, audit (M3) ------------------------------------------
 
+export type ApprovalDecision = "allowOnce" | "allowForChat" | "allowInternetOnce" | "deny";
+
 export interface ApprovalRequest {
   /** Random id created in Rust; the decision is sent back with it. */
   id: string;
@@ -818,7 +820,13 @@ export interface ApprovalRequest {
   summary: string;
   preview: string;
   card: "onceOnly" | "grantable";
-  reason: "normal" | "alwaysAsk" | "recoveredFromText" | "untrustedContentThenOutbound" | "stillAsksInAllowAll";
+  reason:
+    | "normal"
+    | "alwaysAsk"
+    | "recoveredFromText"
+    | "untrustedContentThenOutbound"
+    | "stillAsksInAllowAll"
+    | "needsInternet";
   /** Why the action asks whatever the chat's approval mode; null when Allow all would let it through. */
   keepAsking?: KeepAsking | null;
 }
@@ -2127,6 +2135,32 @@ export interface LibraryChangedEvent {
 export interface CreatedLibrary {
   id: number;
 }
+
+/** [0.6.5 E3.6] Global OS terminal confinement state. */
+export interface TerminalConfinementStatus {
+  available: boolean;
+  unconfined: boolean;
+}
+
+/** [0.6.5 E5.5] Whether artifact preview webviews are sealed off from the network. */
+export interface PreviewNetworkStatus {
+  sealed: boolean;
+}
+
+/** [0.6.5 E9.3] Per-convention hit flags for one click-test round. */
+export interface ClickTestHits {
+  pixels: boolean;
+  grid1000: boolean;
+  box1000: boolean;
+  box1000Yx: boolean;
+}
+
+/** [0.6.5 E9.3] Result of one synthetic click-test round. */
+export interface ClickTestRound {
+  answered: boolean;
+  hits: ClickTestHits;
+}
+
 
 
 

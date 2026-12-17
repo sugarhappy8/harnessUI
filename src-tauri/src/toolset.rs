@@ -31,6 +31,7 @@ pub async fn build_host(
     secrets: Arc<dyn store::secrets::SecretStore>,
     skills: Arc<tools::SkillsServer>,
     pass_through: Vec<String>,
+    unconfined: bool,
     identity: crate::git_cmd::GitIdentity,
     checkpoints: Arc<tools::Checkpoints>,
 ) -> Host {
@@ -55,6 +56,7 @@ pub async fn build_host(
     host.add_builtin(Arc::new(tools::TerminalServer::new(terminal_config(
         captured.as_ref(),
         pass_through,
+        unconfined,
     ))));
     let base = git_config(captured.as_ref()).await;
     let _ = GIT_BASE.set(base.clone());
@@ -139,6 +141,87 @@ pub fn captured_env_now() -> Option<std::collections::BTreeMap<String, String>> 
     CAPTURED.get().cloned().flatten()
 }
 
+/// [0.6.5 E3.6] Status of OS terminal confinement shown in Settings → Permissions and the
+/// chat header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalConfinementStatus {
+    /// Whether this OS has terminal confinement (macOS; false on Windows & Linux).
+    pub available: bool,
+    /// Whether the user has turned on "Run terminal commands unconfined".
+    pub unconfined: bool,
+}
+
+async fn confinement_supported_on_this_os() -> bool {
+    tokio::task::spawn_blocking(|| {
+        !matches!(
+            runtime::confinement_available(),
+            Err(runtime::Unavailable::NotOnThisSystem)
+        )
+    })
+    .await
+    .unwrap_or(cfg!(target_os = "macos"))
+}
+
+/// [0.6.5 E3.6] Reads whether OS confinement is available and whether the unconfined switch
+/// is currently on.
+#[tauri::command]
+pub async fn get_terminal_confinement(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> crate::error::AppResult<TerminalConfinementStatus> {
+    crate::commands::only_main_window(window.label())?;
+    let available = confinement_supported_on_this_os().await;
+    let unconfined: bool = state
+        .store
+        .get_setting(TERMINAL_UNCONFINED)
+        .await?
+        .unwrap_or(false);
+    Ok(TerminalConfinementStatus {
+        available,
+        unconfined,
+    })
+}
+
+/// [0.6.5 E3.6] Saves `terminalUnconfined`, rebuilds the terminal server in memory, and
+/// tells the main window so every chat header updates immediately.
+#[tauri::command]
+pub async fn set_terminal_unconfined(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    on: bool,
+) -> crate::error::AppResult<TerminalConfinementStatus> {
+    crate::commands::only_main_window(window.label())?;
+    let status = apply_terminal_unconfined(&state.store, &state.host, on).await?;
+    let _ = app.emit_to(crate::MAIN_WINDOW, "terminal-confinement-changed", status);
+    Ok(status)
+}
+
+/// Core implementation of [`set_terminal_unconfined`], shared with unit tests.
+pub(crate) async fn apply_terminal_unconfined(
+    store: &store::Store,
+    host: &Host,
+    on: bool,
+) -> crate::error::AppResult<TerminalConfinementStatus> {
+    store.set_setting(TERMINAL_UNCONFINED, &on).await?;
+    let pass_through: Vec<String> = store
+        .get_setting(TERMINAL_PASS_THROUGH)
+        .await?
+        .unwrap_or_default();
+    let captured = CAPTURED.get().cloned().flatten();
+    host.add_builtin(Arc::new(tools::TerminalServer::new(terminal_config(
+        captured.as_ref(),
+        pass_through,
+        on,
+    ))));
+    let available = confinement_supported_on_this_os().await;
+    Ok(TerminalConfinementStatus {
+        available,
+        unconfined: on,
+    })
+}
+
 /// The terminal's pass-through list.
 #[tauri::command]
 pub async fn get_terminal_pass_through(
@@ -176,12 +259,18 @@ pub async fn set_terminal_pass_through(
         .store
         .set_setting(TERMINAL_PASS_THROUGH, &clean)
         .await?;
+    let unconfined: bool = state
+        .store
+        .get_setting(TERMINAL_UNCONFINED)
+        .await?
+        .unwrap_or(false);
     let captured = CAPTURED.get().cloned().flatten();
     state
         .host
         .add_builtin(Arc::new(tools::TerminalServer::new(terminal_config(
             captured.as_ref(),
             clean.clone(),
+            unconfined,
         ))));
     Ok(clean)
 }
@@ -190,17 +279,27 @@ pub async fn set_terminal_pass_through(
 /// look secret (9.3, "Environment").
 pub const TERMINAL_PASS_THROUGH: &str = "terminalPassThrough";
 
+/// [0.6.5 E3.4 / E3.6] Global setting: run terminal commands unconfined (JSON boolean,
+/// default false). Never changed by generic `set_setting`; only [`set_terminal_unconfined`].
+pub const TERMINAL_UNCONFINED: &str = "terminalUnconfined";
+
 /// The terminal's configuration: the captured login environment on macOS, the app's own
-/// elsewhere, and the user's pass-through list.
+/// elsewhere, the user's pass-through list, and whether confinement is switched off.
 pub fn terminal_config(
     captured: Option<&std::collections::BTreeMap<String, String>>,
     pass_through: Vec<String>,
+    unconfined: bool,
 ) -> tools::TerminalConfig {
     let mut config = tools::TerminalConfig::default();
     if let Some(env) = captured {
         config.base_env = env.clone();
     }
     config.pass_through = pass_through;
+    config.confinement = if unconfined {
+        tools::TerminalConfinement::Off
+    } else {
+        tools::TerminalConfinement::Chat
+    };
     config
 }
 
@@ -569,5 +668,53 @@ mod tests {
         assert_eq!(env.get("A").map(String::as_str), Some("b=c"));
         assert_eq!(env.get("MULTI").map(String::as_str), Some("line1\nline2"));
         assert_eq!(env.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn the_unconfined_switch_is_saved_and_rebuilds_the_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store::Store::open(&dir.path().join("app.db"))
+            .await
+            .unwrap();
+        let host = mcp_host::Host::new(mcp_host::HostOptions::default());
+        assert_eq!(
+            store
+                .get_setting::<bool>(super::TERMINAL_UNCONFINED)
+                .await
+                .unwrap(),
+            None
+        );
+
+        let status = super::apply_terminal_unconfined(&store, &host, true)
+            .await
+            .unwrap();
+        assert!(status.unconfined);
+        assert_eq!(
+            store
+                .get_setting::<bool>(super::TERMINAL_UNCONFINED)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert!(
+            host.servers().iter().any(|s| s.name == "terminal"),
+            "terminal server must be registered after rebuild"
+        );
+        let cfg_on = super::terminal_config(None, vec![], true);
+        assert_eq!(cfg_on.confinement, tools::TerminalConfinement::Off);
+
+        let status = super::apply_terminal_unconfined(&store, &host, false)
+            .await
+            .unwrap();
+        assert!(!status.unconfined);
+        assert_eq!(
+            store
+                .get_setting::<bool>(super::TERMINAL_UNCONFINED)
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        let cfg_off = super::terminal_config(None, vec![], false);
+        assert_eq!(cfg_off.confinement, tools::TerminalConfinement::Chat);
     }
 }

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as ipc from "../lib/ipc";
 import type { ComputerStatus, Convention, ErrorInfo } from "../lib/types";
 import { APP_NAME } from "../lib/app";
 import { isMacNow } from "../lib/shortcut";
+import { CLICK_TEST } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 
@@ -15,9 +16,22 @@ const CONVENTIONS: { value: Convention; label: string; models: string }[] = [
   { value: "box1000Yx", label: "0–1000 boxes, [y1, x1, y2, x2]", models: "Gemma family (y before x)" },
 ];
 
+const CLICK_TEST_ROUNDS = 5;
+
+interface ClickTestSummary {
+  answered: number;
+  hits: Record<Convention, number>;
+}
+
 /** "Pixels of the image…" → "pixels of the image…", to follow "Automatic: ". */
 function afterColon(label: string): string {
   return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/** Service name shown before sending synthetic click-test pictures to a remote model. */
+function remoteServiceName(label: string): string {
+  const sep = label.indexOf(" · ");
+  return sep > 0 ? label.slice(0, sep) : label;
 }
 
 /**
@@ -32,8 +46,21 @@ export function ComputerSettings() {
   // Bumped to read the status again (after a change, or "Check again").
   const [reads, setReads] = useState(0);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // [0.6.5 E9.5] Synthetic 5-round click test state (ephemeral, never stored).
+  const [askingRemote, setAskingRemote] = useState(false);
+  const [testingRound, setTestingRound] = useState<number | null>(null);
+  const [testResult, setTestResult] = useState<ClickTestSummary | null>(null);
+  const cancelTestRef = useRef(false);
   // Asked each time it is drawn, through the app's one Mac check (src/lib/shortcut.ts).
   const mac = isMacNow();
+
+  useEffect(() => {
+    // Switching models cancels any active click test and clears stale results.
+    cancelTestRef.current = true;
+    setAskingRemote(false);
+    setTestingRound(null);
+    setTestResult(null);
+  }, [model]);
 
   useEffect(() => {
     // An answer for a model the user has since moved away from is dropped.
@@ -75,9 +102,79 @@ export function ComputerSettings() {
     refresh();
   }
 
+  async function runClickTest(confirmedRemote: boolean) {
+    if (!model) return;
+    cancelTestRef.current = false;
+    setAskingRemote(false);
+    setTestResult(null);
+    setError(null);
+    const hits: Record<Convention, number> = {
+      pixels: 0,
+      grid1000: 0,
+      box1000: 0,
+      box1000Yx: 0,
+    };
+    let answered = 0;
+    try {
+      for (let r = 1; r <= CLICK_TEST_ROUNDS; r++) {
+        if (cancelTestRef.current) return;
+        setTestingRound(r);
+        const res = await ipc.testClicks(model, r, confirmedRemote);
+        if (cancelTestRef.current) return;
+        if (res.answered) {
+          answered += 1;
+          if (res.hits.pixels) hits.pixels += 1;
+          if (res.hits.grid1000) hits.grid1000 += 1;
+          if (res.hits.box1000) hits.box1000 += 1;
+          if (res.hits.box1000Yx) hits.box1000Yx += 1;
+        }
+      }
+      setTestResult({ answered, hits });
+    } catch (e) {
+      if (!cancelTestRef.current) setError(toErrorInfo(e));
+    } finally {
+      setTestingRound(null);
+    }
+  }
+
+  function startClickTest() {
+    if (!model) return;
+    if (model.startsWith("remote:")) {
+      setAskingRemote(true);
+      setTestResult(null);
+    } else {
+      void runClickTest(false);
+    }
+  }
+
+  function cancelClickTest() {
+    cancelTestRef.current = true;
+    setAskingRemote(false);
+    setTestingRound(null);
+  }
+
   if (!status) return error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null;
   const profile = status.profile;
   const autoLabel = CONVENTIONS.find((c) => c.value === profile?.autoConvention)?.label ?? "";
+  const selectedOption = modelOptions.find((o) => o.ref === model) ?? null;
+  const modelDisplay = selectedOption?.friendlyName ?? selectedOption?.label ?? model ?? "";
+  const serviceName = selectedOption ? remoteServiceName(selectedOption.label) : "this service";
+
+  // Find a grid that strictly beat the currently active grid.
+  const betterGrid = (() => {
+    if (!testResult || !profile || testResult.answered === 0) return null;
+    const currentHits = testResult.hits[profile.convention] ?? 0;
+    let best: (typeof CONVENTIONS)[number] | null = null;
+    let bestHits = currentHits;
+    for (const c of CONVENTIONS) {
+      if (testResult.hits[c.value] > bestHits) {
+        best = c;
+        bestHits = testResult.hits[c.value];
+      }
+    }
+    return best;
+  })();
+
   return (
     <div className="space-y-4 text-sm">
       <h2 className="text-lg font-medium">Computer use</h2>
@@ -183,6 +280,87 @@ export function ComputerSettings() {
           <p className="text-fg-muted">No model yet. Download or connect one first.</p>
         )}
       </section>
+      {profile && (
+        <section className="space-y-2 rounded-lg border border-border bg-bg-subtle p-3" data-click-test>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-medium">{CLICK_TEST.button}</h3>
+            {testingRound !== null ? (
+              <button
+                type="button"
+                className="rounded-md border border-border px-3 py-1 text-xs hover:bg-bg-muted"
+                onClick={cancelClickTest}
+              >
+                {CLICK_TEST.cancel}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!status.available || !model || askingRemote}
+                className="rounded-md border border-border px-3 py-1 text-xs hover:bg-bg-muted disabled:opacity-50"
+                onClick={startClickTest}
+              >
+                {CLICK_TEST.button}
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-fg-muted">{CLICK_TEST.help}</p>
+          {askingRemote && (
+            <div role="region" aria-label={CLICK_TEST.button} className="space-y-2 rounded-md border border-border bg-surface p-2.5 text-xs">
+              <p>{CLICK_TEST.askRemote(serviceName)}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded-md bg-accent px-3 py-1 text-accent-fg"
+                  onClick={() => void runClickTest(true)}
+                >
+                  {CLICK_TEST.send}
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                  onClick={cancelClickTest}
+                >
+                  {CLICK_TEST.cancel}
+                </button>
+              </div>
+            </div>
+          )}
+          {testingRound !== null && (
+            <p role="status" className="text-xs text-fg-muted">
+              {CLICK_TEST.round(testingRound)}
+            </p>
+          )}
+          {testResult && (
+            <div className="space-y-1.5 text-xs" data-click-test-result>
+              {testResult.answered === 0 ? (
+                <p>{CLICK_TEST.noAnswer}</p>
+              ) : (
+                <>
+                  <ul className="space-y-0.5">
+                    {CONVENTIONS.map((c) => (
+                      <li key={c.value} className={c.value === profile.convention ? "font-medium" : "text-fg-muted"}>
+                        {CLICK_TEST.result(testResult.hits[c.value], c.label)}
+                      </li>
+                    ))}
+                  </ul>
+                  {betterGrid && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span>{CLICK_TEST.better(betterGrid.label)}</span>
+                      <button
+                        type="button"
+                        className="rounded-md border border-border bg-surface px-2.5 py-1 hover:bg-bg-muted"
+                        onClick={() => void choose(betterGrid.value)}
+                      >
+                        {CLICK_TEST.use(modelDisplay)}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

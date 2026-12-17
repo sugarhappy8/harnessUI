@@ -145,6 +145,49 @@ pub fn keep_asking(canonical: &str, kind: WriteKind, flavor: Flavor) -> Option<K
     })
 }
 
+/// [0.6.5 E3] Places inside the user's home folder that a confined terminal command may
+/// never change, built from the same lists as [`always_ask_reason`] (every entry except
+/// `.git`, which stays writable inside approved project folders).
+pub fn protected_home_places(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut push = |p: std::path::PathBuf| {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    for &name in STARTUP_FILES {
+        if name.starts_with('.') {
+            push(home.join(name));
+        }
+    }
+    for &name in CONFIG_FILES {
+        push(home.join(name));
+    }
+    for &dir in SENSITIVE_DIRS {
+        match dir {
+            ".git" => {}
+            "launchagents" => push(home.join("Library").join("LaunchAgents")),
+            "launchdaemons" => push(home.join("Library").join("LaunchDaemons")),
+            other => push(home.join(other)),
+        }
+    }
+    for &dir in CODING_APP_DIRS {
+        push(home.join(dir));
+    }
+    for &file in CODING_APP_FILES {
+        push(home.join(file));
+    }
+    for rel in [
+        ".config/fish",
+        ".config/powershell",
+        ".config/git",
+        ".config/autostart",
+    ] {
+        push(home.join(rel));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,5 +423,42 @@ mod tests {
     fn case_does_not_hide_sensitive_names() {
         assert!(always_ask_reason("C:\\P\\.GIT\\config", WriteKind::Edit, W).is_some());
         assert!(always_ask_reason("/Users/u/.ZSHRC", WriteKind::Edit, P).is_some());
+    }
+
+    #[test]
+    fn protected_home_places_covers_sensitive_files_and_excludes_git() {
+        let home = std::path::Path::new("/Users/me");
+        let places = protected_home_places(home);
+        for expected in [
+            "/Users/me/.zshrc",
+            "/Users/me/.bashrc",
+            "/Users/me/.profile",
+            "/Users/me/.gitconfig",
+            "/Users/me/.git-credentials",
+            "/Users/me/.netrc",
+            "/Users/me/.ssh",
+            "/Users/me/.gnupg",
+            "/Users/me/.claude",
+            "/Users/me/.claude.json",
+            "/Users/me/.codex",
+            "/Users/me/.mcp.json",
+            "/Users/me/.config/fish",
+            "/Users/me/.config/powershell",
+            "/Users/me/.config/git",
+            "/Users/me/.config/autostart",
+            "/Users/me/Library/LaunchAgents",
+            "/Users/me/Library/LaunchDaemons",
+        ] {
+            assert!(
+                places.iter().any(|p| p == std::path::Path::new(expected)),
+                "missing {expected} from protected_home_places"
+            );
+        }
+        assert!(
+            !places
+                .iter()
+                .any(|p| p == std::path::Path::new("/Users/me/.git")),
+            ".git must stay writable inside project folders"
+        );
     }
 }

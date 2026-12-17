@@ -1255,8 +1255,12 @@ fn rule8_plain_local_commands_are_allowed_also_after_untrusted_content() {
         (PS, "git add -A; git commit -m 'Add the parser'"),
     ];
     for (shell, line) in rows {
+        // [0.6.5 E3.8a] `internet` is for terminal confinement (a separate check from Rule 8's
+        // `network`, which stays false for package installs when unconfined).
+        let mut got = facts(*shell, line);
+        got.internet = false;
         assert_eq!(
-            facts(*shell, line),
+            got,
             CommandFacts::default(),
             "{line:?} is a plain local command"
         );

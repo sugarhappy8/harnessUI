@@ -18,6 +18,8 @@ const ipcMock = vi.hoisted(() => ({
   setChatApprovalMode: vi.fn(async (_chat: number, mode: ApprovalModeName) => mode),
   listAudit: vi.fn<() => Promise<AuditRow[]>>(),
   exportAudit: vi.fn(async () => null),
+  getTerminalConfinement: vi.fn(async () => ({ available: false, unconfined: false })),
+  setTerminalUnconfined: vi.fn(async (on: boolean) => ({ available: true, unconfined: on })),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
@@ -252,3 +254,46 @@ describe("Audit log: decisions by the mode", () => {
     expect(cells[3]?.textContent).toBe("allowed once");
   });
 });
+
+describe("Settings: terminal confinement (0.6.5 E3.6)", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    ipcMock.listApprovedFolders.mockResolvedValue([]);
+    ipcMock.getDefaultApprovalMode.mockResolvedValue("ask");
+    const { useTerminalConfinement } = await import("../store/terminalConfinement");
+    useTerminalConfinement.setState({ available: false, unconfined: false, loaded: false });
+  });
+  afterEach(cleanup);
+
+  it("the unconfined switch is off by default and says what it allows", async () => {
+    ipcMock.getTerminalConfinement.mockResolvedValue({ available: true, unconfined: false });
+    ipcMock.setTerminalUnconfined.mockResolvedValue({ available: true, unconfined: true });
+    await open();
+    const sw = screen.getByRole("switch", { name: "Run terminal commands unconfined" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen.getByText(/When this is off, a command can change files only in this chat's folders/),
+    ).toBeTruthy();
+    expect(screen.getByText("Confined commands can still read your files.")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    expect(ipcMock.setTerminalUnconfined).toHaveBeenCalledWith(true);
+    expect(screen.getByRole("switch", { name: "Run terminal commands unconfined" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  });
+
+  it("on a system without confinement the switch is replaced by one line", async () => {
+    ipcMock.getTerminalConfinement.mockResolvedValue({ available: false, unconfined: false });
+    await open();
+    expect(screen.queryByRole("switch", { name: "Run terminal commands unconfined" })).toBeNull();
+    expect(
+      screen.getByText(
+        "On this system terminal commands are not confined: they can change any of your files and use the internet.",
+      ),
+    ).toBeTruthy();
+  });
+});
+

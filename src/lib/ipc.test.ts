@@ -688,8 +688,50 @@ describe("idle unload and incremental long chats (0.6.5 D3.2, D6.2)", () => {
   });
 });
 
+describe("Wave 6 commands (0.6.5 E3, E5, E9)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
 
+  it("invokes resolveApproval(allowInternetOnce), confinement, preview_network_status, and test_clicks", async () => {
+    const mod = await import("./ipc");
 
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.resolveApproval("req-internet", "allowInternetOnce", null);
+    expect(core.invoke).toHaveBeenLastCalledWith("resolve_approval", {
+      id: "req-internet",
+      decision: "allowInternetOnce",
+      note: null,
+    });
 
+    core.invoke.mockResolvedValueOnce({ available: true, unconfined: false });
+    await expect(mod.getTerminalConfinement()).resolves.toEqual({ available: true, unconfined: false });
+    expect(core.invoke).toHaveBeenLastCalledWith("get_terminal_confinement");
 
+    core.invoke.mockResolvedValueOnce({ available: true, unconfined: true });
+    await expect(mod.setTerminalUnconfined(true)).resolves.toEqual({ available: true, unconfined: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("set_terminal_unconfined", { on: true });
 
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValueOnce(unlisten);
+    await mod.onTerminalConfinementChanged(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("terminal-confinement-changed", expect.any(Function));
+
+    core.invoke.mockResolvedValueOnce({ sealed: true });
+    await expect(mod.previewNetworkStatus()).resolves.toEqual({ sealed: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("preview_network_status");
+
+    const round = {
+      answered: true,
+      hits: { pixels: false, grid1000: true, box1000: false, box1000Yx: false },
+    };
+    core.invoke.mockResolvedValueOnce(round);
+    await expect(mod.testClicks("remote:3:model", 2, true)).resolves.toEqual(round);
+    expect(core.invoke).toHaveBeenLastCalledWith("test_clicks", {
+      modelRef: "remote:3:model",
+      round: 2,
+      confirmedRemote: true,
+    });
+  });
+});

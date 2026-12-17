@@ -181,7 +181,11 @@ interface AppState {
   showError: (e: ErrorInfo | null) => void;
   addApproval: (r: ApprovalRequest) => void;
   removeApproval: (id: string) => void;
-  decideApproval: (id: string, decision: "allowOnce" | "allowForChat" | "deny", note: string | null) => Promise<void>;
+  decideApproval: (
+    id: string,
+    decision: "allowOnce" | "allowForChat" | "allowInternetOnce" | "deny",
+    note: string | null,
+  ) => Promise<void>;
 }
 
 /** [0.0.5 memory] What the chat says when a reply had to make room, by the stage of the

@@ -520,14 +520,8 @@ async fn a_stored_task_note_keeps_the_cache() {
     let port = free_port();
     let key = "test-key";
     let guard = start_server(Path::new(&bin), Path::new(&model), port, key);
-    let client = OpenAiClient::new(
-        ClientConfig::new(
-            format!("http://127.0.0.1:{port}/v1"),
-            agent::ProviderKind::LlamaCpp,
-        )
-        .with_api_key(key.to_owned()),
-    )
-    .expect("client");
+    let client =
+        OpenAiClient::new(ClientConfig::llama_server(port, key.to_owned())).expect("client");
 
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -548,7 +542,7 @@ async fn a_stored_task_note_keeps_the_cache() {
     );
     let stored_note = "[App note] Task: keep prompt cache warm across follow-up turns.";
     let mut req1 = agent::ChatRequest::new(
-        "x".into(),
+        "x",
         vec![
             agent::ChatMessage::system("You are a helpful assistant."),
             agent::ChatMessage::user(format!("{first_user}\n\n{stored_note}")),
@@ -561,7 +555,7 @@ async fn a_stored_task_note_keeps_the_cache() {
 
     use futures_util::StreamExt;
     let mut reply1 = String::new();
-    let mut prompt1_tokens = 0u64;
+    let mut prompt1_tokens = 0u32;
     let stream1 = client
         .stream_chat(&req1, CancellationToken::new())
         .await
@@ -569,7 +563,7 @@ async fn a_stored_task_note_keeps_the_cache() {
     futures_util::pin_mut!(stream1);
     while let Some(ev) = stream1.next().await {
         match ev {
-            Ok(agent::StreamEvent::ContentDelta(t)) => reply1.push_str(&t),
+            Ok(agent::StreamEvent::Content(t)) => reply1.push_str(&t),
             Ok(agent::StreamEvent::Timings(t)) => {
                 if let Some(n) = t.prompt_n {
                     prompt1_tokens = n;
@@ -581,7 +575,7 @@ async fn a_stored_task_note_keeps_the_cache() {
     }
 
     let mut req2 = agent::ChatRequest::new(
-        "x".into(),
+        "x",
         vec![
             agent::ChatMessage::system("You are a helpful assistant."),
             agent::ChatMessage::user(format!("{first_user}\n\n{stored_note}")),
@@ -598,7 +592,7 @@ async fn a_stored_task_note_keeps_the_cache() {
     req2.extra.insert("cache_prompt".into(), json!(true));
     req2.extra.insert("seed".into(), json!(1));
 
-    let mut cache2_n = 0u64;
+    let mut cache2_n = 0u32;
     let stream2 = client
         .stream_chat(&req2, CancellationToken::new())
         .await

@@ -361,3 +361,7 @@ library_model_download
 library_model_remove
 keep_chat_model_awake
 get_messages_after
+get_terminal_confinement
+set_terminal_unconfined
+preview_network_status
+test_clicks

@@ -103,12 +103,17 @@ fn lf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
+/// [0.6.5 E3.3] Refusal when macOS cannot confine a benchmark check.
+pub const BENCHMARK_CONFINEMENT_FAILED: &str = "this Mac could not confine the check";
+
 /// Runs every check of `task` against the run's folder. Each script run gets an audit
 /// row through `audit`. Ends promptly when `cancel` fires (the remaining checks fail as
 /// not run).
 pub async fn verify(
     task: &Task,
     ws: &Workspace,
+    temp_dir: &Path,
+    forbidden: &[String],
     toolchains: &Toolchains,
     cancel: &CancellationToken,
     audit: &AuditFn,
@@ -117,7 +122,19 @@ pub async fn verify(
     for check in &task.spec.checks {
         out.push(match check {
             Check::Run { script, expect } => {
-                run_script(task, script, expect, ws, toolchains, cancel, audit).await
+                run_script(
+                    task,
+                    script,
+                    expect,
+                    ws,
+                    temp_dir,
+                    forbidden,
+                    toolchains,
+                    cancel,
+                    audit,
+                    tools::ConfinementCheck::System,
+                )
+                .await
             }
             other => builtin(task, other, ws),
         });
@@ -294,16 +311,51 @@ fn first_difference(found: &Value, expect: &Value) -> String {
     policy::sanitize::one_line(&format!("the results are {found}"), 300)
 }
 
+/// [0.6.5 E3.3] Build the benchmark check confinement for `ws` + `temp_dir`, or fail closed
+/// when a confining OS fails its self-test.
+async fn check_confinement(
+    ws: &Workspace,
+    temp_dir: &Path,
+    forbidden: &[String],
+    check: tools::ConfinementCheck,
+) -> Result<Option<runtime::Confinement>, &'static str> {
+    let probe = match check {
+        tools::ConfinementCheck::System => {
+            tokio::task::spawn_blocking(runtime::confinement_available)
+                .await
+                .unwrap_or_else(|e| Err(runtime::Unavailable::SelfTestFailed(e.to_string())))
+        }
+        tools::ConfinementCheck::Available => Ok(()),
+        tools::ConfinementCheck::NotOnThisSystem => Err(runtime::Unavailable::NotOnThisSystem),
+        tools::ConfinementCheck::SelfTestFailed => Err(runtime::Unavailable::SelfTestFailed(
+            "confinement self-test failed".into(),
+        )),
+    };
+    match probe {
+        Ok(()) => Ok(Some(runtime::Confinement {
+            write: vec![ws.path().to_path_buf(), temp_dir.to_path_buf()],
+            never_write: forbidden.iter().map(PathBuf::from).collect(),
+            network: runtime::Network::Off,
+        })),
+        Err(runtime::Unavailable::NotOnThisSystem) => Ok(None),
+        Err(runtime::Unavailable::SelfTestFailed(_)) => Err(BENCHMARK_CONFINEMENT_FAILED),
+    }
+}
+
 /// Runs a task's script, from a folder of its own, on the run's folder, and compares the
 /// results it prints with the expected ones.
+#[allow(clippy::too_many_arguments)]
 async fn run_script(
     task: &Task,
     script: &str,
     expect: &Value,
     ws: &Workspace,
+    temp_dir: &Path,
+    forbidden: &[String],
     toolchains: &Toolchains,
     cancel: &CancellationToken,
     audit: &AuditFn,
+    confinement_check: tools::ConfinementCheck,
 ) -> CheckOutcome {
     let check = format!("{script} gives the expected results");
     let Some(toolchain) = task.spec.needs else {
@@ -315,6 +367,10 @@ async fn run_script(
     if cancel.is_cancelled() {
         return outcome(check, Err("not run: the run was stopped".into()));
     }
+    let confinement = match check_confinement(ws, temp_dir, forbidden, confinement_check).await {
+        Ok(c) => c,
+        Err(msg) => return outcome(check, Err(msg.into())),
+    };
     let private = match Workspace::create_private() {
         Ok(folder) => folder,
         Err(e) => {
@@ -339,7 +395,7 @@ async fn run_script(
     }
     args.push(&script_path);
     let started = std::time::Instant::now();
-    let ran = run_program(
+    let ran = run_program_with(
         program,
         &args,
         ws.path(),
@@ -347,6 +403,8 @@ async fn run_script(
         SCRIPT_TIME,
         &toolchains.path,
         cancel,
+        Some(temp_dir),
+        confinement,
     )
     .await;
     drop(private);
@@ -429,6 +487,8 @@ fn tail(stderr: &str, stdout: &str) -> String {
 pub async fn unparsable(
     task: &Task,
     ws: &Workspace,
+    temp_dir: &Path,
+    forbidden: &[String],
     toolchains: &Toolchains,
     cancel: &CancellationToken,
 ) -> Vec<String> {
@@ -475,7 +535,13 @@ pub async fn unparsable(
             let Some(program) = toolchains.get(toolchain) else {
                 continue;
             };
-            match run_program(
+            let Ok(confinement) =
+                check_confinement(ws, temp_dir, forbidden, tools::ConfinementCheck::System).await
+            else {
+                // Fail closed: do not run syntax check unconfined on a Mac whose sandbox broke.
+                continue;
+            };
+            match run_program_with(
                 program,
                 &args,
                 ws.path(),
@@ -483,6 +549,8 @@ pub async fn unparsable(
                 SHORT_TIME,
                 &toolchains.path,
                 cancel,
+                Some(temp_dir),
+                confinement,
             )
             .await
             {
@@ -526,6 +594,22 @@ pub async fn run_program(
     path: &Option<String>,
     cancel: &CancellationToken,
 ) -> std::io::Result<Ran> {
+    run_program_with(program, args, cwd, stdin, limit, path, cancel, None, None).await
+}
+
+/// [0.6.5 E3.3] Runs a fixed program with an optional `TMPDIR` and OS [`runtime::Confinement`].
+#[allow(clippy::too_many_arguments)]
+pub async fn run_program_with(
+    program: &Path,
+    args: &[&str],
+    cwd: &Path,
+    stdin: Option<String>,
+    limit: Duration,
+    path: &Option<String>,
+    cancel: &CancellationToken,
+    tmp_dir: Option<&Path>,
+    confinement: Option<runtime::Confinement>,
+) -> std::io::Result<Ran> {
     let mut env = runtime::EnvSpec::minimal()
         .set("PYTHONDONTWRITEBYTECODE", "1")
         .set("PYTHONIOENCODING", "utf-8")
@@ -533,7 +617,10 @@ pub async fn run_program(
     if let Some(path) = path {
         env = env.set("PATH", path.clone());
     }
-    let spec = runtime::SpawnSpec::new(program, cwd)
+    if let Some(tmp) = tmp_dir {
+        env = env.set("TMPDIR", tmp.display().to_string());
+    }
+    let mut spec = runtime::SpawnSpec::new(program, cwd)
         .args(args.iter().copied())
         .env(env)
         .stdin(if stdin.is_some() {
@@ -543,6 +630,9 @@ pub async fn run_program(
         })
         .stdout(runtime::StdioMode::Piped)
         .stderr(runtime::StdioMode::Piped);
+    if let Some(c) = confinement {
+        spec = spec.confine(c);
+    }
     let mut child = runtime::spawn(spec)?;
     if let (Some(text), Some(mut input)) = (stdin, child.take_stdin()) {
         let _ = input.write_all(text.as_bytes()).await;
@@ -697,5 +787,141 @@ mod tests {
         assert_eq!(ini_value(text, "cache", "TIMEOUT").as_deref(), Some("10"));
         assert_eq!(ini_value(text, "database", "missing"), None);
         assert_eq!(ini_value(text, "nowhere", "host"), None);
+    }
+
+    #[tokio::test]
+    async fn a_check_on_a_mac_that_cannot_confine_is_not_run() {
+        let Some(python) = python() else {
+            eprintln!("python3 is missing; skipped");
+            return;
+        };
+        let ws = Workspace::create().unwrap();
+        let tmp = Workspace::create_temp().unwrap();
+        let task = super::super::tasks::all()
+            .into_iter()
+            .find(|t| t.name == "py-fix-failing-test")
+            .unwrap();
+        let mut found = HashMap::new();
+        found.insert(Toolchain::Python, python);
+        let toolchains = Toolchains { found, path: None };
+        let (audit, _) = super::super::testing::audit_rows();
+        let out = run_script(
+            &task,
+            "verify.py",
+            &serde_json::json!({}),
+            &ws,
+            tmp.path(),
+            &[],
+            &toolchains,
+            &CancellationToken::new(),
+            &audit,
+            tools::ConfinementCheck::SelfTestFailed,
+        )
+        .await;
+        assert!(!out.passed);
+        assert_eq!(out.detail, BENCHMARK_CONFINEMENT_FAILED);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_check_cannot_write_outside_its_folder() {
+        let Some(python) = python() else {
+            eprintln!("python3 is missing; skipped");
+            return;
+        };
+        let ws = Workspace::create().unwrap();
+        let tmp = Workspace::create_temp().unwrap();
+        let outside = Workspace::create().unwrap();
+        let target = outside.path().join("escaped.txt");
+        let conf = check_confinement(&ws, tmp.path(), &[], tools::ConfinementCheck::System)
+            .await
+            .unwrap()
+            .expect("macOS confines checks");
+        let code = format!("open({:?}, 'w').write('no')", target.display().to_string());
+        let ran = run_program_with(
+            &python,
+            &["-I", "-B", "-c", &code],
+            ws.path(),
+            None,
+            SHORT_TIME,
+            &None,
+            &CancellationToken::new(),
+            Some(tmp.path()),
+            Some(conf),
+        )
+        .await
+        .unwrap();
+        assert_ne!(ran.code, Some(0));
+        assert!(!target.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_check_cannot_reach_the_network() {
+        let Some(python) = python() else {
+            eprintln!("python3 is missing; skipped");
+            return;
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let ws = Workspace::create().unwrap();
+        let tmp = Workspace::create_temp().unwrap();
+        let conf = check_confinement(&ws, tmp.path(), &[], tools::ConfinementCheck::System)
+            .await
+            .unwrap()
+            .expect("macOS confines checks");
+        let code = format!("import socket; socket.create_connection(('127.0.0.1', {port}), 2)");
+        let ran = run_program_with(
+            &python,
+            &["-I", "-B", "-c", &code],
+            ws.path(),
+            None,
+            SHORT_TIME,
+            &None,
+            &CancellationToken::new(),
+            Some(tmp.path()),
+            Some(conf),
+        )
+        .await
+        .unwrap();
+        assert_ne!(ran.code, Some(0), "check connected to loopback");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_verify_folder_is_out_of_reach_of_confined_commands() {
+        let Some(python) = python() else {
+            eprintln!("python3 is missing; skipped");
+            return;
+        };
+        let ws = Workspace::create().unwrap();
+        let tmp = Workspace::create_temp().unwrap();
+        let verify = Workspace::create_private().unwrap();
+        let target = verify.path().join("tamper.txt");
+        let forbidden = vec![
+            super::super::workspace::private_parent_dir()
+                .display()
+                .to_string(),
+        ];
+        let conf = check_confinement(&ws, tmp.path(), &forbidden, tools::ConfinementCheck::System)
+            .await
+            .unwrap()
+            .expect("macOS confines checks");
+        let code = format!("open({:?}, 'w').write('x')", target.display().to_string());
+        let ran = run_program_with(
+            &python,
+            &["-I", "-B", "-c", &code],
+            ws.path(),
+            None,
+            SHORT_TIME,
+            &None,
+            &CancellationToken::new(),
+            Some(tmp.path()),
+            Some(conf),
+        )
+        .await
+        .unwrap();
+        assert_ne!(ran.code, Some(0));
+        assert!(!target.exists());
     }
 }

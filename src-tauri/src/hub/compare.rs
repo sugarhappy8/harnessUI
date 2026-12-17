@@ -263,6 +263,19 @@ pub fn catalog_temperature_of(catalog: &Catalog, rec: &Installed) -> Option<f32>
         .filter(|f| f.is_finite() && (0.0..=1.5).contains(f))
 }
 
+/// [0.6.5 E9.2] The catalog's measured click coordinate convention for an installed model
+/// that matches a catalog entry exactly (the Compare rule, [`installed_is_entry`]).
+pub fn catalog_click_convention_of(
+    catalog: &Catalog,
+    rec: &Installed,
+) -> Option<models::catalog::ClickConvention> {
+    catalog
+        .models
+        .iter()
+        .find(|(id, e)| installed_is_entry(rec, id, e))
+        .and_then(|(_, e)| e.click_convention)
+}
+
 /// The installed model that is exactly this repository file (Compare's rule, [`installed_is`]),
 /// whose files have the SHA-256 values `shas` (empty when not known).
 fn installed_file<'a>(

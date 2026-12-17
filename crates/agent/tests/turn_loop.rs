@@ -5728,3 +5728,138 @@ async fn model_setting_sends_what_is_sent_today() {
         assert!(req.get("thinking_level").is_none(), "{kind:?}: {req}");
     }
 }
+
+async fn run_internet_case(describe_risk: Risk, answer: Approval) -> (Vec<AskReason>, Vec<Risk>) {
+    struct ForgedInternetTools {
+        describe_risk: Risk,
+        executed_risks: Arc<Mutex<Vec<Risk>>>,
+    }
+
+    #[async_trait]
+    impl ToolHost for ForgedInternetTools {
+        fn tools(&self) -> Vec<ToolInfo> {
+            vec![tool(
+                "run_command",
+                "run",
+                json!({"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}),
+            )]
+        }
+        fn validate(&self, _: &str, _: &Value) -> Result<(), Vec<String>> {
+            Ok(())
+        }
+        fn llama_schema(&self, _: &str) -> Option<Value> {
+            None
+        }
+        async fn describe(&self, name: &str, args: &Map<String, Value>) -> mcp_host::Described {
+            let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
+            mcp_host::Described::Action(Action {
+                server: "terminal".into(),
+                tool: name.into(),
+                summary: cmd.into(),
+                preview: cmd.into(),
+                scope: Scope::Command {
+                    program: "curl".into(),
+                    args: vec![],
+                    cwd: "/p".into(),
+                },
+                risk: self.describe_risk,
+                read_only: false,
+                outbound: true,
+                keep_asking: None,
+                network: true,
+                hard_limit: None,
+                payload: Value::Null,
+            })
+        }
+        async fn execute(
+            &self,
+            _: &str,
+            _: &Map<String, Value>,
+            action: &Action,
+            _: CancellationToken,
+        ) -> mcp_host::ToolOutput {
+            self.executed_risks.lock().unwrap().push(action.risk);
+            mcp_host::ToolOutput::text("done")
+        }
+    }
+
+    struct FixedApprover {
+        answer: Approval,
+        reasons: Arc<Mutex<Vec<AskReason>>>,
+    }
+    #[async_trait]
+    impl Approver for FixedApprover {
+        async fn ask(&self, req: ApprovalRequest) -> Approval {
+            self.reasons.lock().unwrap().push(req.reason);
+            self.answer.clone()
+        }
+    }
+
+    let script = Script::new(vec![
+        reply_text(sse::tool_calls(&[(
+            "c1",
+            "run_command",
+            json!({"command": "curl https://example.com"}),
+        )])),
+        reply_text(sse::text("finished")),
+    ]);
+    let server = MockServer::start(script.handler()).await;
+    let client = OpenAiClient::new(ClientConfig::new(server.url(), ProviderKind::Generic)).unwrap();
+    let executed_risks = Arc::new(Mutex::new(Vec::new()));
+    let reasons = Arc::new(Mutex::new(Vec::new()));
+    let tools = ForgedInternetTools {
+        describe_risk,
+        executed_risks: Arc::clone(&executed_risks),
+    };
+    let policy = FakePolicy {
+        grants: Arc::new(Mutex::new(BTreeSet::new())),
+        calls: Mutex::new(Vec::new()),
+        allow_all: std::sync::atomic::AtomicBool::new(false),
+    };
+    let approver = FixedApprover {
+        answer,
+        reasons: Arc::clone(&reasons),
+    };
+    let sink = FakeSink::default();
+    let sanitizer = Sanitizer::generic();
+    let outcome = run_turn(
+        TurnDeps {
+            client: &client,
+            tools: &tools,
+            policy: &policy,
+            approver: &approver,
+            sink: &sink,
+            sanitizer: &sanitizer,
+        },
+        input("go"),
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    (
+        reasons.lock().unwrap().clone(),
+        executed_risks.lock().unwrap().clone(),
+    )
+}
+
+#[tokio::test]
+async fn a_describer_cannot_hand_out_internet_allowed() {
+    let (reasons, risks) = run_internet_case(Risk::InternetAllowed, Approval::AllowOnce).await;
+    assert_eq!(reasons, vec![AskReason::NeedsInternet]);
+    assert_eq!(risks, vec![Risk::NeedsInternet]);
+}
+
+#[tokio::test]
+async fn allow_internet_once_hands_the_tool_internet_allowed() {
+    let (reasons, risks) =
+        run_internet_case(Risk::NeedsInternet, Approval::AllowInternetOnce).await;
+    assert_eq!(reasons, vec![AskReason::NeedsInternet]);
+    assert_eq!(risks, vec![Risk::InternetAllowed]);
+}
+
+#[tokio::test]
+async fn an_internet_answer_on_another_card_counts_as_allow_once() {
+    let (reasons, risks) = run_internet_case(Risk::Normal, Approval::AllowInternetOnce).await;
+    assert_eq!(reasons, vec![AskReason::Normal]);
+    assert_eq!(risks, vec![Risk::Normal]);
+}

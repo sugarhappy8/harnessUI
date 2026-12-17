@@ -3,12 +3,14 @@ import { RadioGroup } from "radix-ui";
 import { FolderPlus, Trash2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ApprovedFolder, AuditRow, ErrorInfo, HotkeyStatus } from "../lib/types";
-import { AUDIT_REDACTED, PROJECT_WORDS } from "../lib/words";
+import { AUDIT_REDACTED, CONFINE, PROJECT_WORDS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
+import { useTerminalConfinement } from "../store/terminalConfinement";
 import { useApprovalMode, type ApprovalModeName } from "../lib/approvalMode";
 import { APPROVAL_MODES, MODE_LOOK } from "./AllowAllButton";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
+import { SwitchField } from "./ui/SwitchField";
 
 /** Approved folders for every chat, and the stop hotkey. */
 export function PermissionsSettings() {
@@ -131,6 +133,7 @@ export function PermissionsSettings() {
           type characters.
         </p>
       </section>
+      <TerminalConfinementSection onError={setError} />
       <TerminalPassThrough onError={setError} />
     </div>
   );
@@ -197,6 +200,53 @@ function DefaultApprovalMode(props: { onError: (e: ErrorInfo) => void }) {
           </RadioGroup.Item>
         ))}
       </RadioGroup.Root>
+    </section>
+  );
+}
+
+/**
+ * [0.6.5 E3.6] Global switch to run terminal commands unconfined (macOS). On systems without
+ * OS confinement, shows one plain line instead of the switch.
+ */
+function TerminalConfinementSection(props: { onError: (e: ErrorInfo) => void }) {
+  const { onError } = props;
+  const available = useTerminalConfinement((s) => s.available);
+  const unconfined = useTerminalConfinement((s) => s.unconfined);
+  const loaded = useTerminalConfinement((s) => s.loaded);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void useTerminalConfinement.getState().load();
+  }, []);
+
+  async function toggle(next: boolean) {
+    setSaving(true);
+    try {
+      await useTerminalConfinement.getState().setUnconfined(next);
+    } catch (e) {
+      onError(toErrorInfo(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section data-terminal-confinement>
+      <h3 className="mb-1 font-medium">Terminal confinement</h3>
+      {!loaded ? null : available ? (
+        <div className="space-y-2">
+          <SwitchField
+            checked={unconfined}
+            disabled={saving}
+            onChange={(next) => void toggle(next)}
+            label={CONFINE.switchLabel}
+            description={CONFINE.switchHelp}
+          />
+          <p className="text-xs text-fg-muted">{CONFINE.readsNote}</p>
+        </div>
+      ) : (
+        <p className="text-xs text-fg-muted">{CONFINE.notOnThisSystem}</p>
+      )}
     </section>
   );
 }

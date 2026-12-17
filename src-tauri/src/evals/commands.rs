@@ -96,7 +96,7 @@ fn progress_fn(app: &AppHandle, kind: &'static str) -> Arc<dyn Fn(u32, u32, Stri
 
 /// The model behind a model reference, as a run talks to it: the loaded local model, or
 /// a model of a configured endpoint.
-async fn model_for(state: &AppState, model_ref: &str) -> AppResult<(Model, Identity)> {
+pub(crate) async fn model_for(state: &AppState, model_ref: &str) -> AppResult<(Model, Identity)> {
     let not_loaded = || {
         AppError::new(
             "model_not_loaded",
@@ -455,7 +455,7 @@ pub fn cancel_eval(window: tauri::WebviewWindow) -> AppResult<bool> {
 /// The terminal environment of the app's start-up, and the `PATH` in it.
 fn terminal_and_path() -> (tools::TerminalConfig, Option<String>) {
     let captured = crate::toolset::captured_env_now();
-    let mut config = crate::toolset::terminal_config(captured.as_ref(), Vec::new());
+    let mut config = crate::toolset::terminal_config(captured.as_ref(), Vec::new(), false);
     config
         .base_env
         .insert("PYTHONDONTWRITEBYTECODE".into(), "1".into());

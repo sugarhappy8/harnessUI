@@ -1992,6 +1992,68 @@ def p_tool_selection(c, notes):
         s.invoke("set_tool_selection", {"auto": True})
 
 
+@probe("artifact_network")
+def p_artifact_network(c, notes):
+    """[0.6.5 E5.6] Sealed preview webview: a script with preconnect, dns-prefetch, a
+    dynamically added hint, a remote image and a WebRTC STUN peer connection under
+    .invalid sends nothing out; the refusing proxy logs refusals and no DNS lookup leaves."""
+    s = c.s
+    status = s.invoke("preview_network_status")
+    notes.append("preview_network_status: " + json.dumps(status))
+    assert status.get("sealed") is True, f"expected sealed preview network on Linux: {status}"
+    chat = new_chat(c, tools=["create_artifact", "read_artifact", "list_artifacts"])
+    s.wait_for(lambda: s.invoke("artifact_isolation")["state"] == "proven", 40, "the preview sandbox check")
+
+    hosts = [
+        "preconnect-probe.invalid",
+        "dns-prefetch-probe.invalid",
+        "script-hint-probe.invalid",
+        "img-probe.invalid",
+        "stun-probe.invalid",
+    ]
+    page = (
+        "<!doctype html><html><head>"
+        f"<link rel='preconnect' href='https://{hosts[0]}'>"
+        f"<link rel='dns-prefetch' href='//{hosts[1]}'>"
+        "</head><body>"
+        f"<img src='https://{hosts[3]}/pixel.png' alt='probe'>"
+        "<script>"
+        f"const l = document.createElement('link'); l.rel = 'preconnect'; l.href = 'https://{hosts[2]}'; document.head.appendChild(l);"
+        "try { fetch('https://" + hosts[3] + "/fetch'); } catch (_) {}"
+        "try {"
+        f"  const pc = new RTCPeerConnection({{iceServers: [{{urls: 'stun:{hosts[4]}:3478'}}]}});"
+        "  pc.createDataChannel('probe');"
+        "  pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => {});"
+        "} catch (_) {}"
+        "</script></body></html>"
+    )
+    Fake.queue.append({"tool_calls": [{"name": "create_artifact", "arguments": {
+        "title": "Network Probe", "kind": "html", "content": page,
+    }}]})
+    Fake.queue.append({"content": "Network probe page created."})
+    send(s, "create the network probe artifact")
+    wait_idle(s)
+    # Allow scripts if held (untrusted chat) and give the webview 2 seconds to attempt requests.
+    if "Run scripts" in s.page_text():
+        s.click_button("Run scripts")
+    time.sleep(2.0)
+
+    # Check the app log for proxy refusals (if the webview tried any request past CSP).
+    log_dir = getattr(c, "log_dir", None)
+    if log_dir and Path(log_dir).exists():
+        app_logs = "\n".join(p.read_text(errors="replace") for p in Path(log_dir).glob("*.log"))
+        refused = [line for line in app_logs.splitlines() if "webview network attempt refused:" in line]
+        notes.append(f"proxy refusals logged: {len(refused)}")
+
+    # Check E6.5's DNS recorder log if running inside an isolated namespace probe.
+    dns_log = os.environ.get("HARNESS_DNS_RECORDER_LOG")
+    if dns_log and Path(dns_log).exists():
+        dns_text = Path(dns_log).read_text(errors="replace").lower()
+        leaked = [h for h in hosts if h in dns_text]
+        notes.append("dns recorder checked: " + dns_log)
+        assert not leaked, f"DNS lookup leaked from preview webview: {leaked}"
+
+
 @probe("artifacts")
 def p_artifacts(c, notes):
     """Artifacts beside the chat (0.0.4): a page the model makes opens in the panel and

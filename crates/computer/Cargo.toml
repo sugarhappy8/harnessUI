@@ -54,7 +54,7 @@ block2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSError", "NSString", "NSURL"] }
 objc2-core-foundation = { workspace = true, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
 objc2-core-graphics = { workspace = true, features = ["std", "libc", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGGeometry", "CGImage", "CGWindow"] }
-objc2-app-kit = { workspace = true, features = ["std", "libc", "NSRunningApplication", "NSWorkspace", "NSWindow", "NSResponder"] }
+objc2-app-kit = { workspace = true, features = ["std", "libc", "NSRunningApplication", "NSWorkspace", "NSWindow", "NSResponder", "NSScreen"] }
 objc2-screen-capture-kit = { workspace = true, features = ["std", "libc", "block2", "objc2-core-graphics", "SCShareableContent", "SCScreenshotManager", "SCStream", "SCError"] }
 
 [dev-dependencies]

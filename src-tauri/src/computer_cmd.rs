@@ -63,9 +63,23 @@ pub struct ChosenProfile {
     pub auto: computer::AutoProfile,
 }
 
-/// The user's saved choice when there is one, else the automatic profile.
-fn choose(stored: Option<StoredProfile>, model_ref: &str) -> ChosenProfile {
-    let auto = computer::auto_profile(model_ref);
+/// [0.6.5 E9.2] Map a catalog click convention to the computer crate's coordinate convention.
+pub(crate) fn map_catalog_convention(c: models::catalog::ClickConvention) -> computer::Convention {
+    match c {
+        models::catalog::ClickConvention::Pixels => computer::Convention::Pixels,
+        models::catalog::ClickConvention::Grid1000 => computer::Convention::Grid1000,
+        models::catalog::ClickConvention::Box1000 => computer::Convention::Box1000,
+        models::catalog::ClickConvention::Box1000Yx => computer::Convention::Box1000Yx,
+    }
+}
+
+/// The user's saved choice when there is one, else the catalog's grid, else the name rules.
+fn choose(
+    stored: Option<StoredProfile>,
+    model_ref: &str,
+    catalog: Option<computer::Convention>,
+) -> ChosenProfile {
+    let auto = computer::auto_profile_with(model_ref, catalog);
     match stored.filter(|s| s.confirmed) {
         Some(s) => ChosenProfile {
             profile: s.profile,
@@ -80,6 +94,26 @@ fn choose(stored: Option<StoredProfile>, model_ref: &str) -> ChosenProfile {
     }
 }
 
+/// [0.6.5 E9.2] Look up the catalog's measured click convention for a `local:<path>` model.
+/// Remote models have no catalog entry and return `None` (falling back to name rules).
+async fn catalog_convention_for(
+    store: &store::Store,
+    model_ref: &str,
+) -> Option<computer::Convention> {
+    let path = model_ref.strip_prefix("local:")?;
+    let rows = store.list_models().await.ok()?;
+    let target = std::fs::canonicalize(path).ok();
+    let row = rows.iter().find(|r| {
+        r.path == path
+            || target
+                .as_ref()
+                .is_some_and(|t| std::fs::canonicalize(&r.path).ok().as_ref() == Some(t))
+    })?;
+    let catalog = crate::hub::current_catalog_in_store(store).await;
+    let rec = crate::hub::Installed::from_record(row);
+    crate::hub::catalog_click_convention_of(&catalog, &rec).map(map_catalog_convention)
+}
+
 /// The profile for a model: every model has one.
 pub async fn profile_for(state: &AppState, model_ref: &str) -> ChosenProfile {
     // A setting that cannot be read is treated as no choice.
@@ -89,7 +123,8 @@ pub async fn profile_for(state: &AppState, model_ref: &str) -> ChosenProfile {
         .await
         .ok()
         .flatten();
-    choose(stored, model_ref)
+    let catalog = catalog_convention_for(&state.store, model_ref).await;
+    choose(stored, model_ref, catalog)
 }
 
 /// Shown on the Computer group in the Tools panel for a model without vision. A local model
@@ -447,6 +482,126 @@ fn chosen_by_user(model_ref: &str, convention: computer::Convention) -> StoredPr
     }
 }
 
+/// [0.6.5 E9.3] Refuse click tests when computer use is unavailable, the model is remote
+/// without explicit user confirmation, or the model has no vision capability.
+fn validate_click_test_gate(
+    available: bool,
+    model_ref: &str,
+    confirmed_remote: bool,
+    has_vision: Option<bool>,
+) -> AppResult<()> {
+    if !available {
+        return Err(AppError::bad_request(
+            "Computer use is not available on this system.",
+        ));
+    }
+    if model_ref.trim().is_empty() {
+        return Err(AppError::bad_request("No model is selected."));
+    }
+    if model_ref.starts_with("remote:") && !confirmed_remote {
+        return Err(AppError::bad_request(
+            "Confirm before sending test pictures to another service.",
+        ));
+    }
+    if has_vision == Some(false) {
+        return Err(AppError::bad_request(NO_VISION));
+    }
+    Ok(())
+}
+
+/// [0.6.5 E9.3] Runs one synthetic click-test round against `model` on `monitor` without
+/// capturing the screen or sending any pointer input (no injector exists in this path).
+async fn run_click_test_round(
+    model: &crate::evals::harness::Model,
+    monitor: &computer::MonitorInfo,
+    resize_rule: computer::ResizeRule,
+    seed: u64,
+) -> AppResult<computer::ClickTestRound> {
+    use base64::Engine;
+    use futures_util::StreamExt;
+
+    if !model.caps.vision {
+        return Err(AppError::bad_request(NO_VISION));
+    }
+    let pic =
+        computer::generate_ring_image(monitor, resize_rule, seed).map_err(AppError::internal)?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&pic.png);
+    let image = agent::ImageUrl::from_base64("image/png", &b64).map_err(AppError::internal)?;
+    let def = computer::click_tool_def();
+
+    let mut req = agent::ChatRequest::new(
+        model.template.model.clone(),
+        vec![agent::ChatMessage::user(vec![
+            agent::ContentPart::text(computer::CLICK_TEST_PROMPT),
+            agent::ContentPart::image(image),
+        ])],
+    );
+    req.tools = vec![agent::ToolSpec::function(
+        def.name,
+        def.description,
+        def.input_schema,
+    )];
+    req.tool_choice = Some(agent::ToolChoice::Auto);
+    req.extra = model.template.extra.clone();
+    req.max_tokens = Some(256);
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let stream = model
+        .client
+        .stream_chat(&req, cancel)
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
+    futures_util::pin_mut!(stream);
+    let mut acc = agent::ToolCallAccumulator::new();
+    while let Some(ev) = stream.next().await {
+        match ev {
+            Ok(agent::StreamEvent::Done) => break,
+            Ok(ev) => acc.push(&ev),
+            Err(e) => return Err(AppError::internal(e.to_string())),
+        }
+    }
+    let coord = acc.finish().into_iter().next().and_then(|call| {
+        let args = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(
+            &call.call.function.arguments,
+        )
+        .ok()?;
+        computer::parse_click_coord(&args)
+    });
+    Ok(computer::score_click_answer(
+        coord.as_deref(),
+        monitor,
+        pic.image_size,
+        &pic.ring,
+    ))
+}
+
+/// [0.6.5 E9.3] Runs one round of Settings → Computer use → Test the clicks.
+/// Generates a synthetic red-ring image in memory (never a screenshot), asks the model to
+/// click it with no grid hint, scores the answer against all four conventions, and never
+/// moves or clicks the mouse.
+#[tauri::command]
+pub async fn test_clicks(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    computer: State<'_, ComputerHandle>,
+    model_ref: String,
+    round: u32,
+    confirmed_remote: bool,
+) -> AppResult<computer::ClickTestRound> {
+    crate::commands::only_main_window(window.label())?;
+    validate_click_test_gate(computer.0.is_some(), &model_ref, confirmed_remote, None)?;
+    let server = computer
+        .0
+        .as_ref()
+        .ok_or_else(|| AppError::bad_request("Computer use is not available on this system."))?;
+    let (model, _) = crate::evals::commands::model_for(&state, &model_ref).await?;
+    validate_click_test_gate(true, &model_ref, confirmed_remote, Some(model.caps.vision))?;
+    let monitor = server.primary_monitor().await.map_err(AppError::internal)?;
+    let chosen = profile_for(&state, &model_ref).await;
+    let seed = rand::random::<u64>() ^ u64::from(round).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    run_click_test_round(&model, &monitor, chosen.profile.resize, seed).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,18 +615,18 @@ mod tests {
     /// nobody set anything up for has a profile, picked from its name.
     #[test]
     fn every_model_has_a_profile_without_any_setup() {
-        let known = choose(None, TARS);
+        let known = choose(None, TARS, None);
         assert!(!known.by_user);
         assert_eq!(known.profile.convention, Convention::Pixels);
         assert_eq!(known.profile, computer::auto_profile(TARS).profile);
         assert!(!known.auto.is_guess());
 
-        let guess = choose(None, UNKNOWN);
+        let guess = choose(None, UNKNOWN, None);
         assert!(!guess.by_user);
         assert_eq!(guess.profile.convention, Convention::Grid1000);
         assert!(guess.auto.is_guess());
 
-        let remote = choose(None, "remote:3:qwen2.5-vl-7b");
+        let remote = choose(None, "remote:3:qwen2.5-vl-7b", None);
         assert_eq!(remote.profile.convention, Convention::Pixels);
     }
 
@@ -486,7 +641,7 @@ mod tests {
             .unwrap()
         };
         // Ticked in the old version: the user's choice, used as stored.
-        let chosen = choose(Some(old("true")), TARS);
+        let chosen = choose(Some(old("true")), TARS, None);
         assert!(chosen.by_user);
         assert_eq!(chosen.profile.convention, Convention::Box1000);
         assert_eq!(
@@ -497,7 +652,7 @@ mod tests {
         assert_eq!(chosen.auto.profile.convention, Convention::Pixels);
         // Never ticked: it was not in use (often the form's untouched default), so the
         // automatic profile applies.
-        let chosen = choose(Some(old("false")), TARS);
+        let chosen = choose(Some(old("false")), TARS, None);
         assert!(!chosen.by_user);
         assert_eq!(chosen.profile.convention, Convention::Pixels);
         // The field may be missing altogether: that is a choice.
@@ -505,7 +660,7 @@ mod tests {
             r#"{"profile":{"convention":"grid1000","resize":{"type":"original"}}}"#,
         )
         .unwrap();
-        let chosen = choose(Some(bare), TARS);
+        let chosen = choose(Some(bare), TARS, None);
         assert!(chosen.by_user);
         assert_eq!(chosen.profile.convention, Convention::Grid1000);
     }
@@ -513,7 +668,7 @@ mod tests {
     #[test]
     fn what_settings_shows_for_a_model() {
         assert_eq!(
-            ProfileStatus::from(choose(None, TARS)),
+            ProfileStatus::from(choose(None, TARS, None)),
             ProfileStatus {
                 convention: Convention::Pixels,
                 automatic: true,
@@ -522,7 +677,7 @@ mod tests {
             }
         );
         assert_eq!(
-            ProfileStatus::from(choose(None, UNKNOWN)),
+            ProfileStatus::from(choose(None, UNKNOWN, None)),
             ProfileStatus {
                 convention: Convention::Grid1000,
                 automatic: true,
@@ -538,7 +693,7 @@ mod tests {
             computer::auto_profile(UNKNOWN).with_convention(Convention::Pixels)
         );
         assert_eq!(
-            ProfileStatus::from(choose(Some(read), UNKNOWN)),
+            ProfileStatus::from(choose(Some(read), UNKNOWN, None)),
             ProfileStatus {
                 convention: Convention::Pixels,
                 automatic: false,
@@ -549,7 +704,7 @@ mod tests {
         // An older version reading the saved choice still finds it confirmed.
         assert!(saved.contains(r#""confirmed":true"#), "{saved}");
         // The frontend's field names.
-        let json = serde_json::to_value(ProfileStatus::from(choose(None, UNKNOWN))).unwrap();
+        let json = serde_json::to_value(ProfileStatus::from(choose(None, UNKNOWN, None))).unwrap();
         assert_eq!(
             json,
             serde_json::json!({
@@ -587,5 +742,121 @@ mod tests {
             NO_VISION,
             "This model was loaded without an image file, so it can't see the screen. If it has one, download it in Models → Installed; otherwise pick a model with the vision badge."
         );
+    }
+
+    /// [0.6.5 E9.2] Priority order: user choice > catalog > name rules > guess.
+    #[test]
+    fn a_users_choice_wins_over_the_catalog() {
+        // Without a user choice, catalog beats the name rules and clears the guess flag.
+        let from_cat = choose(None, UNKNOWN, Some(Convention::Box1000Yx));
+        assert!(!from_cat.by_user);
+        assert_eq!(from_cat.profile.convention, Convention::Box1000Yx);
+        assert!(!from_cat.auto.is_guess());
+
+        // With a user choice, the user's choice wins over the catalog while `auto` still
+        // reports the catalog's grid.
+        let user = chosen_by_user(UNKNOWN, Convention::Pixels);
+        let chosen = choose(Some(user), UNKNOWN, Some(Convention::Box1000Yx));
+        assert!(chosen.by_user);
+        assert_eq!(chosen.profile.convention, Convention::Pixels);
+        assert_eq!(chosen.auto.profile.convention, Convention::Box1000Yx);
+        assert!(!chosen.auto.is_guess());
+    }
+
+    /// [0.6.5 E9.2] A remote model has no catalog entry and falls back to name rules.
+    #[tokio::test]
+    async fn a_remote_model_uses_the_name_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store::Store::open(&dir.path().join("app.db"))
+            .await
+            .unwrap();
+        assert_eq!(
+            catalog_convention_for(&store, "remote:1:qwen2.5-vl-7b").await,
+            None
+        );
+        let remote = choose(None, "remote:1:qwen2.5-vl-7b", None);
+        assert_eq!(remote.profile.convention, Convention::Pixels);
+        assert!(!remote.auto.is_guess());
+    }
+
+    /// [0.6.5 E9.3] Click test never sends input and never captures the screen; it runs
+    /// purely against a synthetic image and returns scored hits from the model's tool call.
+    #[tokio::test]
+    async fn click_test_never_sends_input() {
+        use crate::evals::testing::{Endpoint, Say, model};
+
+        let mon = computer::MonitorInfo {
+            id: 1,
+            name: "Built-in Retina Display".into(),
+            bounds: computer::Rect::new(0.0, 0.0, 1440.0, 900.0),
+            pixels_per_unit: 2.0,
+            ui_scale: 2.0,
+            primary: true,
+        };
+        let seed = 42u64;
+        let pic =
+            computer::generate_ring_image(&mon, computer::ResizeRule::Original, seed).unwrap();
+        let (fx, fy) = pic.ring.center_fraction;
+        let gx = (fx * 1000.0).round();
+        let gy = (fy * 1000.0).round();
+        let endpoint = Endpoint::playing(vec![Say::Calls(vec![(
+            computer::TOOL_CLICK.to_string(),
+            serde_json::json!({ "coordinate": [gx, gy] }),
+        )])])
+        .await;
+        let mut m = model(&endpoint);
+        m.caps.vision = true;
+
+        let res = run_click_test_round(&m, &mon, computer::ResizeRule::Original, seed)
+            .await
+            .unwrap();
+        assert!(res.answered);
+        assert!(res.hits.grid1000, "expected grid1000 hit: {res:?}");
+        // Verify the request sent a PNG data URI and no grid instruction, and no injector ran.
+        let reqs = endpoint.requests();
+        assert_eq!(reqs.len(), 1);
+        let req_text = reqs[0].to_string();
+        assert!(req_text.contains("data:image/png;base64,"));
+        assert!(req_text.contains(computer::CLICK_TEST_PROMPT));
+    }
+
+    /// [0.6.5 E9.3] A model without vision is refused with `NO_VISION`.
+    #[tokio::test]
+    async fn a_model_without_vision_is_refused() {
+        use crate::evals::testing::{Endpoint, model};
+
+        let err = validate_click_test_gate(true, TARS, false, Some(false)).unwrap_err();
+        assert_eq!(err.message, NO_VISION);
+
+        let mon = computer::MonitorInfo {
+            id: 1,
+            name: "Display 1".into(),
+            bounds: computer::Rect::new(0.0, 0.0, 1280.0, 720.0),
+            pixels_per_unit: 1.0,
+            ui_scale: 1.0,
+            primary: true,
+        };
+        let endpoint = Endpoint::playing(vec![]).await;
+        let mut m = model(&endpoint);
+        m.caps.vision = false;
+        let err = run_click_test_round(&m, &mon, computer::ResizeRule::Original, 1)
+            .await
+            .unwrap_err();
+        assert_eq!(err.message, NO_VISION);
+        assert!(endpoint.requests().is_empty());
+    }
+
+    /// [0.6.5 E9.3] A remote model is refused unless `confirmed_remote` is true.
+    #[test]
+    fn a_remote_model_is_refused_without_the_persons_word() {
+        let err = validate_click_test_gate(true, "remote:2:gpt-4o", false, Some(true)).unwrap_err();
+        assert!(
+            err.message.contains("another service"),
+            "unexpected refusal: {}",
+            err.message
+        );
+        assert!(validate_click_test_gate(true, "remote:2:gpt-4o", true, Some(true)).is_ok());
+        // Local models need no remote confirmation.
+        assert!(validate_click_test_gate(true, TARS, false, Some(true)).is_ok());
     }
 }

@@ -117,3 +117,5 @@ workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Reads the overlay window's number so the computer-use injector can look through it.
 objc2 = { workspace = true }
+# [0.6.5 E5.4] Runtime lookup of macOS 14 Network.framework proxy helpers via dlsym(RTLD_DEFAULT).
+libc = { workspace = true }

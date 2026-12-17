@@ -416,8 +416,11 @@ export function onStopRequested(handler: () => void): Promise<UnlistenFn> {
 }
 
 // Agent turns: approvals
-export const resolveApproval = (id: string, decision: "allowOnce" | "allowForChat" | "deny", note: string | null) =>
-  invoke<void>("resolve_approval", { id, decision, note });
+export const resolveApproval = (
+  id: string,
+  decision: "allowOnce" | "allowForChat" | "allowInternetOnce" | "deny",
+  note: string | null,
+) => invoke<void>("resolve_approval", { id, decision, note });
 /** [0.0.7 P6] The approval cards waiting for an answer now, oldest first (a window that
  *  reloaded while one waited heard its `approval-request` before it reloaded). */
 export const pendingApprovals = () => invoke<ApprovalRequest[]>("pending_approvals");
@@ -828,6 +831,24 @@ export function onLibraryChanged(
 ): Promise<UnlistenFn> {
   return listen<import("./types").LibraryChangedEvent>("library-changed", (e) => handler(e.payload));
 }
+
+// 0.6.5 (E3.6, E5.5, E9.3): terminal confinement, sealed preview status, click test.
+export const getTerminalConfinement = () =>
+  invoke<import("./types").TerminalConfinementStatus>("get_terminal_confinement");
+export const setTerminalUnconfined = (on: boolean) =>
+  invoke<import("./types").TerminalConfinementStatus>("set_terminal_unconfined", { on });
+export function onTerminalConfinementChanged(
+  handler: (status: import("./types").TerminalConfinementStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").TerminalConfinementStatus>("terminal-confinement-changed", (e) =>
+    handler(e.payload),
+  );
+}
+export const previewNetworkStatus = () =>
+  invoke<import("./types").PreviewNetworkStatus>("preview_network_status");
+export const testClicks = (modelRef: string, round: number, confirmedRemote: boolean) =>
+  invoke<import("./types").ClickTestRound>("test_clicks", { modelRef, round, confirmedRemote });
+
 
 
 

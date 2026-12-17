@@ -18,7 +18,8 @@ import {
   Trash2,
   Workflow,
 } from "lucide-react";
-import { ARTIFACT_EDIT } from "../../lib/words";
+import { ARTIFACT_EDIT, RUN_SCRIPTS } from "../../lib/words";
+import * as ipc from "../../lib/ipc";
 import { toErrorInfo, turnChatId, useApp } from "../../store/app";
 import { isLoadedNow } from "../../store/modelChange";
 import { Markdown } from "../Markdown";
@@ -137,17 +138,31 @@ function IsolationNotice(props: { isolation: Isolation }) {
 
 /**
  * Says that a page is shown without its scripts because of when it was written, and lets
- * the user run them.
+ * the user run them. [0.6.5 E5.5] Reads `previewNetworkStatus()` so systems with the
+ * refusing proxy show the sealed wording while macOS 13 / unbound runs keep the warning.
  */
 function HeldNotice(props: { busy: boolean; onAllow: () => void }) {
+  const [sealed, setSealed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    try {
+      const fn = ipc.previewNetworkStatus;
+      if (typeof fn === "function") {
+        void fn()
+          .then((s) => alive && setSealed(Boolean(s?.sealed)))
+          .catch(() => undefined);
+      }
+    } catch {
+      // Partial ipc mock in unrelated tests keeps default open wording.
+    }
+    return () => {
+      alive = false;
+    };
+  }, []);
   return (
     <div role="status" className="flex items-start gap-2 border-b border-border bg-surface px-3 py-2 text-xs">
       <ShieldAlert size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden />
-      <p className="min-w-0 flex-1">
-        The model wrote this page after reading files, web pages or tool results in this chat, so its scripts are
-        off. A script in a preview cannot load anything or read your files, but it can connect to a server, and the
-        server&apos;s name can carry a little data out. Run the scripts if you trust what the model read.
-      </p>
+      <p className="min-w-0 flex-1">{sealed ? RUN_SCRIPTS.sealed : RUN_SCRIPTS.open}</p>
       <button type="button" className={SMALL_BUTTON} disabled={props.busy} onClick={props.onAllow}>
         Run scripts
       </button>

@@ -239,6 +239,7 @@ dependencies = [
  "image",
  "jiff 0.2.46",
  "keepawake",
+ "libc",
  "mcp-host",
  "models",
  "net",

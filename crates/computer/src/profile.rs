@@ -473,10 +473,18 @@ fn name_parts(model: &str) -> Vec<&str> {
 /// This is what computer use runs with unless the user chose a convention for the model
 /// in Settings.
 pub fn auto_profile(model: &str) -> AutoProfile {
+    auto_profile_with(model, None)
+}
+
+/// [0.6.5 E9.2] Automatic profile taking an optional catalog click convention ahead of the
+/// name rules. When `catalog` is `Some`, its convention wins and the result is no longer
+/// marked as a guess (`is_guess() == false`), while keeping the family's resize rule when
+/// known (or the convention's lineage when the name is unknown).
+pub fn auto_profile_with(model: &str, catalog: Option<Convention>) -> AutoProfile {
     let family = name_parts(model)
         .into_iter()
         .find_map(|part| Squashed::new(part).family());
-    match family {
+    let base = match family {
         Some(f) => AutoProfile {
             profile: ModelProfile {
                 convention: f.convention,
@@ -491,6 +499,13 @@ pub fn auto_profile(model: &str) -> AutoProfile {
             },
             family: None,
         },
+    };
+    match catalog {
+        Some(conv) => AutoProfile {
+            profile: base.with_convention(conv),
+            family: base.family.or(Some("catalog")),
+        },
+        None => base,
     }
 }
 
@@ -952,5 +967,37 @@ mod tests {
                 resize: q2()
             }
         );
+    }
+
+    #[test]
+    fn the_catalog_convention_wins_over_the_name() {
+        use Convention::{Box1000Yx, Grid1000, Pixels};
+        // Known family whose catalog overrides the name rule keeps its projector resize rule.
+        let q3 = auto_profile_with("Qwen3VL-8B-Instruct-Q4_K_M.gguf", Some(Pixels));
+        assert_eq!(q3.profile.convention, Pixels);
+        assert_eq!(q3.profile.resize, q3_resize());
+        assert!(!q3.is_guess());
+
+        // Unknown model with a catalog convention is no longer marked as a guess.
+        let unknown = auto_profile_with("some-new-vision-model-12b.gguf", Some(Box1000Yx));
+        assert_eq!(unknown.profile.convention, Box1000Yx);
+        assert!(!unknown.is_guess());
+
+        // Without a catalog convention, behaves identically to auto_profile.
+        assert_eq!(
+            auto_profile_with("Qwen3VL-8B-Instruct-Q4_K_M.gguf", None),
+            auto_profile("Qwen3VL-8B-Instruct-Q4_K_M.gguf")
+        );
+        assert_eq!(
+            auto_profile_with("some-new-vision-model-12b.gguf", None)
+                .profile
+                .convention,
+            Grid1000
+        );
+    }
+
+    fn q3_resize() -> ResizeRule {
+        let (min, max) = SmartResize::QWEN_DEFAULT_TOKENS;
+        ResizeRule::Smart(SmartResize::qwen3_vl(min, max))
     }
 }

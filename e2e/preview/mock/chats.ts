@@ -599,6 +599,22 @@ const CALLS: Record<string, Call> = {
       reason: "normal",
     },
   },
+  internet: {
+    callId: "call_curl",
+    name: "run_command",
+    arguments: { command: "curl -I https://example.com", internet: true },
+    lines: ["HTTP/2 200", "content-type: text/html; charset=UTF-8"],
+    ask: {
+      id: "ask-internet",
+      callId: "call_curl",
+      server: "terminal",
+      tool: "run_command",
+      summary: "Run command: curl -I https://example.com",
+      preview: "curl -I https://example.com",
+      card: "onceOnly",
+      reason: "needsInternet",
+    },
+  },
 };
 
 /** Runs `call` for chat `chatId` as the app's agent does: started, asked (when it asks),
@@ -626,7 +642,14 @@ async function runTool(chatId: number, call: Call, send: (e: TurnStreamEvent) =>
     send({ type: "toolProgress", callId: call.callId, text: `${line}\n` });
   }
   if (hold) await new Promise(() => undefined);
-  const decided = decision === "allowForChat" ? "Allowed for this chat" : call.ask ? "Allowed once" : "Allowed by your settings";
+  const decided =
+    decision === "allowInternetOnce"
+      ? "Allowed once with internet"
+      : decision === "allowForChat"
+        ? "Allowed for this chat"
+        : call.ask
+          ? "Allowed once"
+          : "Allowed by your settings";
   send({ type: "toolFinished", callId: call.callId, name: call.name, status: "ok", text: output, decision: decided, durationMs: 1840, ui: null });
   return "ok";
 }

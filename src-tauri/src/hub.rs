@@ -22,7 +22,8 @@ use crate::state::AppState;
 mod compare;
 // 0.3.0 (V9): Voice's search reads its files through the same session cache.
 pub(crate) use compare::{
-    Hub, Installed, LiveHub, catalog_name_of, catalog_temperature_of, is_commit, remember_up_to,
+    Hub, Installed, LiveHub, catalog_click_convention_of, catalog_name_of, catalog_temperature_of,
+    is_commit, remember_up_to,
 };
 // 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
 pub(crate) mod file_check;

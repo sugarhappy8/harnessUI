@@ -51,6 +51,9 @@ pub struct CommandFacts {
     pub keep_asking: Option<(KeepAsking, String)>,
     /// The command names a network program or cannot be fully broken down.
     pub network: bool,
+    /// [0.6.5 E3.8a] Narrower than `network`: the command explicitly names a network
+    /// program, a git network subcommand, or a package install/download command.
+    pub internet: bool,
     /// The command could not be fully broken down (its text was scanned for words).
     pub opaque: bool,
     /// 0.0.6: why the command starts a coding assistant or turns off one's permission
@@ -258,6 +261,54 @@ fn serves_files(name: &str, args: &[String]) -> bool {
         || (name.starts_with("php") && args.iter().any(|a| a == "-s"))
 }
 
+/// [0.6.5 E3.8a] Whether a simple command installs or downloads packages from the
+/// internet. Single list shared by confinement and any future package-install checks.
+pub fn installs_packages(name: &str, args: &[String]) -> bool {
+    fn first_non_flag(slice: &[String]) -> Option<(usize, &str)> {
+        slice
+            .iter()
+            .enumerate()
+            .find(|(_, a)| !a.starts_with('-'))
+            .map(|(i, a)| (i, a.as_str()))
+    }
+    match name {
+        "npx" | "bunx" | "uvx" => true,
+        "npm" | "pnpm" | "yarn" | "bun" => {
+            let Some((_, sub)) = first_non_flag(args) else {
+                return false;
+            };
+            matches!(sub, "install" | "i" | "add" | "ci")
+                || (matches!(name, "pnpm" | "yarn") && sub == "dlx")
+        }
+        "pipx" => first_non_flag(args).is_some_and(|(_, s)| matches!(s, "install" | "run")),
+        "uv" => {
+            let Some((idx, sub)) = first_non_flag(args) else {
+                return false;
+            };
+            sub == "add"
+                || (sub == "pip"
+                    && first_non_flag(&args[idx + 1..]).is_some_and(|(_, s)| s == "install"))
+        }
+        "cargo" => first_non_flag(args).is_some_and(|(_, s)| matches!(s, "install" | "fetch")),
+        "go" => first_non_flag(args).is_some_and(|(_, s)| matches!(s, "get" | "install")),
+        "gem" | "brew" => first_non_flag(args).is_some_and(|(_, s)| s == "install"),
+        n if n == "pip" || n == "pip3" || n.starts_with("pip3.") => {
+            first_non_flag(args).is_some_and(|(_, s)| s == "install")
+        }
+        n if n == "py" || n.starts_with("python") || n.starts_with("pypy") => {
+            if let Some(pos) = args
+                .windows(2)
+                .position(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3"))
+            {
+                first_non_flag(&args[pos + 2..]).is_some_and(|(_, s)| s == "install")
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
 /// What was found in one command line.
 #[derive(Default)]
 struct Found {
@@ -267,6 +318,7 @@ struct Found {
     publish: Option<String>,
     sensitive: Option<String>,
     network: bool,
+    internet: bool,
     opaque: bool,
     coding_app: Option<String>,
 }
@@ -303,6 +355,7 @@ impl Found {
         CommandFacts {
             keep_asking,
             network: self.network,
+            internet: self.internet,
             opaque: self.opaque,
             coding_app: self.coding_app,
         }
@@ -392,6 +445,10 @@ fn simple(command: &SimpleCommand, found: &mut Found) {
 
     if NETWORK_PROGRAMS.contains(&name) {
         found.network = true;
+        found.internet = true;
+    }
+    if installs_packages(name, &args) {
+        found.internet = true;
     }
     // Rules 1 and 2: the program itself.
     if DELETES.contains(&name) || MORE_DELETES.contains(&name) {
@@ -646,6 +703,7 @@ fn git(command: &SimpleCommand, args: &[String], found: &mut Found) {
     let has = |flag: &str| rest.iter().any(|a| a == flag);
     if GIT_NETWORK.contains(&sub) {
         found.network = true;
+        found.internet = true;
     }
     // Options and subcommands that hand git a command to run.
     let runs_a_command = rest_exact.iter().any(|a| {
@@ -1344,6 +1402,63 @@ pub fn external(destructive_hint: Option<bool>, user_always_ask: bool) -> Option
 }
 
 mod own_command;
+
+#[cfg(test)]
+mod internet_tests {
+    use super::*;
+    use crate::command::{Shell, classify};
+
+    #[test]
+    fn internet_fact_matches_network_programs_git_network_and_package_installs() {
+        for line in [
+            "curl https://example.com",
+            "wget https://example.com/a",
+            "git fetch origin",
+            "git pull",
+            "git push origin main",
+            "git clone https://example.com/repo.git",
+            "npm install lodash",
+            "npm ci",
+            "pnpm add vitest",
+            "pnpm dlx create-vite",
+            "yarn add react",
+            "yarn dlx foo",
+            "bun install",
+            "bunx cowsay hi",
+            "npx vitest run",
+            "pip install requests",
+            "pip3 install httpx",
+            "python3 -m pip install pytest",
+            "uv pip install ruff",
+            "uv add pydantic",
+            "uvx ruff check",
+            "pipx install black",
+            "pipx run black .",
+            "cargo install ripgrep",
+            "cargo fetch",
+            "go get example.com/pkg",
+            "go install example.com/cmd@latest",
+            "gem install bundler",
+            "brew install jq",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.internet, "expected internet=true for {line:?}");
+        }
+        // Local commands and opaque shell lines do NOT set internet (narrower than network).
+        for line in [
+            "ls -la",
+            "cargo test",
+            "npm test",
+            "git status",
+            "git commit -m hi",
+            "python3 script.py",
+            "echo $(uname)",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(!v.internet, "expected internet=false for {line:?}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;

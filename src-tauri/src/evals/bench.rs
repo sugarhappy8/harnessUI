@@ -182,6 +182,21 @@ pub struct Setup<'a> {
     pub audit: AuditFn,
 }
 
+/// [0.6.5 E3.3] Configures the model's terminal for one benchmark task: confined to the
+/// run's folder and `temp_dir`, with `TMPDIR` set to `temp_dir` and internet always off.
+pub(crate) fn benchmark_terminal(
+    base: &tools::TerminalConfig,
+    temp_dir: &Path,
+) -> tools::TerminalConfig {
+    let mut cfg = base.clone();
+    cfg.confinement = tools::TerminalConfinement::Benchmark {
+        temp_dir: temp_dir.to_path_buf(),
+    };
+    cfg.base_env
+        .insert("TMPDIR".into(), temp_dir.display().to_string());
+    cfg
+}
+
 /// Runs one task in a fresh folder and verifies the result.
 pub async fn run_task(setup: &Setup<'_>, task: &Task, cancel: &CancellationToken) -> TaskResult {
     if let Some(needs) = task.spec.needs
@@ -195,12 +210,22 @@ pub async fn run_task(setup: &Setup<'_>, task: &Task, cancel: &CancellationToken
             return TaskResult::skipped(task, format!("The run's folder could not be made: {e}"));
         }
     };
+    let temp_ws = match Workspace::create_temp() {
+        Ok(ws) => ws,
+        Err(e) => {
+            return TaskResult::skipped(
+                task,
+                format!("The run's temporary folder could not be made: {e}"),
+            );
+        }
+    };
     if let Err(e) = ws.write_files(task.files.iter().map(|(p, c)| (p.as_str(), *c))) {
         return TaskResult::skipped(task, format!("The task's files could not be written: {e}"));
     }
+    let bench_terminal = benchmark_terminal(&setup.terminal, temp_ws.path());
     let spec = Spec {
         prompt: prompt_for(task, setup.toolchains),
-        terminal: Some(setup.terminal.clone()),
+        terminal: Some(bench_terminal),
         settings: setup.settings,
         step_cap: STEP_CAP,
         time_limit: TIME_LIMIT,
@@ -234,8 +259,25 @@ pub async fn run_task(setup: &Setup<'_>, task: &Task, cancel: &CancellationToken
     }
     // Verified whatever way the turn ended: a model that ran out of steps may still have
     // finished the work.
-    result.checks = verify::verify(task, &ws, setup.toolchains, cancel, &setup.audit).await;
-    result.unparsable = verify::unparsable(task, &ws, setup.toolchains, cancel).await;
+    result.checks = verify::verify(
+        task,
+        &ws,
+        temp_ws.path(),
+        setup.forbidden,
+        setup.toolchains,
+        cancel,
+        &setup.audit,
+    )
+    .await;
+    result.unparsable = verify::unparsable(
+        task,
+        &ws,
+        temp_ws.path(),
+        setup.forbidden,
+        setup.toolchains,
+        cancel,
+    )
+    .await;
     if cancel.is_cancelled() {
         result.status = "stopped".into();
         result.note = "Stopped while its result was being checked.".into();

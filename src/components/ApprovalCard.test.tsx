@@ -509,3 +509,55 @@ describe("the action in full (WW2 R2-21)", () => {
     expect(screen.getByText("This chat uses a cloud model, so the passages found are sent to it.")).toBeTruthy();
   });
 });
+
+describe("ApprovalCard: internet command cards (0.6.5 E3.9)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  const internetReq: ApprovalRequest = {
+    ...base,
+    server: "terminal",
+    tool: "run_command",
+    summary: "Run command: curl -I https://example.com",
+    preview: "curl -I https://example.com",
+    card: "onceOnly",
+    reason: "needsInternet",
+  };
+
+  it("an internet card offers Allow once, Allow once with internet and Deny", () => {
+    render(<ApprovalCard request={internetReq} onDecide={() => undefined} />);
+    expect(screen.getByText("This command wants to go online. The permission is for this one command.")).toBeTruthy();
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(buttons).toEqual(["Allow once (no internet)", "Allow once with internet", "Deny", "Add a note"]);
+  });
+
+  it("an internet card sends allowInternetOnce", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard request={internetReq} onDecide={onDecide} />);
+    // Ignored before the input delay.
+    fireEvent.click(screen.getByRole("button", { name: "Allow once with internet" }));
+    expect(onDecide).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(CARD_INPUT_DELAY_MS + 10);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Allow once with internet" }));
+    expect(onDecide).toHaveBeenCalledWith("allowInternetOnce", null);
+
+    // Plain Allow once still sends allowOnce (runs confined without internet).
+    onDecide.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Allow once (no internet)" }));
+    expect(onDecide).toHaveBeenCalledWith("allowOnce", null);
+  });
+
+  it("other cards are unchanged", () => {
+    render(<ApprovalCard request={base} onDecide={() => undefined} />);
+    expect(screen.queryByRole("button", { name: "Allow once with internet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow once (no internet)" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+    expect(screen.queryByText(/This command wants to go online/)).toBeNull();
+  });
+});
+

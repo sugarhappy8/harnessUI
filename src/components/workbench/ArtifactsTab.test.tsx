@@ -22,8 +22,18 @@ const apiMock = vi.hoisted(() => ({
 }));
 vi.mock("../artifacts/api", () => apiMock);
 
+const previewNetworkStatusMock = vi.hoisted(() => vi.fn(async () => ({ sealed: false })));
+vi.mock("../../lib/ipc", async () => {
+  const actual = await vi.importActual<typeof import("../../lib/ipc")>("../../lib/ipc");
+  return {
+    ...actual,
+    previewNetworkStatus: previewNetworkStatusMock,
+  };
+});
+
 const { ArtifactsTab } = await import("./ArtifactsTab");
 const { useArtifacts } = await import("../artifacts/state");
+const { RUN_SCRIPTS } = await import("../../lib/words");
 
 /** The chats' artifacts, newest change first, as the app lists them. */
 let held: Record<number, ArtifactDto[]> = {};
@@ -313,4 +323,36 @@ describe("ArtifactsTab remembers what was open", () => {
       expect(screen.getByRole("button", { name: /^Notes 3/ }).getAttribute("aria-current")).toBe("true");
     });
   });
+
+  describe("Run scripts notice (0.6.5 E5.5)", () => {
+    function setupHeldHtml() {
+      held[7] = [dto(7, 42, { title: "Interactive page", kind: "html", versions: 1, latestVersion: 1 })];
+      apiMock.getArtifact.mockResolvedValue({
+        ...detail(held[7][0]!, 1),
+        framed: true,
+        content: "<html><body><script>console.log(1)</script></body></html>",
+      });
+      apiMock.artifactFrame.mockResolvedValue({
+        url: "artifact://localhost/7/42/1",
+        running: "held",
+      });
+    }
+
+    it("the Run scripts note says the preview cannot reach the internet when the app says so", async () => {
+      previewNetworkStatusMock.mockResolvedValue({ sealed: true });
+      setupHeldHtml();
+      await draw(7);
+      expect(await screen.findByText(RUN_SCRIPTS.sealed)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Run scripts" })).toBeTruthy();
+    });
+
+    it("the note keeps the warning when the route is open", async () => {
+      previewNetworkStatusMock.mockResolvedValue({ sealed: false });
+      setupHeldHtml();
+      await draw(7);
+      expect(await screen.findByText(RUN_SCRIPTS.open)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Run scripts" })).toBeTruthy();
+    });
+  });
 });
+

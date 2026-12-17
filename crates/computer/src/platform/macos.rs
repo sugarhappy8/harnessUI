@@ -45,22 +45,23 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSRunningApplication, NSWindow, NSWindowCollectionBehavior,
-    NSWorkspace,
+    NSApplicationActivationOptions, NSRunningApplication, NSScreen, NSWindow,
+    NSWindowCollectionBehavior, NSWorkspace,
 };
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGDirectDisplayID, CGDisplayBounds,
-    CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayMode, CGError, CGEvent, CGEventFlags,
-    CGEventSource, CGEventSourceStateID, CGEventType, CGGetActiveDisplayList, CGImage,
-    CGImageAlphaInfo, CGImageByteOrderInfo, CGMainDisplayID, CGMouseButton,
-    CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation, CGWindowImageOption,
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowAlpha, kCGWindowBounds,
-    kCGWindowLayer, kCGWindowName, kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID,
+    CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayMode, CGError, CGEvent, CGEventField,
+    CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType,
+    CGGetActiveDisplayList, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo, CGMainDisplayID,
+    CGMouseButton, CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation,
+    CGWindowImageOption, CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowAlpha,
+    kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowNumber, kCGWindowOwnerName,
+    kCGWindowOwnerPID,
 };
-use objc2_foundation::{NSArray, NSError};
+use objc2_foundation::{NSArray, NSError, NSNumber, NSString};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCRunningApplication, SCScreenshotManager, SCShareableContent,
     SCStreamConfiguration, SCWindow,
@@ -521,8 +522,162 @@ fn enigo_key(k: Key) -> Result<enigo::Key, InputError> {
     })
 }
 
+/// [0.6.5 E9.1] Pointer state kept on the main thread for macOS CGEvent mouse moves,
+/// drags and double-click click-state counting at exact fractional display points.
+#[derive(Debug, Clone)]
+struct PointerState {
+    last_point: GlobalPoint,
+    held_button: Option<MouseButton>,
+    last_click: Option<(MouseButton, GlobalPoint, std::time::Instant, i64)>,
+}
+
+impl Default for PointerState {
+    fn default() -> Self {
+        Self {
+            last_point: GlobalPoint::new(0.0, 0.0),
+            held_button: None,
+            last_click: None,
+        }
+    }
+}
+
+/// Default macOS double-click interval fallback (0.5 s) and max drift (4 pt).
+const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(500);
+const DOUBLE_CLICK_MAX_DRIFT_PT: f64 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PlannedMouseEvent {
+    event_type: CGEventType,
+    point: (f64, f64),
+    button: CGMouseButton,
+    click_state: Option<i64>,
+}
+
+fn cg_button(button: MouseButton) -> CGMouseButton {
+    match button {
+        MouseButton::Left => CGMouseButton::Left,
+        MouseButton::Right => CGMouseButton::Right,
+        MouseButton::Middle => CGMouseButton::Center,
+    }
+}
+
+impl PointerState {
+    fn plan_move(&mut self, to: GlobalPoint) -> PlannedMouseEvent {
+        self.last_point = to;
+        let (event_type, button) = match self.held_button {
+            Some(MouseButton::Left) => (CGEventType::LeftMouseDragged, CGMouseButton::Left),
+            Some(MouseButton::Right) => (CGEventType::RightMouseDragged, CGMouseButton::Right),
+            Some(MouseButton::Middle) => (CGEventType::OtherMouseDragged, CGMouseButton::Center),
+            None => (CGEventType::MouseMoved, CGMouseButton::Left),
+        };
+        PlannedMouseEvent {
+            event_type,
+            point: to.points(),
+            button,
+            click_state: None,
+        }
+    }
+
+    fn plan_button(
+        &mut self,
+        button: MouseButton,
+        down: bool,
+        now: std::time::Instant,
+        double_click_interval: Duration,
+    ) -> PlannedMouseEvent {
+        let point = self.last_point;
+        let click_state = if down {
+            self.held_button = Some(button);
+            let count = match self.last_click {
+                Some((prev_btn, prev_pt, prev_at, prev_count))
+                    if prev_btn == button
+                        && now.saturating_duration_since(prev_at) <= double_click_interval
+                        && (point.x - prev_pt.x).hypot(point.y - prev_pt.y)
+                            <= DOUBLE_CLICK_MAX_DRIFT_PT =>
+                {
+                    prev_count + 1
+                }
+                _ => 1,
+            };
+            self.last_click = Some((button, point, now, count));
+            Some(count)
+        } else {
+            if self.held_button == Some(button) {
+                self.held_button = None;
+            }
+            self.last_click
+                .filter(|(b, _, _, _)| *b == button)
+                .map(|(_, _, _, c)| c)
+        };
+        let event_type = match (button, down) {
+            (MouseButton::Left, true) => CGEventType::LeftMouseDown,
+            (MouseButton::Left, false) => CGEventType::LeftMouseUp,
+            (MouseButton::Right, true) => CGEventType::RightMouseDown,
+            (MouseButton::Right, false) => CGEventType::RightMouseUp,
+            (MouseButton::Middle, true) => CGEventType::OtherMouseDown,
+            (MouseButton::Middle, false) => CGEventType::OtherMouseUp,
+        };
+        PlannedMouseEvent {
+            event_type,
+            point: point.points(),
+            button: cg_button(button),
+            click_state,
+        }
+    }
+}
+
+/// Builds a `CGEvent` for a planned mouse event without posting it (called by production
+/// and by unit tests alike).
+fn build_mouse_cgevent(plan: PlannedMouseEvent) -> Result<CFRetained<CGEvent>, InputError> {
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
+    let pt = CGPoint::new(plan.point.0, plan.point.1);
+    let ev = CGEvent::new_mouse_event(source.as_deref(), plan.event_type, pt, plan.button)
+        .ok_or_else(|| InputError::Platform("could not build CGEvent for pointer input".into()))?;
+    if let Some(count) = plan.click_state {
+        CGEvent::set_integer_value_field(Some(&ev), CGEventField::MouseEventClickState, count);
+    }
+    Ok(ev)
+}
+
+thread_local! {
+    static POINTER: RefCell<PointerState> = RefCell::new(PointerState::default());
+}
+
+fn post_mouse_event(event: &InputEvent) -> Result<(), InputError> {
+    if !accessibility_granted() {
+        return Err(InputError::NoPermission(
+            "Accessibility permission is missing: allow this app in System Settings → Privacy & Security → Accessibility.".into(),
+        ));
+    }
+    let plan = POINTER.with(|cell| {
+        let mut st = cell.borrow_mut();
+        match event {
+            InputEvent::Move { to } => st.plan_move(*to),
+            InputEvent::Button { button, down } => {
+                // Seed last_point from live cursor if no Move preceded this button event.
+                if st.last_point == GlobalPoint::new(0.0, 0.0)
+                    && let Some(ev) = CGEvent::new(None)
+                {
+                    let loc = CGEvent::location(Some(&ev));
+                    st.last_point = GlobalPoint::new(loc.x, loc.y);
+                }
+                st.plan_button(
+                    *button,
+                    *down,
+                    std::time::Instant::now(),
+                    DOUBLE_CLICK_INTERVAL,
+                )
+            }
+            _ => unreachable!("post_mouse_event called for non-mouse event"),
+        }
+    });
+    let ev = build_mouse_cgevent(plan)?;
+    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
+    Ok(())
+}
+
 fn enigo_event(e: &mut enigo::Enigo, event: &InputEvent) -> Result<(), InputError> {
-    use enigo::{Axis, Button, Coordinate, Direction, Keyboard, Mouse};
+    use enigo::{Axis, Direction, Keyboard, Mouse};
     let dir = |down: bool| {
         if down {
             Direction::Press
@@ -531,22 +686,7 @@ fn enigo_event(e: &mut enigo::Enigo, event: &InputEvent) -> Result<(), InputErro
         }
     };
     let r = match event {
-        InputEvent::Move { to } => {
-            // enigo takes whole points, so on a 2x display a click can land up to one
-            // point (two pixels) up-left of the mapped position.
-            // TODO(M7): post the CGEvent with fractional points ourselves if the M7
-            // calibration shows misclicks on Retina displays.
-            let (x, y) = to.device();
-            e.move_mouse(x, y, Coordinate::Abs)
-        }
-        InputEvent::Button { button, down } => {
-            let b = match button {
-                MouseButton::Left => Button::Left,
-                MouseButton::Right => Button::Right,
-                MouseButton::Middle => Button::Middle,
-            };
-            e.button(b, dir(*down))
-        }
+        InputEvent::Move { .. } | InputEvent::Button { .. } => return post_mouse_event(event),
         InputEvent::Scroll { dx, dy } => {
             // enigo: positive scrolls down / right.
             let mut r = Ok(());
@@ -845,6 +985,66 @@ fn rgba_of(image: &CGImage) -> Result<(u32, u32, Vec<u8>), CaptureError> {
     Ok((w as u32, h as u32, buf))
 }
 
+/// [0.6.5 E9.4] Strips control characters from an OS display name and caps it at 64
+/// characters, because screen names reach the model.
+fn clean_screen_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn fallback_screen_name(builtin: bool, index: usize) -> String {
+    if builtin {
+        "Built-in display".into()
+    } else {
+        format!("Display {}", index + 1)
+    }
+}
+
+fn resolve_screen_name(localized: Option<&str>, builtin: bool, index: usize) -> String {
+    localized
+        .and_then(clean_screen_name)
+        .unwrap_or_else(|| fallback_screen_name(builtin, index))
+}
+
+/// [0.6.5 E9.4] Reads `NSScreen.localizedName` keyed by `NSScreenNumber` on the main
+/// thread (with the existing main-thread timeout); returns empty on failure or timeout so
+/// callers fall back cleanly to the old names.
+fn nsscreen_localized_names(
+    main: &dyn MainThread,
+) -> std::collections::HashMap<CGDirectDisplayID, String> {
+    run_on_main(main, MAIN_THREAD_TIMEOUT, || {
+        let mut names = std::collections::HashMap::new();
+        let Some(mtm) = MainThreadMarker::new() else {
+            return names;
+        };
+        let screens = NSScreen::screens(mtm);
+        let key = NSString::from_str("NSScreenNumber");
+        for screen in screens.iter() {
+            let desc = screen.deviceDescription();
+            let Some(val) = desc.objectForKey(&key) else {
+                continue;
+            };
+            let Ok(num) = val.downcast::<NSNumber>() else {
+                continue;
+            };
+            let id = num.unsignedIntValue() as CGDirectDisplayID;
+            let name = screen.localizedName().to_string();
+            if let Some(cleaned) = clean_screen_name(&name) {
+                names.insert(id, cleaned);
+            }
+        }
+        names
+    })
+    .unwrap_or_default()
+}
+
 impl Capture for MacCapture {
     fn monitors(&self) -> Result<Vec<MonitorInfo>, CaptureError> {
         let mut ids = [0 as CGDirectDisplayID; 32];
@@ -858,6 +1058,7 @@ impl Capture for MacCapture {
             )));
         }
         let main_id = CGMainDisplayID();
+        let localized = nsscreen_localized_names(&*self.main);
         let mut out = Vec::new();
         for (i, &id) in ids.iter().take(n as usize).enumerate() {
             let b = CGDisplayBounds(id);
@@ -870,12 +1071,11 @@ impl Capture for MacCapture {
             };
             out.push(MonitorInfo {
                 id,
-                // TODO(M7): NSScreen.localizedName (main thread only) for real names.
-                name: if CGDisplayIsBuiltin(id) {
-                    "Built-in display".into()
-                } else {
-                    format!("Display {}", i + 1)
-                },
+                name: resolve_screen_name(
+                    localized.get(&id).map(String::as_str),
+                    CGDisplayIsBuiltin(id),
+                    i,
+                ),
                 bounds: Rect::new(b.origin.x, b.origin.y, b.size.width, b.size.height),
                 pixels_per_unit: ppu,
                 ui_scale: ppu,
@@ -923,5 +1123,89 @@ impl Capture for MacCapture {
         let e = CGEvent::new(None)?;
         let p = CGEvent::location(Some(&e));
         Some(GlobalPoint::new(p.x, p.y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_half_point_click_is_not_rounded() {
+        let mut st = PointerState::default();
+        let moved = st.plan_move(GlobalPoint::new(100.5, 240.5));
+        assert_eq!(moved.point, (100.5, 240.5));
+        let ev = build_mouse_cgevent(moved).unwrap();
+        let loc = CGEvent::location(Some(&ev));
+        assert!((loc.x - 100.5).abs() < 1e-6);
+        assert!((loc.y - 240.5).abs() < 1e-6);
+
+        let now = std::time::Instant::now();
+        let down = st.plan_button(MouseButton::Left, true, now, DOUBLE_CLICK_INTERVAL);
+        assert_eq!(down.point, (100.5, 240.5));
+        let ev_down = build_mouse_cgevent(down).unwrap();
+        let loc_down = CGEvent::location(Some(&ev_down));
+        assert!((loc_down.x - 100.5).abs() < 1e-6);
+        assert!((loc_down.y - 240.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_move_with_the_left_button_held_is_a_drag() {
+        let mut st = PointerState::default();
+        let now = std::time::Instant::now();
+        st.plan_move(GlobalPoint::new(10.5, 20.5));
+        st.plan_button(MouseButton::Left, true, now, DOUBLE_CLICK_INTERVAL);
+        let drag = st.plan_move(GlobalPoint::new(50.5, 80.5));
+        assert_eq!(drag.event_type, CGEventType::LeftMouseDragged);
+        assert_eq!(drag.point, (50.5, 80.5));
+        let ev = build_mouse_cgevent(drag).unwrap();
+        assert_eq!(CGEvent::r#type(Some(&ev)), CGEventType::LeftMouseDragged);
+
+        st.plan_button(MouseButton::Left, false, now, DOUBLE_CLICK_INTERVAL);
+        let after = st.plan_move(GlobalPoint::new(60.0, 90.0));
+        assert_eq!(after.event_type, CGEventType::MouseMoved);
+    }
+
+    #[test]
+    fn a_second_click_soon_after_counts_as_a_double_click() {
+        let mut st = PointerState::default();
+        let t0 = std::time::Instant::now();
+        st.plan_move(GlobalPoint::new(200.5, 300.5));
+        let down1 = st.plan_button(MouseButton::Left, true, t0, DOUBLE_CLICK_INTERVAL);
+        assert_eq!(down1.click_state, Some(1));
+        st.plan_button(MouseButton::Left, false, t0, DOUBLE_CLICK_INTERVAL);
+
+        let t1 = t0 + Duration::from_millis(120);
+        let down2 = st.plan_button(MouseButton::Left, true, t1, DOUBLE_CLICK_INTERVAL);
+        assert_eq!(down2.click_state, Some(2));
+        let ev2 = build_mouse_cgevent(down2).unwrap();
+        assert_eq!(
+            CGEvent::integer_value_field(Some(&ev2), CGEventField::MouseEventClickState),
+            2
+        );
+        st.plan_button(MouseButton::Left, false, t1, DOUBLE_CLICK_INTERVAL);
+
+        // After the interval expires, click count resets to 1.
+        let t2 = t1 + Duration::from_secs(2);
+        let down3 = st.plan_button(MouseButton::Left, true, t2, DOUBLE_CLICK_INTERVAL);
+        assert_eq!(down3.click_state, Some(1));
+    }
+
+    #[test]
+    fn screen_name_falls_back_when_none() {
+        assert_eq!(resolve_screen_name(None, true, 0), "Built-in display");
+        assert_eq!(resolve_screen_name(None, false, 1), "Display 2");
+        assert_eq!(resolve_screen_name(Some("   \n\t "), false, 2), "Display 3");
+    }
+
+    #[test]
+    fn a_screen_name_is_cleaned_and_capped() {
+        assert_eq!(
+            resolve_screen_name(Some("Studio\x07 Display\nEvil"), false, 0),
+            "Studio DisplayEvil"
+        );
+        let long = "A".repeat(120);
+        let resolved = resolve_screen_name(Some(&long), false, 0);
+        assert_eq!(resolved.chars().count(), 64);
     }
 }

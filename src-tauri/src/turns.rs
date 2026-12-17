@@ -330,6 +330,8 @@ pub struct PendingApprovals(Mutex<HashMap<String, PendingCard>>);
 pub struct PendingCard {
     tx: tokio::sync::oneshot::Sender<Approval>,
     grantable: bool,
+    /// [0.6.5 E3.8b] Whether the card offered "Allow once with internet".
+    needs_internet: bool,
     /// [0.0.7 P6] What the window was sent, so a window that reloads while the card waits
     /// gets it again ([`pending_approvals`]); `seq` keeps the cards in the order they came.
     dto: ApprovalDto,
@@ -344,6 +346,7 @@ impl PendingCard {
         Self {
             tx,
             grantable: dto.card == policy::CardKind::Grantable,
+            needs_internet: dto.reason == policy::AskReason::NeedsInternet,
             dto,
             seq: CARD_SEQ.fetch_add(1, Ordering::Relaxed),
         }
@@ -405,6 +408,33 @@ pub fn cancel_all_pending(app: &AppHandle) {
     }
 }
 
+/// [0.6.5 E3.8b] Parse a decision string from the main window and downgrade answers that
+/// the pending card did not offer (`allowForChat` on once-only cards, `allowInternetOnce`
+/// on cards whose reason is not `needsInternet`).
+fn clamp_approval_for_card(
+    decision: &str,
+    note: Option<String>,
+    grantable: bool,
+    needs_internet: bool,
+) -> AppResult<Approval> {
+    let approval = match decision {
+        "allowOnce" => Approval::AllowOnce,
+        "allowForChat" => Approval::AllowForChat,
+        "allowInternetOnce" => Approval::AllowInternetOnce,
+        "deny" => Approval::Deny {
+            note: note.map(|n| n.chars().take(2000).collect()),
+        },
+        _ => return Err(AppError::bad_request("Unknown decision.")),
+    };
+    if approval == Approval::AllowForChat && !grantable {
+        return Ok(Approval::AllowOnce);
+    }
+    if approval == Approval::AllowInternetOnce && !needs_internet {
+        return Ok(Approval::AllowOnce);
+    }
+    Ok(approval)
+}
+
 /// Answers a card. Only the main window can call this, and only with an id Rust made.
 #[tauri::command]
 pub async fn resolve_approval(
@@ -413,25 +443,19 @@ pub async fn resolve_approval(
     decision: String,
     note: Option<String>,
 ) -> AppResult<()> {
-    let approval = match decision.as_str() {
-        "allowOnce" => Approval::AllowOnce,
-        "allowForChat" => Approval::AllowForChat,
-        "deny" => Approval::Deny {
-            note: note.map(|n| n.chars().take(2000).collect()),
-        },
-        _ => return Err(AppError::bad_request("Unknown decision.")),
-    };
+    // Validate decision text before removing the card so an unknown decision doesn't drop it.
+    if !matches!(
+        decision.as_str(),
+        "allowOnce" | "allowForChat" | "allowInternetOnce" | "deny"
+    ) {
+        return Err(AppError::bad_request("Unknown decision."));
+    }
     let pending = app.state::<PendingApprovals>();
     let card = pending.0.lock().ok().and_then(|mut m| m.remove(&id));
     match card {
         Some(card) => {
-            // A once-only card has no "for this chat" button: such an answer is a bug
-            // or forged, and counts as Allow once.
-            let approval = if approval == Approval::AllowForChat && !card.grantable {
-                Approval::AllowOnce
-            } else {
-                approval
-            };
+            let approval =
+                clamp_approval_for_card(&decision, note, card.grantable, card.needs_internet)?;
             let _ = card.tx.send(approval);
             Ok(())
         }
@@ -532,9 +556,12 @@ pub async fn ask_during_call(
         _ = tokio::time::sleep(timeout) => Approval::Cancelled,
     };
     drop(guard);
-    let allowed = matches!(answer, Approval::AllowOnce | Approval::AllowForChat);
+    let allowed = matches!(
+        answer,
+        Approval::AllowOnce | Approval::AllowForChat | Approval::AllowInternetOnce
+    );
     let (decision, decided_by, note) = match &answer {
-        Approval::AllowOnce | Approval::AllowForChat => {
+        Approval::AllowOnce | Approval::AllowForChat | Approval::AllowInternetOnce => {
             (store::AuditDecision::AllowOnce, "user", None)
         }
         Approval::Deny { note } => (store::AuditDecision::Denied, "user", note.clone()),
@@ -608,7 +635,10 @@ impl Approver for AppApprover {
         };
         drop(guard);
         // [0.0.7] Computer input the user just allowed on its card may step aside at once.
-        if matches!(answer, Approval::AllowOnce | Approval::AllowForChat) {
+        if matches!(
+            answer,
+            Approval::AllowOnce | Approval::AllowForChat | Approval::AllowInternetOnce
+        ) {
             crate::computer_cmd::card_approved(self.chat_id, &req.action);
         }
         if answer == Approval::AllowForChat && req.card == policy::CardKind::Grantable {
@@ -1330,7 +1360,15 @@ pub(crate) fn audit_entry(
     action: Option<&policy::Action>,
     duration_ms: u64,
 ) -> (&'static str, store::AuditEntry) {
-    let (mut label, mut audit_decision, note) = decision_name(decision);
+    let (mut label, mut audit_decision, mut note) = decision_name(decision);
+    // [0.6.5 E3.8b] A command the user allowed online once keeps decision `allow_once`
+    // (no schema migration), writes risk `internetallowed`, and records the note.
+    if matches!(decision, CallDecision::AllowedOnce)
+        && action.is_some_and(|a| a.risk == policy::Risk::InternetAllowed)
+    {
+        label = "allowed once with internet";
+        note = Some(crate::approvals::INTERNET_NOTE.to_string());
+    }
     // Skills and `run_subagent` never prompt (D11): record them as such, not as a grant.
     if audit_decision == store::AuditDecision::AllowedByGrant
         && action.is_some_and(|a| {
@@ -3872,5 +3910,118 @@ mod computer_failure_tests {
         assert_eq!(stopped.message, words::stopped_there("Gaming PC"));
         assert!(stopped.next_step.contains("Continue"));
         assert!(!stopped.next_step.contains("Settings → Endpoints"));
+    }
+}
+
+#[cfg(test)]
+mod internet_approval_tests {
+    use super::*;
+
+    #[test]
+    fn internet_answer_on_a_card_without_internet_is_allow_once() {
+        // On a NeedsInternet card, allowInternetOnce is accepted.
+        assert_eq!(
+            clamp_approval_for_card("allowInternetOnce", None, false, true).unwrap(),
+            Approval::AllowInternetOnce
+        );
+        // On a Normal/AlwaysAsk card (needs_internet == false), forged allowInternetOnce
+        // is downgraded to plain AllowOnce.
+        assert_eq!(
+            clamp_approval_for_card("allowInternetOnce", None, false, false).unwrap(),
+            Approval::AllowOnce
+        );
+        assert_eq!(
+            clamp_approval_for_card("allowInternetOnce", None, true, false).unwrap(),
+            Approval::AllowOnce
+        );
+        // allowForChat on a once-only internet card is still downgraded to AllowOnce.
+        assert_eq!(
+            clamp_approval_for_card("allowForChat", None, false, true).unwrap(),
+            Approval::AllowOnce
+        );
+    }
+
+    #[test]
+    fn the_audit_row_says_what_the_person_granted_not_what_the_model_asked() {
+        let make_action = |risk: policy::Risk| policy::Action {
+            server: "terminal".into(),
+            tool: "run_command".into(),
+            summary: "Run: curl https://example.com".into(),
+            preview: "$ curl https://example.com\nin /proj".into(),
+            scope: policy::Scope::Command {
+                program: "/usr/bin/curl".into(),
+                args: vec!["https://example.com".into()],
+                cwd: "/proj".into(),
+            },
+            risk,
+            read_only: false,
+            outbound: true,
+            keep_asking: None,
+            network: true,
+            hard_limit: None,
+            payload: Value::Null,
+        };
+        let args_with_internet = json!({ "command": "curl https://example.com", "internet": true });
+        let call = agent::history::CallRecord {
+            id: "c1".into(),
+            name: "run_command".into(),
+            arguments: args_with_internet.as_object().unwrap().clone(),
+            recovered: false,
+        };
+        let result = ResultRecord::synthetic(&call, CallStatus::Ok, Vec::new());
+
+        // 1. Model passed internet: true, user chose plain Allow once -> risk is
+        //    `needsinternet`, no internet note, arguments unchanged.
+        let (label_no, entry_no) = audit_entry(
+            1,
+            args_with_internet.clone(),
+            &result,
+            &CallDecision::AllowedOnce,
+            Some(&make_action(policy::Risk::NeedsInternet)),
+            50,
+        );
+        assert_eq!(label_no, "allowed once");
+        assert_eq!(entry_no.decision, store::AuditDecision::AllowOnce);
+        assert_eq!(entry_no.risk, "needsinternet");
+        assert_eq!(entry_no.note, None);
+        assert_eq!(entry_no.arguments, args_with_internet);
+
+        // 2. Model passed internet: true, user chose Allow once with internet -> risk is
+        //    `internetallowed`, INTERNET_NOTE set, label "allowed once with internet".
+        let (label_yes, entry_yes) = audit_entry(
+            1,
+            args_with_internet.clone(),
+            &result,
+            &CallDecision::AllowedOnce,
+            Some(&make_action(policy::Risk::InternetAllowed)),
+            50,
+        );
+        assert_eq!(label_yes, "allowed once with internet");
+        assert_eq!(entry_yes.decision, store::AuditDecision::AllowOnce);
+        assert_eq!(entry_yes.risk, "internetallowed");
+        assert_eq!(
+            entry_yes.note.as_deref(),
+            Some(crate::approvals::INTERNET_NOTE)
+        );
+        assert_eq!(entry_yes.arguments, args_with_internet);
+
+        // 3. Install list raised the card without `internet: true`, user chose Allow once
+        //    with internet -> still gets `internetallowed` and INTERNET_NOTE.
+        let args_install = json!({ "command": "npm install" });
+        let (label_inst, entry_inst) = audit_entry(
+            1,
+            args_install.clone(),
+            &result,
+            &CallDecision::AllowedOnce,
+            Some(&make_action(policy::Risk::InternetAllowed)),
+            50,
+        );
+        assert_eq!(label_inst, "allowed once with internet");
+        assert_eq!(entry_inst.risk, "internetallowed");
+        assert_eq!(
+            entry_inst.note.as_deref(),
+            Some(crate::approvals::INTERNET_NOTE)
+        );
+        assert_eq!(entry_inst.arguments, args_install);
     }
 }

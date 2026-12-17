@@ -85,6 +85,8 @@ mod updates;
 mod usage_cmd;
 // 0.3.0: Voice, speech from local voice models with its own llama-server.
 mod voice;
+// 0.6.5 E5: refusing loopback proxy and webview network sealing.
+mod webview_net;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -112,6 +114,20 @@ const UNTRACKED_WINDOWS: &[&str] = &[OVERLAY_WINDOW, overlay::INDICATOR_WINDOW];
 #[cfg(any(windows, test))]
 const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-breakpad --disable-crash-reporter";
 
+/// [0.6.5 E5.2] WebView2 browser arguments for every window. When the refusing proxy is
+/// running on `port`, routes HTTP/HTTPS through `127.0.0.1:<port>` and disables non-proxied
+/// WebRTC UDP so preview scripts cannot leak data. Every window receives the exact same
+/// string because they share one WebView2 environment.
+#[cfg(any(windows, test))]
+fn webview2_args(port: Option<u16>) -> String {
+    match port {
+        Some(p) => format!(
+            "{WEBVIEW2_ARGS} --proxy-server=http://127.0.0.1:{p} --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+        ),
+        None => WEBVIEW2_ARGS.to_string(),
+    }
+}
+
 /// Debug-only environment variable used by `e2e/smoke_windows.py` to pass
 /// `--remote-debugging-port` through WebView2's `AdditionalBrowserArguments` API.
 /// WebView2 Runtime 150+ ignores `WEBVIEW2_*` environment variables in elevated processes
@@ -120,16 +136,21 @@ const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScree
 const WINDOWS_SMOKE_CDP_PORT_ENV: &str = "HARNESSUI_WINDOWS_SMOKE_CDP_PORT";
 
 #[cfg(any(windows, test))]
-fn webview2_args_with_smoke_port(smoke_port: Option<&str>, allow_smoke_port: bool) -> String {
+fn webview2_args_with_smoke_port(
+    proxy_port: Option<u16>,
+    smoke_port: Option<&str>,
+    allow_smoke_port: bool,
+) -> String {
+    let base = webview2_args(proxy_port);
     if allow_smoke_port
         && let Some(port) = smoke_port
             .map(str::trim)
             .and_then(|s| s.parse::<u16>().ok())
             .filter(|&p| p > 0)
     {
-        return format!("{WEBVIEW2_ARGS} --remote-debugging-port={port}");
+        return format!("{base} --remote-debugging-port={port}");
     }
-    WEBVIEW2_ARGS.to_string()
+    base
 }
 
 /// File name of the app database inside the app data folder.
@@ -608,6 +629,11 @@ pub fn run() {
             // 0.6.5 Wave 5: idle model unload (D3.2) and incremental long chats (D6.2).
             models_cmd::keep_chat_model_awake,
             chat::get_messages_after,
+            // 0.6.5 Wave 6: confinement (E3), sealed previews (E5), and Retina clicks (E9).
+            toolset::get_terminal_confinement,
+            toolset::set_terminal_unconfined,
+            webview_net::preview_network_status,
+            computer_cmd::test_clicks,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -849,6 +875,11 @@ pub fn run() {
                     .ok()
                     .flatten()
                     .unwrap_or_default();
+            let unconfined: bool =
+                tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_UNCONFINED))
+                    .ok()
+                    .flatten()
+                    .unwrap_or(false);
             let identity: git_cmd::GitIdentity =
                 tauri::async_runtime::block_on(store.get_setting(git_cmd::IDENTITY))
                     .ok()
@@ -884,6 +915,7 @@ pub fn run() {
                 secrets.clone(),
                 skills.clone(),
                 pass_through,
+                unconfined,
                 identity,
                 checkpoints.clone(),
             ));
@@ -1020,7 +1052,10 @@ pub fn run() {
                 studio.resume_interrupted_with_mode(&sweep_mode).await;
                 finish_sweep(&sweeps_left, &clear_replaced_dir);
             });
-            create_windows(app)?;
+            // 0.6.5 E5: start the refusing loopback proxy before any webview window is built.
+            let webview_net = webview_net::WebviewNet::start();
+            app.manage(webview_net.clone());
+            create_windows(app, &webview_net)?;
             #[cfg(debug_assertions)]
             if std::env::var_os("HARNESS_TEST_CRASH").is_some() {
                 panic!("HARNESS_TEST_CRASH requested");
@@ -1145,7 +1180,10 @@ fn startup_background(dark: bool) -> (u8, u8, u8) {
     }
 }
 
-fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
+fn create_windows(
+    app: &mut tauri::App,
+    webview_net: &webview_net::WebviewNet,
+) -> tauri::Result<()> {
     let product_name = app
         .config()
         .product_name
@@ -1156,6 +1194,25 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
     let scan_gate = app
         .try_state::<Arc<connect::ConnectState>>()
         .map(|c| c.scan_gate().clone());
+    let proxy_port = webview_net.port();
+
+    // [0.6.5 E5.4] macOS 14+: set proxy on the default WKWebsiteDataStore before windows
+    // are created; WebRTC is disabled on the live main webview below and `mark_route_set`
+    // is called only if BOTH steps succeed.
+    #[cfg(target_os = "macos")]
+    let macos_proxy_ok =
+        proxy_port.is_some_and(webview_net::macos::configure_default_data_store_proxy);
+
+    // [0.6.5 E5.2] Windows: compute one shared argument string outside the loop so every
+    // window gets the exact same WebView2 environment arguments.
+    #[cfg(windows)]
+    let win_args = {
+        #[cfg(debug_assertions)]
+        let smoke_port = std::env::var(WINDOWS_SMOKE_CDP_PORT_ENV).ok();
+        #[cfg(not(debug_assertions))]
+        let smoke_port: Option<String> = None;
+        webview2_args_with_smoke_port(proxy_port, smoke_port.as_deref(), cfg!(debug_assertions))
+    };
 
     for config in &window_configs {
         // A frame inside the main window may load an artifact preview (artifacts.rs).
@@ -1180,15 +1237,16 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         }
         #[cfg(windows)]
         {
-            #[cfg(debug_assertions)]
-            let smoke_port = std::env::var(WINDOWS_SMOKE_CDP_PORT_ENV).ok();
-            #[cfg(not(debug_assertions))]
-            let smoke_port: Option<String> = None;
-            let args = webview2_args_with_smoke_port(smoke_port.as_deref(), cfg!(debug_assertions));
-            builder = builder.additional_browser_args(&args);
+            builder = builder.additional_browser_args(&win_args);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(port) = proxy_port {
+            builder = builder.proxy_url(webview_net::proxy_url_for(port));
         }
         let window = builder.build()?;
         if config.label == MAIN_WINDOW {
+            #[cfg(target_os = "macos")]
+            webview_net::macos::seal_main_window(&window, webview_net, macos_proxy_ok);
             let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
             let (r, g, b) = startup_background(dark);
             let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
@@ -1206,6 +1264,12 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         #[cfg(target_os = "linux")]
         let _ = &window;
     }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    if proxy_port.is_some() {
+        webview_net.mark_route_set();
+    }
+
     Ok(())
 }
 
@@ -1302,23 +1366,85 @@ mod tests {
         );
         let base = super::WEBVIEW2_ARGS;
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some("9222"), true),
+            super::webview2_args_with_smoke_port(None, Some("9222"), true),
             format!("{base} --remote-debugging-port=9222")
         );
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some(" 9333 "), true),
+            super::webview2_args_with_smoke_port(None, Some(" 9333 "), true),
             format!("{base} --remote-debugging-port=9333")
         );
         // Never applied in release builds or for invalid / zero ports.
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some("9222"), false),
+            super::webview2_args_with_smoke_port(None, Some("9222"), false),
             base
         );
-        assert_eq!(super::webview2_args_with_smoke_port(Some("0"), true), base);
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some("9222 --evil"), true),
+            super::webview2_args_with_smoke_port(None, Some("0"), true),
             base
         );
-        assert_eq!(super::webview2_args_with_smoke_port(None, true), base);
+        assert_eq!(
+            super::webview2_args_with_smoke_port(None, Some("9222 --evil"), true),
+            base
+        );
+        assert_eq!(super::webview2_args_with_smoke_port(None, None, true), base);
+    }
+
+    #[test]
+    fn webview2_arguments_carry_the_proxy_and_the_webrtc_rule() {
+        let args = super::webview2_args(Some(43210));
+        assert!(
+            args.contains("--proxy-server=http://127.0.0.1:43210"),
+            "{args}"
+        );
+        assert!(
+            args.contains("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"),
+            "{args}"
+        );
+    }
+
+    #[test]
+    fn webview2_arguments_keep_the_crash_and_smartscreen_switches() {
+        let args = super::webview2_args(Some(43210));
+        assert!(args.contains("msSmartScreenProtection"), "{args}");
+        assert!(args.contains("--disable-breakpad"), "{args}");
+        assert!(args.contains("--disable-crash-reporter"), "{args}");
+    }
+
+    #[test]
+    fn without_a_proxy_the_arguments_are_todays() {
+        assert_eq!(super::webview2_args(None), super::WEBVIEW2_ARGS);
+    }
+
+    #[test]
+    fn every_window_gets_the_same_arguments() {
+        // Every window shares one WebView2 environment, so `create_windows` computes
+        // `win_args` once before iterating over `window_configs` and applies it to every window.
+        let src = include_str!("lib.rs");
+        let fn_body = src
+            .split("fn create_windows(")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(test)]").next())
+            .unwrap();
+        let win_args_pos = fn_body
+            .find("let win_args =")
+            .expect("win_args before loop");
+        let loop_pos = fn_body
+            .find("for config in &window_configs")
+            .expect("window loop");
+        assert!(win_args_pos < loop_pos);
+        assert!(fn_body[loop_pos..].contains("additional_browser_args(&win_args)"));
+    }
+
+    #[test]
+    fn linux_windows_get_the_proxy_url() {
+        let url = crate::webview_net::proxy_url_for(41234);
+        assert_eq!(url.as_str(), "http://127.0.0.1:41234/");
+        let src = include_str!("lib.rs");
+        let fn_body = src
+            .split("fn create_windows(")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(test)]").next())
+            .unwrap();
+        assert!(fn_body.contains("builder.proxy_url(webview_net::proxy_url_for(port))"));
     }
 }

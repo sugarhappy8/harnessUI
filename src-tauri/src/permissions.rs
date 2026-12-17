@@ -169,6 +169,10 @@ fn forbidden_folders(app: &AppHandle) -> Vec<PathBuf> {
             .ok()
             .and_then(|d| reverse::layout::run_tmp_forbidden(&d)),
     )
+    // [0.6.5 E3.3] Benchmark verification parent under the system temporary folder.
+    .chain(std::iter::once(
+        crate::evals::workspace::private_parent_dir(),
+    ))
     .collect()
 }
 

@@ -5174,3 +5174,44 @@ export const IDLE_UNLOAD_WORDS = {
   composerIdleHint: "Send loads the model again before it answers, which takes a few seconds.",
 } as const;
 
+// 0.5.0 (E3.6, E3.9): confined terminal commands
+export const CONFINE = {
+  switchLabel: "Run terminal commands unconfined",
+  switchHelp:
+    "When this is off, a command can change files only in this chat's folders and the temporary folders, and goes online only when you allow it for that command. When it is on, commands can change any of your files and use the internet. Turn it on only for a tool that does not work confined.",
+  readsNote: "Confined commands can still read your files.",
+  notOnThisSystem:
+    "On this system terminal commands are not confined: they can change any of your files and use the internet.",
+  badge: "Unconfined",
+  badgeTitle: "Terminal commands can change any of your files and go online without asking.",
+  cardNote: "This command wants to go online. The permission is for this one command.",
+  allowWithInternet: "Allow once with internet",
+  allowNoInternet: "Allow once (no internet)",
+} as const;
+
+// 0.5.0 (E5.5): the Run scripts note
+export const RUN_SCRIPTS = {
+  /** The proxy runs and this system's web views use it. */
+  sealed:
+    "The model wrote this page after reading files, web pages or tool results in this chat, so its scripts are off. Scripts in a preview stay inside the app: the window has no way to reach the internet, so they cannot send anything out. Run the scripts if you trust what the model read.",
+  /** macOS 13, or a run where the app could not open its local port. */
+  open:
+    "The model wrote this page after reading files, web pages or tool results in this chat, so its scripts are off. A script in a preview cannot load anything or read your files, but it can connect to a server, and the server's name can carry a little data out. Run the scripts if you trust what the model read.",
+} as const;
+
+// 0.5.0 (E9.5): Settings → Computer use → Test the clicks
+export const CLICK_TEST = {
+  button: "Test the clicks",
+  help: "Shows the model five pictures with a red ring and asks it to click the centre. Only the pictures go to the model: the mouse does not move and nothing is clicked.",
+  askRemote: (service: string) =>
+    `The five test pictures will be sent to ${service}. They show a red ring on a plain background, nothing from your screen.`,
+  send: "Send",
+  cancel: "Cancel",
+  round: (n: number) => `Round ${n} of 5`,
+  noAnswer: "The model did not answer with a click.",
+  result: (hits: number, grid: string) => `${hits} of 5 rings hit using ${grid}.`,
+  better: (grid: string) => `With ${grid} it would hit more.`,
+  use: (model: string) => `Use this grid for ${model}`,
+} as const;
+
+
