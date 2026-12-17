@@ -319,6 +319,22 @@ impl Connection {
             .is_none_or(|info| info.capabilities.tools.is_some())
     }
 
+    /// Whether the server declared the `prompts` capability (0.6.5 C5.4a).
+    pub(crate) fn has_prompts(&self) -> bool {
+        self.service
+            .peer()
+            .peer_info()
+            .is_some_and(|info| info.capabilities.prompts.is_some())
+    }
+
+    /// Whether the server declared the `resources` capability (0.6.5 C5.4a).
+    pub(crate) fn has_resources(&self) -> bool {
+        self.service
+            .peer()
+            .peer_info()
+            .is_some_and(|info| info.capabilities.resources.is_some())
+    }
+
     /// Whether the server says it sends tool-list changes.
     pub(crate) fn announces_list_changes(&self) -> bool {
         self.service

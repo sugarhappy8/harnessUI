@@ -271,18 +271,72 @@ fn note_from(
     }
 }
 
-/// For `turns::run`: the task note for the turn that starts now (exactly what
-/// [`note_for_turn`] returns at this moment, often nothing), and the record that the turn
-/// started: what the user changed is not announced again, a paused task is active again,
-/// and the chat's memory of notes moves on.
-pub async fn begin_turn(app: &AppHandle, chat_id: i64) -> Option<String> {
+/// [0.6.5 D3.1] Stored content part type for a turn's task note. Never shown on screen,
+/// indexed for search, exported, or copied into the edit box.
+pub const APP_NOTE_PART_TYPE: &str = "appNote";
+
+/// Builds the stored JSON part for a task note (0.6.5 D3.1).
+pub fn app_note_part(text: &str) -> Value {
+    serde_json::json!({ "type": APP_NOTE_PART_TYPE, "text": text })
+}
+
+/// Returns the stored task note attached to a message's content array, if any (0.6.5 D3.1).
+pub fn stored_app_note(content: &Value) -> Option<String> {
+    content.as_array()?.iter().find_map(|p| {
+        (p.get("type").and_then(Value::as_str) == Some(APP_NOTE_PART_TYPE))
+            .then(|| p.get("text").and_then(Value::as_str))
+            .flatten()
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_owned)
+    })
+}
+
+/// For `turns::run` (0.6.5 D3.1): when a task note is due for `chat_id`, stores it on
+/// `user_message_id` as an `appNote` part (unless that message already has one) so later
+/// requests keep the exact same prefix for prompt caching. Returns the newly stored note text
+/// so `turns::assemble` can mirror it into its in-memory `path` before calling `history_of`;
+/// nothing is added to transient `input.app_notes`.
+pub async fn begin_turn(
+    app: &AppHandle,
+    chat_id: i64,
+    user_message_id: Option<store::MessageId>,
+) -> Option<String> {
     let state = app.try_state::<AppState>()?;
     let summary = summary_marker(&state.store, chat_id).await;
-    let (note, stored) = start_turn(&state.store, &when::MEMORY, chat_id, summary).await;
+    let (note, stored) = match user_message_id {
+        Some(mid) => store_turn_note(&state.store, &when::MEMORY, chat_id, mid, summary).await,
+        None => start_turn(&state.store, &when::MEMORY, chat_id, summary).await,
+    };
     if stored {
         changed(app, chat_id);
     }
     note
+}
+
+/// Stores a due task note on `message_id` unless `message_id` already carries an `appNote`
+/// part (e.g. regenerate or a retry after a crash). Returns the newly written note text and
+/// whether the stored task record changed.
+pub(crate) async fn store_turn_note(
+    store: &Store,
+    memory: &when::TurnMemory,
+    chat_id: i64,
+    message_id: store::MessageId,
+    summary: Option<i64>,
+) -> (Option<String>, bool) {
+    if let Ok(Some(msg)) = store.get_message(message_id).await
+        && stored_app_note(&msg.content).is_some()
+    {
+        return (None, false);
+    }
+    let (note, stored) = start_turn(store, memory, chat_id, summary).await;
+    let Some(text) = note else {
+        return (None, stored);
+    };
+    if let Err(e) = store.append_part(message_id, app_note_part(&text)).await {
+        tracing::debug!("could not store task note on message {message_id}: {e}");
+        return (None, stored);
+    }
+    (Some(text), stored)
 }
 
 /// The note, and whether the stored task changed. Updates `memory` for the chat.

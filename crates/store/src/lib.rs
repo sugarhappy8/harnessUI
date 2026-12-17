@@ -19,14 +19,19 @@ mod artifacts;
 mod audit;
 mod chats;
 mod config;
+pub mod copy;
 mod creations;
 mod error;
 mod gen_loras;
 mod gen_models;
 mod ids;
+mod library;
 mod models;
 mod outputs;
 mod pinned;
+mod projects;
+pub mod restore;
+pub mod restore_check;
 mod schema;
 pub mod secrets;
 mod sources;
@@ -34,7 +39,7 @@ mod tasks;
 mod tools;
 mod voice;
 
-pub use actor::{OpenOptions, Store, UpgradeCopy};
+pub use actor::{FreeBytesFn, OpenOptions, Store, UpgradeCopy};
 pub use artifacts::{
     Artifact, ArtifactAuthor, ArtifactId, ArtifactKind, ArtifactVersion, ArtifactVersionInfo,
     MAX_ARTIFACT_BYTES, MAX_ARTIFACT_TITLE_CHARS, MAX_ARTIFACT_VERSIONS, MAX_ARTIFACTS_PER_CHAT,
@@ -42,11 +47,12 @@ pub use artifacts::{
 };
 pub use audit::{
     AUDIT_CSV_COLUMNS, AuditDecision, AuditEntry, AuditQuery, AuditResult, AuditRow,
-    audit_rows_to_csv, audit_rows_to_jsonl,
+    KEEP_FINGERPRINT, MAX_AUDIT_ARGS_BYTES, MAX_AUDIT_STRING_CHARS, audit_rows_to_csv,
+    audit_rows_to_jsonl,
 };
 pub use chats::{
-    Chat, ChatPatch, ChatSummary, ListChats, Message, MessagePatch, MessageStatus, NewChat,
-    NewMessage, Role,
+    Chat, ChatPatch, ChatSummary, ListChats, Message, MessagePatch, MessageStatus, MessagesAfter,
+    NewChat, NewMessage, Role,
 };
 pub use config::{
     ApprovedFolder, McpServer, McpServerInput, McpToolPref, Provider, ProviderInput, Skill,
@@ -62,7 +68,12 @@ pub use gen_loras::{GenLora, LoraFileFormat, LoraSource, NewGenLora};
 pub use gen_models::{GenModel, GenSource, LicenseAcceptance, NewGenModel};
 pub use ids::{
     AttachmentId, AuditId, ChatId, DownloadId, FolderId, McpServerId, MessageId, ModelId,
-    ProviderId, SkillId, SummaryId, ToolCallId, double_option,
+    ProjectId, ProviderId, SkillId, SummaryId, ToolCallId, double_option,
+};
+pub use library::{
+    DEFAULT_LIBRARY_ID, DocLocation, FolderCounts, Library, LibraryChunkDetail, LibraryCounts,
+    LibraryDocKind, LibraryDocState, LibraryFileFilter, LibraryFileRow, LibraryFolder,
+    LibraryFtsHit, LibrarySkipReason, MAX_LIBRARY_FILES_PAGE, NewLibraryChunk, PendingLibraryDoc,
 };
 pub use models::{
     Download, DownloadPatch, DownloadStatus, ModelInput, ModelRecord, ModelSource, NewDownload,
@@ -71,7 +82,8 @@ pub use outputs::{
     MAX_LINE_CHARS, MAX_OUTPUT_BYTES, MAX_OUTPUTS_PER_CHAT, NewToolOutput, OutputLine,
     StoredToolOutput, ToolOutputInfo, output_lines,
 };
-pub use pinned::{MAX_PIN_CHARS, MAX_PINS_PER_CHAT, Pin, clean_pin_text};
+pub use pinned::{MAX_PIN_CHARS, MAX_PINS_PER_CHAT, Pin, PinScope, clean_pin_text};
+pub use projects::{MAX_PROJECT_NAME_CHARS, MAX_PROJECTS, Project, ProjectPatch};
 pub use schema::{MIGRATIONS, MigrationError};
 pub use secrets::{
     ChunkedSecretStore, KeychainSecretStore, MemorySecretStore, SecretError, SecretRef,
@@ -79,7 +91,7 @@ pub use secrets::{
 };
 pub use sources::{
     EXCERPT_FULL_NOTE, EXCERPT_GAP, MAX_EXCERPT_CHARS, MAX_SNIPPET_CHARS, MAX_SOURCE_TITLE_CHARS,
-    MAX_SOURCE_URL_CHARS, MAX_SOURCES_PER_CHAT, NewSource, Source, merge_text,
+    MAX_SOURCE_URL_CHARS, MAX_SOURCES_PER_CHAT, NewSource, Source, SourceKind, merge_text,
 };
 pub use tasks::{
     ChangedFile, FileChange, MAX_CHANGED_FILES, MAX_CHECKS, StepStatus, Task, TaskCheck, TaskNote,
@@ -90,3 +102,8 @@ pub use tools::{
     ToolCallStatus,
 };
 pub use voice::{ClipState, VoiceClipRow, VoiceFile, VoiceModelRow, VoiceRow, VoiceSource};
+
+/// Current SQLite schema version (`PRAGMA user_version`) after all shipped migrations.
+pub fn latest_schema_version() -> u32 {
+    MIGRATIONS.len() as u32
+}

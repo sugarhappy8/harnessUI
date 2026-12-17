@@ -37,7 +37,7 @@ use crate::toolset::mcp_secret_key;
 /// a change would keep every new chat on the old set without the user ever having decided
 /// against the new groups. Old saved choices under [`EARLIER_DEFAULT_TOOLS`] are simply no
 /// longer read. A chat with its own saved choice keeps it: its new groups start off.
-const DEFAULT_TOOLS: &str = "defaultChatTools3";
+pub(crate) const DEFAULT_TOOLS: &str = "defaultChatTools3";
 
 /// [0.0.7 P7] Built-in tools added to a group after the group first shipped: the tool,
 /// its group (server) and the version that added it. Later versions add a row.
@@ -732,6 +732,31 @@ pub(crate) async fn carry_added_tools(store: &store::Store, tools: &[mcp_host::R
             }
         }
     }
+    if let Ok(projects) = store.list_projects().await {
+        for project in projects {
+            let _one_at_a_time = PREFS_WRITES.lock().await;
+            let Ok(Some(fresh)) = store.get_project(project.id).await else {
+                continue;
+            };
+            let mut prefs = fresh.tool_prefs;
+            let Some(Value::Array(items)) = prefs.get_mut("enabled") else {
+                continue;
+            };
+            let mut list: Vec<String> = items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            if follow(&mut list) {
+                *items = list.into_iter().map(Value::String).collect();
+                if let Err(e) = store.set_project_tool_prefs(project.id, prefs).await {
+                    tracing::warn!(
+                        project = project.id.0,
+                        "could not switch on a new tool in project: {e}"
+                    );
+                }
+            }
+        }
+    }
     {
         // Read, changed and written back under the lock `set_chat_tools` writes it under.
         let _one_at_a_time = PREFS_WRITES.lock().await;
@@ -794,6 +819,23 @@ async fn carry_tool_choices(
                 chat = summary.id.0,
                 "could not keep a renamed server's tools on: {e}"
             );
+        }
+    }
+    if let Ok(projects) = store.list_projects().await {
+        for project in projects {
+            let _one_at_a_time = PREFS_WRITES.lock().await;
+            let Ok(Some(fresh)) = store.get_project(project.id).await else {
+                continue;
+            };
+            let mut prefs = fresh.tool_prefs;
+            if rename_tools_in_chat(&mut prefs, renamed, owners, &mut off)
+                && let Err(e) = store.set_project_tool_prefs(project.id, prefs).await
+            {
+                tracing::warn!(
+                    project = project.id.0,
+                    "could not keep a renamed server's tools on in project: {e}"
+                );
+            }
         }
     }
     if let Ok(Some(mut last)) = store.get_setting::<Vec<String>>(DEFAULT_TOOLS).await {
@@ -1875,6 +1917,142 @@ pub async fn list_tool_titles(state: State<'_, AppState>) -> AppResult<Vec<ToolT
     Ok(titled(&state.host.tools()))
 }
 
+/// [0.6.5 C5.2] Registered switchable tool names (never companion servers), with no chat.
+pub(crate) fn tool_switches_of(host: &mcp_host::Host) -> Vec<String> {
+    let builtin_servers = crate::tool_catalog::builtin_servers(host);
+    host.tools()
+        .into_iter()
+        .filter(|t| {
+            let builtin = builtin_servers.contains(&t.server);
+            !(builtin && crate::tool_select::COMPANION_SERVERS.contains(&t.server.as_str()))
+        })
+        .map(|t| t.exposed)
+        .collect()
+}
+
+/// [0.6.5 C5.2] Switchable tools for the Saved prompts editor, with no chat.
+pub(crate) async fn prompt_tool_list(state: &AppState) -> Vec<ToolDto> {
+    tool_list(state, &Selection::NoChat)
+        .await
+        .into_iter()
+        .filter(|(_, dto)| !dto.companion)
+        .map(|(_, dto)| dto)
+        .collect()
+}
+
+/// [0.6.5 C5.2] Sets only one newly created chat's `tool_prefs.enabled` (filtered through
+/// `user_switches`), without ever changing `DEFAULT_TOOLS` or any project default.
+pub(crate) async fn set_new_chat_tools_in(
+    store: &store::Store,
+    host: &mcp_host::Host,
+    chat_id: store::ChatId,
+    enabled: &[String],
+) -> AppResult<()> {
+    let filtered = user_switches(
+        enabled.to_vec(),
+        &host.tools(),
+        &crate::tool_catalog::builtin_servers(host),
+    );
+    let _one_at_a_time = PREFS_WRITES.lock().await;
+    let chat = store
+        .get_chat(chat_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("chat"))?;
+    let mut prefs: crate::turns::ChatTools =
+        serde_json::from_value(chat.tool_prefs.clone()).unwrap_or_default();
+    prefs.enabled = Some(filtered);
+    let value = serde_json::to_value(&prefs).map_err(AppError::internal)?;
+    if value == chat.tool_prefs {
+        return Ok(());
+    }
+    store
+        .update_chat(
+            chat_id,
+            store::ChatPatch {
+                tool_prefs: Some(value),
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(())
+}
+
+/// [0.6.5 C3.3b] Writes a project's default `tool_prefs.enabled` under `PREFS_WRITES`.
+async fn write_project_enabled_tools(
+    state: &AppState,
+    project_id: store::ProjectId,
+    enabled: Vec<String>,
+) -> AppResult<()> {
+    let _one_at_a_time = PREFS_WRITES.lock().await;
+    let project = state
+        .store
+        .get_project(project_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("project"))?;
+    let mut prefs: crate::turns::ChatTools =
+        serde_json::from_value(project.tool_prefs.clone()).unwrap_or_default();
+    prefs.enabled = Some(enabled);
+    let value = serde_json::to_value(&prefs).map_err(AppError::internal)?;
+    state
+        .store
+        .set_project_tool_prefs(project_id, value)
+        .await?;
+    Ok(())
+}
+
+/// [0.6.5 C3.3b] Tools list for a project's default tool choices (Edit project dialog).
+#[tauri::command]
+pub async fn list_project_tools(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    project_id: store::ProjectId,
+) -> AppResult<Vec<ToolDto>> {
+    crate::commands::only_main_window(window.label())?;
+    let project = state
+        .store
+        .get_project(project_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("project"))?;
+    let prefs: crate::turns::ChatTools =
+        serde_json::from_value(project.tool_prefs.clone()).unwrap_or_default();
+    let last_choice: Option<Vec<String>> =
+        state.store.get_setting(DEFAULT_TOOLS).await.ok().flatten();
+    let no_browser = crate::browser_cmd::unavailable_reason();
+    let selection = Selection::for_chat(
+        prefs.enabled.as_deref(),
+        last_choice.as_deref(),
+        no_browser.is_none(),
+        None,
+    );
+    let mut list = tool_list(&state, &selection).await;
+    for (_, dto) in &mut list {
+        if dto.server == BROWSER_SERVER
+            && let Some(reason) = no_browser.as_deref()
+        {
+            dto.mark_unavailable(reason);
+        }
+    }
+    Ok(list.into_iter().map(|(_, d)| d).collect())
+}
+
+/// [0.6.5 C3.3b] Sets a project's default tools for new chats; does not change `DEFAULT_TOOLS`
+/// or existing chats in the project.
+#[tauri::command]
+pub async fn set_project_tools(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    project_id: store::ProjectId,
+    enabled: Vec<String>,
+) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    let filtered = user_switches(
+        enabled,
+        &state.host.tools(),
+        &crate::tool_catalog::builtin_servers(&state.host),
+    );
+    write_project_enabled_tools(&state, project_id, filtered).await
+}
+
 #[tauri::command]
 pub async fn set_chat_tools(
     state: State<'_, AppState>,
@@ -1886,12 +2064,18 @@ pub async fn set_chat_tools(
         &state.host.tools(),
         &crate::tool_catalog::builtin_servers(&state.host),
     );
-    if state.store.get_chat(chat_id).await?.is_none() {
-        return Err(AppError::not_found("chat"));
-    }
-    // The last choice becomes the default for new chats (9.3). Under the lock every
-    // read-change-write of the stored choices takes (`carry_added_tools` changes this one).
-    {
+    let chat = state
+        .store
+        .get_chat(chat_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("chat"))?;
+    // [0.6.5 C3.3b] In a project's chat, changing tools updates the project's default for its
+    // new chats rather than the global DEFAULT_TOOLS used by chats outside projects.
+    if let Some(project_id) = chat.project_id {
+        write_project_enabled_tools(&state, project_id, enabled.clone()).await?;
+    } else {
+        // The last choice becomes the default for new chats (9.3). Under the lock every
+        // read-change-write of the stored choices takes (`carry_added_tools` changes this one).
         let _one_at_a_time = PREFS_WRITES.lock().await;
         state.store.set_setting(DEFAULT_TOOLS, &enabled).await?;
     }

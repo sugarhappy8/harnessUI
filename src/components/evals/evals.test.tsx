@@ -338,8 +338,8 @@ describe("model names with hidden and right-to-left characters", () => {
     await act(async () => {
       render(<ModelCheck />);
     });
-    const select = screen.getByRole("combobox") as HTMLSelectElement;
-    expect(select.options[0]!.textContent).toBe(`${SHOWN} (loaded)`);
+    const select = screen.getByRole("combobox");
+    expect(select.textContent).toBe(`${SHOWN} (loaded)`);
     expect(screen.getByText(`${SHOWN} (cpu)`).tagName).toBe("BDI");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Check this model" }));
@@ -360,10 +360,12 @@ describe("model names with hidden and right-to-left characters", () => {
     await act(async () => {
       render(<Benchmarks />);
     });
-    const runs = screen.getByLabelText("Run") as HTMLSelectElement;
-    expect([...runs.options].map((o) => o.textContent).join("\n")).toContain(`${SHOWN} (cpu)`);
-    const model = document.getElementById("bench-model") as HTMLSelectElement;
-    expect(model.options[0]!.textContent).toBe(`${SHOWN} (loaded)`);
+    const runs = screen.getByRole("combobox", { name: "Run" });
+    fireEvent.pointerDown(runs, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(screen.getAllByRole("option").map((o) => o.textContent).join("\n")).toContain(`${SHOWN} (cpu)`);
+    fireEvent.keyDown(runs, { key: "Escape" });
+    const model = document.getElementById("bench-model")!;
+    expect(model.textContent).toBe(`${SHOWN} (loaded)`);
     // Only the option's value (the model's reference, never shown) keeps the name as it is.
     expect(document.body.textContent).not.toMatch(/[\u202E\u200B]/);
   });

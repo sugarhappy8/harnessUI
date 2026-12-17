@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayGroup, formatBytes, formatCount, formatEta, formatParams } from "./format";
+import { chatGroup, dayGroup, formatBytes, formatCount, formatEta, formatParams } from "./format";
 
 describe("format", () => {
   it("formats sizes in decimal units", () => {
@@ -41,5 +41,11 @@ describe("dayGroup", () => {
     expect(dayGroup(at(2026, 0, 15, 12), now)).toBe("January");
     expect(dayGroup(at(2025, 11, 20, 12), now)).toBe("December 2025");
     expect(dayGroup(at(2024, 2, 3, 12), now)).toBe("March 2024");
+  });
+
+  it("puts a pinned chat under Pinned", () => {
+    expect(chatGroup({ updatedAt: at(2024, 2, 3, 12), pinnedAt: now }, now)).toBe("Pinned");
+    expect(chatGroup({ updatedAt: at(2026, 10, 11, 0), pinnedAt: null }, now)).toBe("Today");
+    expect(chatGroup({ updatedAt: at(2026, 9, 31, 23) }, now)).toBe("October");
   });
 });

@@ -133,7 +133,7 @@ export function opensView(): RepoView {
   };
 }
 
-/** A picture model, as "Show all GGUF repositories" lists one: not for chat, whatever the version. */
+/** A picture model, as "Show every GGUF repository" lists one: not for chat, whatever the version. */
 export const PICTURE_REPO = "city96/FLUX.1-dev-gguf";
 
 export function pictureView(): RepoView {

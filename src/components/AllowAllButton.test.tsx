@@ -282,4 +282,45 @@ describe("ApprovalModeMenu", () => {
     const fullBtn = screen.getByRole("button", { name: "Full access" });
     expect(fullBtn.textContent).toContain("Full access");
   });
+
+  it("shows Unconfined in red while commands run unconfined", async () => {
+    const { useTerminalConfinement } = await import("../store/terminalConfinement");
+    useTerminalConfinement.setState({ available: true, unconfined: false, loaded: true });
+    await show();
+    expect(document.querySelector("[data-unconfined-badge]")).toBeNull();
+
+    await act(async () => {
+      useTerminalConfinement.getState().apply({ available: true, unconfined: true });
+    });
+    const badge = document.querySelector("[data-unconfined-badge]") as HTMLElement;
+    expect(badge).toBeTruthy();
+    expect(badge.textContent).toContain("Unconfined");
+    expect(badge.className).toContain("text-danger");
+    expect(badge.className).toContain("bg-danger/10");
+    expect(badge.getAttribute("aria-label")).toBe("Unconfined");
+    expect(badge.getAttribute("data-tip")).toContain("change any of your files");
+
+    await act(async () => {
+      useTerminalConfinement.getState().apply({ available: true, unconfined: false });
+    });
+    expect(document.querySelector("[data-unconfined-badge]")).toBeNull();
+  });
+
+  it("keeps the mark at a narrow width", async () => {
+    const { useTerminalConfinement } = await import("../store/terminalConfinement");
+    useTerminalConfinement.setState({ available: true, unconfined: true, loaded: true });
+    await act(async () => {
+      render(<ApprovalModeMenu chatId={CHAT} compact />);
+    });
+    const badge = document.querySelector("[data-unconfined-badge]") as HTMLElement;
+    expect(badge).toBeTruthy();
+    expect(badge.className).toContain("text-danger");
+    expect(badge.getAttribute("aria-label")).toBe("Unconfined");
+    expect(badge.getAttribute("data-tip")).toBeTruthy();
+    // Icon stays visible; word collapses at narrow width when compact.
+    expect(badge.querySelector("svg")).toBeTruthy();
+    expect(badge.querySelector("span")?.className ?? "").toContain("hidden");
+    useTerminalConfinement.setState({ available: false, unconfined: false, loaded: false });
+  });
 });
+

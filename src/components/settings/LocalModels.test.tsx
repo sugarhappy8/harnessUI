@@ -84,12 +84,20 @@ async function show(settings: LocalModelSettings, backends = BACKENDS) {
 }
 
 function options(label: string): string[] {
-  return [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.textContent ?? "");
+  const box = screen.getByRole("combobox", { name: label });
+  fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const labels = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+  fireEvent.keyDown(box, { key: "Escape" });
+  return labels;
 }
 
 async function choose(label: string, value: string) {
+  const box = screen.getByRole("combobox", { name: label });
+  fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const opt = document.querySelector(`[role="option"][data-value="${value}"]`);
+  if (!opt) throw new Error(`Option ${value} not found for ${label}`);
   await act(async () => {
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(opt);
   });
 }
 
@@ -109,7 +117,7 @@ describe("Settings → Local models: defaults for all models", () => {
       "AMD graphics card (ROCm) (not available)",
       "Processor only (slower)",
     ]);
-    expect((screen.getByLabelText("How much it can remember") as HTMLSelectElement).value).toBe("auto");
+    expect(screen.getByRole("combobox", { name: "How much it can remember" }).getAttribute("data-value")).toBe("auto");
     expect(options("How much it can remember")).toContain("32,768 tokens, about 24,000 words");
     expect(options("Use the graphics card")).toEqual(["All of it", "As much as fits", "Don't use it"]);
     expect(options("Which graphics card")).toEqual([
@@ -142,7 +150,7 @@ describe("Settings → Local models: defaults for all models", () => {
   // (by a later release, say) is kept when another default changes.
   it("has no Faster replies row, and keeps what it was sent for it", async () => {
     await show(defaults({ fasterReplies: true }));
-    expect(screen.queryByLabelText("Faster replies")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Faster replies" })).toBeNull();
     expect(document.body.textContent ?? "").not.toContain("Faster replies");
     await choose("Save memory", "on");
     expect(ipcMock.setLocalModelSettings).toHaveBeenLastCalledWith(defaults({ fasterReplies: true, saveMemory: true }));
@@ -163,7 +171,7 @@ describe("Settings → Local models: defaults for all models", () => {
   it("says Use Apple graphics on a Mac", async () => {
     Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
     await show(defaults());
-    expect(screen.getByLabelText("Use Apple graphics")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Use Apple graphics" })).toBeTruthy();
   });
 
   it("hides Measure each engine when fewer than two graphics engines are usable", async () => {
@@ -196,5 +204,13 @@ describe("Settings → Local models: defaults for all models", () => {
       fireEvent.click(screen.getByRole("button", { name: "Use ROCm" }));
     });
     expect(ipcMock.setLocalModelSettings).toHaveBeenCalledWith(defaults({ backend: "rocm" }));
+  });
+
+  it("D3.2: renders Unload when not in use and saves the chosen idle minutes", async () => {
+    await show(defaults({ unloadAfterMinutes: 0 }));
+    const select = screen.getByRole("combobox", { name: "Unload when not in use" });
+    expect(select.getAttribute("data-value")).toBe("0");
+    await choose("Unload when not in use", "15");
+    expect(ipcMock.setLocalModelSettings).toHaveBeenCalledWith(defaults({ unloadAfterMinutes: 15 }));
   });
 });

@@ -23,6 +23,10 @@ pub struct Children {
     /// 0.4.0 speaking instead of typing: the dictation engine's llama-server pid, in a slot
     /// of its own beside the chat model's and the voice engine's.
     dictate: Mutex<Option<u32>>,
+    /// 0.6.5 C1: the library embedding engine's llama-server pid.
+    library_embed: Mutex<Option<u32>>,
+    /// 0.6.5 C1.10: the library reranking engine's llama-server pid.
+    library_rerank: Mutex<Option<u32>>,
 }
 
 impl Children {
@@ -64,6 +68,8 @@ impl Children {
             tracked: Mutex::new(None),
             voice: Mutex::new(None),
             dictate: Mutex::new(None),
+            library_embed: Mutex::new(None),
+            library_rerank: Mutex::new(None),
         }
     }
 
@@ -162,6 +168,33 @@ pub fn untrack_dictate(app: &AppHandle, pid: u32) {
     }
 }
 
+/// 0.6.5 C1: records a library engine's running llama-server (embed or rerank) in its own slot.
+pub fn track_library(
+    app: &AppHandle,
+    role: crate::library::engine::LibraryRole,
+    pid: u32,
+    exe: &Path,
+) {
+    if let Some(children) = app.try_state::<Children>() {
+        let slot = match role {
+            crate::library::engine::LibraryRole::Embed => &children.library_embed,
+            crate::library::engine::LibraryRole::Rerank => &children.library_rerank,
+        };
+        children.track_in(slot, pid, exe);
+    }
+}
+
+/// 0.6.5 C1: forgets a library engine's llama-server `pid` once it has stopped.
+pub fn untrack_library(app: &AppHandle, role: crate::library::engine::LibraryRole, pid: u32) {
+    if let Some(children) = app.try_state::<Children>() {
+        let slot = match role {
+            crate::library::engine::LibraryRole::Embed => &children.library_embed,
+            crate::library::engine::LibraryRole::Rerank => &children.library_rerank,
+        };
+        children.untrack_in(slot, pid);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +206,8 @@ mod tests {
             tracked: Mutex::new(None),
             voice: Mutex::new(None),
             dictate: Mutex::new(None),
+            library_embed: Mutex::new(None),
+            library_rerank: Mutex::new(None),
         }
     }
 
@@ -241,6 +276,19 @@ mod tests {
         assert_eq!(recorded(&c), [DICTATE + 10]);
         c.untrack_in(&c.dictate, DICTATE + 10);
         assert_eq!(recorded(&c), Vec::<u32>::new());
+
+        // 0.6.5 C1: library embed and rerank each have their own crash-registry slot.
+        const LIB_EMBED: u32 = 4_000_200;
+        const LIB_RERANK: u32 = 4_000_300;
+        c.track_in(&c.tracked, CHAT, exe);
+        c.track_in(&c.library_embed, LIB_EMBED, exe);
+        c.track_in(&c.library_rerank, LIB_RERANK, exe);
+        assert_eq!(recorded(&c), [CHAT, LIB_EMBED, LIB_RERANK]);
+        c.untrack_in(&c.library_embed, LIB_EMBED);
+        assert_eq!(recorded(&c), [CHAT, LIB_RERANK]);
+        c.untrack_in(&c.library_rerank, LIB_RERANK);
+        c.untrack_in(&c.tracked, CHAT);
+        assert_eq!(recorded(&c), Vec::<u32>::new());
     }
 
     /// The chat model's own functions keep to the chat model's slot.
@@ -254,12 +302,16 @@ mod tests {
             assert!(body.contains("children.tracked"), "{start}");
             assert!(!body.contains("voice"), "{start}");
             assert!(!body.contains("dictate"), "{start}");
+            assert!(!body.contains("library_embed"), "{start}");
+            assert!(!body.contains("library_rerank"), "{start}");
         }
         for (start, slot) in [
             ("pub fn track_voice(", "&children.voice"),
             ("pub fn untrack_voice(", "&children.voice"),
             ("pub fn track_dictate(", "&children.dictate"),
             ("pub fn untrack_dictate(", "&children.dictate"),
+            ("pub fn track_library(", "&children.library_embed"),
+            ("pub fn untrack_library(", "&children.library_embed"),
         ] {
             let body = &source[source.find(start).expect(start)..];
             let body = &body[..body.find("\n}\n").expect("the end of the function")];

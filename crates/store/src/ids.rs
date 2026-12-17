@@ -88,6 +88,10 @@ id_type!(
     /// Id of a row in `approved_folders`.
     FolderId
 );
+id_type!(
+    /// Id of a row in `projects`.
+    ProjectId
+);
 
 /// Declares a fieldless enum stored in SQLite as fixed lowercase text.
 macro_rules! sql_enum {

@@ -1098,7 +1098,16 @@ pub(crate) async fn reference(store: &store::Store, folder: &Path, id: &str) -> 
 /// touched; anything else in the Voice folder stays, and so does one whose reference was
 /// written in the last [`ORPHAN_QUIET`] ([`written_lately`]). Returns how many were swept;
 /// only that count is logged.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -> usize {
+    sweep_orphans_with_mode(store, default_folder, &crate::set_aside::SweepMode::Delete).await
+}
+
+pub(crate) async fn sweep_orphans_with_mode(
+    store: &store::Store,
+    default_folder: &Path,
+    mode: &crate::set_aside::SweepMode,
+) -> usize {
     let folder = super::clips::voice_folder(store, default_folder).await;
     let owned: std::collections::BTreeSet<String> = match store.voices().await {
         Ok(rows) => rows.into_iter().map(|row| row.id).collect(),
@@ -1108,6 +1117,8 @@ pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -
         }
     };
     let voices = folder.join(VOICES_FOLDER);
+    let root = folder.clone();
+    let mode = mode.clone();
     let swept = tokio::task::spawn_blocking(move || {
         let Ok(entries) = std::fs::read_dir(&voices) else {
             return 0;
@@ -1123,7 +1134,12 @@ pub(crate) async fn sweep_orphans(store: &store::Store, default_folder: &Path) -
                 && !written_lately(&entry.path(), now)
         });
         orphans
-            .filter(|entry| remove_voice_files(&entry.path()).is_ok())
+            .filter(|entry| match &mode {
+                crate::set_aside::SweepMode::Delete => remove_voice_files(&entry.path()).is_ok(),
+                crate::set_aside::SweepMode::SetAside(name) => {
+                    crate::set_aside::move_aside(&entry.path(), &root, name).is_ok()
+                }
+            })
             .count()
     })
     .await

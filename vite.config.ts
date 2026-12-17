@@ -45,6 +45,7 @@ export default defineConfig({
       "src/lib/testing/enforceTrustedTypesSetup.ts",
       "src/lib/testing/asyncWaitSetup.ts",
       "src/lib/testing/composerTipSetup.ts",
+      "src/lib/testing/radixJsdomSetup.ts",
     ],
   },
 });

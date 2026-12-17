@@ -40,6 +40,7 @@ impl EchoHost {
             queue: 0,
             can_load: None,
             addrs: vec![],
+            relay: None,
         });
         let (stop_tx, _) = watch::channel(0u64);
         Self {

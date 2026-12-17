@@ -5,6 +5,7 @@ import * as ipc from "../../lib/ipc";
 import type { ModelOption, Provider } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { visiblePath } from "../FolderChip";
+import { SelectField } from "../ui/SelectField";
 import type { EvalProgress } from "./types";
 
 /** Clicks on the start button are ignored for this long after the dialog opens. */
@@ -105,19 +106,18 @@ export function ModelSelect(props: {
     return <p className="text-sm text-fg-muted">Load a local model or add an endpoint first.</p>;
   }
   return (
-    <select
+    <SelectField
       id={props.id}
-      value={props.value ?? ""}
+      label="Model"
+      hideLabel
+      value={props.value}
       disabled={props.disabled}
-      onChange={(e) => props.onChange(e.target.value)}
-      className="min-w-0 rounded-md border border-border bg-bg px-2 py-1 text-sm"
-    >
-      {props.options.map((o) => (
-        <option key={o.ref} value={o.ref}>
-          {o.source === "local" ? `${visiblePath(o.label)} (loaded)` : visiblePath(o.label)}
-        </option>
-      ))}
-    </select>
+      options={props.options.map((o) => ({
+        value: o.ref,
+        label: o.source === "local" ? `${visiblePath(o.label)} (loaded)` : visiblePath(o.label),
+      }))}
+      onChange={props.onChange}
+    />
   );
 }
 

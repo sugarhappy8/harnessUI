@@ -556,6 +556,22 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        server: "library",
+        label: "Library",
+        strong: &[
+            "my documents",
+            "my files",
+            "my notes",
+            "my folder",
+            "my library",
+            "my pdfs",
+            "my papers",
+        ],
+        weak: &[
+            "document", "notes", "pdf", "contract", "report", "paper", "folder",
+        ],
+    },
+    Group {
         server: "outputs",
         label: "Stored output",
         strong: &[],
@@ -1434,6 +1450,33 @@ pub const ENTRIES: &[Entry] = &[
             r#"{"input_path": "app", "source_paths": ["main.js"]}"#,
         ],
     },
+    Entry {
+        name: "search_library",
+        group: "library",
+        purpose: "Search the user's local document library by meaning and keywords, returning numbered passages to cite as [n].",
+        keywords: &[
+            "library",
+            "documents",
+            "files",
+            "notes",
+            "pdf",
+            "docx",
+            "search",
+            "find",
+        ],
+        rank: 1,
+        examples: &[r#"{"query": "notice period in my contract"}"#],
+    },
+    Entry {
+        name: "read_passage",
+        group: "library",
+        purpose: "Read neighbouring passages immediately before or after a cited library source [n] from the same document.",
+        keywords: &[
+            "passage", "more", "context", "before", "after", "library", "source",
+        ],
+        rank: 2,
+        examples: &[r#"{"n": 2, "direction": "after"}"#],
+    },
 ];
 
 /// The entry of a built-in tool.
@@ -1745,6 +1788,7 @@ pub(crate) mod tests {
         host.add_builtin(Arc::new(tools::SkillsServer::new()));
         host.add_builtin(Arc::new(crate::subagent::SubagentsServer));
         host.add_builtin(Arc::new(crate::outside_agent::listing_both()));
+        host.add_builtin(Arc::new(crate::library::server::LibraryServer::fake()));
         host.add_builtin(Arc::new(crate::tool_select::ToolFinderServer));
         host.add_builtin(Arc::new(browser::BrowserServer::new(
             browser::BrowserConfig::new(std::env::temp_dir().join("catalog-test-profile")),

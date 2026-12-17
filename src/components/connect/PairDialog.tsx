@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Dialog } from "radix-ui";
-import { Camera, Hash, Monitor, QrCode, RefreshCw, X } from "lucide-react";
+import { Camera, Check, ClipboardPaste, Copy, Hash, Monitor, QrCode, RefreshCw, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type {
   ConnectPairReason,
@@ -12,17 +13,24 @@ import { CONNECT } from "../../lib/words";
 import { useConnect } from "../../store/connect";
 import { QrPicture } from "./QrPicture";
 import { ScanCamera } from "./ScanCamera";
+import { formatShortDeviceId, relayArgsFromUrl } from "./relayHelpers";
 import { FOCUS_RING } from "../ui/styles";
 
 type Mode = "choose" | "show" | "join";
-type JoinTab = "scan" | "type";
+type JoinTab = "scan" | "type" | "paste";
 
-export function pairRefusalWords(reason: ConnectPairReason | null | undefined, name?: string | null): string {
+const QR_TEXT_MAX = 311;
+
+export function pairRefusalWords(
+  reason: ConnectPairReason | null | undefined,
+  name?: string | null,
+  fromPaste = false,
+): string {
   switch (reason) {
     case "expired":
       return CONNECT.refusalExpired;
     case "wrong":
-      return CONNECT.refusalWrong;
+      return fromPaste ? CONNECT.pasteNotOurs : CONNECT.refusalWrong;
     case "used":
       return CONNECT.refusalUsed;
     case "declined":
@@ -43,6 +51,8 @@ export function pairRefusalWords(reason: ConnectPairReason | null | undefined, n
       return CONNECT.tooManyComputers;
     case "keychain":
       return CONNECT.pairKeychain;
+    case "relay_needed":
+      return CONNECT.relayNeededPrompt;
     default:
       return CONNECT.refusalUnreachable;
   }
@@ -56,11 +66,13 @@ function formatCountdown(secsLeft: number): string {
 }
 
 /**
- * Guided pairing dialog opened from Settings → My computers (CN1.11a).
- * Fits 720×480 without scrolling by laying out the QR picture beside its text below 600 px height.
+ * Guided pairing dialog opened from Settings → My computers (CN1.11a, CN2.11).
+ * Responsive at 720×480: scrollable body keeping QR >= 280 px and buttons in footer.
  */
 export function PairDialog() {
   const open = useConnect((s) => s.pairDialogOpen);
+  const status = useConnect((s) => s.status);
+  const setRelay = useConnect((s) => s.setRelay);
   const closeDialog = useConnect((s) => s.closePairDialog);
   const pushResult = useConnect((s) => s.pairResult);
   const clearPairResult = useConnect((s) => s.clearPairResult);
@@ -70,17 +82,33 @@ export function PairDialog() {
   const [windowData, setWindowData] = useState<PairWindowDto | null>(null);
   const [windowError, setWindowError] = useState<string | null>(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [idCopied, setIdCopied] = useState(false);
 
-  // Type-the-numbers state
+  // Type-the-numbers & Paste-the-code state
   const [nearby, setNearby] = useState<NearbyPairComputerDto[]>([]);
   const [loadingNearby, setLoadingNearby] = useState(false);
   const [selectedId, setSelectedId] = useState<string>("");
   const [codeInput, setCodeInput] = useState("");
+  const [pasteInput, setPasteInput] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const [lastQrText, setLastQrText] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
   const [localResult, setLocalResult] = useState<PairResultDto | null>(null);
 
+  const copyCodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyIdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const activeResult = localResult ?? pushResult;
   const expired = windowData !== null && nowSec >= windowData.expiresAt;
+  const showOwnRelayReminder = status?.relay?.kind === "own" && Boolean(status?.thisId);
+
+  useEffect(() => {
+    return () => {
+      if (copyCodeTimer.current) clearTimeout(copyCodeTimer.current);
+      if (copyIdTimer.current) clearTimeout(copyIdTimer.current);
+    };
+  }, []);
 
   // Countdown tick while showing a pairing code.
   useEffect(() => {
@@ -97,9 +125,14 @@ export function PairDialog() {
     setJoinTab("scan");
     setWindowData(null);
     setWindowError(null);
+    setCodeCopied(false);
+    setIdCopied(false);
     setNearby([]);
     setSelectedId("");
     setCodeInput("");
+    setPasteInput("");
+    setPasteError(null);
+    setLastQrText(null);
     setPairing(false);
     setLocalResult(null);
     clearPairResult();
@@ -109,6 +142,7 @@ export function PairDialog() {
   const openShowWindow = useCallback(async () => {
     setWindowError(null);
     setLocalResult(null);
+    setCodeCopied(false);
     clearPairResult();
     setMode("show");
     try {
@@ -137,6 +171,9 @@ export function PairDialog() {
 
   const enterJoin = useCallback(() => {
     setLocalResult(null);
+    setPasteInput("");
+    setPasteError(null);
+    setLastQrText(null);
     clearPairResult();
     setMode("join");
     setJoinTab("scan");
@@ -146,6 +183,9 @@ export function PairDialog() {
     (tab: JoinTab) => {
       setJoinTab(tab);
       setLocalResult(null);
+      setPasteInput("");
+      setPasteError(null);
+      setLastQrText(null);
       if (tab === "type") {
         void refreshNearby();
       }
@@ -153,11 +193,39 @@ export function PairDialog() {
     [refreshNearby],
   );
 
+  const handleCopyWindowText = useCallback(async () => {
+    if (!windowData?.text) return;
+    try {
+      await writeText(windowData.text);
+      setCodeCopied(true);
+      if (copyCodeTimer.current) clearTimeout(copyCodeTimer.current);
+      copyCodeTimer.current = setTimeout(() => setCodeCopied(false), 2000);
+    } catch {
+      // Clipboard write unavailable in headless tests
+    }
+  }, [windowData]);
+
+  const handleCopyThisId = useCallback(async () => {
+    const id = status?.thisId;
+    if (!id) return;
+    try {
+      await writeText(id);
+      setIdCopied(true);
+      if (copyIdTimer.current) clearTimeout(copyIdTimer.current);
+      copyIdTimer.current = setTimeout(() => setIdCopied(false), 2000);
+    } catch {
+      // Clipboard write unavailable
+    }
+  }, [status?.thisId]);
+
   const handleQrDecoded = useCallback(async (text: string) => {
+    const trimmed = text.trim();
+    setLastQrText(trimmed);
     setPairing(true);
     setLocalResult(null);
+    setPasteError(null);
     try {
-      const res = await ipc.connectPairWithQr(text);
+      const res = await ipc.connectPairWithQr(trimmed);
       setLocalResult(res);
     } catch {
       setLocalResult({ ok: false, reason: "unreachable" });
@@ -165,6 +233,36 @@ export function PairDialog() {
       setPairing(false);
     }
   }, []);
+
+  const handleSubmitPaste = useCallback(async () => {
+    const trimmed = pasteInput.trim();
+    if (!trimmed) return;
+    if (!/^HUI\d+-/i.test(trimmed) || trimmed.length > QR_TEXT_MAX) {
+      setPasteError(CONNECT.pasteNotOurs);
+      return;
+    }
+    setPasteError(null);
+    await handleQrDecoded(trimmed);
+  }, [pasteInput, handleQrDecoded]);
+
+  const handleAcceptCodeRelay = useCallback(async () => {
+    const codeRelay = activeResult?.relay;
+    const text = lastQrText;
+    if (!codeRelay || !text) return;
+    const args = relayArgsFromUrl(codeRelay);
+    if (!args) return;
+    setPairing(true);
+    setLocalResult(null);
+    try {
+      await setRelay(args);
+      const res = await ipc.connectPairWithQr(text);
+      setLocalResult(res);
+    } catch {
+      setLocalResult({ ok: false, reason: "unreachable" });
+    } finally {
+      setPairing(false);
+    }
+  }, [activeResult?.relay, lastQrText, setRelay]);
 
   const handleSubmitCode = useCallback(async () => {
     const digits = codeInput.replace(/[^0-9]/g, "");
@@ -184,6 +282,31 @@ export function PairDialog() {
   const digitCount = codeInput.replace(/[^0-9]/g, "").length;
   const selectedName = nearby.find((c) => c.id === selectedId)?.name ?? "the other computer";
 
+  const ownRelayReminderBlock = showOwnRelayReminder && status?.thisId ? (
+    <div
+      data-own-relay-reminder
+      className="space-y-1.5 rounded-lg border border-border bg-bg-muted/40 p-3 text-xs"
+    >
+      <p className="leading-relaxed text-fg-muted">{CONNECT.ownRelayReminder}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="hidden min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-xs break-all sm:block">
+          {status.thisId}
+        </code>
+        <code className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-xs sm:hidden">
+          {formatShortDeviceId(status.thisId)}
+        </code>
+        <button
+          type="button"
+          onClick={() => void handleCopyThisId()}
+          className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+        >
+          {idCopied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+          {idCopied ? CONNECT.copied : CONNECT.copy}
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <Dialog.Root
       open={open}
@@ -195,9 +318,9 @@ export function PairDialog() {
         <Dialog.Overlay className="dialog-overlay fixed inset-0 z-50" />
         <Dialog.Content
           data-connect-pair-dialog
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-1.5rem)] w-[38rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-2xl border border-border bg-surface shadow-pop"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-1.5rem)] w-[38rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
         >
-          <div className="flex items-center justify-between border-b border-border px-5 py-3">
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3">
             <Dialog.Title className="text-base font-semibold">{CONNECT.pairTitle}</Dialog.Title>
             <Dialog.Close
               aria-label={CONNECT.cancel}
@@ -208,64 +331,62 @@ export function PairDialog() {
           </div>
           <Dialog.Description className="sr-only">{CONNECT.sameNetworkNote}</Dialog.Description>
 
-          <div className="p-5">
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {mode === "choose" && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => void openShowWindow()}
-                  className={`flex flex-col items-start gap-2 rounded-xl border border-border bg-bg-muted/40 p-4 text-left hover:bg-bg-muted ${FOCUS_RING}`}
-                >
-                  <QrCode size={20} className="text-accent" aria-hidden />
-                  <span className="text-sm font-medium">{CONNECT.chooseShow}</span>
-                  <span className="text-xs text-fg-muted">{CONNECT.chooseShowHelp}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={enterJoin}
-                  className={`flex flex-col items-start gap-2 rounded-xl border border-border bg-bg-muted/40 p-4 text-left hover:bg-bg-muted ${FOCUS_RING}`}
-                >
-                  <Camera size={20} className="text-accent" aria-hidden />
-                  <span className="text-sm font-medium">{CONNECT.chooseJoin}</span>
-                  <span className="text-xs text-fg-muted">{CONNECT.chooseJoinHelp}</span>
-                </button>
+              <div className="space-y-4">
+                {ownRelayReminderBlock}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => void openShowWindow()}
+                    className={`flex flex-col items-start gap-2 rounded-xl border border-border bg-bg-muted/40 p-4 text-left hover:bg-bg-muted ${FOCUS_RING}`}
+                  >
+                    <QrCode size={20} className="text-accent" aria-hidden />
+                    <span className="text-sm font-medium">{CONNECT.chooseShow}</span>
+                    <span className="text-xs text-fg-muted">{CONNECT.chooseShowHelp}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={enterJoin}
+                    className={`flex flex-col items-start gap-2 rounded-xl border border-border bg-bg-muted/40 p-4 text-left hover:bg-bg-muted ${FOCUS_RING}`}
+                  >
+                    <Camera size={20} className="text-accent" aria-hidden />
+                    <span className="text-sm font-medium">{CONNECT.chooseJoin}</span>
+                    <span className="text-xs text-fg-muted">{CONNECT.chooseJoinHelp}</span>
+                  </button>
+                </div>
               </div>
             )}
 
             {mode === "show" && (
               <div className="space-y-4">
+                {ownRelayReminderBlock}
                 {activeResult?.ok ? (
                   <div className="space-y-3 text-center">
                     <p className="text-sm font-medium text-success">
                       {CONNECT.pairedSuccess(activeResult.name ?? "your other computer")}
                     </p>
-                    <button
-                      type="button"
-                      onClick={handleClose}
-                      className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
-                    >
-                      {CONNECT.done}
-                    </button>
                   </div>
                 ) : windowError ? (
-                  <div className="space-y-3">
-                    <p role="alert" className="text-sm text-danger">
-                      {windowError}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleClose}
-                      className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
-                    >
-                      {CONNECT.cancel}
-                    </button>
-                  </div>
+                  <p role="alert" className="text-sm text-danger">
+                    {windowError}
+                  </p>
                 ) : windowData ? (
                   <div
                     data-pair-show-layout
                     className="flex flex-col items-center gap-4 [@media(max-height:600px)]:flex-row [@media(max-height:600px)]:items-start"
                   >
-                    <QrPicture matrix={windowData.qr} />
+                    <div className="flex shrink-0 flex-col items-center gap-2">
+                      <QrPicture matrix={windowData.qr} />
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyWindowText()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-bg-muted"
+                      >
+                        {codeCopied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+                        {codeCopied ? CONNECT.copied : CONNECT.copyCode}
+                      </button>
+                    </div>
                     <div className="flex min-w-0 flex-1 flex-col gap-3">
                       <p className="text-xs text-fg-muted">{CONNECT.showSteps}</p>
                       <div
@@ -296,15 +417,6 @@ export function PairDialog() {
                           {pairRefusalWords(activeResult.reason, activeResult.name)}
                         </p>
                       )}
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          onClick={handleClose}
-                          className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
-                        >
-                          {CONNECT.cancel}
-                        </button>
-                      </div>
                     </div>
                   </div>
                 ) : (
@@ -315,18 +427,12 @@ export function PairDialog() {
 
             {mode === "join" && (
               <div className="space-y-4">
+                {ownRelayReminderBlock}
                 {activeResult?.ok ? (
                   <div className="space-y-3 text-center">
                     <p className="text-sm font-medium text-success">
                       {CONNECT.pairedSuccess(activeResult.name ?? selectedName)}
                     </p>
-                    <button
-                      type="button"
-                      onClick={handleClose}
-                      className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
-                    >
-                      {CONNECT.done}
-                    </button>
                   </div>
                 ) : pairing ? (
                   <div className="space-y-3 py-4 text-center">
@@ -345,7 +451,7 @@ export function PairDialog() {
                   </div>
                 ) : (
                   <>
-                    <div className="flex gap-2" role="tablist" aria-label={CONNECT.pairTitle}>
+                    <div className="flex flex-wrap gap-2" role="tablist" aria-label={CONNECT.pairTitle}>
                       <button
                         type="button"
                         role="tab"
@@ -374,11 +480,25 @@ export function PairDialog() {
                         <Hash size={14} aria-hidden />
                         {CONNECT.typeTab}
                       </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={joinTab === "paste"}
+                        onClick={() => switchJoinTab("paste")}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
+                          joinTab === "paste"
+                            ? "border-accent bg-accent text-accent-fg"
+                            : "border-border hover:bg-bg-muted"
+                        } ${FOCUS_RING}`}
+                      >
+                        <ClipboardPaste size={14} aria-hidden />
+                        {CONNECT.pasteTab}
+                      </button>
                     </div>
 
                     {joinTab === "scan" ? (
                       <ScanCamera onDecoded={(text) => void handleQrDecoded(text)} />
-                    ) : (
+                    ) : joinTab === "type" ? (
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-medium text-fg-muted">{CONNECT.nearbyLabel}</span>
@@ -393,9 +513,10 @@ export function PairDialog() {
                           </button>
                         </div>
                         {nearby.length === 0 ? (
-                          <p className="rounded-lg border border-border bg-bg-muted/50 px-3 py-2.5 text-xs text-fg-muted">
-                            {CONNECT.nearbyEmpty}
-                          </p>
+                          <div className="space-y-1.5 rounded-lg border border-border bg-bg-muted/50 px-3 py-2.5 text-xs text-fg-muted">
+                            <p>{CONNECT.nearbyEmpty}</p>
+                            <p>{CONNECT.typedSameNetworkLine}</p>
+                          </div>
                         ) : (
                           <div className="space-y-1.5" role="radiogroup" aria-label={CONNECT.nearbyLabel}>
                             {nearby.map((c) => (
@@ -439,25 +560,105 @@ export function PairDialog() {
                           >
                             {CONNECT.pairAction}
                           </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3" data-pair-paste-tab>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium text-fg-muted">
+                            {CONNECT.pasteInputLabel}
+                          </span>
+                          <textarea
+                            rows={3}
+                            maxLength={QR_TEXT_MAX + 32}
+                            value={pasteInput}
+                            onChange={(e) => {
+                              setPasteInput(e.target.value);
+                              if (pasteError) setPasteError(null);
+                            }}
+                            placeholder={CONNECT.pasteInputPlaceholder}
+                            className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-xs break-all"
+                          />
+                        </label>
+                        {pasteError && (
+                          <p role="alert" className="text-xs text-danger">
+                            {pasteError}
+                          </p>
+                        )}
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={handleClose}
-                            className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+                            disabled={!pasteInput.trim()}
+                            onClick={() => void handleSubmitPaste()}
+                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
                           >
-                            {CONNECT.cancel}
+                            {CONNECT.pairAction}
                           </button>
                         </div>
                       </div>
                     )}
 
-                    {activeResult && !activeResult.ok && activeResult.reason && (
+                    {/* Relay confirmation prompt when code uses a different relay (CN2.2, CN2.11) */}
+                    {activeResult && !activeResult.ok && activeResult.reason === "relay_needed" && activeResult.relay ? (
+                      <div
+                        role="region"
+                        aria-label={CONNECT.relayNeededPrompt}
+                        data-pair-relay-needed
+                        className="space-y-2 rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs"
+                      >
+                        <p className="font-medium text-fg">{CONNECT.relayNeededPrompt}</p>
+                        <p className="font-mono text-xs text-fg-muted break-all">
+                          {activeResult.relay}
+                        </p>
+                        {!status?.relayNoticeSeen && (
+                          <p className="leading-relaxed text-fg-muted">{CONNECT.relayNoticeBody}</p>
+                        )}
+                        <div className="flex flex-wrap gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleAcceptCodeRelay()}
+                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium"
+                          >
+                            {CONNECT.useSameRelay}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLocalResult(null)}
+                            className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs text-fg hover:bg-bg-muted"
+                          >
+                            {CONNECT.cancel}
+                          </button>
+                        </div>
+                      </div>
+                    ) : activeResult && !activeResult.ok && activeResult.reason ? (
                       <p role="alert" className="text-xs text-danger">
-                        {pairRefusalWords(activeResult.reason, activeResult.name)}
+                        {pairRefusalWords(activeResult.reason, activeResult.name, joinTab === "paste")}
                       </p>
-                    )}
+                    ) : null}
                   </>
                 )}
               </div>
+            )}
+          </div>
+
+          {/* Sticky footer keeping Done / Cancel visible at 720×480 */}
+          <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3">
+            {activeResult?.ok ? (
+              <button
+                type="button"
+                onClick={handleClose}
+                className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium"
+              >
+                {CONNECT.done}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClose}
+                className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+              >
+                {CONNECT.cancel}
+              </button>
             )}
           </div>
         </Dialog.Content>

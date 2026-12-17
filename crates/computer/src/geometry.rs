@@ -37,6 +37,12 @@ impl GlobalPoint {
     pub fn device(self) -> (i32, i32) {
         (self.x.floor() as i32, self.y.floor() as i32)
     }
+
+    /// [0.6.5 E9.1] Exact floating-point display coordinates (used on macOS Retina screens
+    /// where half-point positions map to distinct physical pixels).
+    pub const fn points(self) -> (f64, f64) {
+        (self.x, self.y)
+    }
 }
 
 /// A rectangle in global input coordinates. `contains` is half-open: the right and bottom
@@ -609,5 +615,12 @@ mod tests {
         }
         // Outside the desktop is clamped into range.
         assert_eq!(virtual_desk_absolute(-5000, 99999, desk), (0, 65535));
+    }
+
+    #[test]
+    fn points_keep_the_fraction() {
+        let p = GlobalPoint::new(100.5, 240.25);
+        assert_eq!(p.points(), (100.5, 240.25));
+        assert_eq!(p.device(), (100, 240));
     }
 }

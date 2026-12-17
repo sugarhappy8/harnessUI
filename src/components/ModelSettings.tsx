@@ -3,6 +3,7 @@ import { AlertDialog, Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type {
+  ChatFormat,
   ContextChoice,
   ContextSize,
   DeviceChoice,
@@ -23,6 +24,7 @@ import {
   ANSWER_STYLE,
   automaticResult,
   busyQuestion,
+  CHAT_FORMAT,
   customPlacementWords,
   CUSTOM_PLACEMENT_HELP,
   deviceLabel,
@@ -56,7 +58,9 @@ import { FINE_AUTO, FineControl, fineIsAuto, hasCustomPlacement } from "./FineCo
 import { visiblePath } from "./FolderChip";
 import { OffloadPicture } from "./OffloadPicture";
 import { CantOpenBox } from "./models/CantOpen";
+import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
+import { Tip } from "./ui/Tip";
 
 // ---- Shared controls (also used by Settings → Local models) ------------------------------
 
@@ -76,30 +80,28 @@ export function Field(props: {
   help?: ReactNode;
   disabled?: boolean;
 }) {
+  const EMPTY = "__empty__";
+  const mapped = props.options.map((o) => ({
+    value: o.value === "" ? EMPTY : o.value,
+    label: o.label,
+    disabled: o.disabled,
+  }));
   return (
     <div className="space-y-1">
-      <label htmlFor={props.id} className="block text-sm font-medium">
-        {props.label}
-      </label>
-      <select
+      <SelectField
         id={props.id}
-        value={props.value}
+        label={props.label}
+        value={props.value === "" ? EMPTY : props.value}
         disabled={props.disabled}
-        onChange={(e) => props.onChange(e.target.value)}
-        className="w-full rounded-md border border-border bg-bg px-2 py-1 text-sm disabled:opacity-60"
-      >
-        {props.options.map((o) => (
-          <option key={o.value} value={o.value} disabled={o.disabled}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        options={mapped}
+        onChange={(v) => props.onChange(v === EMPTY ? "" : v)}
+      />
       {props.help && <div className="space-y-1 text-xs text-fg-muted">{props.help}</div>}
     </div>
   );
 }
 
-// Choices as <select> values. Every value comes from a fixed list; nothing is free text.
+// Choices as SelectField values. Every value comes from a fixed list; nothing is free text.
 
 function contextValue(c: ContextChoice): string {
   return typeof c === "string" ? c : `fixed:${c.fixed}`;
@@ -119,6 +121,15 @@ function deviceChoice(v: string): DeviceChoice {
   return { named: v.slice("named:".length) };
 }
 
+function chatFormatValue(c: ChatFormat | undefined): string {
+  return !c || c === "automatic" ? "automatic" : `builtin:${c.builtin}`;
+}
+
+function chatFormatChoice(v: string): ChatFormat | undefined {
+  if (v === "automatic") return undefined;
+  return { builtin: v.slice("builtin:".length) };
+}
+
 function sameAs(words: string): string {
   return `Same as default (${words})`;
 }
@@ -131,14 +142,16 @@ function samplingIsDefault(s: SamplingChoice | undefined): boolean {
   return !s || (s.temperature === undefined && s.avoidRepeating === undefined);
 }
 
-/** The choices without empty Fine control or empty sampling (absent means default). */
+/** The choices without empty Fine control, empty sampling, or automatic chat format (absent means default). */
 function tidy(s: ModelLoadSettings): ModelLoadSettings {
   const dropFine = s.fine !== undefined && fineIsAuto(s.fine);
   const dropSampling = s.sampling !== undefined && samplingIsDefault(s.sampling);
-  if (!dropFine && !dropSampling) return s;
+  const dropChatFormat = s.chatFormat === "automatic";
+  if (!dropFine && !dropSampling && !dropChatFormat) return s;
   const next = { ...s };
   if (dropFine) delete next.fine;
   if (dropSampling) delete next.sampling;
+  if (dropChatFormat) delete next.chatFormat;
   return next;
 }
 
@@ -239,6 +252,23 @@ export function ModelSettings(props: {
       alive = false;
     };
   }, [path]);
+
+  // [0.6.5 D3.2] An open Model settings dialog for a local model counts as use so idle unload
+  // does not stop the model underneath the user.
+  useEffect(() => {
+    if (!isLocal) return;
+    const ping = () => {
+      try {
+        const fn = ipc.keepChatModelAwake;
+        if (typeof fn === "function") void fn().catch(() => undefined);
+      } catch {
+        // Partial ipc mock in unrelated tests.
+      }
+    };
+    ping();
+    const timer = setInterval(ping, 60_000);
+    return () => clearInterval(timer);
+  }, [isLocal, path]);
 
   const name = info?.fileName ?? path.split(/[\\/]/).pop() ?? path;
   const loaded = !!info && (info.loaded || (runtime?.state === "ready" && runtime.modelPath === path));
@@ -485,7 +515,10 @@ export function ModelSettings(props: {
           <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-3">
             <div className="min-w-0">
               <Dialog.Title className="font-semibold">Settings for this model</Dialog.Title>
-              <Dialog.Description className="truncate text-xs text-fg-muted" title={visiblePath(path)}>
+              <Dialog.Description
+                className="truncate text-xs text-fg-muted"
+                title={visiblePath(path)} // title: shows the whole cut-off name
+              >
                 <bdi dir="ltr">{visiblePath(name)}</bdi>
               </Dialog.Description>
             </div>
@@ -554,21 +587,24 @@ export function ModelSettings(props: {
                   Save
                 </button>
                 {loaded ? (
-                  <button
-                    type="button"
-                    onClick={() => void onApply()}
-                    disabled={working !== null || !needsRestart}
-                    title={
+                  <Tip
+                    content={
                       needsRestart
                         ? undefined
                         : dirty
                           ? "This change needs no restart. Save keeps it."
                           : "The model already uses these settings."
                     }
-                    className="btn-primary rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-40"
                   >
-                    Apply and restart
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void onApply()}
+                      disabled={working !== null || !needsRestart}
+                      className="btn-primary rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-40"
+                    >
+                      Apply and restart
+                    </button>
+                  </Tip>
                 ) : (
                   <button
                     type="button"
@@ -884,6 +920,20 @@ function Controls(props: {
                 disabled={disabled}
                 onChange={(v) => onChange({ thinkingLimit: v as ThinkingChoice })}
                 help={<p>{HELP.thinking}</p>}
+              />
+            )}
+            {local && (
+              <Field
+                id="model-chat-format"
+                label={CHAT_FORMAT.label}
+                value={chatFormatValue(draft.chatFormat)}
+                options={[
+                  { value: "automatic", label: CHAT_FORMAT.automatic },
+                  ...(info.chatFormats ?? []).map((name) => ({ value: `builtin:${name}`, label: name })),
+                ]}
+                disabled={disabled}
+                onChange={(v) => onChange({ chatFormat: chatFormatChoice(v) })}
+                help={<p>{CHAT_FORMAT.hint}</p>}
               />
             )}
             {local && (

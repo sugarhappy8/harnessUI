@@ -7,6 +7,7 @@ import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
 import { SwitchField } from "../ui/SwitchField";
+import { RadioField } from "../ui/RadioField";
 import { visiblePath } from "../FolderChip";
 import * as api from "../studio/api";
 import { ConfirmDialog } from "../studio/ConfirmDialog";
@@ -131,34 +132,25 @@ function OnThisComputer(props: { local: LocalModels | null; prefs: StudioPrefs |
       {/* Read only: it is accepted before the first local download. */}
       <LocalNotice open={notice} readOnly onAccepted={() => setNotice(false)} onClose={() => setNotice(false)} />
       {prefs && (
-        <fieldset>
+        <fieldset className="space-y-3">
           <legend className="mb-1 font-medium">{STUDIO_SETTINGS.gpu}</legend>
-          <p className="mb-2 text-xs text-fg-muted">{STUDIO_SETTINGS.gpuHelp}</p>
-          <div className="space-y-1">
-            {GPU_POLICIES.map((policy) => (
-              <label key={policy} className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="studio-gpu-policy"
-                  checked={prefs.gpuPolicy === policy}
-                  onChange={() => changePrefs({ gpuPolicy: policy }, setError)}
-                />
-                {STUDIO_SETTINGS.gpuChoice[policy]}
-              </label>
-            ))}
-          </div>
-          <label className="mt-3 flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={prefs.reloadChatAfter}
-              aria-describedby="studio-reload-help"
-              onChange={(e) => changePrefs({ reloadChatAfter: e.target.checked }, setError)}
-            />
-            {STUDIO_SETTINGS.reloadAfter}
-          </label>
-          <p id="studio-reload-help" className="mt-1 text-xs text-fg-muted">
-            {STUDIO_SETTINGS.reloadHelp}
-          </p>
+          <p className="text-xs text-fg-muted">{STUDIO_SETTINGS.gpuHelp}</p>
+          <RadioField
+            label={STUDIO_SETTINGS.gpu}
+            hideLabel
+            value={prefs.gpuPolicy}
+            options={GPU_POLICIES.map((policy) => ({
+              value: policy,
+              label: STUDIO_SETTINGS.gpuChoice[policy],
+            }))}
+            onChange={(policy) => changePrefs({ gpuPolicy: policy }, setError)}
+          />
+          <SwitchField
+            label={STUDIO_SETTINGS.reloadAfter}
+            description={STUDIO_SETTINGS.reloadHelp}
+            checked={prefs.reloadChatAfter}
+            onChange={(checked) => changePrefs({ reloadChatAfter: checked }, setError)}
+          />
         </fieldset>
       )}
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}

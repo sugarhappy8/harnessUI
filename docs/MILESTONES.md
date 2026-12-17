@@ -355,4 +355,26 @@ Automated: 19 Rust unit tests in `src-tauri/src/chat_export_tests.rs`, `commands
 
 **Dependencies:** `pulldown-cmark` 0.13 (`default-features = false, features = ["html"]`), pure Rust Markdown-to-HTML parser.
 
+---
+
+## 0.6.5 — Ask my folder, away-from-home relay, Projects, Backup, Confinement, and Polish
+
+**Works:** combines planned 0.7.0 and 0.8.0 into one release: *Settings → Library* (Ask my folder with PDF, Word worker, Markdown, and text indexing, hybrid vector/FTS5 search, citations, and per-project libraries); *Settings → My computers → Use from anywhere* (off by default, n0 region picker or own `https://` relay with `docs/relay-guide.md`, away QR/paste pairing); Projects, pinned chats, saved prompts with blanks and personas, MCP prompts/resources, and `+`/`/` composer menus; per-model chat format override; full offline `.zip` backup and restore; macOS Seatbelt terminal & benchmark confinement with *Allow once with internet* and the *Run terminal commands unconfined* escape hatch; sealed artifact previews via a refusing loopback proxy; fractional Retina clicks and *Settings → Computer use → Test the clicks*; audit log redaction on chat delete and argument caps; idle model unload and stored task notes; calmer tool groups, compact *ReplyChanges* card with *View changes* and 30-second *Redo*, incremental long-chat rendering, Studio viewer polish, unified Models hardware strip, and unified Radix controls/Settings with keyboard-accessible `<Tip>` tooltips.
+
+**Manual test — Ask my folder (both machines):**
+1. Quit any installed app and copy its data folder before upgrading; on first launch confirm existing chats, messages, and web sources are intact and `app.db.before-0.6.5` sits beside `app.db`.
+2. Open *Settings → Library → Add a folder…* with 50–200 of your own PDFs and Word files (including one scanned PDF and one password-protected Word file). Watch progress and send a chat message while indexing to confirm indexing pauses while a reply runs.
+3. Click **Show which**: confirm each skipped file lists its reason (scanned PDF, "Protected by a password").
+4. In a chat with Library switched on, ask something only one file answers; check the approval card, citations, `[n]` chips, **Open file**, and **Show in folder**.
+5. Edit one file, press **Check for changes now**, and ask again to confirm the updated text is found.
+6. Press **Delete the index**: confirm passages clear while folders stay and re-indexing starts, your files are unchanged, and the earlier chat keeps its quoted passages.
+7. Optional (OneDrive / iCloud Drive): add a folder containing an online-only file; confirm it is listed as online-only without triggering a download until you download it locally and press **Check for changes now**.
+
+**Manual test — My computers from anywhere, Confinement, Sealed previews, Retina clicks, Backup:**
+1. *Relay (two machines on different networks, e.g. phone hotspot):* switch on **Use from anywhere** on both machines, confirm the one-time relay notice appears once, pick one n0 region (or your own `iroh-relay` per `docs/relay-guide.md`), verify away pairing via QR or **Copy code** / **Paste the code instead**, and confirm chat routes direct or through the relay.
+2. *Terminal confinement (Mac):* in a chat with an approved folder, run `touch ~/Desktop/e3-test.txt` (refused with confinement note), `touch ./e3-test.txt` (succeeds), and `curl -I https://example.com` (shows **Allow once with internet** and **Allow once (no internet)**). Toggle *Settings → Permissions → Run terminal commands unconfined* and verify the red **Unconfined** header badge appears at wide and 720×480 widths, then turn it off again.
+3. *Sealed previews (Windows & macOS 14+):* open an HTML artifact written after outside content and verify the *Run scripts* notice reflects sealed previews (and keeps the open wording on macOS 13).
+4. *Retina clicks & Test the clicks (Mac & PC):* run **Test the clicks** in *Settings → Computer use* with a vision model and confirm 5 rounds complete and offer the best-hitting grid.
+5. *Backup & restore:* create a `.zip` backup in *Settings → General → Your chats and data*, inspect it, and restore into a test profile.
+
 

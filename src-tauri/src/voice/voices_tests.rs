@@ -1515,3 +1515,31 @@ async fn a_folder_no_voice_owns_is_kept_while_its_reference_is_fresh() {
         bench.voice_folders()
     );
 }
+
+#[tokio::test]
+async fn unowned_voice_folders_are_moved_aside_after_a_replacement() {
+    let bench = Bench::new();
+    let orphan_id = uuid::Uuid::new_v4().to_string();
+    let home = bench.folder.path().join(VOICES_FOLDER).join(&orphan_id);
+    std::fs::create_dir_all(&home).unwrap();
+    let reference = home.join("reference.wav");
+    std::fs::write(&reference, b"sound").unwrap();
+    age(&reference, 15);
+
+    let mode = crate::set_aside::SweepMode::SetAside("set-aside-20261216-091500".into());
+    assert_eq!(
+        sweep_orphans_with_mode(&bench.store, bench.folder.path(), &mode).await,
+        1
+    );
+    assert!(!home.exists());
+    assert!(
+        bench
+            .folder
+            .path()
+            .join("set-aside-20261216-091500")
+            .join(VOICES_FOLDER)
+            .join(&orphan_id)
+            .join("reference.wav")
+            .is_file()
+    );
+}

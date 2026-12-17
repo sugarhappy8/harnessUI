@@ -9,13 +9,24 @@
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::Store;
 use crate::error::StoreError;
 use crate::ids::{
     AuditId, ChatId, JsonColumn, json_text, now_ms, sql_enum, sql_limit, sql_opt_u64,
 };
+
+/// Whether redacted and truncated audit summaries include a SHA-256 fingerprint of the
+/// original JSON arguments (0.6.5 E2-FP).
+pub const KEEP_FINGERPRINT: bool = true;
+
+/// Maximum characters kept in any single string inside `audit_log.arguments` (0.6.5 E2.3).
+pub const MAX_AUDIT_STRING_CHARS: usize = 512;
+
+/// Maximum serialized UTF-8 byte length of `audit_log.arguments` (0.6.5 E2.3).
+pub const MAX_AUDIT_ARGS_BYTES: usize = 4096;
 
 sql_enum!(
     /// How a call was decided (section 13.7).
@@ -92,9 +103,9 @@ pub struct AuditRow {
     pub server: String,
     /// Tool name.
     pub tool: String,
-    /// Full arguments.
+    /// Arguments (capped at 4 KB on write, or a redaction summary after chat deletion).
     pub arguments: Value,
-    /// Action preview.
+    /// Action preview (empty when redacted).
     pub preview: String,
     /// Risk level.
     pub risk: String,
@@ -102,16 +113,18 @@ pub struct AuditRow {
     pub decision: AuditDecision,
     /// Who decided.
     pub decided_by: String,
-    /// Deny note.
+    /// Deny note (cleared when redacted).
     pub note: Option<String>,
     /// Result status; `None` while the call runs.
     pub result_status: Option<String>,
-    /// Result summary.
+    /// Result summary (cleared when redacted).
     pub result_summary: Option<String>,
     /// Duration of the call.
     pub duration_ms: Option<u64>,
     /// The originating call's row.
     pub parent_audit_id: Option<AuditId>,
+    /// True after the row's sensitive details were removed when its chat was deleted.
+    pub redacted: bool,
 }
 
 /// Filters for [`Store::list_audit`] and the exports. Unset fields do not filter.
@@ -134,9 +147,10 @@ pub struct AuditQuery {
 }
 
 const AUDIT_COLUMNS: &str = "id, ts, chat_id, server, tool, arguments, preview, risk, decision, \
-     decided_by, note, result_status, result_summary, duration_ms, parent_audit_id";
+     decided_by, note, result_status, result_summary, duration_ms, parent_audit_id, redacted_at";
 
 fn audit_from_row(row: &Row<'_>) -> rusqlite::Result<AuditRow> {
+    let redacted_at: Option<i64> = row.get(15)?;
     Ok(AuditRow {
         id: row.get(0)?,
         ts: row.get(1)?,
@@ -153,7 +167,136 @@ fn audit_from_row(row: &Row<'_>) -> rusqlite::Result<AuditRow> {
         result_summary: row.get(12)?,
         duration_ms: row.get(13)?,
         parent_audit_id: row.get(14)?,
+        redacted: redacted_at.is_some(),
     })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// Builds the one-way redaction summary object stored in `audit_log.arguments` when a chat
+/// is deleted (0.6.5 E2.2).
+pub(crate) fn redacted_arguments_json(raw_args_json: &str) -> String {
+    let mut obj = Map::new();
+    obj.insert("redacted".into(), Value::Bool(true));
+    obj.insert("bytes".into(), json!(raw_args_json.len()));
+    if KEEP_FINGERPRINT {
+        obj.insert(
+            "sha256".into(),
+            Value::String(sha256_hex(raw_args_json.as_bytes())),
+        );
+    }
+    serde_json::to_string(&Value::Object(obj)).unwrap_or_else(|_| "{\"redacted\":true}".into())
+}
+
+fn has_long_string(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.chars().count() > MAX_AUDIT_STRING_CHARS,
+        Value::Array(items) => items.iter().any(has_long_string),
+        Value::Object(map) => map.values().any(has_long_string),
+        _ => false,
+    }
+}
+
+fn truncate_strings(value: &Value) -> Value {
+    match value {
+        Value::String(s) => {
+            let total = s.chars().count();
+            if total <= MAX_AUDIT_STRING_CHARS {
+                Value::String(s.clone())
+            } else {
+                let cut_at = s
+                    .char_indices()
+                    .nth(MAX_AUDIT_STRING_CHARS)
+                    .map_or(s.len(), |(i, _)| i);
+                let remaining = total - MAX_AUDIT_STRING_CHARS;
+                Value::String(format!("{}… ({remaining} more characters)", &s[..cut_at]))
+            }
+        }
+        Value::Array(items) => Value::Array(items.iter().map(truncate_strings).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), truncate_strings(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Caps serialized audit arguments at [`MAX_AUDIT_ARGS_BYTES`] (4 KB) while guaranteeing
+/// valid UTF-8 JSON (0.6.5 E2.3).
+pub(crate) fn cap_audit_arguments(value: &Value) -> Result<String, StoreError> {
+    let raw = json_text(value)?;
+    if raw.len() <= MAX_AUDIT_ARGS_BYTES && !has_long_string(value) {
+        return Ok(raw);
+    }
+    let walked = truncate_strings(value);
+    let capped = json_text(&walked)?;
+    if capped.len() <= MAX_AUDIT_ARGS_BYTES {
+        return Ok(capped);
+    }
+    let hash = KEEP_FINGERPRINT.then(|| sha256_hex(raw.as_bytes()));
+    let all_keys: Vec<String> = value
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut keys: Vec<Value> = Vec::new();
+    let make_summary = |ks: &[Value]| -> Result<String, StoreError> {
+        let mut obj = Map::new();
+        obj.insert("truncated".into(), Value::Bool(true));
+        obj.insert("bytes".into(), json!(raw.len()));
+        if let Some(ref h) = hash {
+            obj.insert("sha256".into(), Value::String(h.clone()));
+        }
+        obj.insert("keys".into(), Value::Array(ks.to_vec()));
+        Ok(json_text(&Value::Object(obj))?)
+    };
+    let mut best = make_summary(&keys)?;
+    for key in all_keys {
+        let candidate_key: String = key.chars().take(128).collect();
+        keys.push(Value::String(candidate_key));
+        let next = make_summary(&keys)?;
+        if next.len() <= MAX_AUDIT_ARGS_BYTES {
+            best = next;
+        } else {
+            keys.pop();
+            break;
+        }
+    }
+    Ok(best)
+}
+
+/// Redacts all unredacted audit rows belonging to `chat_id` inside the caller's transaction
+/// (0.6.5 E2.2).
+pub(crate) fn redact_chat_audit(
+    tx: &Connection,
+    chat_id: ChatId,
+    now: i64,
+) -> Result<(), StoreError> {
+    let rows: Vec<(AuditId, String)> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT id, arguments FROM audit_log WHERE chat_id = ?1 AND redacted_at IS NULL",
+        )?;
+        let mapped = stmt.query_map([chat_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        mapped.collect::<Result<_, _>>()?
+    };
+    let mut update = tx.prepare_cached(
+        "UPDATE audit_log \
+         SET arguments = ?1, preview = '', note = NULL, result_summary = NULL, redacted_at = ?2 \
+         WHERE id = ?3",
+    )?;
+    for (id, raw_args) in rows {
+        let redacted = redacted_arguments_json(&raw_args);
+        update.execute(params![redacted, now, id])?;
+    }
+    Ok(())
 }
 
 fn append_audit(conn: &Connection, entry: AuditEntry) -> Result<AuditId, StoreError> {
@@ -167,30 +310,55 @@ fn append_audit(conn: &Connection, entry: AuditEntry) -> Result<AuditId, StoreEr
             return Err(StoreError::not_found("audit row", parent.0));
         }
     }
-    let (status, summary, duration) = match entry.result {
+    let ts = entry.ts.unwrap_or_else(now_ms);
+    let capped_args = cap_audit_arguments(&entry.arguments)?;
+    let chat_deleted = match entry.chat_id {
+        Some(cid) => {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1)",
+                [cid],
+                |r| r.get(0),
+            )?;
+            !exists
+        }
+        None => false,
+    };
+    let (status, mut summary, duration) = match entry.result {
         Some(r) => (Some(r.status), r.summary, r.duration_ms),
         None => (None, None, None),
+    };
+    let (arguments, preview, note, redacted_at) = if chat_deleted {
+        summary = None;
+        (
+            redacted_arguments_json(&capped_args),
+            String::new(),
+            None,
+            Some(ts),
+        )
+    } else {
+        (capped_args, entry.preview, entry.note, None)
     };
     let duration = sql_opt_u64("duration_ms", duration)?;
     conn.execute(
         "INSERT INTO audit_log (ts, chat_id, server, tool, arguments, preview, risk, decision, \
-         decided_by, note, result_status, result_summary, duration_ms, parent_audit_id) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+         decided_by, note, result_status, result_summary, duration_ms, parent_audit_id, redacted_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
-            entry.ts.unwrap_or_else(now_ms),
+            ts,
             entry.chat_id,
             entry.server,
             entry.tool,
-            json_text(&entry.arguments)?,
-            entry.preview,
+            arguments,
+            preview,
             entry.risk,
             entry.decision,
             entry.decided_by,
-            entry.note,
+            note,
             status,
             summary,
             duration,
-            entry.parent_audit_id
+            entry.parent_audit_id,
+            redacted_at
         ],
     )?;
     Ok(AuditId(conn.last_insert_rowid()))
@@ -206,7 +374,8 @@ fn complete_audit(
     let duration_ms = sql_opt_u64("duration_ms", duration_ms)?;
     let n = conn.execute(
         "UPDATE audit_log SET result_status = ?1, \
-         result_summary = coalesce(result_summary, ?2), duration_ms = coalesce(duration_ms, ?3) \
+         result_summary = CASE WHEN redacted_at IS NOT NULL THEN NULL ELSE coalesce(result_summary, ?2) END, \
+         duration_ms = coalesce(duration_ms, ?3) \
          WHERE id = ?4 AND result_status IS NULL",
         params![status, summary, duration_ms, id],
     )?;
@@ -436,9 +605,22 @@ mod tests {
         }
     }
 
+    async fn open_with_chat() -> Store {
+        let store = Store::open_in_memory().expect("open");
+        let id = store
+            .create_chat(crate::chats::NewChat {
+                title: "t".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat");
+        assert_eq!(id, ChatId(1));
+        store
+    }
+
     #[tokio::test]
     async fn append_complete_and_refuse_second_complete() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
         let id = store
             .append_audit(entry("read_file", AuditDecision::AllowOnce))
             .await
@@ -467,7 +649,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_row_is_read_by_its_id() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
         let first = store
             .append_audit(entry("read_file", AuditDecision::AllowOnce))
             .await
@@ -494,7 +676,7 @@ mod tests {
 
     #[tokio::test]
     async fn oversized_durations_are_refused_and_leave_the_row_open() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
         let id = store
             .append_audit(entry("read_file", AuditDecision::AllowOnce))
             .await
@@ -523,7 +705,7 @@ mod tests {
 
     #[tokio::test]
     async fn triggers_block_rewrites_and_deletes() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
         let id = store
             .append_audit(entry("write_file", AuditDecision::Denied))
             .await
@@ -556,7 +738,7 @@ mod tests {
 
     #[tokio::test]
     async fn result_known_at_append_and_parent_links() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
         let parent = store
             .append_audit(entry("browser_click", AuditDecision::AllowedByGrant))
             .await
@@ -586,7 +768,14 @@ mod tests {
 
     #[tokio::test]
     async fn filters_and_order() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
+        store
+            .create_chat(crate::chats::NewChat {
+                title: "t2".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat2");
         for (i, (tool, decision, chat)) in [
             ("read_file", AuditDecision::AllowOnce, 1),
             ("write_file", AuditDecision::Denied, 1),
@@ -651,7 +840,7 @@ mod tests {
 
     #[tokio::test]
     async fn csv_quotes_commas_quotes_and_newlines() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
         let mut e = entry("run_command", AuditDecision::AllowOnce);
         e.ts = Some(1_700_000_000_000);
         e.preview = "echo \"hi, there\"\nsecond line".into();
@@ -685,7 +874,7 @@ mod tests {
 
     #[tokio::test]
     async fn jsonl_has_one_object_per_line_oldest_first() {
-        let store = Store::open_in_memory().expect("open");
+        let store = open_with_chat().await;
         for ts in [5_000, 6_000] {
             let mut e = entry("read_file", AuditDecision::AllowOnce);
             e.ts = Some(ts);
@@ -799,5 +988,77 @@ mod tests {
         assert_eq!(defuse_formula("-rf"), "'-rf");
         assert_eq!(defuse_formula("plain"), "plain");
         assert_eq!(defuse_formula(""), "");
+    }
+
+    #[tokio::test]
+    async fn an_audit_row_for_a_deleted_chat_is_written_redacted() {
+        let store = open_with_chat().await;
+        store.delete_chat(ChatId(1)).await.expect("delete");
+        let mut late = entry("write_file", AuditDecision::AllowOnce);
+        late.preview = "Secret preview".into();
+        late.note = Some("Secret note".into());
+        late.result = Some(AuditResult {
+            status: "ok".into(),
+            summary: Some("Secret summary".into()),
+            duration_ms: Some(7),
+        });
+        let id = store.append_audit(late).await.expect("append");
+        let row = store.get_audit(id).await.expect("get").expect("row");
+        assert!(row.redacted);
+        assert_eq!(row.arguments["redacted"], json!(true));
+        assert_eq!(row.preview, "");
+        assert_eq!(row.note, None);
+        assert_eq!(row.result_summary, None);
+        assert_eq!(row.result_status.as_deref(), Some("ok"));
+        assert_eq!(row.duration_ms, Some(7));
+    }
+
+    #[tokio::test]
+    async fn audit_arguments_are_capped_at_4_kb_and_stay_valid_json() {
+        let store = open_with_chat().await;
+        let mut e = entry("write_file", AuditDecision::AllowOnce);
+        // Many medium-sized fields totaling > 4 KB even after per-string truncation.
+        let mut map = serde_json::Map::new();
+        for i in 0..30 {
+            map.insert(format!("field_{i}"), Value::String("x".repeat(400)));
+        }
+        e.arguments = Value::Object(map);
+        let id = store.append_audit(e).await.expect("append");
+        let row = store.get_audit(id).await.expect("get").expect("row");
+        let serialized = serde_json::to_string(&row.arguments).expect("json");
+        assert!(
+            serialized.len() <= MAX_AUDIT_ARGS_BYTES,
+            "len={}",
+            serialized.len()
+        );
+        assert_eq!(row.arguments["truncated"], json!(true));
+        assert!(
+            row.arguments["keys"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        );
+    }
+
+    #[tokio::test]
+    async fn short_arguments_are_stored_unchanged() {
+        let store = open_with_chat().await;
+        let mut e = entry("read_file", AuditDecision::AllowOnce);
+        e.arguments = json!({ "path": "src/lib.rs", "offset": 10 });
+        let id = store.append_audit(e).await.expect("append");
+        let row = store.get_audit(id).await.expect("get").expect("row");
+        assert_eq!(row.arguments, json!({ "path": "src/lib.rs", "offset": 10 }));
+    }
+
+    #[tokio::test]
+    async fn a_cap_never_splits_a_character() {
+        let store = open_with_chat().await;
+        let mut e = entry("write_file", AuditDecision::AllowOnce);
+        let text = "é😀".repeat(400); // 800 multibyte chars > 512
+        e.arguments = json!({ "content": text });
+        let id = store.append_audit(e).await.expect("append");
+        let row = store.get_audit(id).await.expect("get").expect("row");
+        let s = row.arguments["content"].as_str().expect("string");
+        assert!(s.contains("more characters"), "{s}");
+        assert!(s.chars().count() < 600);
     }
 }

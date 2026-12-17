@@ -117,10 +117,16 @@ fn only_this_module_writes_a_pin_and_no_tool_does() {
     ];
     let writers = [
         ".add_pin(",
+        ".add_pin_scoped(",
+        ".add_project_pin(",
         ".edit_pin(",
+        ".edit_project_pin(",
         ".remove_pin(",
+        ".remove_project_pin(",
         ".move_pin(",
+        ".move_project_pin(",
         ".set_pin_scope(",
+        ".set_pin_scope_to(",
         ".pin_message(",
     ];
     for file in files.iter().filter(|f| !mine.contains(f)) {
@@ -133,8 +139,10 @@ fn only_this_module_writes_a_pin_and_no_tool_does() {
             );
         }
         let in_store = file.starts_with(root.join("crates").join("store"));
-        let schema = file.ends_with("schema.rs");
-        if in_store && !schema {
+        let allowed_store = file.ends_with("schema.rs")
+            || file.ends_with("restore.rs")
+            || file.ends_with("restore_check.rs");
+        if in_store && !allowed_store {
             assert!(
                 !text.contains("pinned_instructions"),
                 "{} reaches the pins table",
@@ -149,19 +157,30 @@ fn only_this_module_writes_a_pin_and_no_tool_does() {
 #[tokio::test]
 async fn the_list_carries_the_pins_in_order_and_the_limits() {
     let store = store::Store::open_in_memory().expect("store");
+    let proj = store
+        .create_project("P".to_string())
+        .await
+        .expect("project");
     let a = store
-        .create_chat(store::NewChat {
-            title: "a".into(),
-            ..store::NewChat::default()
-        })
+        .create_chat_in_project(
+            proj.id,
+            store::NewChat {
+                title: "a".into(),
+                ..store::NewChat::default()
+            },
+        )
         .await
         .expect("chat");
     let own = store
-        .add_pin(a, false, "Use metric units.".into())
+        .add_pin_scoped(a, store::PinScope::Chat, "Use metric units.".into())
         .await
         .expect("pin");
+    let proj_pin = store
+        .add_project_pin(proj.id, "Follow repo conventions.".into())
+        .await
+        .expect("project pin");
     let every = store
-        .add_pin(a, true, "Answer in German.".into())
+        .add_pin_scoped(a, store::PinScope::EveryChat, "Answer in German.".into())
         .await
         .expect("pin");
     let listed = listing(&store, a.0).await.expect("list");
@@ -169,17 +188,28 @@ async fn the_list_carries_the_pins_in_order_and_the_limits() {
         serde_json::to_value(&listed).unwrap(),
         json!({
             "pins": [
-                {"id": every.id, "text": "Answer in German.", "everyChat": true},
-                {"id": own.id, "text": "Use metric units.", "everyChat": false},
+                {"id": every.id, "text": "Answer in German.", "scope": "everyChat"},
+                {"id": proj_pin.id, "text": "Follow repo conventions.", "scope": "project"},
+                {"id": own.id, "text": "Use metric units.", "scope": "chat"},
             ],
             "max": 20,
             "maxChars": 1000,
         })
     );
+    // Project listing returns only the project's own pins.
+    let proj_listed = listing_for(&store, PinTarget::Project(proj.id.0))
+        .await
+        .expect("project list");
+    assert_eq!(proj_listed.pins.len(), 1);
+    assert_eq!(proj_listed.pins[0].scope, store::PinScope::Project);
     // A turn gets the same texts in the same order.
     assert_eq!(
         texts(store.pins_for_chat(a).await).expect("texts"),
-        ["Answer in German.", "Use metric units."]
+        [
+            "Answer in German.",
+            "Follow repo conventions.",
+            "Use metric units."
+        ]
     );
 }
 

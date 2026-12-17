@@ -123,10 +123,9 @@ async fn context_for(
         None => (
             state
                 .store
-                .list_approved_folders()
+                .global_approved_folders()
                 .await?
                 .into_iter()
-                .filter(|f| f.chat_id.is_none())
                 .map(|f| f.path)
                 .collect(),
             None,

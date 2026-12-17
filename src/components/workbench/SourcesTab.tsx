@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
-import { BadgeCheck, CheckCircle2, CircleAlert, Globe } from "lucide-react";
-import { useApp } from "../../store/app";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BadgeCheck, CheckCircle2, CircleAlert, FileText, FolderOpen, Globe } from "lucide-react";
+import * as ipc from "../../lib/ipc";
+import { LIBRARY_SOURCE_WORDS } from "../../lib/words";
+import { toErrorInfo, useApp } from "../../store/app";
 import { SafeLink } from "../Markdown";
 import { checkQuotes, type QuoteCheck } from "../sources/quotes";
 import { useSources } from "../sources/state";
 import type { Source } from "../sources/types";
+import { SECONDARY_BUTTON } from "../studio/styles";
+import { Tip } from "../ui/Tip";
 
 function when(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -48,16 +52,38 @@ function QuoteResults(props: { check: QuoteCheck }) {
   );
 }
 
-function SourceCard(props: { source: Source; check: QuoteCheck; focused: boolean }) {
+function SourceCard(props: { chatId: number; source: Source; check: QuoteCheck; focused: boolean }) {
   const s = props.source;
+  const isLibrary = s.kind === "library";
   const ref = useRef<HTMLElement>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
   useEffect(() => {
     if (props.focused) ref.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, [props.focused]);
+
+  async function handleOpenFile() {
+    setOpenError(null);
+    try {
+      await ipc.libraryOpenFile(props.chatId, s.n);
+    } catch (err) {
+      setOpenError(toErrorInfo(err).message);
+    }
+  }
+
+  async function handleShowInFolder() {
+    setOpenError(null);
+    try {
+      await ipc.libraryShowInFolder(props.chatId, s.n);
+    } catch (err) {
+      setOpenError(toErrorInfo(err).message);
+    }
+  }
+
   return (
     <article
       ref={ref}
       data-source={s.n}
+      data-source-kind={isLibrary ? "library" : "web"}
       aria-label={`Source ${s.n}`}
       className={
         "rounded-xl border bg-surface p-3 text-sm shadow-soft " + (props.focused ? "border-accent" : "border-border")
@@ -70,12 +96,15 @@ function SourceCard(props: { source: Source; check: QuoteCheck; focused: boolean
         <div className="min-w-0 flex-1">
           <h3 className="font-medium break-words">{s.title || s.site}</h3>
           <p className="flex items-center gap-1 text-xs text-fg-muted">
-            <Globe size={12} aria-hidden />
-            <span className="break-all">{s.site}</span>
+            {isLibrary ? <FileText size={12} aria-hidden /> : <Globe size={12} aria-hidden />}
+            <span className="break-all">
+              {s.site}
+              {isLibrary && s.page != null ? ` · ${LIBRARY_SOURCE_WORDS.page(s.page)}` : ""}
+            </span>
           </p>
         </div>
       </header>
-      {(s.official || s.versionNote) && (
+      {!isLibrary && (s.official || s.versionNote) && (
         <p className="mt-2 flex flex-wrap gap-1.5">
           {s.official && (
             <span className="inline-flex items-center gap-1 rounded-md bg-bg-muted px-1.5 py-0.5 text-xs text-success">
@@ -88,33 +117,56 @@ function SourceCard(props: { source: Source; check: QuoteCheck; focused: boolean
           )}
         </p>
       )}
-      <dl className="mt-2 space-y-0.5 text-xs text-fg-muted">
-        <div className="flex gap-1.5">
-          <dt className="shrink-0">Address</dt>
-          <dd className="min-w-0 font-mono break-all text-fg">{s.url}</dd>
-        </div>
-        {s.queries.length > 0 && (
+      {isLibrary ? (
+        <dl className="mt-2 space-y-0.5 text-xs text-fg-muted">
           <div className="flex gap-1.5">
-            <dt className="shrink-0">{s.queries.length === 1 ? "Found by the search" : "Found by the searches"}</dt>
-            <dd className="min-w-0 break-words text-fg">{s.queries.join(" · ")}</dd>
+            <dt className="shrink-0">{LIBRARY_SOURCE_WORDS.folderLabel}</dt>
+            <dd className="min-w-0 break-words text-fg">{s.site}</dd>
           </div>
-        )}
-        <div className="flex gap-1.5">
-          <dt className="shrink-0">Page read</dt>
-          <dd className="text-fg">
-            {s.fetchedAt !== null ? when(s.fetchedAt) : "not read: the model was given only the search service's summary"}
-          </dd>
-        </div>
-        {s.contentSha256 && (
+          {s.page != null && (
+            <div className="flex gap-1.5">
+              <dt className="shrink-0">{LIBRARY_SOURCE_WORDS.pageLabel}</dt>
+              <dd className="text-fg tabular-nums">{s.page}</dd>
+            </div>
+          )}
+          {s.queries.length > 0 && (
+            <div className="flex gap-1.5">
+              <dt className="shrink-0">{s.queries.length === 1 ? "Found by the search" : "Found by the searches"}</dt>
+              <dd className="min-w-0 break-words text-fg">{s.queries.join(" · ")}</dd>
+            </div>
+          )}
+        </dl>
+      ) : (
+        <dl className="mt-2 space-y-0.5 text-xs text-fg-muted">
           <div className="flex gap-1.5">
-            <dt className="shrink-0" title="A fingerprint of the page's text when it was read. The same text always gives the same one.">
-              Text hash (SHA-256)
-            </dt>
-            <dd className="min-w-0 font-mono break-all text-fg">{s.contentSha256}</dd>
+            <dt className="shrink-0">Address</dt>
+            <dd className="min-w-0 font-mono break-all text-fg">{s.url}</dd>
           </div>
-        )}
-      </dl>
-      {s.snippet && (
+          {s.queries.length > 0 && (
+            <div className="flex gap-1.5">
+              <dt className="shrink-0">{s.queries.length === 1 ? "Found by the search" : "Found by the searches"}</dt>
+              <dd className="min-w-0 break-words text-fg">{s.queries.join(" · ")}</dd>
+            </div>
+          )}
+          <div className="flex gap-1.5">
+            <dt className="shrink-0">Page read</dt>
+            <dd className="text-fg">
+              {s.fetchedAt !== null ? when(s.fetchedAt) : "not read: the model was given only the search service's summary"}
+            </dd>
+          </div>
+          {s.contentSha256 && (
+            <div className="flex gap-1.5">
+              <Tip content="A fingerprint of the page's text when it was read. The same text always gives the same one.">
+                <dt tabIndex={0} className="shrink-0 rounded-sm">
+                  Text hash (SHA-256)
+                </dt>
+              </Tip>
+              <dd className="min-w-0 font-mono break-all text-fg">{s.contentSha256}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {!isLibrary && s.snippet && (
         <section className="mt-2">
           <h4 className="text-xs text-fg-muted">Summary from the search service, as given to the model</h4>
           <p className="mt-0.5 rounded-lg bg-bg p-2 text-xs whitespace-pre-wrap break-words">{s.snippet}</p>
@@ -122,7 +174,9 @@ function SourceCard(props: { source: Source; check: QuoteCheck; focused: boolean
       )}
       {s.excerpt && (
         <section className="mt-2">
-          <h4 className="text-xs text-fg-muted">Text of the page, as given to the model</h4>
+          <h4 className="text-xs text-fg-muted">
+            {isLibrary ? LIBRARY_SOURCE_WORDS.passageHeading : "Text of the page, as given to the model"}
+          </h4>
           <pre className="mt-0.5 max-h-72 overflow-auto rounded-lg bg-bg p-2 font-sans text-xs whitespace-pre-wrap break-words">
             {s.excerpt}
           </pre>
@@ -132,16 +186,44 @@ function SourceCard(props: { source: Source; check: QuoteCheck; focused: boolean
         <h4 className="mb-1 text-xs text-fg-muted">Check quotes</h4>
         <QuoteResults check={props.check} />
       </section>
-      <p className="mt-2 text-xs">
-        <SafeLink href={s.url}>Open in browser</SafeLink>
-      </p>
+      {isLibrary ? (
+        <div className="mt-2.5 space-y-1.5">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleOpenFile()}
+              className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1.5 text-xs`}
+            >
+              <FileText size={12} aria-hidden />
+              {LIBRARY_SOURCE_WORDS.openFile}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShowInFolder()}
+              className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1.5 text-xs`}
+            >
+              <FolderOpen size={12} aria-hidden />
+              {LIBRARY_SOURCE_WORDS.showInFolder}
+            </button>
+          </div>
+          {openError && (
+            <p role="status" className="text-xs text-warning">
+              {openError}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="mt-2 text-xs">
+          <SafeLink href={s.url}>Open in browser</SafeLink>
+        </p>
+      )}
     </article>
   );
 }
 
-/** The "Sources" tab of the panel beside the chat: every page a web search retrieved for
- *  the chat, by the number answers cite it with, with exactly the text the model was
- *  given of it. All of it is text from the web and is shown as plain text. */
+/** The "Sources" tab of the panel beside the chat: every page a web search retrieved or
+ *  passage a library search found for the chat, by the number answers cite it with, with
+ *  exactly the text the model was given of it. Shown as plain text. */
 export function SourcesTab(props: { chatId: number }) {
   const sources = useSources((s) => s.byChat[props.chatId]);
   const focus = useSources((s) => s.focus);
@@ -177,6 +259,7 @@ export function SourcesTab(props: { chatId: number }) {
       {sources.map((s) => (
         <SourceCard
           key={focused?.n === s.n ? `${s.n}:${focused.seq}` : s.n}
+          chatId={props.chatId}
           source={s}
           check={checks.get(s.n) ?? { cited: 0, quotes: [] }}
           focused={focused?.n === s.n}

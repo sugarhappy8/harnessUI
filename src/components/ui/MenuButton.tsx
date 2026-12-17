@@ -1,26 +1,40 @@
 import type { ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { FIELD, OPTION, POPUP } from "./styles";
+import { Tip } from "./Tip";
 
 /** A button that opens a menu (Radix DropdownMenu); `trigger` is what the button shows.
  *  `className` draws the button in place of the field look (a toolbar's chip); `contentClassName`
  *  adds to the menu's own look (its width, a long list's scrolling). */
 export function MenuButton(props: {
   label: string;
+  title?: string;
   trigger: ReactNode;
   align?: "start" | "end";
+  side?: "top" | "bottom" | "left" | "right";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  disabled?: boolean;
   className?: string;
   contentClassName?: string;
   children: ReactNode;
 }) {
+  const trigger = (
+    <DropdownMenu.Trigger aria-label={props.label} disabled={props.disabled} className={props.className ?? FIELD}>
+      {props.trigger}
+    </DropdownMenu.Trigger>
+  );
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger aria-label={props.label} className={props.className ?? FIELD}>
-        {props.trigger}
-      </DropdownMenu.Trigger>
+    <DropdownMenu.Root open={props.open} onOpenChange={props.onOpenChange}>
+      {props.title ? <Tip content={props.title}>{trigger}</Tip> : trigger}
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align={props.align ?? "start"} sideOffset={4} className={`${POPUP} min-w-40 ${props.contentClassName ?? ""}`}>
+        <DropdownMenu.Content
+          align={props.align ?? "start"}
+          side={props.side}
+          sideOffset={4}
+          className={`${POPUP} min-w-40 ${props.contentClassName ?? ""}`}
+        >
           {props.children}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -34,6 +48,31 @@ export function MenuItem(props: { onSelect(): void; disabled?: boolean; children
     <DropdownMenu.Item className={OPTION} disabled={props.disabled} onSelect={props.onSelect}>
       {props.children}
     </DropdownMenu.Item>
+  );
+}
+
+/** A submenu inside a menu (Radix DropdownMenu.Sub). */
+export function MenuSub(props: {
+  trigger: ReactNode;
+  contentClassName?: string;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <DropdownMenu.Sub>
+      <DropdownMenu.SubTrigger className={`${OPTION} justify-between`} disabled={props.disabled}>
+        <span className="flex min-w-0 items-center gap-2">{props.trigger}</span>
+        <ChevronRight className="ml-auto size-3.5 shrink-0 text-fg-muted" aria-hidden />
+      </DropdownMenu.SubTrigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.SubContent
+          sideOffset={4}
+          className={`${POPUP} min-w-44 ${props.contentClassName ?? ""}`}
+        >
+          {props.children}
+        </DropdownMenu.SubContent>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Sub>
   );
 }
 

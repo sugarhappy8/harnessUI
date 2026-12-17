@@ -41,6 +41,14 @@ export interface AudioAttachment {
   file: File;
 }
 
+/** [0.6.5 C5.3c] A previewed MCP prompt or resource attached to the message box. */
+export interface AttachedMcpItem {
+  previewId: string;
+  server: string;
+  kind: "prompt" | "resource";
+  name: string;
+}
+
 export interface Draft {
   /** Which draft this is: the same through every change, and when it moves to its chat. */
   id: number;
@@ -53,6 +61,8 @@ export interface Draft {
   filesCut: boolean;
   /** The mentions chosen so far. */
   chips: MentionChip[];
+  /** [0.6.5 C5.3c] Previewed MCP prompts or resources attached to this message. */
+  mcpItems: AttachedMcpItem[];
   /** Why a file or a mention was not taken. */
   problem: string | null;
   /** [0.4.0 B2] Audio files attached, to be turned into text; never sent. */
@@ -68,6 +78,7 @@ export const NO_DRAFT: Draft = Object.freeze({
   documents: [],
   filesCut: false,
   chips: [],
+  mcpItems: [],
   problem: null,
   audios: [],
 });
@@ -102,6 +113,7 @@ function isEmpty(draft: Draft): boolean {
     draft.images.length === 0 &&
     draft.documents.length === 0 &&
     draft.chips.length === 0 &&
+    draft.mcpItems.length === 0 &&
     draft.audios.length === 0 &&
     draft.problem === null &&
     !draft.cut &&

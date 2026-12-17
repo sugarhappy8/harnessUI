@@ -171,4 +171,31 @@ describe("SourcesTab", () => {
     });
     expect(screen.getByRole("article", { name: "Source 1" }).className).not.toContain("border-accent");
   });
+
+  it("renders a library source with Open file and Show in folder and no address or Open in browser (0.6.5 C1.7b)", async () => {
+    await show([
+      source({
+        n: 3,
+        url: "library:42#1",
+        title: "contract-2025.pdf",
+        site: "Work",
+        snippet: "",
+        excerpt: "The notice period is 30 calendar days.",
+        contentSha256: null,
+        official: false,
+        versionNote: null,
+        kind: "library",
+        page: 4,
+      }),
+    ]);
+    const card = within(screen.getByRole("article", { name: "Source 3" }));
+    expect(card.getByText("contract-2025.pdf")).toBeTruthy();
+    expect(card.getByText("Work · p. 4")).toBeTruthy();
+    expect(card.getByText("The notice period is 30 calendar days.")).toBeTruthy();
+    expect(card.getByRole("button", { name: "Open file" })).toBeTruthy();
+    expect(card.getByRole("button", { name: "Show in folder" })).toBeTruthy();
+    expect(card.queryByText("Address")).toBeNull();
+    expect(card.queryByText("library:42#1")).toBeNull();
+    expect(card.queryByRole("button", { name: "Open in browser" })).toBeNull();
+  });
 });

@@ -17,11 +17,20 @@ pub struct AppInfo {
     /// The start of the commit this build was made from, so that two builds with the same
     /// version number can be told apart. Empty when the build could not tell.
     pub commit: &'static str,
+    /// [0.6.5 E2.5] Whether pre-upgrade or daily database copies currently exist in the data
+    /// folder (used by the delete-chat dialog to show the copies notice only when relevant).
+    pub upgrade_copies: bool,
 }
 
 #[tauri::command]
 pub fn app_info(app: tauri::AppHandle) -> AppInfo {
+    use tauri::Manager as _;
     let config = app.config();
+    let upgrade_copies = app
+        .path()
+        .app_local_data_dir()
+        .ok()
+        .is_some_and(|dir| !store::copy::find_copies(&dir, crate::DATABASE_FILE).is_empty());
     AppInfo {
         name: config
             .product_name
@@ -32,6 +41,7 @@ pub fn app_info(app: tauri::AppHandle) -> AppInfo {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         commit: env!("APP_COMMIT"),
+        upgrade_copies,
     }
 }
 
@@ -345,7 +355,7 @@ mod tests {
     #[test]
     fn the_version_is_the_same_everywhere() {
         let v = env!("CARGO_PKG_VERSION");
-        assert_eq!(v, "0.6.0");
+        assert_eq!(v, "0.6.5");
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let pkg: serde_json::Value =

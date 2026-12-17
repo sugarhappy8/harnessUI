@@ -14,6 +14,7 @@ import { BrandMark } from "./Brand";
 import { QuestionHost } from "./ModelSettings";
 import { Outside } from "./models/Compare";
 import { SECONDARY_BUTTON } from "./studio/styles";
+import { RadioField } from "./ui/RadioField";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 
 function hardwareLine(info: FirstRunInfo): string {
@@ -143,58 +144,50 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
           </p>
         )}
         {info && (
-          <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium">Suggested models</legend>
-            {list.map((s) => {
-              const isChosen = selected === s.id;
-              return (
-                <div
-                  key={s.id}
-                  className={
-                    "rounded-md border px-3 py-2 text-sm " + (isChosen ? "border-accent" : "border-border")
-                  }
-                >
-                  <label className="flex cursor-pointer items-start gap-3">
-                    <input
-                      type="radio"
-                      name="first-run-model"
-                      className="mt-1 accent-[var(--accent)]"
-                      checked={isChosen}
-                      onChange={() => setSelected(s.id)}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="font-medium">{s.name}</span>
-                      <span className="block text-sm">{firstRunLead(s.goodAt, s.totalBytes)}</span>
+          <div className="space-y-2">
+            {list.length > 0 ? (
+              <RadioField
+                label="Suggested models"
+                card
+                value={selected ?? ""}
+                options={list.map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                  description: (
+                    <>
+                      <span className="block text-sm text-fg">{firstRunLead(s.goodAt, s.totalBytes)}</span>
                       <span className="mt-0.5 block text-xs text-fg-muted">
                         {firstRunDetails(s)}
                         {anyTested && !s.tested && ` · ${FIRST_RUN.untestedRow}`}
                       </span>
-                    </span>
-                  </label>
-                  {/* [0.5.0 B18.3] Quantization and repository stay out of the main row, under Details
-                      for the chosen model. */}
-                  {isChosen && (
-                    <details className="mt-1.5 pl-6 text-xs text-fg-muted">
-                      <summary className="cursor-pointer select-none hover:text-fg">{FIRST_RUN.details}</summary>
-                      <p className="mt-1 font-mono">
-                        {s.quant}
-                        {s.repo ? ` · ${s.repo}` : ""}
-                      </p>
-                    </details>
-                  )}
-                </div>
-              );
-            })}
-            {list.length === 0 && (
-              <p className="text-sm text-fg-muted">
-                None of the suggested models fits the free memory on this computer. You can still
-                pick one from the full list, use a smaller model file from this computer, or connect an endpoint.
-              </p>
+                    </>
+                  ),
+                  extra:
+                    selected === s.id ? (
+                      <details className="mt-1.5 pl-6 text-xs text-fg-muted">
+                        <summary className="cursor-pointer select-none hover:text-fg">{FIRST_RUN.details}</summary>
+                        <p className="mt-1 font-mono">
+                          {s.quant}
+                          {s.repo ? ` · ${s.repo}` : ""}
+                        </p>
+                      </details>
+                    ) : undefined,
+                }))}
+                onChange={setSelected}
+              />
+            ) : (
+              <>
+                <p className="text-sm font-medium">Suggested models</p>
+                <p className="text-sm text-fg-muted">
+                  None of the suggested models fits the free memory on this computer. You can still
+                  pick one from the full list, use a smaller model file from this computer, or connect an endpoint.
+                </p>
+              </>
             )}
             <button type="button" className="text-xs underline" onClick={() => setShowAll((v) => !v)}>
               {showAll ? "Show only models that fit" : "Show all suggestions"}
             </button>
-          </fieldset>
+          </div>
         )}
         {chosen?.summary && (
           <figure className="space-y-1 text-xs text-fg-muted">

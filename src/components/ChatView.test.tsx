@@ -293,7 +293,19 @@ describe("the meter", () => {
     expect(contextMeterTitle(40, null)).toBe("How much it can remember: 40 tokens used");
     expect(contextMeterTitle(2_000, null)).toBe("How much it can remember: 2,000 tokens used (about 1,000 words)");
     render(<ContextMeter used={3_000} nCtx={4_096} />);
-    expect(document.querySelector("[title^='How much it can remember: 3,000 of 4,096 tokens used']")).toBeTruthy();
+    const meterEl = document.querySelector("[data-context-meter]") as HTMLElement;
+    expect(meterEl?.getAttribute("data-tip")).toMatch(/^How much it can remember: 3,000 of 4,096 tokens used/);
+  });
+
+  it("the context meter shows its hint when focused", async () => {
+    render(<ContextMeter used={3_000} nCtx={4_096} />);
+    const meterEl = document.querySelector("[data-context-meter]") as HTMLElement;
+    await act(async () => {
+      meterEl.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "How much it can remember: 3,000 of 4,096 tokens used (about 2,000 of 3,000 words)",
+    );
   });
 });
 
@@ -333,7 +345,7 @@ describe("the header (header-layout)", () => {
     // with the model's name, not right-aligned with a ragged left edge.
     for (const c of ["ml-auto", "justify-end"]) expect(controls.className.split(" ")).not.toContain(c);
     // The meter stays with the model; Thinking, the folder chip and More sit in the buttons.
-    expect(model.contains(document.querySelector("[title^='How much it can remember']"))).toBe(true);
+    expect(model.contains(document.querySelector("[data-context-meter]"))).toBe(true);
     expect(controls.contains(screen.getByRole("button", { name: "Thinking: Model's setting" }))).toBe(true);
     expect(controls.querySelector("[data-folder-chip]")).toBeTruthy();
     expect(controls.contains(screen.getByRole("button", { name: "More for this chat" }))).toBe(true);
@@ -350,7 +362,7 @@ describe("the header (header-layout)", () => {
     const more = screen.getByRole("button", { name: "More for this chat" });
     const classes = (e: Element) => e.className.split(" ");
     for (const b of [thinking, more]) {
-      for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.title}: ${c}`).toContain(c);
+      for (const c of HEADER_CONTROL.split(" ")) expect(classes(b), `${b.getAttribute("aria-label")}: ${c}`).toContain(c);
       expect(b.className).not.toMatch(/(^| )text-accent( |$)/);
     }
     // Thinking keeps its box: the border, the surface and the soft shadow.
@@ -361,7 +373,7 @@ describe("the header (header-layout)", () => {
     expect(classes(more)).toContain("w-7");
     expect(more.className).not.toMatch(/(^| )(border|border-border|bg-surface|shadow-soft)( |$)/);
     expect(more.hasAttribute("aria-pressed")).toBe(false);
-    expect(thinking.title).toBe("Thinking: Model's setting");
+    expect(thinking.getAttribute("aria-label")).toBe("Thinking: Model's setting");
     // The buttons' group starts level with the model's name, and ends with More.
     const controls = document.querySelector("[data-header-controls]") as HTMLElement;
     expect(controls.className.split(" ")).toContain("self-start");
@@ -398,7 +410,7 @@ describe("the header (header-layout)", () => {
         // [0.4.0, 0.6.0 C18] The same words at every width, in one piece: no short form, no class hides it.
         expect(button.textContent).toBe(want);
         expect(button.querySelector("[data-thinking]")).toBeNull();
-        const meter = document.querySelector("[title^='How much it can remember']");
+        const meter = document.querySelector("[data-context-meter]");
         expect(!!meter).toBe(messages.length > 0);
         cleanup();
       }
@@ -458,7 +470,7 @@ describe("the header (header-layout)", () => {
     }
     // The meter and speed stay in status; Thinking sits in data-header-controls (B2.1).
     for (const c of ["ml-auto", "shrink-0", "@2xl:col-start-2", "@2xl:row-start-1"]) expect(classes(status)).toContain(c);
-    expect(status.querySelector("[title^='How much it can remember']")).toBeTruthy();
+    expect(status.querySelector("[data-context-meter]")).toBeTruthy();
     expect(status.contains(screen.getByRole("button", { name: "Thinking: Model's setting" }))).toBe(false);
     expect(
       (header.querySelector("[data-header-controls]") as HTMLElement).contains(
@@ -474,8 +486,8 @@ describe("the header (header-layout)", () => {
 
   it("shows the meter's numbers by the header's width, every one of them in its tooltip", () => {
     render(<ContextMeter used={3_000} nCtx={4_096} />);
-    const meter = document.querySelector("[title^='How much it can remember']") as HTMLElement;
-    expect(meter.title).toBe("How much it can remember: 3,000 of 4,096 tokens used (about 2,000 of 3,000 words)");
+    const meter = document.querySelector("[data-context-meter]") as HTMLElement;
+    expect(meter.getAttribute("data-tip")).toBe("How much it can remember: 3,000 of 4,096 tokens used (about 2,000 of 3,000 words)");
     const full = meter.querySelector("[data-meter='full']") as HTMLElement;
     const short = meter.querySelector("[data-meter='short']") as HTMLElement;
     expect(full.textContent).toBe("3.0k / 4.1k tokens (73%)");

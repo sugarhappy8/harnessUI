@@ -42,8 +42,13 @@ use connect::identity::{
 };
 use connect::limits::{LINK_IDLE_CLOSE_SECS, LinkTimes, MAX_PAIRED_DEVICES, PairLimits};
 use connect::link::{BoxFuture, LinkError, LinkSnapshot, LinkStateKind, PeerSession};
-use connect::pairing::{HostPairDecider, HostPairPrompt, PairOutcome, PairRefusal};
-use connect::payload::QrPayload;
+use connect::pairing::{
+    HostPairDecider, HostPairPrompt, PairOutcome, PairRefusal, validate_qr_before_dial,
+};
+use connect::relay::{
+    RelayChoice, RelayFailure, RelayRuntimeState, RelayStateSnapshot, relay_urls_match,
+    validate_advertised_relay_url,
+};
 use tauri::{Emitter, Manager};
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -52,9 +57,10 @@ use zeroize::Zeroizing;
 use self::awake::AwakeController;
 use self::bridge::{HostBridge, HostRuntimeSnapshot, LocalChatModelCandidate, RemoteModelLoader};
 use self::dto::{
-    ConnectLinkStateDto, ConnectOptionsPatch, ConnectPairReasonDto, ConnectStatusDto, DeviceDto,
-    DeviceLinkDto, EVENT_PAIR_REQUEST, EVENT_PAIR_RESULT, EVENT_STATUS, LoadOnResultDto,
-    NearbyPairComputerDto, PairRequestEventDto, PairResultDto, PairWindowDto, QrMatrixDto,
+    ConnectLinkStateDto, ConnectOptionsPatch, ConnectPairReasonDto, ConnectRelayDto,
+    ConnectStatusDto, DeviceDto, DeviceLinkDto, EVENT_PAIR_REQUEST, EVENT_PAIR_RESULT,
+    EVENT_STATUS, LoadOnResultDto, NearbyPairComputerDto, PairRequestEventDto, PairResultDto,
+    PairWindowDto, QrMatrixDto,
 };
 use self::platform::{PlatformHealth, local_lan_addrs};
 use self::provider::{
@@ -64,7 +70,8 @@ use self::provider::{
 use self::scan::ScanGate;
 use self::settings::{
     first_notice_seen, load_devices, load_or_create_device_key, load_pair_key, load_settings,
-    mark_first_notice_seen, pick_port, save_devices, save_settings,
+    mark_first_notice_seen, mark_relay_notice_seen, pick_port, relay_notice_seen, save_devices,
+    save_settings,
 };
 use self::tunnel::{CutOffCause, DeviceTunnel, TunnelDialer, request_remote_load};
 use crate::dto::{ChatComputerMarkDto, ModelOptionDto};
@@ -246,6 +253,7 @@ impl ConnectSink for AppConnectSink {
                 loaded_ctx,
                 loading,
                 advertisable_addrs: addrs,
+                relay: None,
                 loadable_models,
             }
         })
@@ -320,13 +328,33 @@ struct ConnectInner {
     settings: StoredConnectSettings,
     devices: Vec<StoredDevice>,
     first_notice_seen: bool,
+    relay_notice_seen: bool,
+    device_id: Option<DeviceId>,
     node: Option<Arc<ConnectNode>>,
+    relay_watch_cancel: Option<CancellationToken>,
+    relay_last_error: Option<RelayFailure>,
     mdns_announcer: Option<Arc<MdnsAnnouncer>>,
     tunnels: HashMap<DeviceId, DeviceTunnel>,
     sessions: HashMap<DeviceId, Arc<PeerSession>>,
     active_window: Option<PairWindowDto>,
     nearby_cache: HashMap<DeviceId, Vec<SocketAddr>>,
     mdns_browse_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// Outside-contact note seam for Connect relay starts (CN2.12).
+/// Separated so unit tests can record calls without starting an iroh endpoint.
+pub(crate) fn note_relay_contact_with(choice: &RelayChoice, mut note: impl FnMut(&str)) {
+    if let Some(url) = choice.canonical_url() {
+        note(&url);
+    }
+}
+
+fn note_relay_contact(choice: &RelayChoice) {
+    note_relay_contact_with(choice, |raw| {
+        if let Ok(url) = url::Url::parse(raw) {
+            net::note_outside(net::Reason::MyComputersRelay, &url);
+        }
+    });
 }
 
 impl std::fmt::Debug for ConnectState {
@@ -453,7 +481,11 @@ impl ConnectState {
                 settings: default_settings,
                 devices: Vec::new(),
                 first_notice_seen: false,
+                relay_notice_seen: false,
+                device_id: None,
                 node: None,
+                relay_watch_cancel: None,
+                relay_last_error: None,
                 mdns_announcer: None,
                 tunnels: HashMap::new(),
                 sessions: HashMap::new(),
@@ -524,12 +556,14 @@ impl ConnectState {
         let repaired = repair_on_startup(&self.store, Arc::clone(&self.secrets)).await;
         let saved_settings = load_settings(&self.store).await;
         let seen = first_notice_seen(&self.store).await;
+        let relay_seen = relay_notice_seen(&self.store).await;
 
         {
             let mut inner = self.inner.lock().await;
             inner.settings = saved_settings.clone();
             inner.devices = repaired.clone();
             inner.first_notice_seen = seen;
+            inner.relay_notice_seen = relay_seen;
         }
         *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) = repaired.clone();
         self.bridge.set_host_name(saved_settings.name.clone());
@@ -654,7 +688,7 @@ impl ConnectState {
         self.scan.end();
         self.awake.release();
         let _ = tokio::time::timeout(Duration::from_millis(1800), async {
-            let (tunnels, sessions, node, mdns, browse_stop) = {
+            let (tunnels, sessions, node, mdns, browse_stop, relay_cancel) = {
                 let mut inner = self.inner.lock().await;
                 inner.active_window = None;
                 let tunnels: Vec<_> = inner.tunnels.drain().map(|(_, t)| t).collect();
@@ -662,8 +696,12 @@ impl ConnectState {
                 let node = inner.node.take();
                 let mdns = inner.mdns_announcer.take();
                 let browse = inner.mdns_browse_stop.take();
-                (tunnels, sessions, node, mdns, browse)
+                let relay_cancel = inner.relay_watch_cancel.take();
+                (tunnels, sessions, node, mdns, browse, relay_cancel)
             };
+            if let Some(cancel) = relay_cancel {
+                cancel.cancel();
+            }
             if let Some(stop) = browse_stop {
                 stop.store(true, Ordering::Relaxed);
             }
@@ -692,7 +730,8 @@ impl ConnectState {
     }
 
     /// Lazily starts the QUIC `ConnectNode` (reading or creating `connect.device-key` from the
-    /// keychain ONLY when Connect is actually needed).
+    /// keychain ONLY when Connect is actually needed). Notes the configured relay via
+    /// `net::note_outside` before binding whenever a relay is enabled (CN2.12).
     async fn ensure_node(self: &Arc<Self>) -> AppResult<Arc<ConnectNode>> {
         if let Some(existing) = self.inner.lock().await.node.clone() {
             *self
@@ -712,8 +751,13 @@ impl ConnectState {
                     e.to_string(),
                 )
             })?;
+        let device_id = device_key.device_id();
 
-        let saved_port = self.inner.lock().await.settings.port;
+        let (saved_port, relay_choice) = {
+            let mut inner = self.inner.lock().await;
+            inner.device_id = Some(device_id);
+            (inner.settings.port, inner.settings.relay.clone())
+        };
         let (announcer, mdns_holder): (Option<Arc<dyn Announcer>>, Option<Arc<MdnsAnnouncer>>) =
             if let Some(ref ov) = self.announcer_override {
                 (Some(Arc::clone(ov)), None)
@@ -752,9 +796,13 @@ impl ConnectState {
             BindPolicy::LoopbackOnly => BindMode::Loopback(0),
         };
 
-        let node = match ConnectNode::start(
+        // Note each start or rebuild with a relay just before binding (CN2.12).
+        note_relay_contact(&relay_choice);
+
+        let node = match ConnectNode::start_with_relay(
             &device_key,
             bind_primary,
+            relay_choice.clone(),
             Arc::clone(&self.bridge) as Arc<dyn connect::link::HostLinkCallbacks>,
             Arc::clone(&decider),
             Arc::clone(&on_pair_outcome),
@@ -768,9 +816,10 @@ impl ConnectState {
             Err(_) if self.bind_policy == BindPolicy::AllInterfaces => {
                 // Saved port was taken: pick another from PORT_RANGE and save it (section 3.10).
                 let fallback_port = pick_port();
-                let n = ConnectNode::start(
+                let n = ConnectNode::start_with_relay(
                     &device_key,
                     BindMode::Any(fallback_port),
+                    relay_choice.clone(),
                     Arc::clone(&self.bridge) as Arc<dyn connect::link::HostLinkCallbacks>,
                     decider,
                     on_pair_outcome,
@@ -813,8 +862,36 @@ impl ConnectState {
             );
             stop
         });
+
+        let relay_watch_cancel = if relay_choice.is_enabled() {
+            let cancel = CancellationToken::new();
+            let cancel_clone = cancel.clone();
+            let weak = Arc::downgrade(self);
+            let handle = node.spawn_home_relay_watcher(Arc::new(move |_snap| {
+                if let Some(s) = weak.upgrade() {
+                    tokio::spawn(async move {
+                        let st = s.status_dto().await;
+                        s.sink.emit_status(st);
+                    });
+                }
+            }));
+            tokio::spawn(async move {
+                cancel_clone.cancelled().await;
+                handle.abort();
+            });
+            Some(cancel)
+        } else {
+            None
+        };
+
         {
             let mut inner = self.inner.lock().await;
+            if let Some(old_cancel) =
+                std::mem::replace(&mut inner.relay_watch_cancel, relay_watch_cancel)
+            {
+                old_cancel.cancel();
+            }
+            inner.relay_last_error = None;
             inner.node = Some(Arc::clone(&node));
             inner.mdns_announcer = mdns_holder;
             inner.mdns_browse_stop = browse_stop;
@@ -829,14 +906,18 @@ impl ConnectState {
     }
 
     async fn stop_node_if_running(&self) {
-        let (node, mdns, browse) = {
+        let (node, mdns, browse, relay_cancel) = {
             let mut inner = self.inner.lock().await;
             (
                 inner.node.take(),
                 inner.mdns_announcer.take(),
                 inner.mdns_browse_stop.take(),
+                inner.relay_watch_cancel.take(),
             )
         };
+        if let Some(cancel) = relay_cancel {
+            cancel.cancel();
+        }
         if let Some(stop) = browse {
             stop.store(true, Ordering::Relaxed);
         }
@@ -919,9 +1000,9 @@ impl ConnectState {
     }
 
     async fn refresh_host_status(&self) {
-        let addrs: Vec<String> = {
+        let (addrs, relay) = {
             let inner = self.inner.lock().await;
-            inner
+            let addrs: Vec<String> = inner
                 .node
                 .as_ref()
                 .map(|n| {
@@ -930,9 +1011,11 @@ impl ConnectState {
                         .map(|a| a.to_string())
                         .collect()
                 })
-                .unwrap_or_default()
+                .unwrap_or_default();
+            (addrs, inner.settings.relay.canonical_url())
         };
-        let snap = self.sink.host_runtime_snapshot(addrs).await;
+        let mut snap = self.sink.host_runtime_snapshot(addrs).await;
+        snap.relay = relay;
         self.bridge.refresh_status(&snap);
     }
 
@@ -1012,9 +1095,10 @@ impl ConnectState {
 
         self.set_link_state(peer, LinkStateKind::Connecting);
         let session = node
-            .connect_peer(
+            .connect_peer_with_relay(
                 peer,
                 &addrs,
+                dev.relay.as_deref(),
                 &self.app_version,
                 Duration::from_secs(connect::limits::TUNNEL_OPEN_STREAM_TIMEOUT_SECS),
             )
@@ -1027,7 +1111,7 @@ impl ConnectState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(peer, snap.clone());
-        self.remember_addrs_from_status(peer, &snap.status.addrs)
+        self.remember_peer_status(peer, &snap.status.addrs, snap.status.relay.as_deref())
             .await;
 
         {
@@ -1048,7 +1132,11 @@ impl ConnectState {
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(peer, latest.clone());
                 state
-                    .remember_addrs_from_status(peer, &latest.status.addrs)
+                    .remember_peer_status(
+                        peer,
+                        &latest.status.addrs,
+                        latest.status.relay.as_deref(),
+                    )
                     .await;
                 let st = state.status_dto().await;
                 state.sink.emit_status(st);
@@ -1085,20 +1173,32 @@ impl ConnectState {
         self.set_link_state(peer, state);
     }
 
-    async fn remember_addrs_from_status(&self, peer: DeviceId, addrs: &[String]) {
-        if addrs.is_empty() {
-            return;
-        }
+    /// Remembers a paired host's advertised addresses and relay URL (never adopting its relay
+    /// into our own settings — only remembered so My computers can offer to match it; CN2.1).
+    async fn remember_peer_status(
+        &self,
+        peer: DeviceId,
+        addrs: &[String],
+        peer_relay: Option<&str>,
+    ) {
         let parsed: Vec<SocketAddr> = addrs.iter().filter_map(|s| s.parse().ok()).collect();
-        if parsed.is_empty() {
-            return;
-        }
+        let validated_relay = peer_relay.and_then(|raw| validate_advertised_relay_url(raw).ok());
         let mut inner = self.inner.lock().await;
         let hex = peer.to_hex();
         if let Some(dev) = inner.devices.iter_mut().find(|d| d.id == hex) {
-            let before = dev.last_addrs.clone();
-            dev.remember_addrs(&parsed);
-            if dev.last_addrs != before {
+            let mut changed = false;
+            if !parsed.is_empty() {
+                let before = dev.last_addrs.clone();
+                dev.remember_addrs(&parsed);
+                if dev.last_addrs != before {
+                    changed = true;
+                }
+            }
+            if dev.relay != validated_relay {
+                dev.relay = validated_relay;
+                changed = true;
+            }
+            if changed {
                 let _ = save_devices(&self.store, &inner.devices).await;
                 *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) =
                     inner.devices.clone();
@@ -1141,6 +1241,7 @@ impl ConnectState {
                             name: Some(saved.name),
                             check: None,
                             reason: None,
+                            relay: None,
                         }
                     }
                     Err(reason) => PairResultDto {
@@ -1148,6 +1249,7 @@ impl ConnectState {
                         name: None,
                         check: None,
                         reason: Some(reason),
+                        relay: None,
                     },
                 }
             }
@@ -1155,7 +1257,11 @@ impl ConnectState {
                 ok: false,
                 name: None,
                 check: None,
-                reason: Some(refusal.into()),
+                reason: Some(ConnectPairReasonDto::from(&refusal)),
+                relay: match refusal {
+                    PairRefusal::RelayNeeded(url) => Some(url),
+                    _ => None,
+                },
             },
         };
         self.sink.emit_pair_result(result_dto);
@@ -1173,6 +1279,24 @@ impl ConnectState {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let (state, blocked_reason) = self.platform.status(inner.settings.sharing);
+        let relay_snap = if !inner.settings.relay.is_enabled() {
+            RelayStateSnapshot {
+                state: RelayRuntimeState::Off,
+                failure: None,
+            }
+        } else if let Some(ref node) = inner.node {
+            node.home_relay_status()
+        } else if let Some(failure) = inner.relay_last_error {
+            RelayStateSnapshot {
+                state: RelayRuntimeState::Failed,
+                failure: Some(failure),
+            }
+        } else {
+            RelayStateSnapshot {
+                state: RelayRuntimeState::Off,
+                failure: None,
+            }
+        };
         let devices = inner
             .devices
             .iter()
@@ -1191,6 +1315,7 @@ impl ConnectState {
                     paired_at: d.paired_at.clone(),
                     can_use_mine: d.can_use_mine,
                     i_use_theirs: d.i_use_theirs,
+                    relay: d.relay.clone(),
                     link,
                 }
             })
@@ -1203,10 +1328,13 @@ impl ConnectState {
             keep_awake: inner.settings.keep_awake,
             state,
             blocked_reason,
+            relay: ConnectRelayDto::from_choice_and_snapshot(&inner.settings.relay, relay_snap),
+            this_id: inner.device_id.map(|id| id.to_hex()),
             devices,
             window: inner.active_window.clone(),
             using_now: self.bridge.using_now(),
             first_notice_seen: inner.first_notice_seen,
+            relay_notice_seen: inner.relay_notice_seen,
         }
     }
 
@@ -1309,6 +1437,69 @@ impl ConnectState {
         Ok(st)
     }
 
+    /// Validates, persists, and applies a new relay choice (`off`, `n0` + one region, or `own` +
+    /// `https://` DNS hostname). Rebuilds the QUIC endpoint when running; if rebuilding fails,
+    /// keeps the saved choice and reports the failure so the user can switch it off (CN2.1).
+    pub async fn set_relay(
+        self: &Arc<Self>,
+        kind: &str,
+        region: Option<&str>,
+        url: Option<&str>,
+    ) -> AppResult<ConnectStatusDto> {
+        let choice = RelayChoice::from_parts(kind, region, url)
+            .map_err(|e| AppError::new("relay_bad_address", e.to_string(), "", String::new()))?;
+
+        if choice.is_enabled() {
+            mark_relay_notice_seen(&self.store).await;
+            // Ensure this computer has a device id to display for own-relay allowlists.
+            if self.inner.lock().await.device_id.is_none()
+                && let Ok(key) = load_or_create_device_key(Arc::clone(&self.secrets)).await
+            {
+                self.inner.lock().await.device_id = Some(key.device_id());
+            }
+        }
+
+        let (had_node, sharing, sessions) = {
+            let mut inner = self.inner.lock().await;
+            inner.settings.relay = choice.clone();
+            if choice.is_enabled() {
+                inner.relay_notice_seen = true;
+            }
+            inner.relay_last_error = None;
+            save_settings(&self.store, &inner.settings).await?;
+            let had_node = inner.node.is_some();
+            let sharing = inner.settings.sharing;
+            let sessions: Vec<_> = if had_node {
+                inner.sessions.drain().map(|(_, s)| s).collect()
+            } else {
+                Vec::new()
+            };
+            (had_node, sharing, sessions)
+        };
+
+        if had_node || sharing {
+            for s in sessions {
+                s.close_gracefully().await;
+            }
+            self.stop_node_if_running().await;
+            if let Err(err) = self.ensure_node().await {
+                {
+                    let mut inner = self.inner.lock().await;
+                    inner.relay_last_error = Some(RelayFailure::RelayUnreachable);
+                }
+                let st = self.status_dto().await;
+                self.sink.emit_status(st);
+                return Err(err);
+            }
+            self.refresh_host_status().await;
+            self.sync_node_state().await;
+        }
+
+        let st = self.status_dto().await;
+        self.sink.emit_status(st.clone());
+        Ok(st)
+    }
+
     pub async fn open_pair_window(self: &Arc<Self>) -> AppResult<PairWindowDto> {
         let device_count = self.inner.lock().await.devices.len();
         if device_count >= MAX_PAIRED_DEVICES {
@@ -1339,6 +1530,7 @@ impl ConnectState {
                 ConnectPairReasonDto::NewerCode => "newerCode",
                 ConnectPairReasonDto::TooManyComputers => "tooManyComputers",
                 ConnectPairReasonDto::Keychain => "keychain",
+                ConnectPairReasonDto::RelayNeeded => "relay_needed",
             };
             AppError::new(
                 code,
@@ -1349,6 +1541,7 @@ impl ConnectState {
         })?;
         let dto = PairWindowDto {
             qr: QrMatrixDto::from(opened.qr),
+            text: opened.qr_text,
             code: opened.code.formatted(),
             expires_at: opened.expires_at,
         };
@@ -1415,20 +1608,60 @@ impl ConnectState {
     }
 
     pub async fn pair_with_qr(self: &Arc<Self>, text: &str) -> AppResult<PairResultDto> {
-        if text.len() > connect::limits::MAX_QR_TEXT_CHARS {
-            return Err(AppError::bad_request("The QR text is too long."));
+        if text.len() > connect::limits::QR_TEXT_MAX {
+            return Err(AppError::bad_request("The pairing code is too long."));
         }
-        let device_count = self.inner.lock().await.devices.len();
+        let (device_count, our_relay) = {
+            let inner = self.inner.lock().await;
+            (inner.devices.len(), inner.settings.relay.canonical_url())
+        };
         if device_count >= MAX_PAIRED_DEVICES {
             return Ok(PairResultDto {
                 ok: false,
                 name: None,
                 check: None,
                 reason: Some(ConnectPairReasonDto::TooManyComputers),
+                relay: None,
             });
         }
-        // Extract addrs for remembering after pairing succeeds.
-        let qr_addrs = QrPayload::decode(text).map(|p| p.addrs).unwrap_or_default();
+
+        // Validate and check relay match BEFORE starting an endpoint or dialling (CN2.2).
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let payload = match validate_qr_before_dial(
+            text,
+            now_unix,
+            self.pair_limits.qr_max_clock_skew_secs,
+        ) {
+            Ok(p) => p,
+            Err(refusal) => {
+                return Ok(PairResultDto {
+                    ok: false,
+                    name: None,
+                    check: None,
+                    reason: Some(ConnectPairReasonDto::from(&refusal)),
+                    relay: None,
+                });
+            }
+        };
+        if let Some(code_relay) = payload.relay.as_deref() {
+            let matches = our_relay
+                .as_deref()
+                .is_some_and(|ours| relay_urls_match(ours, code_relay));
+            if !matches {
+                return Ok(PairResultDto {
+                    ok: false,
+                    name: None,
+                    check: None,
+                    reason: Some(ConnectPairReasonDto::RelayNeeded),
+                    relay: Some(code_relay.to_owned()),
+                });
+            }
+        }
+        let qr_addrs = payload.addrs;
+        let qr_relay = payload.relay;
 
         let node = self.ensure_node().await?;
         let guest_name = self.inner.lock().await.settings.name.clone();
@@ -1444,6 +1677,7 @@ impl ConnectState {
                     name: None,
                     check: Some(s),
                     reason: None,
+                    relay: None,
                 });
             })
             .await;
@@ -1452,7 +1686,8 @@ impl ConnectState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        self.finish_guest_pairing(res, check, &qr_addrs).await
+        self.finish_guest_pairing(res, check, &qr_addrs, qr_relay.as_deref())
+            .await
     }
 
     pub async fn pair_with_code(
@@ -1490,6 +1725,7 @@ impl ConnectState {
                 name: None,
                 check: None,
                 reason: Some(ConnectPairReasonDto::TooManyComputers),
+                relay: None,
             });
         }
 
@@ -1513,6 +1749,7 @@ impl ConnectState {
                         name: None,
                         check: Some(s),
                         reason: None,
+                        relay: None,
                     });
                 },
             )
@@ -1522,7 +1759,7 @@ impl ConnectState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        self.finish_guest_pairing(res, check, &addrs).await
+        self.finish_guest_pairing(res, check, &addrs, None).await
     }
 
     async fn finish_guest_pairing(
@@ -1530,6 +1767,7 @@ impl ConnectState {
         outcome: Result<PairOutcome, PairRefusal>,
         check: Option<String>,
         addrs: &[SocketAddr],
+        peer_relay: Option<&str>,
     ) -> AppResult<PairResultDto> {
         let dto = match outcome {
             Ok(out) => {
@@ -1545,7 +1783,14 @@ impl ConnectState {
                 .await
                 {
                     Ok(saved) => {
-                        let devices = load_devices(&self.store).await;
+                        let mut devices = load_devices(&self.store).await;
+                        if let Some(clean_relay) =
+                            peer_relay.and_then(|r| validate_advertised_relay_url(r).ok())
+                            && let Some(d) = devices.iter_mut().find(|d| d.id == saved.id)
+                        {
+                            d.relay = Some(clean_relay);
+                            let _ = save_devices(&self.store, &devices).await;
+                        }
                         {
                             let mut inner = self.inner.lock().await;
                             inner.devices = devices.clone();
@@ -1561,6 +1806,7 @@ impl ConnectState {
                             name: Some(saved.name),
                             check,
                             reason: None,
+                            relay: None,
                         }
                     }
                     Err(reason) => PairResultDto {
@@ -1568,6 +1814,7 @@ impl ConnectState {
                         name: None,
                         check,
                         reason: Some(reason),
+                        relay: None,
                     },
                 }
             }
@@ -1575,7 +1822,11 @@ impl ConnectState {
                 ok: false,
                 name: None,
                 check,
-                reason: Some(refusal.into()),
+                reason: Some(ConnectPairReasonDto::from(&refusal)),
+                relay: match refusal {
+                    PairRefusal::RelayNeeded(url) => Some(url),
+                    _ => None,
+                },
             },
         };
         self.sink.emit_pair_result(dto.clone());
@@ -2094,5 +2345,138 @@ mod tests {
         );
         assert!(fake.active_records().is_empty());
         assert!(!state.has_running_node().await);
+    }
+
+    #[test]
+    fn a_relay_start_is_noted_once_and_relay_off_notes_nothing() {
+        let mut recorded = Vec::new();
+        note_relay_contact_with(&RelayChoice::off(), |url| recorded.push(url.to_owned()));
+        assert!(recorded.is_empty(), "relay off must note nothing");
+
+        let n0 = RelayChoice::n0(connect::relay::N0Region::Euc1);
+        note_relay_contact_with(&n0, |url| recorded.push(url.to_owned()));
+        assert_eq!(recorded, vec!["https://euc1-1.relay.n0.iroh.link"]);
+
+        let own = RelayChoice::own("https://relay.example.com:8443/").unwrap();
+        recorded.clear();
+        note_relay_contact_with(&own, |url| recorded.push(url.to_owned()));
+        assert_eq!(recorded, vec!["https://relay.example.com:8443"]);
+    }
+
+    #[test]
+    fn the_n0_region_hosts_match_architecture_13_6() {
+        let arch =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../ARCHITECTURE.md"))
+                .expect("ARCHITECTURE.md");
+        let row = arch
+            .lines()
+            .find(|line| line.starts_with("| My computers relay"))
+            .expect("ARCHITECTURE.md 13.6 must have a 'My computers relay' row");
+        for &region in connect::relay::N0Region::ALL {
+            assert!(
+                row.contains(region.hostname()),
+                "ARCHITECTURE.md 13.6 My computers relay row must name {}",
+                region.hostname()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_peer_relay_is_offered_never_adopted_silently() {
+        let store = store::Store::open_in_memory().unwrap();
+        let secrets: Arc<dyn store::SecretStore> = Arc::new(store::MemorySecretStore::new());
+        let (state, _) = make_test_state(store.clone(), Arc::clone(&secrets), None);
+
+        let peer = DeviceKey::generate().device_id();
+        let _ = save_pairing_safely(
+            &store,
+            Arc::clone(&secrets),
+            peer,
+            "Gaming PC",
+            PairKey::from_bytes([0x11; 32]),
+            PairRole::Guest,
+            &[],
+        )
+        .await
+        .unwrap();
+        state.start_saved().await;
+
+        // Peer advertises its n0 EU relay in Status; we remember it on the device row,
+        // NEVER adopting it into our own settings.relay (which stays Off).
+        state
+            .remember_peer_status(peer, &[], Some("https://euc1-1.relay.n0.iroh.link"))
+            .await;
+
+        let st = state.status_dto().await;
+        assert_eq!(st.relay.kind, dto::ConnectRelayKindDto::Off);
+        assert_eq!(st.devices.len(), 1);
+        assert_eq!(
+            st.devices[0].relay.as_deref(),
+            Some("https://euc1-1.relay.n0.iroh.link")
+        );
+
+        // An invalid peer relay (plain http) is ignored cleanly.
+        state
+            .remember_peer_status(peer, &[], Some("http://evil.example.com"))
+            .await;
+        let st2 = state.status_dto().await;
+        assert_eq!(st2.devices[0].relay, None);
+
+        state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn arguments_over_their_limits_are_refused_and_relay_needed_never_starts_node() {
+        let store = store::Store::open_in_memory().unwrap();
+        let secrets: Arc<dyn store::SecretStore> = Arc::new(store::MemorySecretStore::new());
+        let (state, _) = make_test_state(store, secrets, None);
+        state.start_saved().await;
+
+        // 312 characters (> QR_TEXT_MAX = 311) is refused as bad_request.
+        let over = "A".repeat(connect::limits::QR_TEXT_MAX + 1);
+        assert!(state.pair_with_qr(&over).await.is_err());
+
+        // A valid QR with a relay while our relay is Off returns RelayNeeded WITHOUT starting a node!
+        let host_id = DeviceKey::generate().device_id();
+        let qr = connect::payload::QrPayload::new_with_relay(
+            host_id,
+            [3u8; 16],
+            u32::MAX - 1000,
+            vec![],
+            Some("https://euc1-1.relay.n0.iroh.link".into()),
+        )
+        .encode();
+        assert!(qr.len() <= connect::limits::QR_TEXT_MAX);
+        let res = state.pair_with_qr(&qr).await.unwrap();
+        assert!(!res.ok);
+        assert_eq!(res.reason, Some(ConnectPairReasonDto::RelayNeeded));
+        assert_eq!(
+            res.relay.as_deref(),
+            Some("https://euc1-1.relay.n0.iroh.link")
+        );
+        assert!(
+            !state.has_running_node().await,
+            "returning relay_needed must not start a QUIC endpoint"
+        );
+
+        // set_relay rejects http://, missing n0 region, and accepts valid own/n0/off while keeping choice saved.
+        assert!(
+            state
+                .set_relay("own", None, Some("http://bad.example.com"))
+                .await
+                .is_err()
+        );
+        assert!(state.set_relay("n0", None, None).await.is_err());
+        let st_n0 = state.set_relay("n0", Some("euc1"), None).await.unwrap();
+        assert_eq!(st_n0.relay.kind, dto::ConnectRelayKindDto::N0);
+        assert_eq!(st_n0.relay.region, Some(dto::ConnectRelayRegionDto::Euc1));
+        assert!(st_n0.relay_notice_seen);
+        assert_eq!(st_n0.this_id.as_deref().map(str::len), Some(64));
+        // Still no running node while sharing is off!
+        assert!(!state.has_running_node().await);
+
+        let st_off = state.set_relay("off", None, None).await.unwrap();
+        assert_eq!(st_off.relay.kind, dto::ConnectRelayKindDto::Off);
+        state.shutdown().await;
     }
 }

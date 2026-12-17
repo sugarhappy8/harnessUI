@@ -653,6 +653,218 @@ const MESSAGES_THINKING_MS: &str = r#"
 ALTER TABLE messages ADD COLUMN thinking_ms INTEGER CHECK (thinking_ms IS NULL OR thinking_ms >= 0);
 "#;
 
+/// 0.6.5 (B13.2): pin chats to the top of the sidebar (`chats.pinned_at`).
+const CHATS_PINNED_AT: &str = r#"
+ALTER TABLE chats ADD COLUMN pinned_at INTEGER;
+CREATE INDEX chats_pinned ON chats(pinned_at DESC, id DESC) WHERE pinned_at IS NOT NULL;
+"#;
+
+/// 0.6.5 (E2.2): one-way redaction of audit rows when their chat is deleted, plus FTS5
+/// secure-delete so removed message text does not linger in the index.
+const AUDIT_REDACTION: &str = r#"
+ALTER TABLE audit_log ADD COLUMN redacted_at INTEGER;
+
+DROP TRIGGER audit_log_no_rewrite;
+
+-- 1. Live row (not redacted before or after): only result fields may be filled once.
+CREATE TRIGGER audit_log_no_rewrite_live BEFORE UPDATE ON audit_log
+WHEN OLD.redacted_at IS NULL AND NEW.redacted_at IS NULL
+ AND (OLD.result_status IS NOT NULL
+   OR NEW.id IS NOT OLD.id
+   OR NEW.ts IS NOT OLD.ts
+   OR NEW.chat_id IS NOT OLD.chat_id
+   OR NEW.server IS NOT OLD.server
+   OR NEW.tool IS NOT OLD.tool
+   OR NEW.arguments IS NOT OLD.arguments
+   OR NEW.preview IS NOT OLD.preview
+   OR NEW.risk IS NOT OLD.risk
+   OR NEW.decision IS NOT OLD.decision
+   OR NEW.decided_by IS NOT OLD.decided_by
+   OR NEW.note IS NOT OLD.note
+   OR NEW.parent_audit_id IS NOT OLD.parent_audit_id)
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
+-- 2. One-way redaction (OLD.redacted_at IS NULL -> NOT NULL):
+--    only arguments, preview, note, result_summary, redacted_at may change, and arguments
+--    must be a JSON object with $.redacted = true (1), preview = '', note/result_summary = NULL.
+CREATE TRIGGER audit_log_no_rewrite_redact BEFORE UPDATE ON audit_log
+WHEN OLD.redacted_at IS NULL AND NEW.redacted_at IS NOT NULL
+ AND (NEW.id IS NOT OLD.id
+   OR NEW.ts IS NOT OLD.ts
+   OR NEW.chat_id IS NOT OLD.chat_id
+   OR NEW.server IS NOT OLD.server
+   OR NEW.tool IS NOT OLD.tool
+   OR NEW.risk IS NOT OLD.risk
+   OR NEW.decision IS NOT OLD.decision
+   OR NEW.decided_by IS NOT OLD.decided_by
+   OR NEW.result_status IS NOT OLD.result_status
+   OR NEW.duration_ms IS NOT OLD.duration_ms
+   OR NEW.parent_audit_id IS NOT OLD.parent_audit_id
+   OR json_type(NEW.arguments) IS NOT 'object'
+   OR json_extract(NEW.arguments, '$.redacted') IS NOT 1
+   OR NEW.preview IS NOT ''
+   OR NEW.note IS NOT NULL
+   OR NEW.result_summary IS NOT NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
+-- 3. Already redacted (OLD.redacted_at IS NOT NULL): cannot un-redact or re-redact;
+--    only a late result_status + duration_ms may be filled once, keeping result_summary NULL.
+CREATE TRIGGER audit_log_no_rewrite_redacted BEFORE UPDATE ON audit_log
+WHEN OLD.redacted_at IS NOT NULL
+ AND (NEW.redacted_at IS NOT OLD.redacted_at
+   OR OLD.result_status IS NOT NULL
+   OR NEW.id IS NOT OLD.id
+   OR NEW.ts IS NOT OLD.ts
+   OR NEW.chat_id IS NOT OLD.chat_id
+   OR NEW.server IS NOT OLD.server
+   OR NEW.tool IS NOT OLD.tool
+   OR NEW.arguments IS NOT OLD.arguments
+   OR NEW.preview IS NOT OLD.preview
+   OR NEW.risk IS NOT OLD.risk
+   OR NEW.decision IS NOT OLD.decision
+   OR NEW.decided_by IS NOT OLD.decided_by
+   OR NEW.note IS NOT OLD.note
+   OR NEW.result_summary IS NOT NULL
+   OR NEW.parent_audit_id IS NOT OLD.parent_audit_id)
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
+INSERT INTO messages_fts(messages_fts, rank) VALUES('secure-delete', 1);
+"#;
+
+/// 0.6.5 (C1.3): Ask my folder local library tables, FTS5 index, and library source columns.
+const LIBRARY: &str = r#"
+CREATE TABLE libraries (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+    model_id    TEXT,
+    dims        INTEGER CHECK (dims IS NULL OR dims BETWEEN 32 AND 4096),
+    created_at  INTEGER NOT NULL
+);
+INSERT INTO libraries (id, name, created_at)
+    VALUES (1, 'Your library', CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+
+CREATE TABLE library_folders (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    path        TEXT    NOT NULL,
+    added_at    INTEGER NOT NULL,
+    scanned_at  INTEGER,
+    UNIQUE (library_id, path)
+);
+
+CREATE TABLE library_docs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder_id   INTEGER NOT NULL REFERENCES library_folders(id) ON DELETE CASCADE,
+    rel_path    TEXT    NOT NULL,
+    kind        TEXT    NOT NULL CHECK (kind IN ('pdf', 'docx', 'md', 'txt')),
+    size_bytes  INTEGER NOT NULL CHECK (size_bytes >= 0),
+    mtime_ms    INTEGER NOT NULL,
+    state       TEXT    NOT NULL CHECK (state IN ('pending', 'ready', 'skipped', 'failed')),
+    reason      TEXT    CHECK (reason IS NULL OR reason IN ('scanned', 'too_big', 'locked', 'unreadable', 'full', 'online_only')),
+    tries       INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
+    indexed_at  INTEGER,
+    UNIQUE (folder_id, rel_path)
+);
+CREATE INDEX library_docs_pending ON library_docs(id) WHERE state = 'pending';
+
+CREATE TABLE library_chunks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id      INTEGER NOT NULL REFERENCES library_docs(id) ON DELETE CASCADE,
+    ordinal     INTEGER NOT NULL CHECK (ordinal >= 0),
+    page        INTEGER CHECK (page IS NULL OR page >= 1),
+    text        TEXT    NOT NULL,
+    vector      BLOB    NOT NULL,
+    UNIQUE (doc_id, ordinal)
+);
+
+CREATE VIRTUAL TABLE library_chunks_fts USING fts5(
+    text, content = 'library_chunks', content_rowid = 'id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER library_chunks_fts_insert AFTER INSERT ON library_chunks BEGIN
+    INSERT INTO library_chunks_fts(rowid, text) VALUES (NEW.id, NEW.text);
+END;
+CREATE TRIGGER library_chunks_fts_delete AFTER DELETE ON library_chunks BEGIN
+    INSERT INTO library_chunks_fts(library_chunks_fts, rowid, text)
+        VALUES ('delete', OLD.id, OLD.text);
+END;
+CREATE TRIGGER library_chunks_fts_update AFTER UPDATE OF text ON library_chunks BEGIN
+    INSERT INTO library_chunks_fts(library_chunks_fts, rowid, text)
+        VALUES ('delete', OLD.id, OLD.text);
+    INSERT INTO library_chunks_fts(rowid, text) VALUES (NEW.id, NEW.text);
+END;
+
+ALTER TABLE sources ADD COLUMN kind TEXT NOT NULL DEFAULT 'web' CHECK (kind IN ('web', 'library'));
+ALTER TABLE sources ADD COLUMN chunk_id INTEGER;
+ALTER TABLE sources ADD COLUMN page INTEGER CHECK (page IS NULL OR page >= 1);
+"#;
+
+/// 0.6.5 (C3.2a): Projects and project-scoped chats, pinned instructions, and approved folders.
+const PROJECTS: &str = r#"
+CREATE TABLE projects (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+    folder            TEXT,
+    default_model_ref TEXT,
+    tool_prefs        TEXT    NOT NULL DEFAULT '{}' CHECK (json_valid(tool_prefs)),
+    position          INTEGER NOT NULL DEFAULT 0,
+    folded            INTEGER NOT NULL DEFAULT 0 CHECK (folded IN (0, 1)),
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL
+);
+
+ALTER TABLE chats ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL;
+CREATE INDEX chats_project ON chats(project_id, updated_at DESC, id DESC);
+
+ALTER TABLE pinned_instructions ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE;
+CREATE INDEX pinned_instructions_project ON pinned_instructions(project_id, position, id);
+
+ALTER TABLE approved_folders ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE;
+DROP INDEX approved_folders_unique;
+CREATE UNIQUE INDEX approved_folders_unique
+    ON approved_folders(path, ifnull(chat_id, 0), ifnull(project_id, 0));
+CREATE INDEX approved_folders_project ON approved_folders(project_id);
+
+CREATE TRIGGER pinned_instructions_one_scope_insert
+BEFORE INSERT ON pinned_instructions
+WHEN NEW.chat_id IS NOT NULL AND NEW.project_id IS NOT NULL
+BEGIN
+    SELECT RAISE(ABORT, 'pin cannot belong to both a chat and a project');
+END;
+
+CREATE TRIGGER pinned_instructions_one_scope_update
+BEFORE UPDATE ON pinned_instructions
+WHEN NEW.chat_id IS NOT NULL AND NEW.project_id IS NOT NULL
+BEGIN
+    SELECT RAISE(ABORT, 'pin cannot belong to both a chat and a project');
+END;
+
+CREATE TRIGGER approved_folders_one_scope_insert
+BEFORE INSERT ON approved_folders
+WHEN NEW.chat_id IS NOT NULL AND NEW.project_id IS NOT NULL
+BEGIN
+    SELECT RAISE(ABORT, 'approved folder cannot belong to both a chat and a project');
+END;
+
+CREATE TRIGGER approved_folders_one_scope_update
+BEFORE UPDATE ON approved_folders
+WHEN NEW.chat_id IS NOT NULL AND NEW.project_id IS NOT NULL
+BEGIN
+    SELECT RAISE(ABORT, 'approved folder cannot belong to both a chat and a project');
+END;
+"#;
+
+/// 0.6.5 (C3.9): optional per-project library link.
+const PROJECTS_LIBRARY: &str = r#"
+ALTER TABLE projects ADD COLUMN library_id INTEGER REFERENCES libraries(id) ON DELETE SET NULL;
+"#;
+
 /// One schema step: the SQL that takes `user_version` from its index to index + 1.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -672,6 +884,17 @@ pub const MIGRATIONS: Migrations = Migrations(&[
     Migration { sql: V5 },
     Migration {
         sql: MESSAGES_THINKING_MS,
+    },
+    Migration {
+        sql: CHATS_PINNED_AT,
+    },
+    Migration {
+        sql: AUDIT_REDACTION,
+    },
+    Migration { sql: LIBRARY },
+    Migration { sql: PROJECTS },
+    Migration {
+        sql: PROJECTS_LIBRARY,
     },
 ]);
 
@@ -719,10 +942,9 @@ impl Migrations {
         self.0.is_empty()
     }
 
-    /// The first `n` migrations: what an older app knew. A test helper to build the
-    /// database such an app left.
-    #[cfg(test)]
-    pub(crate) fn first(self, n: usize) -> Migrations {
+    /// The first `n` migrations: what an older app knew. Used to rebuild backups at their
+    /// original schema version before upgrading, and in migration tests.
+    pub fn first(self, n: usize) -> Migrations {
         Migrations(&self.0[..n.min(self.0.len())])
     }
 
@@ -1055,7 +1277,8 @@ mod tests {
             })
             .expect("check");
         assert_eq!(broken, 0);
-        // Nothing of the rebuild is left behind, and the indexes and triggers are back.
+        // Nothing of the rebuild is left behind, and the indexes and triggers are back
+        // (including Step 8's three redaction triggers).
         let names: Vec<String> = conn
             .prepare(
                 "SELECT name FROM sqlite_master WHERE tbl_name LIKE 'audit_log%' ORDER BY name",
@@ -1071,7 +1294,9 @@ mod tests {
                 "audit_log",
                 "audit_log_chat",
                 "audit_log_no_delete",
-                "audit_log_no_rewrite",
+                "audit_log_no_rewrite_live",
+                "audit_log_no_rewrite_redact",
+                "audit_log_no_rewrite_redacted",
                 "audit_log_parent",
                 "audit_log_ts",
             ]
@@ -1749,10 +1974,32 @@ mod tests {
         assert_eq!(every_table(&conn), every_table(&stepwise));
         assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
 
-        // Both on to the latest version, where they still end alike.
+        // Both on to the latest version, where they still end alike. Migration v9 seeds the
+        // default library's `created_at` with `strftime('%s', 'now')`, which can tick by a second
+        // between the two upgrades, so verify the seeded row separately and compare every other
+        // table verbatim.
         migrate_to_latest(&mut conn);
         migrate_to_latest(&mut stepwise);
-        assert_eq!(every_table(&conn), every_table(&stepwise));
+        let mut conn_tables = every_table(&conn);
+        let mut stepwise_tables = every_table(&stepwise);
+        assert_eq!(
+            dump(&conn, "SELECT id, name, model_id, dims FROM libraries"),
+            dump(&stepwise, "SELECT id, name, model_id, dims FROM libraries"),
+        );
+        let conn_lib_ts: i64 = conn
+            .query_row("SELECT created_at FROM libraries WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .expect("conn library created_at");
+        let step_lib_ts: i64 = stepwise
+            .query_row("SELECT created_at FROM libraries WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .expect("stepwise library created_at");
+        assert!(conn_lib_ts > 0 && step_lib_ts > 0);
+        conn_tables.remove("libraries");
+        stepwise_tables.remove("libraries");
+        assert_eq!(conn_tables, stepwise_tables);
         assert_eq!(whole_schema(&conn), whole_schema(&stepwise));
     }
 
@@ -2316,5 +2563,118 @@ mod tests {
         assert_eq!(user_version(&conn), i64::try_from(step).expect("version"));
         assert_eq!(every_table(&conn), rows);
         assert_eq!(whole_schema(&conn), schema);
+    }
+
+    #[test]
+    fn audit_log_allows_one_redaction_and_refuses_undo_or_repeat() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON").expect("fk");
+        conn.pragma_update(None, "recursive_triggers", "ON")
+            .expect("rt");
+        migrate_to_latest(&mut conn);
+        conn.execute(
+            "INSERT INTO audit_log (ts, chat_id, server, tool, arguments, preview, risk, decision, decided_by, note) \
+             VALUES (10, 1, 'files', 'read_file', '{\"path\":\"x\"}', 'Read x', 'read', 'allow_once', 'user', 'n')",
+            [],
+        )
+        .expect("insert");
+        let id = conn.last_insert_rowid();
+
+        // Invalid redaction (preview not empty) is refused.
+        assert!(
+            conn.execute(
+                "UPDATE audit_log SET arguments = '{\"redacted\":true}', preview = 'still here', \
+                 note = NULL, result_summary = NULL, redacted_at = 20 WHERE id = ?1",
+                [id]
+            )
+            .is_err()
+        );
+        // Valid one-way redaction succeeds.
+        conn.execute(
+            "UPDATE audit_log SET arguments = '{\"redacted\":true,\"bytes\":12}', preview = '', \
+             note = NULL, result_summary = NULL, redacted_at = 20 WHERE id = ?1",
+            [id],
+        )
+        .expect("redact");
+        // Undoing or repeating redaction is refused.
+        assert!(
+            conn.execute(
+                "UPDATE audit_log SET redacted_at = NULL WHERE id = ?1",
+                [id]
+            )
+            .is_err()
+        );
+        assert!(
+            conn.execute("UPDATE audit_log SET redacted_at = 30 WHERE id = ?1", [id])
+                .is_err()
+        );
+        // Late completion with result_summary is refused on redacted row.
+        assert!(
+            conn.execute(
+                "UPDATE audit_log SET result_status = 'ok', result_summary = 'nope' WHERE id = ?1",
+                [id]
+            )
+            .is_err()
+        );
+        // Late completion without result_summary succeeds once.
+        conn.execute(
+            "UPDATE audit_log SET result_status = 'ok', duration_ms = 5 WHERE id = ?1",
+            [id],
+        )
+        .expect("late result");
+        // Second completion is refused.
+        assert!(
+            conn.execute(
+                "UPDATE audit_log SET result_status = 'error' WHERE id = ?1",
+                [id]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn fts_secure_delete_and_projects_one_scope_triggers_work() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON").expect("fk");
+        migrate_to_latest(&mut conn);
+
+        let secure: i64 = conn
+            .query_row(
+                "SELECT v FROM messages_fts_config WHERE k = 'secure-delete'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("fts config");
+        assert_eq!(secure, 1);
+
+        conn.execute(
+            "INSERT INTO projects (name, created_at, updated_at) VALUES ('Book', 1, 1)",
+            [],
+        )
+        .expect("proj");
+        let pid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO chats (title, created_at, updated_at) VALUES ('Chat', 1, 1)",
+            [],
+        )
+        .expect("chat");
+        let cid = conn.last_insert_rowid();
+
+        assert!(
+            conn.execute(
+                "INSERT INTO pinned_instructions (chat_id, project_id, text, position, created_at) \
+                 VALUES (?1, ?2, 'both', 0, 1)",
+                rusqlite::params![cid, pid],
+            )
+            .is_err()
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO approved_folders (path, chat_id, project_id, created_at) \
+                 VALUES ('/tmp/x', ?1, ?2, 1)",
+                rusqlite::params![cid, pid],
+            )
+            .is_err()
+        );
     }
 }

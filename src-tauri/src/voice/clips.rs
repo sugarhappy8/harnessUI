@@ -1459,10 +1459,29 @@ pub async fn repair(store: &Store) -> AppResult<usize> {
 /// and recording it, or its row was deleted) is removed once it was last changed more than
 /// `ORPHAN_QUIET` before. The Voice folder is the one in the settings, else `default_folder`.
 /// Returns how many files were removed.
+#[allow(dead_code)]
 pub async fn sweep(
     store: &Store,
     default_folder: &Path,
     started: std::time::SystemTime,
+) -> AppResult<usize> {
+    sweep_with_mode(
+        store,
+        default_folder,
+        started,
+        &crate::set_aside::SweepMode::Delete,
+    )
+    .await
+}
+
+/// Like [`sweep`], but in [`crate::set_aside::SweepMode::SetAside`] moves orphaned clip
+/// files into `<Voice folder>/<set-aside-...>/clips/...` instead of deleting them
+/// (0.6.5 A1.5c). Half-written `.partial/` files are still removed.
+pub async fn sweep_with_mode(
+    store: &Store,
+    default_folder: &Path,
+    started: std::time::SystemTime,
+    mode: &crate::set_aside::SweepMode,
 ) -> AppResult<usize> {
     let folder = voice_folder(store, default_folder).await;
     let swept = {
@@ -1474,17 +1493,27 @@ pub async fn sweep(
     if swept > 0 {
         tracing::info!(files = swept, "clip files left half written were removed");
     }
-    let orphans = sweep_clip_files(store, &folder).await?;
+    let orphans = sweep_clip_files(store, &folder, mode).await?;
     if orphans > 0 {
-        tracing::info!(files = orphans, "clip files no clip owns were removed");
+        match mode {
+            crate::set_aside::SweepMode::Delete => {
+                tracing::info!(files = orphans, "clip files no clip owns were removed");
+            }
+            crate::set_aside::SweepMode::SetAside(_) => {
+                tracing::info!(files = orphans, "clip files no clip owns were moved aside");
+            }
+        }
     }
     Ok(swept + orphans)
 }
 
-/// Removes the clip files in `folder`'s `clips/` that no clip's row names, among those last
-/// changed more than `ORPHAN_QUIET` before ([`quiet_clip_files`]): another install of the
-/// app sharing the Voice folder may be writing one just now. Returns how many were removed.
-async fn sweep_clip_files(store: &Store, folder: &Path) -> AppResult<usize> {
+/// Removes (or sets aside) the clip files in `folder`'s `clips/` that no clip's row names,
+/// among those last changed more than `ORPHAN_QUIET` before ([`quiet_clip_files`]).
+async fn sweep_clip_files(
+    store: &Store,
+    folder: &Path,
+    mode: &crate::set_aside::SweepMode,
+) -> AppResult<usize> {
     let clips = folder.join(CLIPS_FOLDER);
     let quiet =
         tokio::task::spawn_blocking(move || quiet_clip_files(&clips, std::time::SystemTime::now()))
@@ -1500,10 +1529,17 @@ async fn sweep_clip_files(store: &Store, folder: &Path) -> AppResult<usize> {
         .filter(|(id, relative, _)| kept.get(id) != Some(relative))
         .map(|(_, _, path)| path)
         .collect();
+    let root = folder.to_path_buf();
+    let mode = mode.clone();
     tokio::task::spawn_blocking(move || {
         orphans
             .iter()
-            .filter(|path| std::fs::remove_file(path).is_ok())
+            .filter(|path| match &mode {
+                crate::set_aside::SweepMode::Delete => std::fs::remove_file(path).is_ok(),
+                crate::set_aside::SweepMode::SetAside(name) => {
+                    crate::set_aside::move_aside(path, &root, name).is_ok()
+                }
+            })
             .count()
     })
     .await

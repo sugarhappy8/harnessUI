@@ -20,6 +20,7 @@
 //! This crate starts no processes.
 
 pub mod apps;
+pub mod click_test;
 pub mod geometry;
 pub mod guard;
 mod image_ops;
@@ -30,13 +31,19 @@ mod server;
 pub mod window_aside;
 
 pub use apps::{AppInfo, Target, always_ask_reason};
+pub use click_test::{
+    CLICK_TEST_PROMPT, ClickTestHits, ClickTestImage, ClickTestRound, RingTarget, click_tool_def,
+    generate_ring_image, parse_click_coord, score_click_answer,
+};
 pub use geometry::{GlobalPoint, MonitorInfo, Rect, ScreenshotGeometry};
 pub use guard::{ELEVATED_REFUSAL, Held, InputGuard, StopHandle};
 pub use platform::{
     Capture, CaptureError, Captured, Injector, InputError, MainThread, MouseButton, PlatformError,
     SelfProcess, WindowRef,
 };
-pub use profile::{AutoProfile, Convention, ModelProfile, ResizeRule, SmartResize, auto_profile};
+pub use profile::{
+    AutoProfile, Convention, ModelProfile, ResizeRule, SmartResize, auto_profile, auto_profile_with,
+};
 pub use server::{
     ApprovedOnCardFn, ComputerConfig, ComputerServer, IDLE_BEFORE_STEPPING_ASIDE, MAX_HOLD_MS,
     MAX_TYPE_CHARS, MinimiseFn, ReadyCheck, SERVER_NAME, StepAside, TOOL_CLICK, TOOL_DRAG,

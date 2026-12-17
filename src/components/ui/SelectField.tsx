@@ -14,21 +14,23 @@ import { installTrustedTypes } from "../../lib/trustedTypes";
  *  0.2.0). The app makes that policy before it draws anything (main.tsx); a SelectField makes
  *  sure of it too (once, and nothing where the browser has no Trusted Types), so it can never be
  *  drawn without it. */
-export function SelectField<T extends string>(props: {
+export function SelectField<const T extends string>(props: {
+  id?: string;
   label: string;
   hideLabel?: boolean;
   labelledBy?: string;
   value: T | null;
   placeholder?: string;
-  options: { value: T; label: string; hint?: string }[];
-  groups?: { label: string; values: T[] }[];
-  onChange(v: T): void;
+  options: readonly { value: T; label: string; hint?: string; disabled?: boolean }[];
+  groups?: readonly { label: string; values: readonly T[] }[];
+  onChange(v: NoInfer<T>): void;
   disabled?: boolean;
+  dataFine?: boolean;
 }) {
   installTrustedTypes();
   const id = useId();
-  const renderOption = (o: { value: T; label: string; hint?: string }) => (
-    <Select.Item key={o.value} value={o.value} className={OPTION}>
+  const renderOption = (o: { value: T; label: string; hint?: string; disabled?: boolean }) => (
+    <Select.Item key={o.value} value={o.value} data-value={o.value} disabled={o.disabled} className={OPTION}>
       <Select.ItemText>{o.label}</Select.ItemText>
       {o.hint && <span className="ml-auto pl-3 text-xs text-fg-muted">{o.hint}</span>}
       <Select.ItemIndicator className={clsx(!o.hint && "ml-auto")}>
@@ -50,7 +52,13 @@ export function SelectField<T extends string>(props: {
         onValueChange={(v) => props.onChange(v as T)}
         disabled={props.disabled}
       >
-        <Select.Trigger aria-labelledby={props.labelledBy ?? id} className={FIELD}>
+        <Select.Trigger
+          id={props.id}
+          data-fine={props.dataFine ? "" : undefined}
+          data-value={props.value ?? ""}
+          aria-labelledby={props.labelledBy ?? id}
+          className={FIELD}
+        >
           <Select.Value placeholder={props.placeholder} />
           <Select.Icon>
             <ChevronDown className="size-4 text-fg-muted" aria-hidden />
@@ -60,9 +68,13 @@ export function SelectField<T extends string>(props: {
           <Select.Content
             position="popper"
             sideOffset={4}
-            className={clsx(POPUP, "min-w-[var(--radix-select-trigger-width)]")}
+            collisionPadding={8}
+            className={clsx(
+              POPUP,
+              "flex max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] flex-col overflow-hidden",
+            )}
           >
-            <Select.Viewport>
+            <Select.Viewport className="min-h-0 flex-1 overflow-y-auto">
               {props.groups && byValue
                 ? props.groups.map((g) => {
                     const items = g.values

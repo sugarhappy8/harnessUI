@@ -231,7 +231,7 @@ describe("the chip's text", () => {
     );
     expect(fullAccessLine(null)).toBe(`${FULL_ACCESS_LEAD} Working folder: your home folder.`);
     expect(messagePlaceholder("harnessUI")).toBe("Ask anything. Files: harnessUI");
-    expect(messagePlaceholder(null)).toBe("Ask anything, or type @ to mention a file");
+    expect(messagePlaceholder(null)).toBe("Ask anything, type / for actions, or @ to mention a file");
   });
 });
 
@@ -344,7 +344,7 @@ describe("FolderChip", () => {
 
     // Ask first: a command shows its card before it runs.
     await show();
-    expect(chip().getAttribute("title")).toBe(tools);
+    expect(chip().getAttribute("data-tip")).toBe(tools);
     let menu = await openMenu();
     expect(menu.querySelector("[data-allow-all-line]")).toBeNull();
     expect(menu.textContent).not.toContain(ALLOW_ALL_TERMINAL);
@@ -353,7 +353,7 @@ describe("FolderChip", () => {
     // Allow all: a command runs without a card and its arguments are not held to the folders.
     setMode("allowAll");
     await show();
-    expect(chip().getAttribute("title")).toBe(`${tools} ${ALLOW_ALL_TERMINAL}`);
+    expect(chip().getAttribute("data-tip")).toBe(`${tools} ${ALLOW_ALL_TERMINAL}`);
     menu = await openMenu();
     expect((menu.querySelector("[data-allow-all-line]") as HTMLElement).textContent).toBe(ALLOW_ALL_TERMINAL);
     cleanup();
@@ -361,7 +361,7 @@ describe("FolderChip", () => {
     // Full access says what it reaches instead.
     setMode("fullAccess");
     await show();
-    expect(chip().getAttribute("title")).not.toContain("can use");
+    expect(chip().getAttribute("data-tip")).not.toContain("can use");
     menu = await openMenu();
     expect(menu.querySelector("[data-allow-all-line]")).toBeNull();
     cleanup();
@@ -383,7 +383,7 @@ describe("FolderChip", () => {
     expect(FULL_ACCESS_LIMIT).toBe(
       "A program the terminal starts has your full rights, so it could still reach harnessUI's own folders.",
     );
-    expect(chip().getAttribute("title")).toBe(`${fullAccessLine(HARNESS)} ${FULL_ACCESS_LIMIT}`);
+    expect(chip().getAttribute("data-tip")).toBe(`${fullAccessLine(HARNESS)} ${FULL_ACCESS_LIMIT}`);
     const menu = await openMenu();
     // The spec's sentence stays exactly as it is, and the limit follows it.
     expect((menu.querySelector("[data-full-access-line]") as HTMLElement).textContent).toBe(fullAccessLine(HARNESS));
@@ -439,15 +439,16 @@ describe("FolderChip", () => {
     folders = [own(5, evil)];
     await show();
     expect(chip().textContent).toBe("inv\\u{200B}oice\\u{202E}fdp.exe");
-    expect(chip().getAttribute("title")).toContain("/home/u/inv\\u{200B}oice\\u{202E}fdp.exe");
+    expect(chip().getAttribute("data-tip")).toContain("/home/u/inv\\u{200B}oice\\u{202E}fdp.exe");
     const menu = await openMenu();
     expect(menu.textContent).toContain("/home/u/inv\\u{200B}oice\\u{202E}fdp.exe");
     expect(within(menu).getByRole("menuitem", { name: "Remove /home/u/inv\\u{200B}oice\\u{202E}fdp.exe from this chat" }))
       .toBeTruthy();
     // The raw characters are nowhere on the page.
     expect(document.body.textContent).not.toMatch(/[\u200B\u202E]/);
-    for (const el of document.querySelectorAll("[title],[aria-label]")) {
+    for (const el of document.querySelectorAll("[title],[data-tip],[aria-label]")) {
       expect(el.getAttribute("title") ?? "").not.toMatch(/[\u200B\u202E]/);
+      expect(el.getAttribute("data-tip") ?? "").not.toMatch(/[\u200B\u202E]/);
       expect(el.getAttribute("aria-label") ?? "").not.toMatch(/[\u200B\u202E]/);
     }
   });
@@ -528,7 +529,7 @@ describe("FolderChip", () => {
     await show();
     expect(chip().textContent).toBe("harnessUI");
     await act(async () => {
-      fireEvent.click(screen.getByTitle("Tools for this chat"));
+      fireEvent.click(document.querySelector("[data-tools-button]") as HTMLButtonElement);
     });
     const added = own(2, "/tmp/scratch");
     ipcMock.approveFolder.mockImplementationOnce(async () => {
@@ -550,10 +551,10 @@ describe("FolderChip", () => {
     await show();
     expect(chip().textContent).toBe("harnessUI + 1 more");
     await act(async () => {
-      fireEvent.click(screen.getByTitle("Tools for this chat"));
+      fireEvent.click(document.querySelector("[data-tools-button]") as HTMLButtonElement);
     });
     await act(async () => {
-      fireEvent.click(screen.getByTitle("/tmp/scratch").querySelector("input[type=radio]") as HTMLInputElement);
+      fireEvent.click(screen.getByTitle("/tmp/scratch").closest('[role="radio"]') as HTMLButtonElement);
     });
     expect(ipcMock.setChatWorkingFolder).toHaveBeenCalledWith(CHAT, "/tmp/scratch");
     expect(chip().textContent).toBe("scratch + 1 more");
@@ -600,12 +601,12 @@ describe("FolderChip", () => {
     // before that turn takes the focus move as an outside click and closes, so wait for it.
     await waitFor(() => expect(document.activeElement).toBe(chip()));
     await act(async () => {
-      fireEvent.click(screen.getByTitle("Tools for this chat"));
+      fireEvent.click(document.querySelector("[data-tools-button]") as HTMLButtonElement);
     });
     const radio = (path: string) =>
-      screen.getByTitle(path).querySelector("input[type=radio]") as HTMLInputElement;
-    expect(radio("/tmp/scratch").checked).toBe(true);
-    expect(radio(HARNESS).checked).toBe(false);
+      screen.getByTitle(path).closest('[role="radio"]') as HTMLButtonElement;
+    expect(radio("/tmp/scratch").getAttribute("aria-checked")).toBe("true");
+    expect(radio(HARNESS).getAttribute("aria-checked")).toBe("false");
   });
 });
 
@@ -646,7 +647,7 @@ describe("the message box names the working folder", () => {
     await act(async () => {
       useChatFolders.setState({ byChat: { [CHAT]: [] } });
     });
-    expect(box.placeholder).toBe("Ask anything, or type @ to mention a file");
+    expect(box.placeholder).toBe("Ask anything, type / for actions, or @ to mention a file");
     cleanup();
     // A reason the box is off still wins.
     render(<Composer busy={false} disabledReason="Choose a model above to start chatting" chatId={CHAT} onSend={async () => true} onStop={() => undefined} />);
@@ -663,6 +664,15 @@ describe("the message box names the working folder", () => {
     const bdi = trigger.querySelector("bdi") as HTMLElement;
     expect(bdi.className).toBe("max-w-[5rem] truncate @3xl:max-w-[8rem]");
     expect(trigger.getAttribute("aria-label")).toContain(longName);
-    expect(trigger.getAttribute("title")).toContain(longName);
+    expect(trigger.getAttribute("data-tip")).toContain(longName);
+  });
+
+  it("shows the project's folder without Remove", async () => {
+    folders = [{ id: 0, path: "/work/book", chatId: null, projectId: 4 }];
+    await show();
+    expect(chip().textContent).toBe("book");
+    const menu = await openMenu();
+    expect(menu.textContent).toContain("From the project");
+    expect(within(menu).queryByRole("menuitem", { name: /^Remove/ })).toBeNull();
   });
 });

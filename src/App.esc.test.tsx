@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-vi.mock("./lib/ipc", () => ({ isTauri: () => false }));
+vi.mock("./lib/ipc", () => ({ isTauri: () => false, appInfo: vi.fn(async () => ({ upgradeCopies: 0 })) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./components/ChatView", () => ({ ChatView: () => <div data-testid="chat-view" /> }));
 vi.mock("./components/Workbench", () => ({ Workbench: () => null }));

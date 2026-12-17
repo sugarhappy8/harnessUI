@@ -42,6 +42,7 @@
 // The mic button and Talk exclude each other. Nothing heard or said is written or logged here:
 // each utterance is dropped once it is turned into text, and the words go only into the chat.
 import { create } from "zustand";
+import * as ipc from "../lib/ipc";
 import { RecorderError } from "../lib/dictate/recorder";
 import { makeListener, type Listener } from "../lib/talk/listener";
 import { talkPauseVad, type VadEvent } from "../lib/talk/vad";
@@ -295,6 +296,26 @@ function clearNotice(): void {
   noticeTimer = null;
 }
 
+/** [0.6.5 D3.2] Keeps the local chat model awake while Talk is actively running. */
+let awakeTimer: ReturnType<typeof setInterval> | null = null;
+function pingAwake(): void {
+  try {
+    const fn = ipc.keepChatModelAwake;
+    if (typeof fn === "function") void fn().catch(() => undefined);
+  } catch {
+    // Partial ipc mock in unrelated tests.
+  }
+}
+function clearAwake(): void {
+  if (awakeTimer !== null) clearInterval(awakeTimer);
+  awakeTimer = null;
+}
+function startAwake(): void {
+  clearAwake();
+  pingAwake();
+  awakeTimer = setInterval(pingAwake, 60_000);
+}
+
 function strict(on: boolean): void {
   clearStrict();
   strictOn = on;
@@ -327,6 +348,7 @@ function letGo(): void {
   clearIdle();
   clearStrict();
   clearNotice();
+  clearAwake();
   ctrl?.abort();
   ctrl = null;
   listener?.close();
@@ -696,6 +718,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       return;
     }
     listener = l;
+    startAwake();
     // A reading already playing (not Talk's): the higher bar while it plays.
     if (useReadAloud.getState().playing) strict(true);
     go("listening");

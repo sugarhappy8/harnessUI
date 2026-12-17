@@ -16,6 +16,7 @@ describe("settings sections (0.6.0 B15)", () => {
     }
     expect(values[0]).toBe("general");
     expect(values[values.length - 1]).toBe("diagnostics");
+    expect(values.indexOf("library")).toBe(values.indexOf("search") + 1);
     expect(values.indexOf("myComputers")).toBe(values.indexOf("otherApps") + 1);
     expect(values.indexOf("network")).toBe(values.indexOf("audit") + 1);
   });
@@ -29,6 +30,7 @@ describe("settings sections (0.6.0 B15)", () => {
     expect(matchSections("privacy")).toEqual(["network"]);
     expect(matchSections("pair")).toEqual(["myComputers"]);
     expect(matchSections("MacBook")).toEqual(["myComputers"]);
+    expect(matchSections("pdf")).toEqual(["library"]);
     const tokenMatches = matchSections("token");
     expect(tokenMatches).toEqual(expect.arrayContaining(["runtime", "endpoints", "huggingface"]));
   });

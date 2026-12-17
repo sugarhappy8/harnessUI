@@ -31,6 +31,7 @@ function baseStatus(overrides: Partial<ConnectStatus> = {}): ConnectStatus {
     devices: [],
     usingNow: [],
     firstNoticeSeen: true,
+    relay: { kind: "off", state: "off" },
     ...overrides,
   };
 }
@@ -279,7 +280,7 @@ describe("Connect Part 1 UI", () => {
 
     expect(screen.getByText(CONNECT.usingBar("MacBook Air"))).toBeTruthy();
     const chip = document.querySelector("[data-computer-chip]")!;
-    expect(chip.getAttribute("title")).toBe(CONNECT.chipTooltip("Desk PC", CONNECT.routeLan));
+    expect(chip.getAttribute("data-tip")).toBe(CONNECT.chipTooltip("Desk PC", CONNECT.routeLan));
 
     fireEvent.click(screen.getByRole("button", { name: CONNECT.usingBarStop }));
     await waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1));

@@ -38,6 +38,7 @@ import type {
   MentionCheck,
   MentionInput,
   MentionSearch,
+  MessagesAfter,
   DownloadGroup,
   FirstRunInfo,
   HardwareInfo,
@@ -77,6 +78,8 @@ export interface AppInfo {
   arch: string;
   /** The start of the commit the build was made from; empty when the build could not tell. */
   commit: string;
+  /** [0.6.5 E2.5] Whether pre-upgrade copies of app.db exist in the data folder. */
+  upgradeCopies?: boolean;
 }
 
 export function isTauri(): boolean {
@@ -88,14 +91,24 @@ export const appInfo = () => invoke<AppInfo>("app_info");
 // Chats
 /** The most recent chats, or the chats a search finds. [0.5.0 A6] `limit` is how many of them to
  *  list (the app lists 500 when it is left out); a search is called without it. */
-export const listChats = (query: string | null, limit?: number) =>
-  invoke<ChatSummary[]>("list_chats", limit === undefined ? { query } : { query, limit });
+export const listChats = (query: string | null, limit?: number, projectId?: number | null) => {
+  const args: Record<string, unknown> = { query };
+  if (limit !== undefined) args.limit = limit;
+  if (projectId !== undefined && projectId !== null) args.projectId = projectId;
+  return invoke<ChatSummary[]>("list_chats", args);
+};
 /** [0.5.0 A6] How many chats there are in all, the archived ones left out: the search box says it. */
 export const countChats = () => invoke<number>("count_chats");
-export const createChat = (modelRef: string | null) => invoke<Chat>("create_chat", { modelRef });
+export const createChat = (modelRef: string | null, projectId?: number | null) =>
+  invoke<Chat>("create_chat", projectId === undefined ? { modelRef } : { modelRef, projectId });
 export const getChat = (chatId: number) => invoke<ChatDetail>("get_chat", { chatId });
+/** [0.6.5 D6.2] Fetches only the messages saved after `afterId` on the chat's current branch. */
+export const getMessagesAfter = (chatId: number, afterId: number) =>
+  invoke<MessagesAfter>("get_messages_after", { chatId, afterId });
 export const renameChat = (chatId: number, title: string) =>
   invoke<void>("rename_chat", { chatId, title });
+export const setChatPinned = (chatId: number, pinned: boolean) =>
+  invoke<void>("set_chat_pinned", { chatId, pinned });
 export const deleteChat = (chatId: number) => invoke<void>("delete_chat", { chatId });
 export const setChatModel = (chatId: number, modelRef: string | null) =>
   invoke<void>("set_chat_model", { chatId, modelRef });
@@ -119,6 +132,8 @@ export interface SendOptions {
   documents?: DocumentInput[];
   /** Mentions chosen in the picker. */
   mentions?: MentionInput[];
+  /** [0.6.5 C5.4b] Previewed MCP prompts or resources attached to this message. */
+  mcpItems?: import("./types").McpSendItem[];
   /** [0.0.7 P6] Edit and resend: the attachments of the edited message the new one keeps. */
   copyAttachments?: CopyAttachments;
 }
@@ -235,6 +250,8 @@ export const getLocalModelSettings = () =>
   invoke<LocalModelSettings>("get_local_model_settings");
 export const setLocalModelSettings = (settings: LocalModelSettings) =>
   invoke<void>("set_local_model_settings", { settings });
+/** [0.6.5 D3.2] Resets the idle-unload timer while Talk or Model settings is open. */
+export const keepChatModelAwake = () => invoke<void>("keep_chat_model_awake");
 /**
  * The backend check. `whenIdle` (D3) is the answer to the question, as for Reload: its timed
  * generation replaces the loaded model. Resolves to null when it waited for the model to be
@@ -399,8 +416,11 @@ export function onStopRequested(handler: () => void): Promise<UnlistenFn> {
 }
 
 // Agent turns: approvals
-export const resolveApproval = (id: string, decision: "allowOnce" | "allowForChat" | "deny", note: string | null) =>
-  invoke<void>("resolve_approval", { id, decision, note });
+export const resolveApproval = (
+  id: string,
+  decision: "allowOnce" | "allowForChat" | "allowInternetOnce" | "deny",
+  note: string | null,
+) => invoke<void>("resolve_approval", { id, decision, note });
 /** [0.0.7 P6] The approval cards waiting for an answer now, oldest first (a window that
  *  reloaded while one waited heard its `approval-request` before it reloaded). */
 export const pendingApprovals = () => invoke<ApprovalRequest[]>("pending_approvals");
@@ -655,6 +675,12 @@ export const setConnectOptions = (options: {
   autoStopMinutes?: number;
   keepAwake?: boolean;
 }) => invoke<import("./types").ConnectStatus>("set_connect_options", options);
+export const setConnectRelay = (args: import("./types").ConnectRelayArgs) =>
+  invoke<import("./types").ConnectStatus>("set_connect_relay", {
+    kind: args.kind,
+    ...(args.region !== undefined ? { region: args.region } : {}),
+    ...(args.url !== undefined ? { url: args.url } : {}),
+  });
 export const connectPairOpen = () => invoke<import("./types").PairWindowDto>("connect_pair_open");
 export const connectPairCancel = () => invoke<void>("connect_pair_cancel");
 export const connectPairAnswer = (accept: boolean) => invoke<void>("connect_pair_answer", { accept });
@@ -691,4 +717,143 @@ export function onConnectPairResult(handler: (r: import("./types").PairResultDto
 export function onConnectNotice(handler: (message: string) => void): Promise<UnlistenFn> {
   return listen<string>("connect:notice", (e) => handler(e.payload));
 }
+
+// 0.6.5 (A1.7): start-up recovery/crash notices and live database damage events.
+export const takeStartNotices = () => invoke<import("./types").StartNoticesDto>("take_start_notices");
+export function onDbProblem(handler: () => void): Promise<UnlistenFn> {
+  return listen<void>("db-problem", () => handler());
+}
+
+// 0.6.5 (C2 step 2): full backup & staged restore.
+export const backupInspect = () =>
+  invoke<import("./types").BackupInspectResult | null>("backup_inspect");
+export const backupOverview = () =>
+  invoke<import("./types").BackupOverview>("backup_overview");
+export const backupCreate = (includeGallery: boolean) =>
+  invoke<import("./types").BackupResult | null>("backup_create", { includeGallery });
+export const backupRestore = (token: string) =>
+  invoke<void>("backup_restore", { token });
+export function onBackupProgress(
+  handler: (p: import("./types").BackupProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").BackupProgress>("backup-progress", (e) => handler(e.payload));
+}
+export function onRestoreProgress(
+  handler: (p: import("./types").BackupProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").BackupProgress>("restore-progress", (e) => handler(e.payload));
+}
+
+// 0.6.5 (B8.2 + B8.4): Redo undone reply file changes and view per-file text diff.
+export const redoReplyChanges = (chatId: number, firstMessageId: number) =>
+  invoke<UndoReport>("redo_reply_changes", { chatId, firstMessageId });
+export const replyChangeDiff = (chatId: number, firstMessageId: number, path: string) =>
+  invoke<string>("reply_change_diff", { chatId, firstMessageId, path });
+
+// 0.6.5 (C5.2): Saved prompts.
+export const listSavedPrompts = () => invoke<import("./types").SavedPrompt[]>("list_saved_prompts");
+export const saveSavedPrompt = (prompt: import("./types").SavedPrompt) =>
+  invoke<import("./types").SavedPrompt>("save_saved_prompt", { prompt });
+export const deleteSavedPrompt = (id: string) => invoke<void>("delete_saved_prompt", { id });
+export const restoreStarterPrompts = () =>
+  invoke<import("./types").SavedPrompt[]>("restore_starter_prompts");
+export const listPromptTools = () => invoke<ToolDto[]>("list_prompt_tools");
+export const startChatWithPrompt = (id: string) => invoke<Chat>("start_chat_with_prompt", { id });
+
+// 0.6.5 (C5.4b): MCP prompts and resources.
+export const listMcpPrompts = () => invoke<import("./types").McpPromptInfo[]>("list_mcp_prompts");
+export const previewMcpPrompt = (server: string, name: string, args: Record<string, string>) =>
+  invoke<import("./types").McpPromptPreview>("preview_mcp_prompt", { server, name, arguments: args });
+export const listMcpResources = (query: string) =>
+  invoke<import("./types").McpResourceInfo[]>("list_mcp_resources", { query });
+export const previewMcpResource = (server: string, uri: string) =>
+  invoke<import("./types").McpResourcePreview>("preview_mcp_resource", { server, uri });
+
+// 0.6.5 (C3): Projects.
+export const listProjects = () => invoke<import("./types").Project[]>("list_projects");
+export const createProject = (name: string) => invoke<import("./types").Project>("create_project", { name });
+export const updateProject = (id: number, patch: import("./types").ProjectPatch) =>
+  invoke<import("./types").Project>("update_project", { id, patch });
+export const deleteProject = (id: number) => invoke<void>("delete_project", { id });
+export const setChatProject = (chatId: number, projectId: number | null) =>
+  invoke<Chat>("set_chat_project", { chatId, projectId });
+export const approveProjectFolder = (id: number) =>
+  invoke<import("./types").Project | null>("approve_project_folder", { id });
+export const removeProjectFolder = (id: number) =>
+  invoke<import("./types").Project>("remove_project_folder", { id });
+export const listProjectTools = (projectId: number) =>
+  invoke<ToolDto[]>("list_project_tools", { projectId });
+export const setProjectTools = (projectId: number, enabled: string[]) =>
+  invoke<void>("set_project_tools", { projectId, enabled });
+export function onProjectsChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen<void>("projects-changed", () => handler());
+}
+
+// 0.6.5 (C1): Ask my folder / Library.
+export const libraryStatus = (libraryId?: number) =>
+  invoke<import("./types").LibraryStatus>("library_status", libraryId === undefined ? {} : { libraryId });
+export const libraryRescan = () => invoke<import("./types").LibraryStatus>("library_rescan");
+export const librarySetPaused = (paused: boolean) =>
+  invoke<import("./types").LibraryStatus>("library_set_paused", { paused });
+export const libraryAddFolder = (libraryId?: number) =>
+  invoke<import("./types").AddFolderResult | null>(
+    "library_add_folder",
+    libraryId === undefined ? {} : { libraryId },
+  );
+export const libraryRemoveFolder = (folderId: number) =>
+  invoke<void>("library_remove_folder", { folderId });
+export const libraryFiles = (
+  filter: "skipped" | "failed",
+  offset: number,
+  limit: number,
+  libraryId?: number,
+) =>
+  invoke<import("./types").LibraryFile[]>("library_files", {
+    ...(libraryId === undefined ? {} : { libraryId }),
+    filter,
+    offset,
+    limit,
+  });
+export const libraryDeleteIndex = () => invoke<void>("library_delete_index");
+export const libraryCreate = (name: string) =>
+  invoke<import("./types").CreatedLibrary>("library_create", { name });
+export const libraryDelete = (libraryId: number) => invoke<void>("library_delete", { libraryId });
+export const libraryOpenFile = (chatId: number, n: number) =>
+  invoke<void>("library_open_file", { chatId, n });
+export const libraryShowInFolder = (chatId: number, n: number) =>
+  invoke<void>("library_show_in_folder", { chatId, n });
+export const libraryModelDownload = (which: "embed" | "rerank") =>
+  invoke<string>("library_model_download", { which });
+export const libraryModelRemove = (which: "embed" | "rerank") =>
+  invoke<void>("library_model_remove", { which });
+export function onLibraryChanged(
+  handler: (event: import("./types").LibraryChangedEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").LibraryChangedEvent>("library-changed", (e) => handler(e.payload));
+}
+
+// 0.6.5 (E3.6, E5.5, E9.3): terminal confinement, sealed preview status, click test.
+export const getTerminalConfinement = () =>
+  invoke<import("./types").TerminalConfinementStatus>("get_terminal_confinement");
+export const setTerminalUnconfined = (on: boolean) =>
+  invoke<import("./types").TerminalConfinementStatus>("set_terminal_unconfined", { on });
+export function onTerminalConfinementChanged(
+  handler: (status: import("./types").TerminalConfinementStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").TerminalConfinementStatus>("terminal-confinement-changed", (e) =>
+    handler(e.payload),
+  );
+}
+export const previewNetworkStatus = () =>
+  invoke<import("./types").PreviewNetworkStatus>("preview_network_status");
+export const testClicks = (modelRef: string, round: number, confirmedRemote: boolean) =>
+  invoke<import("./types").ClickTestRound>("test_clicks", { modelRef, round, confirmedRemote });
+
+// 0.6.5 (B17.1): shared "This computer" hardware strip.
+export const thisComputer = () => invoke<import("./types").HardwareLine>("this_computer");
+
+
+
+
+
 

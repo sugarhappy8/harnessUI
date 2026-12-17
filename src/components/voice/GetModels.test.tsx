@@ -17,6 +17,7 @@ const ipc = vi.hoisted(() => ({
   resumeDownload: vi.fn<(groupId: string) => Promise<void>>(),
   cancelDownload: vi.fn<(groupId: string) => Promise<void>>(),
   hubTokenStatus: vi.fn<() => Promise<{ saved: boolean; account: string | null }>>(),
+  thisComputer: vi.fn<() => Promise<import("../../lib/types").HardwareLine>>(),
 }));
 const dialog = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("../../lib/ipc", () => ipc);
@@ -446,5 +447,21 @@ describe("Get models' search", () => {
     const view = await openGetModels();
     await click(view.getByRole("button", { name: "Add a model file" }));
     expect(dialog.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows this computer under the header", async () => {
+    ipc.thisComputer.mockResolvedValue({
+      device: "Apple M3",
+      graphicsBytes: 12 * 1024 ** 3,
+      sharedMemory: true,
+      ramBytes: 16 * 1024 ** 3,
+      freeDiskBytes: 240e9,
+    });
+    const view = await openGetModels();
+    const strip = await view.findByRole("list", { name: "This computer" });
+    expect(strip.textContent).toContain("Apple M3 · 16 GB shared memory");
+    expect(strip.textContent).toContain("240.0 GB free");
+    const heading = view.getByRole("heading", { name: "Get models" });
+    expect(heading.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

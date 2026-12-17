@@ -60,6 +60,8 @@ function resolvedFor(overrides: ModelLoadSettings): ResolvedLoad {
     mmproj: null,
     fine: FINE_LAUNCH_NONE,
     speculation,
+    chatTemplate:
+      overrides.chatFormat && typeof overrides.chatFormat === "object" ? overrides.chatFormat.builtin : null,
   };
 }
 
@@ -89,7 +91,12 @@ export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | n
   const choices = overrides ?? saved.get(path) ?? defaultOverrides;
   const loaded = path === RUNTIME.modelPath;
   const launchChoices = Object.entries(choices).some(
-    ([key, value]) => key !== "thinkingLimit" && key !== "sampling" && value !== "default",
+    ([key, value]) =>
+      key !== "thinkingLimit" &&
+      key !== "sampling" &&
+      value !== "default" &&
+      value !== undefined &&
+      !(key === "chatFormat" && value === "automatic"),
   );
   const speedupUnreadable =
     speedupFlag === "unreadable" && !forgottenUnreadable.has(path) && !forgottenUnreadable.has("*");
@@ -174,12 +181,15 @@ export function modelLoadInfoFor(path: string, overrides?: ModelLoadSettings | n
             entries: [{ backend: "vulkan", replyTps: 48.0, promptTps: 410.0, stale: false }],
             stale: false,
           },
+    chatFormats: ["chatml"],
   };
 }
 
 /** Save: the choices are kept for every later load; an all-default set is not kept at all. */
 export function saveModelOverrides(path: string, overrides: ModelLoadSettings): ModelLoadInfo {
-  if (Object.entries(overrides).every(([, value]) => value === "default")) saved.delete(path);
+  const isDefault = ([key, value]: [string, unknown]) =>
+    value === "default" || value === undefined || (key === "chatFormat" && value === "automatic");
+  if (Object.entries(overrides).every(isDefault)) saved.delete(path);
   else saved.set(path, overrides);
   return modelLoadInfoFor(path);
 }

@@ -3,6 +3,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { CheckCircle2, CircleAlert, CircleSlash, Copy } from "lucide-react";
 import { when } from "./TaskParts";
 import type { ChangedFile, TaskCheck } from "./types";
+import { Tip } from "../ui/Tip";
 
 function inApp(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -26,31 +27,32 @@ export function ChangedFiles(props: { files: ChangedFile[]; notListed: number })
       <ul className="space-y-0.5" aria-label="Changed files">
         {props.files.map((f) => (
           <li key={f.path}>
-            <button
-              type="button"
-              title="Copy the path"
-              data-path={f.path}
-              onClick={() => {
-                void copy(f.path).then(
-                  () => setCopied(f.path),
-                  () => setCopied(null),
-                );
-              }}
-              className="group flex w-full items-start gap-2 rounded px-1 py-0.5 text-left hover:bg-bg-muted"
-            >
-              <span
-                className={
-                  "mt-0.5 w-12 shrink-0 text-xs " +
-                  (f.kind === "deleted" ? "text-danger" : f.kind === "created" ? "text-success" : "text-fg-muted")
-                }
+            <Tip content="Copy the path">
+              <button
+                type="button"
+                data-path={f.path}
+                onClick={() => {
+                  void copy(f.path).then(
+                    () => setCopied(f.path),
+                    () => setCopied(null),
+                  );
+                }}
+                className="group flex w-full items-start gap-2 rounded px-1 py-0.5 text-left hover:bg-bg-muted"
               >
-                {KIND[f.kind]}
-              </span>
-              <span className="min-w-0 flex-1 font-mono text-xs break-all">{f.shown}</span>
-              <span className="shrink-0 text-xs text-fg-muted">
-                {copied === f.path ? "copied" : <Copy size={12} className="opacity-0 group-hover:opacity-100" aria-hidden />}
-              </span>
-            </button>
+                <span
+                  className={
+                    "mt-0.5 w-12 shrink-0 text-xs " +
+                    (f.kind === "deleted" ? "text-danger" : f.kind === "created" ? "text-success" : "text-fg-muted")
+                  }
+                >
+                  {KIND[f.kind]}
+                </span>
+                <span className="min-w-0 flex-1 font-mono text-xs break-all">{f.shown}</span>
+                <span className="shrink-0 text-xs text-fg-muted">
+                  {copied === f.path ? "copied" : <Copy size={12} className="opacity-0 group-hover:opacity-100" aria-hidden />}
+                </span>
+              </button>
+            </Tip>
           </li>
         ))}
       </ul>

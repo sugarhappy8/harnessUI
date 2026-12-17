@@ -7,6 +7,7 @@ mod approvals;
 mod artifacts;
 mod attachments;
 mod attention;
+mod backup;
 mod browser_cmd;
 mod carry_over;
 mod chat;
@@ -17,6 +18,7 @@ mod commands;
 mod computer_cmd;
 mod connect;
 mod context_cmd;
+mod daily_copy;
 mod diagnostics;
 mod dictate;
 mod downloads;
@@ -30,12 +32,16 @@ mod gpu;
 mod gpu_lease;
 mod hotkey;
 mod hub;
+// 0.6.5 D3.2: idle-unload timer for the local chat model.
+mod idle;
 // 0.4.0 A6: end one running command without stopping the turn.
 mod kill;
+mod library;
 mod load_settings;
 mod load_tracker;
 mod logging;
 mod mcp_cmd;
+mod mcp_prompts;
 mod mentions;
 mod mic_permission;
 mod model_options;
@@ -50,14 +56,19 @@ mod overlay;
 mod packs_cmd;
 mod permissions;
 mod pinned;
+mod projects;
 mod providers;
+mod restore_rules;
 mod reverse_cmd;
 mod reverse_drop;
 mod runtime_manager;
+mod saved_prompts;
 mod search_cmd;
+mod set_aside;
 mod settings;
 mod share;
 mod skills_cmd;
+mod start_notice;
 mod state;
 // 0.5.0 A1.2: the system box when the chat database can't be opened at start-up.
 mod startup_failure;
@@ -74,6 +85,8 @@ mod updates;
 mod usage_cmd;
 // 0.3.0: Voice, speech from local voice models with its own llama-server.
 mod voice;
+// 0.6.5 E5: refusing loopback proxy and webview network sealing.
+mod webview_net;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -101,6 +114,20 @@ const UNTRACKED_WINDOWS: &[&str] = &[OVERLAY_WINDOW, overlay::INDICATOR_WINDOW];
 #[cfg(any(windows, test))]
 const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-breakpad --disable-crash-reporter";
 
+/// [0.6.5 E5.2] WebView2 browser arguments for every window. When the refusing proxy is
+/// running on `port`, routes HTTP/HTTPS through `127.0.0.1:<port>` and disables non-proxied
+/// WebRTC UDP so preview scripts cannot leak data. Every window receives the exact same
+/// string because they share one WebView2 environment.
+#[cfg(any(windows, test))]
+fn webview2_args(port: Option<u16>) -> String {
+    match port {
+        Some(p) => format!(
+            "{WEBVIEW2_ARGS} --proxy-server=http://127.0.0.1:{p} --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+        ),
+        None => WEBVIEW2_ARGS.to_string(),
+    }
+}
+
 /// Debug-only environment variable used by `e2e/smoke_windows.py` to pass
 /// `--remote-debugging-port` through WebView2's `AdditionalBrowserArguments` API.
 /// WebView2 Runtime 150+ ignores `WEBVIEW2_*` environment variables in elevated processes
@@ -109,16 +136,21 @@ const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScree
 const WINDOWS_SMOKE_CDP_PORT_ENV: &str = "HARNESSUI_WINDOWS_SMOKE_CDP_PORT";
 
 #[cfg(any(windows, test))]
-fn webview2_args_with_smoke_port(smoke_port: Option<&str>, allow_smoke_port: bool) -> String {
+fn webview2_args_with_smoke_port(
+    proxy_port: Option<u16>,
+    smoke_port: Option<&str>,
+    allow_smoke_port: bool,
+) -> String {
+    let base = webview2_args(proxy_port);
     if allow_smoke_port
         && let Some(port) = smoke_port
             .map(str::trim)
             .and_then(|s| s.parse::<u16>().ok())
             .filter(|&p| p > 0)
     {
-        return format!("{WEBVIEW2_ARGS} --remote-debugging-port={port}");
+        return format!("{base} --remote-debugging-port={port}");
     }
-    WEBVIEW2_ARGS.to_string()
+    base
 }
 
 /// File name of the app database inside the app data folder.
@@ -466,6 +498,7 @@ pub fn run() {
             studio::engine_cmd::studio_engine_cancel,
             studio::engine_cmd::studio_engine_remove,
             studio::local_cmd::studio_local_models,
+            studio::local_cmd::this_computer,
             studio::local_cmd::studio_local_search,
             studio::local_cmd::studio_local_repo,
             studio::setup_cmd::studio_setup_plan,
@@ -537,6 +570,7 @@ pub fn run() {
             connect::commands::set_connect_sharing,
             connect::commands::set_connect_name,
             connect::commands::set_connect_options,
+            connect::commands::set_connect_relay,
             connect::commands::connect_pair_open,
             connect::commands::connect_pair_cancel,
             connect::commands::connect_pair_answer,
@@ -550,49 +584,142 @@ pub fn run() {
             connect::commands::connect_set_device_allowed,
             connect::commands::connect_stop_now,
             connect::commands::connect_load_on,
+            // 0.6.5 Wave 1: pinned chats and start notices.
+            chat::set_chat_pinned,
+            start_notice::take_start_notices,
+            // 0.6.5 Wave 2: full backup & restore, reply redo & diff.
+            backup::format::backup_inspect,
+            backup::write::backup_overview,
+            backup::write::backup_create,
+            backup::restore::backup_restore,
+            checkpoints::redo_reply_changes,
+            checkpoints::reply_change_diff,
+            saved_prompts::list_saved_prompts,
+            saved_prompts::save_saved_prompt,
+            saved_prompts::delete_saved_prompt,
+            saved_prompts::restore_starter_prompts,
+            saved_prompts::list_prompt_tools,
+            saved_prompts::start_chat_with_prompt,
+            mcp_prompts::list_mcp_prompts,
+            mcp_prompts::preview_mcp_prompt,
+            mcp_prompts::list_mcp_resources,
+            mcp_prompts::preview_mcp_resource,
+            projects::list_projects,
+            projects::create_project,
+            projects::update_project,
+            projects::delete_project,
+            projects::set_chat_project,
+            projects::approve_project_folder,
+            projects::remove_project_folder,
+            mcp_cmd::list_project_tools,
+            mcp_cmd::set_project_tools,
+            // 0.6.5 Wave 4: Ask my folder (C1) & project libraries (C3.9).
+            library::commands::library_status,
+            library::commands::library_rescan,
+            library::commands::library_set_paused,
+            library::folders::library_add_folder,
+            library::folders::library_remove_folder,
+            library::folders::library_files,
+            library::folders::library_delete_index,
+            library::libraries::library_create,
+            library::libraries::library_delete,
+            library::open::library_open_file,
+            library::open::library_show_in_folder,
+            library::open::library_model_download,
+            library::open::library_model_remove,
+            // 0.6.5 Wave 5: idle model unload (D3.2) and incremental long chats (D6.2).
+            models_cmd::keep_chat_model_awake,
+            chat::get_messages_after,
+            // 0.6.5 Wave 6: confinement (E3), sealed previews (E5), and Retina clicks (E9).
+            toolset::get_terminal_confinement,
+            toolset::set_terminal_unconfined,
+            webview_net::preview_network_status,
+            computer_cmd::test_clicks,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             logging::init(&handle);
             tracing::info!(version = %app.package_info().version, "starting");
+            // The local (non-roaming) folder: SQLite's WAL mode does not work on the
+            // network shares roaming profiles are often redirected to (ARCHITECTURE.md 12).
+            let data_dir = app.path().app_local_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            // 0.6.5 A1.6: consume previous crash marker and install scrubbed panic hook
+            // before opening the database or starting background work.
+            let prev_crash = logging::take_previous_crash(&data_dir);
+            app.manage(logging::PreviousCrash::new(prev_crash));
+            if let Ok(log_dir) = app.path().app_log_dir() {
+                logging::install_panic_hook(
+                    log_dir,
+                    data_dir.clone(),
+                    app.package_info().version.to_string(),
+                );
+            }
+            app.manage(start_notice::DbProblem::default());
+            app.manage(backup::BackupState::default());
+            // 0.6.5 A1.5b: finish any interrupted database recovery before opening app.db.
+            if let Err(e) = startup_failure::finish_recovery(&data_dir, DATABASE_FILE) {
+                tracing::error!("could not finish database recovery: {e}");
+            }
+            // 0.6.5 C2.5e: open keychain handle before Store::open_with so any staged
+            // restore can clear planned keys and swap app.db before SQLite touches it.
+            let secrets: Arc<dyn store::secrets::SecretStore> =
+                Arc::from(store::secrets::platform_default(&app.config().identifier));
+            let _ = backup::apply::apply_pending_restore(&data_dir, DATABASE_FILE, secrets.as_ref());
             // The reaper client needs a Tokio context.
             let children =
                 tauri::async_runtime::block_on(async { children::Children::init(&handle) });
             app.manage(children);
 
-            // The local (non-roaming) folder: SQLite's WAL mode does not work on the
-            // network shares roaming profiles are often redirected to (ARCHITECTURE.md 12).
-            let data_dir = app.path().app_local_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join(DATABASE_FILE);
-            // 0.5.0 A1.1: a copy of app.db before a schema upgrade, when there is room.
+            // 0.5.0 A1.1 & 0.6.5 E2.4: copy before upgrade + disk-space probe for compaction.
             let options = store::OpenOptions {
                 copy_before_upgrade: upgrade_copy(
                     database_bytes(&db_path),
                     reverse::diskspace::free_bytes(&data_dir),
                     app.package_info().version.to_string(),
                 ),
+                free_bytes: Some(Arc::new(|p: &Path| reverse::diskspace::free_bytes(p))),
             };
-            // 0.5.0 A1.2: when the database can't be opened, a system box says so instead of
-            // the app vanishing. No window is made and nothing more is managed; the box's
-            // buttons restart or end the app (startup_failure.rs).
+            // 0.5.0 A1.2 & 0.6.5 A1.5b: when the database can't be opened, a system box says
+            // so (offering recovery from a copy or starting fresh when damaged).
             let store =
                 match tauri::async_runtime::block_on(store::Store::open_with(&db_path, options)) {
                     Ok(store) => store,
                     Err(e) => {
                         tracing::error!("could not open the database: {e}");
                         app.manage(startup_failure::StartupFailed);
-                        startup_failure::show(app.handle(), startup_failure::classify(&e));
+                        startup_failure::show(
+                            app.handle(),
+                            startup_failure::classify(&e),
+                            data_dir,
+                            DATABASE_FILE,
+                        );
                         return Ok(());
                     }
                 };
-            let secrets: Arc<dyn store::secrets::SecretStore> =
-                Arc::from(store::secrets::platform_default(&app.config().identifier));
             let runtime = Arc::new(runtime_manager::RuntimeManager::new(
                 handle.clone(),
                 runtime_manager::layout(&handle),
             ));
             let model_busy: Arc<state::BusyCounter> = Default::default();
+            // 0.6.5 D3.2: seed idle-unload minutes from saved LocalModelSettings and tick once
+            // a minute so an unused local chat model frees the graphics card.
+            {
+                let saved_local =
+                    tauri::async_runtime::block_on(load_settings::read_defaults(&store)).settings;
+                runtime.set_idle_minutes(saved_local.unload_after_minutes);
+                let rt = runtime.clone();
+                let busy = model_busy.clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut ticker = tokio::time::interval(Duration::from_secs(60));
+                    ticker.tick().await;
+                    loop {
+                        ticker.tick().await;
+                        rt.tick_idle(&busy).await;
+                    }
+                });
+            }
             // 0.1.0: one graphics-card tenant at a time, the chat model or a local Studio
             // job; a chat load waits while a job holds the card.
             let lease = gpu_lease::GpuLease::new(Arc::new(gpu_lease::RuntimeChat {
@@ -668,18 +795,55 @@ pub fn run() {
             if let Err(e) = tauri::async_runtime::block_on(voice::clips::repair(&store)) {
                 tracing::warn!("clips the app closed on could not be marked as failed: {e}");
             }
+            // 0.6.5 A1.5c: when the database was just replaced, sweeps run in set-aside mode
+            // and clear the marker once both Voice and Studio sweeps finish.
+            let replaced_marker = set_aside::read_replaced(&data_dir);
+            let sweep_mode = replaced_marker
+                .as_ref()
+                .map_or(set_aside::SweepMode::Delete, |m| m.sweep_mode());
+            let sweeps_left = Arc::new(std::sync::atomic::AtomicUsize::new(2));
+            let finish_sweep = |sweeps_left: &Arc<std::sync::atomic::AtomicUsize>,
+                                clear_dir: &Option<std::path::PathBuf>| {
+                if sweeps_left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1
+                    && let Some(dir) = clear_dir
+                {
+                    set_aside::clear_replaced(dir);
+                }
+            };
+            let clear_replaced_dir = replaced_marker.map(|_| data_dir.clone());
             // The Voice folder's files are swept off the start (Task RW3), as its disk may be
             // slow or not there: the files of clips left half written or that no clip owns,
             // and a voice's folder the app closed on before its row was saved.
             {
-                let (store, folder) = (store.clone(), voice_folder.clone());
+                let (store, folder, mode, sweeps_left, clear_dir) = (
+                    store.clone(),
+                    voice_folder.clone(),
+                    sweep_mode.clone(),
+                    sweeps_left.clone(),
+                    clear_replaced_dir.clone(),
+                );
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = voice::clips::sweep(&store, &folder, started).await {
+                    if let Err(e) =
+                        voice::clips::sweep_with_mode(&store, &folder, started, &mode).await
+                    {
                         tracing::warn!("the Voice folder's clip files could not be swept: {e}");
                     }
-                    voice::voices::sweep_orphans(&store, &folder).await;
+                    voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
+                    finish_sweep(&sweeps_left, &clear_dir);
                 });
             }
+            // 0.6.5 A1.5c: prune checkpoints.set-aside-* folders older than 30 days.
+            {
+                let cp_dir = data_dir.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    set_aside::remove_old_checkpoint_copies(
+                        &cp_dir,
+                        jiff::Timestamp::now().as_millisecond(),
+                    );
+                });
+            }
+            // 0.6.5 A1.5a: rolling daily copies of app.db in <data>/backups/.
+            daily_copy::start(handle.clone(), store.clone(), data_dir.clone(), db_path.clone());
             // So does a send's file the app closed on before it was given its name (Task RW2),
             // off this thread: the attachments folder holds every attached file.
             if let Ok(attached) = attachments::store_dir(&handle) {
@@ -712,6 +876,11 @@ pub fn run() {
                     .ok()
                     .flatten()
                     .unwrap_or_default();
+            let unconfined: bool =
+                tauri::async_runtime::block_on(store.get_setting(toolset::TERMINAL_UNCONFINED))
+                    .ok()
+                    .flatten()
+                    .unwrap_or(false);
             let identity: git_cmd::GitIdentity =
                 tauri::async_runtime::block_on(store.get_setting(git_cmd::IDENTITY))
                     .ok()
@@ -747,6 +916,7 @@ pub fn run() {
                 secrets.clone(),
                 skills.clone(),
                 pass_through,
+                unconfined,
                 identity,
                 checkpoints.clone(),
             ));
@@ -771,6 +941,7 @@ pub fn run() {
                 usage: Default::default(),
                 checkpoints,
                 tools_refused: Default::default(),
+                mcp_previews: Default::default(),
             });
             app.manage(turns::PendingApprovals::default());
             app.manage(attention::Attention::default());
@@ -814,6 +985,12 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     connect.start_saved().await;
                 });
+            }
+            // 0.6.5 Wave 4: Ask my folder (C1) — library engines, background queue, hybrid search,
+            // and built-in `library` tool server.
+            {
+                let state = handle.state::<state::AppState>();
+                let _ = library::commands::init_library(&handle, &state);
             }
             // 0.0.5: the coding apps found when the user last turned that group on.
             {
@@ -870,9 +1047,20 @@ pub fn run() {
                     }
                 });
             }
-            // 0.1.0: the Studio runs the app left unfinished, and yesterday's spending stubs.
-            tauri::async_runtime::spawn(async move { studio.resume_interrupted().await });
-            create_windows(app)?;
+            // 0.1.0 & 0.6.5 A1.5c: the Studio runs the app left unfinished, and yesterday's
+            // spending stubs (using set-aside mode when the database was just replaced).
+            tauri::async_runtime::spawn(async move {
+                studio.resume_interrupted_with_mode(&sweep_mode).await;
+                finish_sweep(&sweeps_left, &clear_replaced_dir);
+            });
+            // 0.6.5 E5: start the refusing loopback proxy before any webview window is built.
+            let webview_net = webview_net::WebviewNet::start();
+            app.manage(webview_net.clone());
+            create_windows(app, &webview_net)?;
+            #[cfg(debug_assertions)]
+            if std::env::var_os("HARNESS_TEST_CRASH").is_some() {
+                panic!("HARNESS_TEST_CRASH requested");
+            }
             Ok(())
         });
 
@@ -966,8 +1154,14 @@ pub fn run() {
                     voice::stop(handle).await;
                     // 0.4.0: and the dictation engine's.
                     dictate::stop(handle).await;
+                    // 0.6.5 C1: and the library engines and indexing queue.
+                    library::stop_all(handle).await;
                     runtime.shutdown().await;
                 });
+            }
+            // 0.6.5 A1.6: clean exit removes any crash marker left by a caught panic.
+            if let Ok(dir) = handle.path().app_local_data_dir() {
+                logging::clear_crash_marker(&dir);
             }
             tracing::info!("stopped");
         }
@@ -987,7 +1181,10 @@ fn startup_background(dark: bool) -> (u8, u8, u8) {
     }
 }
 
-fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
+fn create_windows(
+    app: &mut tauri::App,
+    webview_net: &webview_net::WebviewNet,
+) -> tauri::Result<()> {
     let product_name = app
         .config()
         .product_name
@@ -998,6 +1195,25 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
     let scan_gate = app
         .try_state::<Arc<connect::ConnectState>>()
         .map(|c| c.scan_gate().clone());
+    let proxy_port = webview_net.port();
+
+    // [0.6.5 E5.4] macOS 14+: set proxy on the default WKWebsiteDataStore before windows
+    // are created; WebRTC is disabled on the live main webview below and `mark_route_set`
+    // is called only if BOTH steps succeed.
+    #[cfg(target_os = "macos")]
+    let macos_proxy_ok =
+        proxy_port.is_some_and(webview_net::macos::configure_default_data_store_proxy);
+
+    // [0.6.5 E5.2] Windows: compute one shared argument string outside the loop so every
+    // window gets the exact same WebView2 environment arguments.
+    #[cfg(windows)]
+    let win_args = {
+        #[cfg(debug_assertions)]
+        let smoke_port = std::env::var(WINDOWS_SMOKE_CDP_PORT_ENV).ok();
+        #[cfg(not(debug_assertions))]
+        let smoke_port: Option<String> = None;
+        webview2_args_with_smoke_port(proxy_port, smoke_port.as_deref(), cfg!(debug_assertions))
+    };
 
     for config in &window_configs {
         // A frame inside the main window may load an artifact preview (artifacts.rs).
@@ -1022,15 +1238,20 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         }
         #[cfg(windows)]
         {
-            #[cfg(debug_assertions)]
-            let smoke_port = std::env::var(WINDOWS_SMOKE_CDP_PORT_ENV).ok();
-            #[cfg(not(debug_assertions))]
-            let smoke_port: Option<String> = None;
-            let args = webview2_args_with_smoke_port(smoke_port.as_deref(), cfg!(debug_assertions));
-            builder = builder.additional_browser_args(&args);
+            builder = builder.additional_browser_args(&win_args);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(port) = proxy_port {
+            builder = builder.proxy_url(webview_net::proxy_url_for(port));
         }
         let window = builder.build()?;
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        if let Some(port) = proxy_port {
+            webview_net::allow_linux_dev_loopback(&window, port);
+        }
         if config.label == MAIN_WINDOW {
+            #[cfg(target_os = "macos")]
+            webview_net::macos::seal_main_window(&window, webview_net, macos_proxy_ok);
             let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
             let (r, g, b) = startup_background(dark);
             let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
@@ -1048,6 +1269,12 @@ fn create_windows(app: &mut tauri::App) -> tauri::Result<()> {
         #[cfg(target_os = "linux")]
         let _ = &window;
     }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    if proxy_port.is_some() {
+        webview_net.mark_route_set();
+    }
+
     Ok(())
 }
 
@@ -1144,23 +1371,85 @@ mod tests {
         );
         let base = super::WEBVIEW2_ARGS;
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some("9222"), true),
+            super::webview2_args_with_smoke_port(None, Some("9222"), true),
             format!("{base} --remote-debugging-port=9222")
         );
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some(" 9333 "), true),
+            super::webview2_args_with_smoke_port(None, Some(" 9333 "), true),
             format!("{base} --remote-debugging-port=9333")
         );
         // Never applied in release builds or for invalid / zero ports.
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some("9222"), false),
+            super::webview2_args_with_smoke_port(None, Some("9222"), false),
             base
         );
-        assert_eq!(super::webview2_args_with_smoke_port(Some("0"), true), base);
         assert_eq!(
-            super::webview2_args_with_smoke_port(Some("9222 --evil"), true),
+            super::webview2_args_with_smoke_port(None, Some("0"), true),
             base
         );
-        assert_eq!(super::webview2_args_with_smoke_port(None, true), base);
+        assert_eq!(
+            super::webview2_args_with_smoke_port(None, Some("9222 --evil"), true),
+            base
+        );
+        assert_eq!(super::webview2_args_with_smoke_port(None, None, true), base);
+    }
+
+    #[test]
+    fn webview2_arguments_carry_the_proxy_and_the_webrtc_rule() {
+        let args = super::webview2_args(Some(43210));
+        assert!(
+            args.contains("--proxy-server=http://127.0.0.1:43210"),
+            "{args}"
+        );
+        assert!(
+            args.contains("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"),
+            "{args}"
+        );
+    }
+
+    #[test]
+    fn webview2_arguments_keep_the_crash_and_smartscreen_switches() {
+        let args = super::webview2_args(Some(43210));
+        assert!(args.contains("msSmartScreenProtection"), "{args}");
+        assert!(args.contains("--disable-breakpad"), "{args}");
+        assert!(args.contains("--disable-crash-reporter"), "{args}");
+    }
+
+    #[test]
+    fn without_a_proxy_the_arguments_are_todays() {
+        assert_eq!(super::webview2_args(None), super::WEBVIEW2_ARGS);
+    }
+
+    #[test]
+    fn every_window_gets_the_same_arguments() {
+        // Every window shares one WebView2 environment, so `create_windows` computes
+        // `win_args` once before iterating over `window_configs` and applies it to every window.
+        let src = include_str!("lib.rs");
+        let fn_body = src
+            .split("fn create_windows(")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(test)]").next())
+            .unwrap();
+        let win_args_pos = fn_body
+            .find("let win_args =")
+            .expect("win_args before loop");
+        let loop_pos = fn_body
+            .find("for config in &window_configs")
+            .expect("window loop");
+        assert!(win_args_pos < loop_pos);
+        assert!(fn_body[loop_pos..].contains("additional_browser_args(&win_args)"));
+    }
+
+    #[test]
+    fn linux_windows_get_the_proxy_url() {
+        let url = crate::webview_net::proxy_url_for(41234);
+        assert_eq!(url.as_str(), "http://127.0.0.1:41234/");
+        let src = include_str!("lib.rs");
+        let fn_body = src
+            .split("fn create_windows(")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(test)]").next())
+            .unwrap();
+        assert!(fn_body.contains("builder.proxy_url(webview_net::proxy_url_for(port))"));
     }
 }

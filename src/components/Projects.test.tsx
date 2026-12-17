@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render } from "../lib/testing/renderWithUi";
+import type { ChatSummary, Project } from "../lib/types";
+
+const ipcMock = vi.hoisted(() => ({
+  listProjects: vi.fn<() => Promise<Project[]>>(),
+  createProject: vi.fn<(name: string) => Promise<Project>>(),
+  updateProject: vi.fn(),
+  deleteProject: vi.fn(),
+  setChatProject: vi.fn(),
+  approveProjectFolder: vi.fn(),
+  removeProjectFolder: vi.fn(),
+  listProjectTools: vi.fn(),
+  setProjectTools: vi.fn(),
+  listChats: vi.fn(),
+  createChat: vi.fn(),
+  listApprovedFolders: vi.fn(),
+  removeApprovedFolder: vi.fn(),
+  stopHotkeyStatus: vi.fn(),
+  getTerminalPassThrough: vi.fn(),
+  getApprovalModeDefault: vi.fn(),
+  listModelOptions: vi.fn(async () => []),
+  onProjectsChanged: vi.fn(async () => () => undefined),
+  libraryStatus: vi.fn(async (libraryId: number) => ({
+    libraryId,
+    model: { state: "notOffered" },
+    reranker: { state: "notOffered" },
+    folders: [],
+    state: "idle",
+    done: 0,
+    total: 0,
+    passages: 0,
+    lastCheckedAt: null,
+  })),
+  libraryAddFolder: vi.fn(),
+  libraryRemoveFolder: vi.fn(),
+}));
+vi.mock("../lib/ipc", () => ipcMock);
+vi.mock("./context/api", () => ({
+  listPins: vi.fn(async () => ({ pins: [], max: 20, maxChars: 1000 })),
+  addPin: vi.fn(),
+  editPin: vi.fn(),
+  removePin: vi.fn(),
+  movePin: vi.fn(),
+  setPinScope: vi.fn(),
+  onPinsChanged: vi.fn(async () => () => undefined),
+}));
+
+const { useProjects } = await import("../store/projects");
+const { ProjectList } = await import("./ProjectList");
+const { ProjectDialog } = await import("./ProjectDialog");
+const { PermissionsSettings } = await import("./PermissionsSettings");
+const { PROJECT_WORDS } = await import("../lib/words");
+
+function makeProjects(count: number): Project[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: i + 1,
+    name: `Project ${i + 1}`,
+    folder: i === 0 ? "/home/me/book" : null,
+    defaultModelRef: null,
+    folded: i > 0,
+    chats: i === 0 ? 7 : 0,
+    libraryId: null,
+  }));
+}
+
+function makeChats(projectId: number, count: number): ChatSummary[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: 100 + i,
+    title: `Chapter ${i + 1}`,
+    updatedAt: 1_700_000_000_000 + i * 1000,
+    snippet: null,
+    pinnedAt: null,
+    projectId,
+  }));
+}
+
+describe("Projects UI (0.6.5 C3.4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useProjects.setState({ projects: [], loaded: true, allChatsByProject: {}, dialog: null });
+    ipcMock.listProjectTools.mockResolvedValue([]);
+    ipcMock.stopHotkeyStatus.mockResolvedValue({ accelerator: "Control+Alt+Backspace", registered: true, error: null });
+    ipcMock.getTerminalPassThrough.mockResolvedValue([]);
+    ipcMock.getApprovalModeDefault.mockResolvedValue("ask");
+  });
+  afterEach(cleanup);
+
+  it("renders 100 projects, each folded or with at most five chats initially, and offers Show all", () => {
+    const projects = makeProjects(100);
+    const chats = makeChats(1, 7);
+    useProjects.setState({ projects, loaded: true, allChatsByProject: {}, dialog: null });
+    render(
+      <ProjectList
+        chats={chats}
+        renderChatRow={(c) => (
+          <li key={c.id} data-proj-chat={c.id}>
+            {c.title}
+          </li>
+        )}
+      />,
+    );
+    expect(screen.getByText("Project 1")).toBeTruthy();
+    expect(screen.getByText("Project 100")).toBeTruthy();
+    expect(document.querySelectorAll("[data-proj-chat]")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: PROJECT_WORDS.showAll(7) })).toBeTruthy();
+  });
+
+  it("ProjectDialog asks only for the name first, then shows all fields after Create", async () => {
+    const created: Project = {
+      id: 11,
+      name: "Book",
+      folder: null,
+      defaultModelRef: null,
+      folded: false,
+      chats: 0,
+      libraryId: null,
+    };
+    ipcMock.createProject.mockResolvedValue(created);
+    ipcMock.listProjects.mockResolvedValue([created]);
+    useProjects.setState({ projects: [], loaded: true, allChatsByProject: {}, dialog: "new" });
+
+    render(<ProjectDialog />);
+    fireEvent.change(screen.getByLabelText(PROJECT_WORDS.nameLabel), { target: { value: "Book" } });
+    fireEvent.click(screen.getByRole("button", { name: PROJECT_WORDS.create }));
+    await waitFor(() => expect(ipcMock.createProject).toHaveBeenCalledWith("Book"));
+    expect(await screen.findByText(PROJECT_WORDS.newChatsOnlyNote)).toBeTruthy();
+    expect(screen.getByRole("button", { name: PROJECT_WORDS.chooseFolder })).toBeTruthy();
+  });
+
+  it("PermissionsSettings tags a project's folder and calls removeProjectFolder", async () => {
+    ipcMock.listApprovedFolders.mockResolvedValue([
+      { id: 5, path: "/home/me/book", chatId: null, projectId: 1, projectName: "Book" },
+    ]);
+    ipcMock.removeProjectFolder.mockResolvedValue({ id: 1, name: "Book", folder: null, defaultModelRef: null, folded: false, chats: 0, libraryId: null });
+
+    render(<PermissionsSettings />);
+    expect(await screen.findByText(PROJECT_WORDS.projectTag("Book"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove /home/me/book" }));
+    await waitFor(() => expect(ipcMock.removeProjectFolder).toHaveBeenCalledWith(1));
+    expect(ipcMock.removeApprovedFolder).not.toHaveBeenCalled();
+  });
+
+  it("ProjectDialog lets a project switch to its own library and renders its folder list (0.6.5 C3.10)", async () => {
+    const base: Project = {
+      id: 11,
+      name: "Book",
+      folder: null,
+      defaultModelRef: null,
+      folded: false,
+      chats: 0,
+      libraryId: null,
+    };
+    const withLib: Project = { ...base, libraryId: 42 };
+    ipcMock.updateProject.mockResolvedValue(withLib);
+    ipcMock.listProjects.mockResolvedValue([withLib]);
+    useProjects.setState({ projects: [base], loaded: true, allChatsByProject: {}, dialog: 11 });
+
+    render(<ProjectDialog />);
+    fireEvent.click(screen.getByRole("radio", { name: PROJECT_WORDS.libraryOwn }));
+    await waitFor(() => expect(ipcMock.updateProject).toHaveBeenCalledWith(11, { ownLibrary: true }));
+    expect(await screen.findByRole("button", { name: "Add a folder…" })).toBeTruthy();
+  });
+});

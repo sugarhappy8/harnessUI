@@ -1,11 +1,116 @@
-//! IPC DTOs for Connect Part 1, matching `src/components/connect/contract.json` and
-//! `src/lib/types.ts` (CN1.9).
+//! IPC DTOs for Connect Parts 1 & 2, matching `src/components/connect/contract.json` and
+//! `src/lib/types.ts` (CN1.9, CN2.1, CN2.2).
 
 use connect::link::{LinkSnapshot, LinkStateKind};
 use connect::pairing::PairRefusal;
 use connect::qr::QrMatrix;
+use connect::relay::{
+    N0Region, RelayChoice, RelayFailure, RelayKind, RelayRuntimeState, RelayStateSnapshot,
+};
 use connect::route::Route;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectRelayKindDto {
+    Off,
+    N0,
+    Own,
+}
+
+impl From<RelayKind> for ConnectRelayKindDto {
+    fn from(value: RelayKind) -> Self {
+        match value {
+            RelayKind::Off => Self::Off,
+            RelayKind::N0 => Self::N0,
+            RelayKind::Own => Self::Own,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectRelayRegionDto {
+    Use1,
+    Usw1,
+    Euc1,
+    Aps1,
+}
+
+impl From<N0Region> for ConnectRelayRegionDto {
+    fn from(value: N0Region) -> Self {
+        match value {
+            N0Region::Use1 => Self::Use1,
+            N0Region::Usw1 => Self::Usw1,
+            N0Region::Euc1 => Self::Euc1,
+            N0Region::Aps1 => Self::Aps1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectRelayStateDto {
+    Off,
+    Connecting,
+    Ready,
+    Failed,
+}
+
+impl From<RelayRuntimeState> for ConnectRelayStateDto {
+    fn from(value: RelayRuntimeState) -> Self {
+        match value {
+            RelayRuntimeState::Off => Self::Off,
+            RelayRuntimeState::Connecting => Self::Connecting,
+            RelayRuntimeState::Ready => Self::Ready,
+            RelayRuntimeState::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)] // variant names define snake_case wire contract
+pub enum ConnectRelayFailureDto {
+    RelayUnreachable,
+    RelayRefused,
+    RelayCertificate,
+    RelayBadAddress,
+}
+
+impl From<RelayFailure> for ConnectRelayFailureDto {
+    fn from(value: RelayFailure) -> Self {
+        match value {
+            RelayFailure::RelayUnreachable => Self::RelayUnreachable,
+            RelayFailure::RelayRefused => Self::RelayRefused,
+            RelayFailure::RelayCertificate => Self::RelayCertificate,
+            RelayFailure::RelayBadAddress => Self::RelayBadAddress,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectRelayDto {
+    pub kind: ConnectRelayKindDto,
+    pub region: Option<ConnectRelayRegionDto>,
+    pub url: Option<String>,
+    pub state: ConnectRelayStateDto,
+    pub failure: Option<ConnectRelayFailureDto>,
+}
+
+impl ConnectRelayDto {
+    #[must_use]
+    pub fn from_choice_and_snapshot(choice: &RelayChoice, snap: RelayStateSnapshot) -> Self {
+        Self {
+            kind: choice.kind.into(),
+            region: choice.region.map(Into::into),
+            url: choice.url.clone(),
+            state: snap.state.into(),
+            failure: snap.failure.map(Into::into),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,10 +191,12 @@ pub enum ConnectPairReasonDto {
     NewerCode,
     TooManyComputers,
     Keychain,
+    #[serde(rename = "relay_needed")]
+    RelayNeeded,
 }
 
-impl From<PairRefusal> for ConnectPairReasonDto {
-    fn from(value: PairRefusal) -> Self {
+impl From<&PairRefusal> for ConnectPairReasonDto {
+    fn from(value: &PairRefusal) -> Self {
         match value {
             PairRefusal::Expired => Self::Expired,
             PairRefusal::Wrong => Self::Wrong,
@@ -101,7 +208,14 @@ impl From<PairRefusal> for ConnectPairReasonDto {
             PairRefusal::NotGenuine => Self::NotGenuine,
             PairRefusal::Unreachable => Self::Unreachable,
             PairRefusal::NewerCode => Self::NewerCode,
+            PairRefusal::RelayNeeded(_) => Self::RelayNeeded,
         }
+    }
+}
+
+impl From<PairRefusal> for ConnectPairReasonDto {
+    fn from(value: PairRefusal) -> Self {
+        Self::from(&value)
     }
 }
 
@@ -125,6 +239,7 @@ impl From<QrMatrix> for QrMatrixDto {
 #[serde(rename_all = "camelCase")]
 pub struct PairWindowDto {
     pub qr: QrMatrixDto,
+    pub text: String,
     pub code: String,
     pub expires_at: u64,
 }
@@ -207,6 +322,7 @@ pub struct DeviceDto {
     pub paired_at: String,
     pub can_use_mine: bool,
     pub i_use_theirs: bool,
+    pub relay: Option<String>,
     pub link: DeviceLinkDto,
 }
 
@@ -227,11 +343,14 @@ pub struct ConnectStatusDto {
     pub state: ConnectStateKindDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_reason: Option<ConnectBlockedReasonDto>,
+    pub relay: ConnectRelayDto,
+    pub this_id: Option<String>,
     pub devices: Vec<DeviceDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<PairWindowDto>,
     pub using_now: Vec<UsingNowDto>,
     pub first_notice_seen: bool,
+    pub relay_notice_seen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +370,8 @@ pub struct PairResultDto {
     pub check: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<ConnectPairReasonDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

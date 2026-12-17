@@ -200,6 +200,25 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const noButton = (name: string | RegExp) => expect(screen.queryByRole("button", { name })).toBeNull();
 const draft = (tab: "image" | "video") => useStudio.getState().drafts[tab];
 
+async function openMore() {
+  await act(async () => {
+    fireEvent.pointerDown(button("More actions"), { button: 0, ctrlKey: false, pointerType: "mouse" });
+  });
+  await flush();
+}
+
+async function chooseMore(name: string | RegExp) {
+  await openMore();
+  await click(screen.getByRole("menuitem", { name }));
+}
+
+async function openDetails() {
+  const details = document.querySelector<HTMLDetailsElement>("[data-viewer-more-details]");
+  if (details && !details.open) {
+    await click(screen.getByText("Details"));
+  }
+}
+
 const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
 
 beforeEach(() => {
@@ -284,7 +303,7 @@ describe("Viewer", () => {
   it("while the delete question is open, its keys are its own", async () => {
     setStore();
     await open("o1");
-    await click(button("Delete"));
+    await chooseMore("Delete");
     screen.getByRole("alertdialog");
     await key({ key: "f" });
     await key({ key: "ArrowRight" });
@@ -328,9 +347,10 @@ describe("Viewer", () => {
     screen.getByText("OpenRouter (runs at OpenAI)"); // RUN.upstream "OpenAI"
     screen.getByText("1024×1024 · seed 81723");
     screen.getByText("Shape 1:1 · How many 4 · Quality low");
-    screen.getByText(RUN.outputs[0]!.path);
     expect(document.querySelector("[data-cloud-mark]")).not.toBeNull();
     expect(document.querySelector("[data-local-mark]")).toBeNull();
+    await openDetails();
+    screen.getByText(RUN.outputs[0]!.path);
     screen.getByRole("button", { name: "See the exact request" });
   });
 
@@ -351,11 +371,13 @@ describe("Viewer", () => {
     // LOCAL_RUN: elapsedMs 228000, device "Radeon RX 7600 (Vulkan)", engineBuild 1106, labelled
     setStore();
     await open("l1");
-    screen.getByText("Cost: free · took 3 min 48 s · on Radeon RX 7600 (Vulkan) · engine build 1106");
+    screen.getByText("Cost: free · took 3 min 48 s · on Radeon RX 7600 (Vulkan)");
     screen.getByText("Labelled as AI-made in the file");
-    screen.getByRole("button", { name: "See the exact command" });
     expect(document.querySelector("[data-cloud-mark]")).toBeNull();
     expect(document.querySelector("[data-local-mark]")).not.toBeNull();
+    await openDetails();
+    screen.getByText("engine build 1106");
+    screen.getByRole("button", { name: "See the exact command" });
   });
 
   it("See the exact command shows the command the run would be", async () => {
@@ -367,6 +389,7 @@ describe("Viewer", () => {
       body: { argv: ["sd-cli", "--steps", "4"], prompt: LOCAL_RUN.prompt },
     });
     await open("l1");
+    await openDetails();
     await click(button("See the exact command"));
     expect(api.studioPreview).toHaveBeenCalledWith(
       expect.objectContaining({ target: "thisComputer", model: LOCAL_RUN.model, params: LOCAL_RUN.params }),
@@ -379,7 +402,7 @@ describe("Viewer", () => {
     setStore({ runs: [madeToday(RUN), LOCAL_RUN] });
     vi.mocked(api.studioDelete).mockResolvedValue(undefined);
     await open("o1");
-    await click(button("Delete"));
+    await chooseMore("Delete");
     screen.getByText(
       "The audit log keeps a line saying a run happened (model and cost), but not your prompt. It still counts toward today's spending.",
     );
@@ -397,7 +420,7 @@ describe("Viewer", () => {
     setStore({ runs: [madeToday(RUN), LOCAL_RUN] });
     vi.mocked(api.studioDelete).mockResolvedValue(undefined);
     await open("o1");
-    await click(button("Delete"));
+    await chooseMore("Delete");
     const question = screen.getByRole("alertdialog");
     const confirm = within(question).getByRole("button", { name: "Delete" });
     await click(confirm);
@@ -419,7 +442,7 @@ describe("Viewer", () => {
   it("deleting a cloud result made on an earlier day says only what the audit log keeps", async () => {
     setStore({ runs: [{ ...RUN, createdAt: daysAgo(1) }] });
     await open("o1");
-    await click(button("Delete"));
+    await chooseMore("Delete");
     screen.getByText("The audit log keeps a line saying a run happened (model and cost), but not your prompt.");
     expect(screen.queryByText(/today's spending/)).toBeNull();
   });
@@ -427,7 +450,7 @@ describe("Viewer", () => {
   it("deleting a local result says only what the audit log keeps", async () => {
     setStore();
     await open("l1");
-    await click(button("Delete"));
+    await chooseMore("Delete");
     screen.getByText("The audit log keeps a line saying a run happened (model and cost), but not your prompt.");
     expect(screen.queryByText(/today's spending/)).toBeNull();
   });
@@ -436,7 +459,7 @@ describe("Viewer", () => {
     setStore({ runs: [{ ...RUN, outputs: [RUN.outputs[0]!] }] });
     vi.mocked(api.studioDelete).mockResolvedValue(undefined);
     const onClose = await open("o1");
-    await click(button("Delete"));
+    await chooseMore("Delete");
     await click(button("Cancel"));
     expect(api.studioDelete).not.toHaveBeenCalled();
     await key({ key: "Delete" });
@@ -452,7 +475,7 @@ describe("Viewer", () => {
     let deleted: () => void = () => undefined;
     vi.mocked(api.studioDelete).mockReturnValue(new Promise((resolve) => (deleted = () => resolve(undefined))));
     await open("o2");
-    await click(button("Delete"));
+    await chooseMore("Delete");
     await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     // The next result shows while the delete is on its way; ← goes back to the one going.
     screen.getByText("3 / 4");
@@ -462,6 +485,7 @@ describe("Viewer", () => {
     await flush();
     // It has gone: the result nearest its place shows.
     screen.getByText("2 / 3");
+    await openDetails();
     screen.getByText(RUN.outputs[2]!.path);
   });
 
@@ -558,7 +582,7 @@ describe("Viewer", () => {
   it("Reuse all fills the prompt and every setting and starts nothing", async () => {
     setStore();
     await open("o1");
-    await click(button("Reuse all"));
+    await chooseMore(/^Same settings and seed/);
     expect(api.studioStart).not.toHaveBeenCalled();
     expect(draft("image")).toMatchObject({
       target: { endpoint: 1 },
@@ -573,7 +597,7 @@ describe("Viewer", () => {
   it("Reuse without seed fills everything but the seed", async () => {
     setStore();
     await open("o1");
-    await click(button("Reuse without seed"));
+    await chooseMore(/^Same settings, new result/);
     const { seed, ...rest } = RUN.params;
     expect(seed).toBe(81723);
     expect(draft("image").values).toEqual(rest);
@@ -598,7 +622,7 @@ describe("Viewer", () => {
     const retired: Run = { ...RUN, model: "openai/gpt-image-1.5", modelLabel: "GPT Image 1.5" };
     setStore({ runs: [retired] });
     await open("o1");
-    await click(button("Reuse all"));
+    await chooseMore(/^Same settings and seed/);
     expect(draft("image")).toMatchObject({ model: "openai/gpt-image-2.6-flare", prompt: RUN.prompt });
     expect(draft("image").note).toMatch(/^OpenRouter no longer offers this model, so GPT Image 2.6 Flare is used\./);
     expect(api.studioStart).not.toHaveBeenCalled();
@@ -608,7 +632,7 @@ describe("Viewer", () => {
     const retired: Run = { ...RUN, model: "acme/painter-2", modelLabel: "Painter 2" };
     setStore({ runs: [retired] });
     await open("o1");
-    await click(button("Reuse all"));
+    await chooseMore(/^Same settings and seed/);
     screen.getByText("OpenRouter no longer offers this model.");
     expect(draft("image")).toMatchObject({ model: null, prompt: "" });
   });
@@ -670,7 +694,7 @@ describe("Viewer", () => {
     useStudio.getState().chooseModel("image", { endpoint: 1 }, RUN.model);
     vi.mocked(api.studioRefFromOutput).mockResolvedValue(KEPT);
     const onClose = await open("o2");
-    await click(button("Use as reference"));
+    await chooseMore("Use as reference");
     expect(api.studioRefFromOutput).toHaveBeenCalledWith("o2");
     expect(draft("image").refs).toEqual([{ ...KEPT, role: "reference" }]);
     expect(onClose).not.toHaveBeenCalled();
@@ -686,7 +710,7 @@ describe("Viewer", () => {
     expect(api.studioStar).toHaveBeenCalledWith("o3", true);
     expect(button("Star").getAttribute("aria-pressed")).toBe("true");
     expect(useStudio.getState().runs[0]!.outputs[2]!.starred).toBe(true);
-    await click(button("Show in folder"));
+    await chooseMore("Show in folder");
     expect(api.studioShowInFolder).toHaveBeenCalledWith("o3");
   });
 
@@ -695,7 +719,7 @@ describe("Viewer", () => {
     const write = vi.fn().mockRejectedValue(new DOMException("Not allowed", "NotAllowedError"));
     Object.defineProperty(navigator, "clipboard", { value: { write }, configurable: true });
     await open("o1");
-    await click(button("Copy"));
+    await chooseMore("Copy");
     expect(write).toHaveBeenCalledTimes(1);
     screen.getByText("Copy is not available here. Use Save as… instead.");
   });
@@ -712,7 +736,7 @@ describe("Viewer", () => {
     await open("o1");
     const refusal = appError("not_found", "That result is no longer in the gallery.");
     vi.mocked(api.studioOutputBytes).mockRejectedValueOnce(refusal);
-    await click(button("Copy"));
+    await chooseMore("Copy");
     expect(write).toHaveBeenCalledTimes(1);
     screen.getByText("Copy is not available here. Use Save as… instead.");
     expect(warn).toHaveBeenCalledExactlyOnceWith("Studio: the picture could not be made a PNG for the clipboard", refusal);
@@ -747,9 +771,12 @@ describe("Viewer", () => {
     await open("v1");
     expect(screen.getByTestId("studio-video").getAttribute("src")).toBe("blob:result");
     screen.getByText("1280×720 · 8 s");
-    for (const name of ["Copy", "Edit", "Animate", "Use as reference"]) noButton(name);
+    for (const name of ["Edit", "Animate", "Send to chat"]) noButton(name);
     button("Again");
-    button("Reuse all");
+    await openMore();
+    expect(screen.queryByRole("menuitem", { name: "Copy" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Use as reference" })).toBeNull();
+    screen.getByRole("menuitem", { name: /^Same settings and seed/ });
   });
 
   it("the blob address is let go when the viewer closes", async () => {
@@ -805,6 +832,75 @@ describe("Viewer", () => {
     expect(useStudio.getState().viewer).toBeNull();
     const promptBox = screen.getByRole("textbox", { name: "Prompt" });
     await waitFor(() => expect(document.activeElement).toBe(promptBox));
+  });
+
+  // [0.6.5 B20.1] Single action bar, More actions menu, and Details fold.
+  it("fills the prompt box with Same settings, new result and starts nothing", async () => {
+    setStore();
+    await open("o1");
+    await openMore();
+    const item = screen.getByRole("menuitem", { name: /^Same settings, new result/ });
+    expect(item.textContent).toContain("Fills in the prompt box only; nothing starts until you press Create.");
+    await click(item);
+    expect(api.studioStart).not.toHaveBeenCalled();
+    expect(draft("image").prompt).toBe(RUN.prompt);
+    expect(draft("image").values.seed).toBeUndefined();
+    screen.getByText("Filled in the prompt and settings. Nothing was started.");
+  });
+
+  it("keeps the less used actions in the More actions menu", async () => {
+    setStore();
+    await open("o1");
+    // Top bar keeps primary actions; less used actions are not direct buttons.
+    for (const name of ["Star", "Again", "Edit", "Animate", "Send to chat", "Save as…", "More actions"]) {
+      button(name);
+    }
+    for (const name of ["Use as reference", "Copy", "Show in folder", "Delete", "Same settings and seed", "Same settings, new result"]) {
+      noButton(name);
+    }
+    await openMore();
+    for (const name of [
+      "Use as reference",
+      "Copy",
+      "Show in folder",
+      /^Same settings and seed/,
+      /^Same settings, new result/,
+      "Delete",
+    ]) {
+      screen.getByRole("menuitem", { name });
+    }
+  });
+
+  it("keeps the engine build, file and exact request under Details", async () => {
+    setStore();
+    await open("l1");
+    const fold = document.querySelector<HTMLDetailsElement>("[data-viewer-more-details]")!;
+    expect(fold.open).toBe(false);
+    // File, engine build and See the exact command live inside the closed Details fold.
+    expect(within(fold).getByText(LOCAL_RUN.outputs[0]!.path)).toBeTruthy();
+    expect(within(fold).getByText("engine build 1106")).toBeTruthy();
+    expect(within(fold).getByRole("button", { name: "See the exact command" })).toBeTruthy();
+    await openDetails();
+    expect(fold.open).toBe(true);
+  });
+
+  it("opens the delete question from the menu", async () => {
+    setStore();
+    await open("o1");
+    await chooseMore("Delete");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+  });
+
+  it("R and Shift R still reuse", async () => {
+    setStore();
+    await open("o1");
+    await key({ key: "r" });
+    expect(draft("image")).toMatchObject({ prompt: RUN.prompt, values: { seed: 81723 } });
+    await key({ key: "R", shiftKey: true });
+    expect(draft("image").prompt).toBe(RUN.prompt);
+    expect(draft("image").values.seed).toBeUndefined();
+    expect(api.studioStart).not.toHaveBeenCalled();
   });
 });
 
@@ -1063,7 +1159,7 @@ describe("Video playback and poster frames", () => {
     // A limit, not a fault: said as a notice.
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("studio-video")).toBeNull();
-    await click(screen.getByRole("button", { name: "Show in folder" }));
+    await chooseMore("Show in folder");
     expect(api.studioShowInFolder).toHaveBeenCalledWith("o9");
   });
 });

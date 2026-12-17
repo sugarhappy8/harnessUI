@@ -426,7 +426,7 @@ impl std::fmt::Debug for PeerSession {
 impl PeerSession {
     /// Dials `host_id` at `addrs` (plus whatever the endpoint's `MemoryLookup` and `BlindedLookup`
     /// hold), completes the `Hello`/`Welcome` handshake on the control stream, and starts
-    /// listening for `Status`, `LoadAnswer`, and `Stopped` frames.
+    /// listening for `Status`, `LoadAnswer`, `Stopped`, and live path/route changes.
     pub async fn connect(
         endpoint: &Endpoint,
         host_id: DeviceId,
@@ -434,10 +434,24 @@ impl PeerSession {
         app_version: &str,
         dial_timeout: Duration,
     ) -> Result<Self, LinkError> {
-        Self::connect_with_alpn(
+        Self::connect_with_relay(endpoint, host_id, addrs, None, app_version, dial_timeout).await
+    }
+
+    /// Same as [`Self::connect`], optionally including the user's configured `relay` URL when
+    /// dialling a peer away from home (CN2.1).
+    pub async fn connect_with_relay(
+        endpoint: &Endpoint,
+        host_id: DeviceId,
+        addrs: &[SocketAddr],
+        relay: Option<&iroh::RelayUrl>,
+        app_version: &str,
+        dial_timeout: Duration,
+    ) -> Result<Self, LinkError> {
+        Self::connect_with_alpn_and_relay(
             endpoint,
             host_id,
             addrs,
+            relay,
             ALPN_LINK,
             app_version,
             dial_timeout,
@@ -454,10 +468,40 @@ impl PeerSession {
         app_version: &str,
         dial_timeout: Duration,
     ) -> Result<Self, LinkError> {
-        let target = EndpointAddr {
-            id: host_id.to_endpoint_id(),
-            addrs: addrs.iter().copied().map(TransportAddr::Ip).collect(),
-        };
+        Self::connect_with_alpn_and_relay(
+            endpoint,
+            host_id,
+            addrs,
+            None,
+            alpn,
+            app_version,
+            dial_timeout,
+        )
+        .await
+    }
+
+    /// Full dial entry point with explicit ALPN and optional allowed relay URL.
+    pub async fn connect_with_alpn_and_relay(
+        endpoint: &Endpoint,
+        host_id: DeviceId,
+        addrs: &[SocketAddr],
+        relay: Option<&iroh::RelayUrl>,
+        alpn: &[u8],
+        app_version: &str,
+        dial_timeout: Duration,
+    ) -> Result<Self, LinkError> {
+        let mut transport_addrs: std::collections::BTreeSet<TransportAddr> =
+            addrs.iter().copied().map(TransportAddr::Ip).collect();
+        if let Some(url) = relay {
+            transport_addrs.insert(TransportAddr::Relay(url.clone()));
+        }
+        let target = crate::relay::strip_foreign_relays(
+            EndpointAddr {
+                id: host_id.to_endpoint_id(),
+                addrs: transport_addrs,
+            },
+            relay,
+        );
         let conn = tokio::time::timeout(dial_timeout, endpoint.connect(target, alpn))
             .await
             .map_err(|_| LinkError::Unreachable)?
@@ -526,71 +570,87 @@ impl PeerSession {
         let task_notify = Arc::clone(&closed_notify);
 
         let ctrl_task = tokio::spawn(async move {
+            use futures_util::StreamExt as _;
+            let mut paths_stream = task_conn.paths_stream();
             loop {
-                match read_control_frame(&mut ctrl_recv).await {
-                    Ok(ParsedControl::Known(ControlMessage::Status {
-                        model,
-                        loading,
-                        busy_here,
-                        queue,
-                        can_load,
-                        addrs,
-                    })) => {
-                        task_tx.send_modify(|snap| {
-                            snap.status = HostStatus {
+                tokio::select! {
+                    maybe_paths = paths_stream.next() => {
+                        if maybe_paths.is_some() {
+                            let next_route = route_for_connection(&task_conn);
+                            task_tx.send_modify(|snap| {
+                                snap.route = Some(next_route);
+                            });
+                        }
+                    }
+                    frame = read_control_frame(&mut ctrl_recv) => {
+                        match frame {
+                            Ok(ParsedControl::Known(ControlMessage::Status {
                                 model,
                                 loading,
                                 busy_here,
                                 queue,
                                 can_load,
                                 addrs,
-                            };
-                        });
-                    }
-                    Ok(ParsedControl::Known(ControlMessage::LoadAnswer { key, ok, reason })) => {
-                        if let Some(tx) = task_loads.lock().await.remove(&key) {
-                            let _ = tx.send((ok, reason));
-                        }
-                    }
-                    Ok(ParsedControl::Known(ControlMessage::Stopped)) => {
-                        task_tx.send_modify(|snap| {
-                            snap.host_stopped = true;
-                            snap.state = LinkStateKind::NotSharing;
-                        });
-                        break;
-                    }
-                    Ok(ParsedControl::Known(ControlMessage::Pong))
-                    | Ok(ParsedControl::Known(ControlMessage::Unsupported { .. }))
-                    | Ok(ParsedControl::Known(_)) => {}
-                    Ok(ParsedControl::Unknown(tag)) => {
-                        let mut w = task_send.lock().await;
-                        let _ = write_frame(&mut *w, &ControlMessage::Unsupported { unknown: tag })
-                            .await;
-                    }
-                    Err(
-                        ProtocolError::Oversize(_)
-                        | ProtocolError::Malformed(_)
-                        | ProtocolError::Empty,
-                    ) => {
-                        task_conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
-                        break;
-                    }
-                    Err(_) => {
-                        let next_state = task_conn
-                            .close_reason()
-                            .map(|r| match classify_connection_error(&r) {
-                                LinkError::Removed => LinkStateKind::Removed,
-                                LinkError::NotAllowed => LinkStateKind::NotAllowed,
-                                LinkError::NotSharing => LinkStateKind::NotSharing,
-                                _ => LinkStateKind::Unreachable,
-                            })
-                            .unwrap_or(LinkStateKind::Unreachable);
-                        task_tx.send_modify(|snap| {
-                            if !snap.host_stopped {
-                                snap.state = next_state;
+                                relay,
+                            })) => {
+                                task_tx.send_modify(|snap| {
+                                    snap.status = HostStatus {
+                                        model,
+                                        loading,
+                                        busy_here,
+                                        queue,
+                                        can_load,
+                                        addrs,
+                                        relay,
+                                    };
+                                });
                             }
-                        });
-                        break;
+                            Ok(ParsedControl::Known(ControlMessage::LoadAnswer { key, ok, reason })) => {
+                                if let Some(tx) = task_loads.lock().await.remove(&key) {
+                                    let _ = tx.send((ok, reason));
+                                }
+                            }
+                            Ok(ParsedControl::Known(ControlMessage::Stopped)) => {
+                                task_tx.send_modify(|snap| {
+                                    snap.host_stopped = true;
+                                    snap.state = LinkStateKind::NotSharing;
+                                });
+                                break;
+                            }
+                            Ok(ParsedControl::Known(ControlMessage::Pong))
+                            | Ok(ParsedControl::Known(ControlMessage::Unsupported { .. }))
+                            | Ok(ParsedControl::Known(_)) => {}
+                            Ok(ParsedControl::Unknown(tag)) => {
+                                let mut w = task_send.lock().await;
+                                let _ = write_frame(&mut *w, &ControlMessage::Unsupported { unknown: tag })
+                                    .await;
+                            }
+                            Err(
+                                ProtocolError::Oversize(_)
+                                | ProtocolError::Malformed(_)
+                                | ProtocolError::Empty,
+                            ) => {
+                                task_conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
+                                break;
+                            }
+                            Err(_) => {
+                                let next_state = task_conn
+                                    .close_reason()
+                                    .map(|r| match classify_connection_error(&r) {
+                                        LinkError::Removed => LinkStateKind::Removed,
+                                        LinkError::NotAllowed => LinkStateKind::NotAllowed,
+                                        LinkError::NotSharing => LinkStateKind::NotSharing,
+                                        _ => LinkStateKind::Unreachable,
+                                    })
+                                    .unwrap_or(LinkStateKind::Unreachable);
+                                task_tx.send_modify(|snap| {
+                                    if !snap.host_stopped {
+                                        snap.state = next_state;
+                                    }
+                                });
+                                break;
+                            }
+                        }
                     }
                 }
             }

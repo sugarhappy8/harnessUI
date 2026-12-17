@@ -718,6 +718,8 @@ pub(crate) async fn files_in_use(
     used.extend(voice_files_used(store, models_dir).await?);
     // 0.4.0: and the speech model's.
     used.extend(crate::dictate::models::dictate_files_used(store).await?);
+    // 0.6.5 C1: and the library models'.
+    used.extend(crate::library::models::library_files_used(store).await?);
     Ok(used)
 }
 

@@ -6,6 +6,7 @@ import { toErrorInfo } from "../../store/app";
 import { useDictate } from "../../store/dictate";
 import { SEARCH_MAX_CHARS, useVoice } from "../../store/voice";
 import { Quiet, Section } from "../studio/GetModels";
+import { HardwareStrip } from "../models/HardwareStrip";
 import { useTokenSaved } from "../studio/ModelCard";
 import { SearchBox } from "../studio/ModelSearch";
 import { MODEL_GRID, SECONDARY_BUTTON } from "../studio/styles";
@@ -111,6 +112,7 @@ export function GetModelsView() {
           <p className="text-sm text-fg-muted">{VOICE.getModels.subtitle}</p>
           <GetModelsWhy />
         </div>
+        <HardwareStrip />
       </div>
       <div className="flex flex-col gap-2">
         <SearchBox

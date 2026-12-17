@@ -28,7 +28,7 @@ import {
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
-import { answerApproval, chatFor, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
+import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, stopReply, writeReply } from "./chats";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import {
   type ChecksMode,
@@ -147,10 +147,48 @@ const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
 const loadedFlag = new URLSearchParams(location.search).get("loaded");
 /** `?load=progress` (0.6.0 B6.2): starts unloaded and holds any load at 45% with a stage. */
 const loadFlag = new URLSearchParams(location.search).get("load");
-let previewRuntime =
+/** `?unloaded=idle` / `?unloaded=user` (0.6.5 D3.2): starts with the chat model unloaded either
+ *  by the idle timer (15 minutes) or by the user. */
+const unloadedFlag = new URLSearchParams(location.search).get("unloaded");
+let previewRuntime: (typeof RUNTIME & { unloadReason?: { kind: "user" } | { kind: "idle"; minutes: number } | null }) | null =
   loadFlag === "progress"
     ? { ...RUNTIME, state: "stopped" as const, modelPath: null, modelName: null, progress: null, loadStage: null }
-    : null;
+    : unloadedFlag === "idle"
+      ? {
+          ...RUNTIME,
+          state: "stopped" as const,
+          modelPath: null,
+          modelName: null,
+          unloadedPath: RUNTIME.modelPath,
+          unloadReason: { kind: "idle", minutes: 15 },
+          progress: null,
+          loadStage: null,
+        }
+      : unloadedFlag === "user"
+        ? {
+            ...RUNTIME,
+            state: "stopped" as const,
+            modelPath: null,
+            modelName: null,
+            unloadedPath: RUNTIME.modelPath,
+            unloadReason: { kind: "user" },
+            progress: null,
+            loadStage: null,
+          }
+        : null;
+const previewCounters = { getChat: 0, getMessagesAfter: 0, keepAwake: 0 };
+let previewLocalModelSettings = {
+  ctx: 8192,
+  backend: null as string | null,
+  device: null as string | null,
+  contextAuto: true,
+  gpu: "all" as const,
+  saveMemory: false,
+  keepInMemory: false,
+  thinkingLimit: "noLimit" as const,
+  fasterReplies: false,
+  unloadAfterMinutes: 0,
+};
 const speedupFlag = new URLSearchParams(location.search).get("speedup");
 const speedtestFlag = new URLSearchParams(location.search).get("speedtest");
 let cancelPreviewSpeedtest: (() => void) | null = null;
@@ -159,6 +197,14 @@ let cancelPreviewSpeedtest: (() => void) | null = null;
  *  row, and Save and Reset to defaults keep and clear the choices. */
 const modelSettingsOn =
   new URLSearchParams(location.search).get("modelsettings") === "1" || speedupFlag !== null;
+/** `?unconfined=1` (0.6.5 E3.6): terminal commands run unconfined (shows red Unconfined badge).
+ *  `?confinement=none`: system without OS confinement (shows single notice line in Settings). */
+const previewConfinement = {
+  available: new URLSearchParams(location.search).get("confinement") !== "none",
+  unconfined: new URLSearchParams(location.search).get("unconfined") === "1",
+};
+/** `?sealed=0` (0.6.5 E5.5): simulate open preview network (macOS 13 / unbound proxy). */
+const previewSealed = new URLSearchParams(location.search).get("sealed") !== "0";
 const LONG_MODEL = MODEL_OPTIONS[2]!;
 const LOADED_LONG = { ...RUNTIME, modelPath: LONG_MODEL.ref.replace(/^local:/, ""), modelName: LONG_MODEL.label };
 const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: false }));
@@ -167,6 +213,47 @@ const uninstalled = LOCAL_MODELS.recommended.map((e) => ({ ...e, installed: fals
  *  them: in memory, none to start with (`?toolsrefused=1`: the model of *Refactor the download queue*). */
 const refused = new Set<string>(REFUSED_MODELS);
 const refusedList = () => [...refused].sort();
+
+const projectsFlag = Number(new URLSearchParams(location.search).get("projects") || "0");
+function defaultSavedPrompts() {
+  return [
+    { id: "sp_summarise", name: "Summarise", text: "Summarise the following in clear bullet points:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "summarise" },
+    { id: "sp_proofread", name: "Proofread", text: "Fix spelling, grammar, and clarity while keeping my voice:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "proofread" },
+    { id: "sp_explain", name: "Explain simply", text: "Explain this in plain language for someone new to the topic:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "explain" },
+    { id: "sp_translate", name: "Translate", text: "Translate the following into {language}:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "translate" },
+    { id: "sp_review", name: "Review my code", text: "Review this code for bugs, edge cases, and readability:\n\n", modelRef: null, systemPrompt: null, tools: null, starterKey: "review" },
+  ];
+}
+function initialProjects() {
+  if (!Number.isFinite(projectsFlag) || projectsFlag <= 0) return [];
+  if (projectsFlag === 1) {
+    return [
+      { id: 1, name: "Book", folder: "/home/me/Projects/book", defaultModelRef: null as string | null, folded: false, chats: 2, libraryId: null as number | null },
+      { id: 2, name: "Home budget", folder: null as string | null, defaultModelRef: null as string | null, folded: true, chats: 1, libraryId: null as number | null },
+    ];
+  }
+  const list = [];
+  for (let i = 1; i <= projectsFlag; i++) {
+    list.push({
+      id: i,
+      name: `Project ${i}`,
+      folder: i % 3 === 0 ? `/home/me/Projects/project-${i}` : null,
+      defaultModelRef: null as string | null,
+      folded: i > 2,
+      chats: i <= 2 ? 1 : 0,
+      libraryId: null as number | null,
+    });
+  }
+  return list;
+}
+const wave3State = {
+  savedPrompts: defaultSavedPrompts(),
+  nextPromptId: 10,
+  nextPreviewId: 1,
+  projects: initialProjects(),
+  nextProjectId: Math.max(10, Number.isFinite(projectsFlag) ? projectsFlag : 0),
+  chatProject: (projectsFlag > 0 ? { 1: 1, 2: 1 } : {}) as Record<number, number | null>,
+};
 
 const state = {
   prefs: (empty ? { ...PREFS, lastModel: {}, setups: [] } : { ...PREFS }) as StudioPrefs,
@@ -201,12 +288,15 @@ const state = {
   approval: {} as Record<number, string>,
   /** Model ref last chosen for a chat in preview mode. */
   chatModel: {} as Record<number, string | null>,
+  /** [0.6.5 B13] Pinned timestamps overridden in preview mode. */
+  pinned: {} as Record<number, number | null>,
   /** Chats created during preview interaction (e.g. picking a model from the Welcome screen). */
   createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
 
-// ---- Connect Part 1 (0.6.0 CN1) ----------------------------------------------------------------
+// ---- Connect Parts 1 & 2 (0.6.0 CN1, 0.6.5 CN2) ------------------------------------------------
 const connectFlag = new URLSearchParams(location.search).get("connect");
+const relayFlag = new URLSearchParams(location.search).get("relay");
 let pairRequestEmitted = false;
 
 function previewQrMatrix(): { size: number; cells: string } {
@@ -240,9 +330,17 @@ function previewQrMatrix(): { size: number; cells: string } {
 
 const PREVIEW_HOST_ID = "a1".repeat(32);
 const PREVIEW_GUEST_ID = "b2".repeat(32);
+const PREVIEW_THIS_ID = "c3".repeat(32);
+const PREVIEW_QR_TEXT = "HUI1-AEBAGBAFAYDQQCIKBMGA2DQPCAIREEYUCULBOGAZDINRYHI6D2";
 
 const connectState = {
-  sharing: connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window" || connectFlag === "blocked",
+  sharing:
+    connectFlag === "sharing" ||
+    connectFlag === "busy" ||
+    connectFlag === "window" ||
+    connectFlag === "blocked" ||
+    relayFlag === "n0" ||
+    relayFlag === "refused",
   name: "Workstation",
   allowRemoteLoad: connectFlag === "paired" || connectFlag === "sharing",
   autoStopMinutes: 1440,
@@ -250,10 +348,49 @@ const connectState = {
   state:
     connectFlag === "blocked"
       ? ("blocked" as const)
-      : connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window"
+      : connectFlag === "sharing" ||
+          connectFlag === "busy" ||
+          connectFlag === "window" ||
+          relayFlag === "n0" ||
+          relayFlag === "refused"
         ? ("ready" as const)
         : ("off" as const),
   blockedReason: connectFlag === "blocked" ? ("localNetwork" as const) : undefined,
+  relay:
+    relayFlag === "n0"
+      ? {
+          kind: "n0" as const,
+          region: "euc1" as const,
+          url: null as string | null,
+          state: "ready" as const,
+          failure: null as
+            | "relay_unreachable"
+            | "relay_refused"
+            | "relay_certificate"
+            | "relay_bad_address"
+            | null,
+        }
+      : relayFlag === "refused"
+        ? {
+            kind: "own" as const,
+            region: null as "use1" | "usw1" | "euc1" | "aps1" | null,
+            url: "https://relay.example.com" as string | null,
+            state: "failed" as const,
+            failure: "relay_refused" as const,
+          }
+        : {
+            kind: "off" as "off" | "n0" | "own",
+            region: null as "use1" | "usw1" | "euc1" | "aps1" | null,
+            url: null as string | null,
+            state: "off" as "off" | "connecting" | "ready" | "failed",
+            failure: null as
+              | "relay_unreachable"
+              | "relay_refused"
+              | "relay_certificate"
+              | "relay_bad_address"
+              | null,
+          },
+  thisId: PREVIEW_THIS_ID as string | null,
   devices:
     connectFlag === "paired" || connectFlag === "unreachable"
       ? [
@@ -263,12 +400,13 @@ const connectState = {
             pairedAt: "2026-12-14T18:30:00Z",
             canUseMine: false,
             iUseTheirs: true,
+            relay: relayFlag === "n0" ? "https://euc1-1.relay.n0.iroh.link" : null,
             link:
               connectFlag === "unreachable"
                 ? { state: "unreachable" as const, loading: false, busyHere: false, queue: 0 }
                 : {
                     state: "connected" as const,
-                    route: "lan" as const,
+                    route: (relayFlag === "n0" ? "relay" : "lan") as "lan" | "direct" | "relay",
                     model: { name: "Qwen3-32B-Q4_K_M", ctx: 32768 },
                     loading: false,
                     busyHere: false,
@@ -288,6 +426,7 @@ const connectState = {
               pairedAt: "2026-12-15T09:15:00Z",
               canUseMine: true,
               iUseTheirs: false,
+              relay: null as string | null,
               link: {
                 state: "connected" as const,
                 route: "lan" as const,
@@ -302,12 +441,14 @@ const connectState = {
     connectFlag === "window"
       ? {
           qr: previewQrMatrix(),
+          text: PREVIEW_QR_TEXT,
           code: "482 193",
           expiresAt: Math.floor(Date.now() / 1000) + 300,
         }
       : undefined,
   usingNow: connectFlag === "busy" ? [{ name: "MacBook Air" }] : [],
-  firstNoticeSeen: connectFlag !== null,
+  firstNoticeSeen: connectFlag !== null || relayFlag !== null,
+  relayNoticeSeen: relayFlag === "n0" || relayFlag === "refused",
 };
 
 function connectStatusSnapshot() {
@@ -319,10 +460,13 @@ function connectStatusSnapshot() {
     keepAwake: connectState.keepAwake,
     state: connectState.blockedReason ? "blocked" : connectState.sharing ? "ready" : "off",
     ...(connectState.blockedReason ? { blockedReason: connectState.blockedReason } : {}),
+    relay: { ...connectState.relay },
+    thisId: connectState.thisId,
     devices: connectState.devices,
     ...(connectState.window ? { window: connectState.window } : {}),
     usingNow: connectState.usingNow,
     firstNoticeSeen: connectState.firstNoticeSeen,
+    relayNoticeSeen: connectState.relayNoticeSeen,
   };
 }
 
@@ -1021,6 +1165,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return state.local.engine;
     case "studio_local_models":
       return { ...state.local, noticeAccepted: state.prefs.localNoticeAcceptedAt !== null };
+    case "this_computer":
+      return state.local.hardware;
     case "studio_local_search":
       await new Promise((r) => setTimeout(r, 150));
       if (real) return realFiles[`${REAL}search.json`];
@@ -1495,7 +1641,71 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
 
     // ---- the app shell and chat ------------------------------------------------------------
     case "app_info":
-      return { name: "harnessUI", version: "0.1.2", identifier: "app.harnessui", os: "linux", arch: "x86_64", commit: "967f38f" };
+      return {
+        name: "harnessUI",
+        version: "0.6.5",
+        identifier: "app.harnessui",
+        os: "linux",
+        arch: "x86_64",
+        commit: "967f38f",
+        upgradeCopies: new URLSearchParams(location.search).get("upgradecopies") === "1",
+      };
+    case "take_start_notices": {
+      const flag = new URLSearchParams(location.search).get("startnotice");
+      if (flag === "crash") {
+        return { crashed: { at: Date.now() - 120_000, version: "0.6.5" }, notices: [], dbProblem: false };
+      }
+      if (flag === "fromCopy") {
+        return {
+          crashed: null,
+          notices: [{ kind: "fromCopy", copyDate: "2026-12-15", damagedName: "app.db.damaged-20261216-091500" }],
+          dbProblem: false,
+        };
+      }
+      if (flag === "fresh") {
+        return {
+          crashed: null,
+          notices: [{ kind: "fresh", damagedName: "app.db.damaged-20261216-091500" }],
+          dbProblem: false,
+        };
+      }
+      if (flag === "restored") {
+        return {
+          crashed: null,
+          notices: [
+            {
+              kind: "fromBackup",
+              backupDate: "2026-12-14",
+              newServices: [
+                { name: "OpenRouter", address: "https://openrouter.ai" },
+                { name: "Anthropic", address: "https://api.anthropic.com" },
+                { name: "Local Proxy", address: "http://192.168.1.40:8080" },
+              ],
+              newServicesMore: 2,
+              serversOff: { names: ["github", "postgres", "linear"], more: 2 },
+              serversKeys: { names: ["github", "slack", "stripe"], more: 1 },
+              keysCleared: { names: ["OpenRouter", "Anthropic", "Custom Lab"], more: 2 },
+              foldersDropped: 3,
+              pathsCleared: 4,
+              keptExisting: 2,
+              notPlaced: 1,
+            },
+          ],
+          dbProblem: false,
+        };
+      }
+      if (flag === "restoreFailed") {
+        return {
+          crashed: null,
+          notices: [{ kind: "restoreFailed", why: "keychain" }],
+          dbProblem: false,
+        };
+      }
+      if (flag === "dbProblem") {
+        return { crashed: null, notices: [], dbProblem: true };
+      }
+      return { crashed: null, notices: [], dbProblem: false };
+    }
     case "first_run_info":
       // `?firstrun=voice` (Task WW1): the chat's first run shows, and the file *I have a GGUF
       // file* picks is a voice model, which `import_model` refuses as the backend does.
@@ -1531,13 +1741,43 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "list_chats": {
       const q = a.query ? String(a.query).toLowerCase() : "";
+      const filterProjectId = typeof a.projectId === "number" ? a.projectId : null;
       const all = [
-        ...state.createdChats.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, snippet: null })),
-        ...CHATS.map((c) => ({ ...c, snippet: null })),
+        ...state.createdChats.map((c) => ({
+          id: c.id,
+          title: c.title,
+          updatedAt: c.updatedAt,
+          snippet: null,
+          pinnedAt: state.pinned[c.id] ?? null,
+          projectId: wave3State.chatProject[c.id] ?? null,
+        })),
+        ...CHATS.map((c) => ({
+          ...c,
+          snippet: null,
+          pinnedAt: c.id in state.pinned ? state.pinned[c.id] : (c.pinnedAt ?? null),
+          projectId: c.id in wave3State.chatProject ? wave3State.chatProject[c.id] : null,
+        })),
       ];
-      const found = q ? all.filter((c) => c.title.toLowerCase().includes(q)) : all;
+      const scoped = filterProjectId !== null ? all.filter((c) => c.projectId === filterProjectId) : all;
+      const found = q
+        ? scoped.filter((c) => c.title.toLowerCase().includes(q))
+        : [...scoped].sort((x, y) => {
+            const xp = x.pinnedAt != null ? 0 : 1;
+            const yp = y.pinnedAt != null ? 0 : 1;
+            if (xp !== yp) return xp - yp;
+            if (x.pinnedAt != null && y.pinnedAt != null && x.pinnedAt !== y.pinnedAt) {
+              return y.pinnedAt - x.pinnedAt;
+            }
+            if (x.updatedAt !== y.updatedAt) return y.updatedAt - x.updatedAt;
+            return y.id - x.id;
+          });
       // [0.5.0 A6] As the app answers: the most recent `limit` chats, 500 when none is given.
       return found.slice(0, typeof a.limit === "number" ? a.limit : 500);
+    }
+    case "set_chat_pinned": {
+      const id = Number(a.chatId);
+      state.pinned[id] = a.pinned ? (state.pinned[id] ?? Date.now()) : null;
+      return null;
     }
     case "count_chats":
       // [0.5.0 A6] How many chats there are in all (`?chats=734` makes the list that long).
@@ -1545,10 +1785,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "create_chat": {
       const now = Date.now();
       const id = 9000 + state.createdChats.length + 1;
-      const modelRef = typeof a.modelRef === "string" ? a.modelRef : null;
+      const projectId = typeof a.projectId === "number" ? a.projectId : null;
+      const proj = projectId !== null ? wave3State.projects.find((p) => p.id === projectId) : undefined;
+      const modelRef = proj?.defaultModelRef ?? (typeof a.modelRef === "string" ? a.modelRef : null);
       const created = { id, title: "New chat", updatedAt: now, modelRef };
       state.createdChats.unshift(created);
       state.chatModel[id] = modelRef;
+      if (projectId !== null) {
+        wave3State.chatProject[id] = projectId;
+        if (proj) proj.chats += 1;
+      }
       const computer =
         modelRef && modelRef.startsWith("provider:9")
           ? { name: connectState.devices.find((d) => d.iUseTheirs)?.name ?? "Desk PC", route: "lan" as const }
@@ -1563,6 +1809,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         updatedAt: now,
         thinking: true,
         thinkingLevel: null,
+        projectId,
+        ...(proj?.folder ? { workingFolder: proj.folder } : {}),
         ...(computer ? { computer } : {}),
       };
     }
@@ -1572,6 +1820,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     }
     case "get_chat": {
+      previewCounters.getChat += 1;
       const id = Number(a.chatId ?? a.id);
       const created = state.createdChats.find((c) => c.id === id);
       const detail = created
@@ -1612,6 +1861,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         },
       };
     }
+    case "get_messages_after": {
+      previewCounters.getMessagesAfter += 1;
+      return messagesAfter(Number(a.chatId), Number(a.afterId));
+    }
     case "set_chat_thinking":
       state.thinking[Number(a.chatId)] = Boolean(a.on);
       if (!a.on) state.thinkingLevel[Number(a.chatId)] = null;
@@ -1639,9 +1892,72 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // [0.4.0 A3] The preview has one list of chats: carrying a chat over opens that same chat.
     case "continue_in_new_chat":
       return { chat: chatFor(Number(a.chatId)).chat };
-    // 0.4.0 B1: "Undo file changes".
+    // 0.4.0 B1 + 0.6.5 B8: "Undo file changes", Redo, and View changes diff.
     case "undo_reply_changes":
+      setReplyUndone(Number(a.chatId), Number(a.firstMessageId), true);
       return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
+    case "redo_reply_changes":
+      setReplyUndone(Number(a.chatId), Number(a.firstMessageId), false);
+      return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
+    case "reply_change_diff": {
+      const p = String(a.path ?? "");
+      if (p.endsWith(".png") || p.endsWith(".jpg")) {
+        throw { code: "diff_not_text", message: "This file is not text, so its changes can't be shown.", nextStep: "", details: "" };
+      }
+      return `--- ${p}\n+++ ${p}\n@@ -1,2 +1,3 @@\n # Notes\n-Old line\n+Updated line from reply\n+Extra details\n`;
+    }
+    // 0.6.5 C2 step 2: full backup & restore mocks (`?backup=new|broken`).
+    case "backup_overview":
+      return { galleryBytes: 42_500_000, galleryFiles: 18 };
+    case "backup_create": {
+      void emit("backup-progress", { done: 100, total: 100 });
+      return {
+        path: "/home/me/Desktop/harnessUI backup 2026-12-16.zip",
+        bytes: a.includeGallery ? 48_000_000 : 5_500_000,
+        files: a.includeGallery ? 32 : 14,
+        missing: 0,
+      };
+    }
+    case "backup_inspect": {
+      const flag = new URLSearchParams(window.location.search).get("backup");
+      if (flag === "broken") {
+        throw {
+          code: "backup_broken",
+          message: "This file is not a valid harnessUI backup or it is damaged.",
+          nextStep: "Choose another backup file.",
+          details: "mock broken backup",
+        };
+      }
+      if (flag === "new") {
+        return {
+          token: "",
+          info: {
+            createdAt: "2027-06-01T10:00:00Z",
+            appVersion: "1.2.0",
+            chats: 24,
+            voices: 3,
+            bytes: 12_400_000,
+            includesGallery: false,
+            tooNew: true,
+          },
+        };
+      }
+      return {
+        token: "preview-backup-token",
+        info: {
+          createdAt: "2026-12-16T09:30:00Z",
+          appVersion: "0.6.5",
+          chats: 12,
+          voices: 2,
+          bytes: 8_200_000,
+          includesGallery: true,
+          tooNew: false,
+        },
+      };
+    }
+    case "backup_restore":
+      void emit("restore-progress", { done: 100, total: 100 });
+      return null;
     case "stop_generation":
       stopReply();
       return null;
@@ -1666,6 +1982,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "runtime_status":
       return previewRuntime ?? (loadedFlag === "long" ? LOADED_LONG : RUNTIME);
+    case "keep_chat_model_awake":
+      previewCounters.keepAwake += 1;
+      return null;
     case "load_local_model":
       if (loadFlag === "progress") {
         const path = String(a.path ?? "");
@@ -1679,6 +1998,32 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           loadStage: { kind: "readingModel" as const },
         };
         void emit("runtime-status", previewRuntime);
+      } else if (unloadedFlag === "idle" || unloadedFlag === "user") {
+        const path = String(a.path ?? RUNTIME.modelPath);
+        const opt = MODEL_OPTIONS.find((o) => o.ref === `local:${path}`);
+        const name = opt?.label ?? path.split("/").pop() ?? path;
+        previewRuntime = {
+          ...RUNTIME,
+          state: "starting" as const,
+          modelPath: path,
+          modelName: name,
+          unloadedPath: null,
+          unloadReason: null,
+          progress: 0.5,
+          loadStage: { kind: "readingModel" as const },
+        };
+        void emit("runtime-status", previewRuntime);
+        window.setTimeout(() => {
+          previewRuntime = {
+            ...RUNTIME,
+            state: "ready" as const,
+            modelPath: path,
+            modelName: name,
+            unloadedPath: null,
+            unloadReason: null,
+          };
+          void emit("runtime-status", previewRuntime);
+        }, 180);
       }
       return null;
     case "list_model_options": {
@@ -1862,19 +2207,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // every model as a fresh install has them (Automatic context, all of the graphics card, nothing
     // saved), and the tested-settings box for the loaded model, not checked yet.
     case "get_local_model_settings":
-      return {
-        ctx: 8192,
-        backend: null,
-        device: null,
-        contextAuto: true,
-        gpu: "all",
-        saveMemory: false,
-        keepInMemory: false,
-        thinkingLimit: "noLimit",
-        fasterReplies: false,
-      };
+      return { ...previewLocalModelSettings };
     case "set_local_model_settings":
-      return a.settings ?? null;
+      if (a.settings && typeof a.settings === "object") {
+        previewLocalModelSettings = { ...previewLocalModelSettings, ...(a.settings as Partial<typeof previewLocalModelSettings>) };
+      }
+      return { ...previewLocalModelSettings };
     case "get_model_profile":
       return { available: true, reason: null, label: "Qwen3-8B-Q4_K_M.gguf", key: "modelProfile:0123456789abcdef", profile: null };
     case "start_capability_check":
@@ -2128,14 +2466,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         accessibility: true,
         screenRecordingUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
         accessibilityUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        profile: a.model
-          ? {
-              convention: "grid1000",
-              automatic: true,
-              autoConvention: "grid1000",
-              autoGuess: false,
-            }
-          : null,
+        profile:
+          a.modelRef ?? a.model
+            ? {
+                convention: "grid1000",
+                automatic: true,
+                autoConvention: "grid1000",
+                autoGuess: false,
+              }
+            : null,
       };
     case "set_computer_profile":
       return null;
@@ -2156,7 +2495,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "get_default_approval_mode":
       return approval;
     case "update_status":
-      return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.1.2" };
+      return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.6.5" };
     case "stop_hotkey_status":
       // The app's own default (src-tauri/src/hotkey.rs), which the shortcut sheet's row draws as keys.
       return { accelerator: "Control+Alt+Backspace", registered: true, error: null };
@@ -2337,6 +2676,33 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       void emit("connect:status", snap);
       return snap;
     }
+    case "set_connect_relay": {
+      const kind = String(a.kind ?? "off") as "off" | "n0" | "own";
+      if (kind === "off") {
+        connectState.relay = { kind: "off", region: null, url: null, state: "off", failure: null };
+      } else if (kind === "n0") {
+        connectState.relayNoticeSeen = true;
+        connectState.relay = {
+          kind: "n0",
+          region: (a.region ?? "euc1") as "use1" | "usw1" | "euc1" | "aps1",
+          url: null,
+          state: "ready",
+          failure: null,
+        };
+      } else {
+        connectState.relayNoticeSeen = true;
+        connectState.relay = {
+          kind: "own",
+          region: null,
+          url: String(a.url ?? "https://relay.example.com"),
+          state: "ready",
+          failure: null,
+        };
+      }
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
     case "connect_stop_now": {
       connectState.sharing = false;
       connectState.usingNow = [];
@@ -2348,6 +2714,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       connectState.firstNoticeSeen = true;
       connectState.window = {
         qr: previewQrMatrix(),
+        text: PREVIEW_QR_TEXT,
         code: "482 193",
         expiresAt: Math.floor(Date.now() / 1000) + 300,
       };
@@ -2416,6 +2783,277 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       return { ok: false, reason: "not_allowed" };
     }
+    // [0.6.5 C5] Saved prompts & MCP prompts/resources.
+    case "list_saved_prompts":
+      return wave3State.savedPrompts;
+    case "save_saved_prompt": {
+      const p = (a.prompt as Record<string, unknown> | undefined) ?? {};
+      const id = typeof p.id === "string" && p.id ? p.id : `sp_mock_${++wave3State.nextPromptId}`;
+      const saved = {
+        id,
+        name: String(p.name ?? "Prompt"),
+        text: String(p.text ?? ""),
+        modelRef: typeof p.modelRef === "string" ? p.modelRef : null,
+        systemPrompt: typeof p.systemPrompt === "string" ? p.systemPrompt : null,
+        tools: Array.isArray(p.tools) ? (p.tools as string[]) : null,
+        starterKey: typeof p.starterKey === "string" ? p.starterKey : null,
+      };
+      const idx = wave3State.savedPrompts.findIndex((x) => x.id === id);
+      if (idx >= 0) wave3State.savedPrompts[idx] = saved;
+      else wave3State.savedPrompts.push(saved);
+      return saved;
+    }
+    case "delete_saved_prompt": {
+      const id = String(a.id ?? "");
+      wave3State.savedPrompts = wave3State.savedPrompts.filter((x) => x.id !== id);
+      return null;
+    }
+    case "restore_starter_prompts":
+      wave3State.savedPrompts = defaultSavedPrompts();
+      return wave3State.savedPrompts;
+    case "list_prompt_tools":
+      return [
+        { exposed: "read_file", server: "files", original: "read_file", description: "Read a file", enabledInChat: true, available: true, ready: true, builtin: true, companion: false, changed: false, shown: true, tokenEstimate: 120, guideTokens: 0, schemaError: null },
+        { exposed: "load_skill", server: "skills", original: "load_skill", description: "Load a skill", enabledInChat: true, available: true, ready: true, builtin: true, companion: false, changed: false, shown: true, tokenEstimate: 90, guideTokens: 0, schemaError: null },
+      ];
+    case "start_chat_with_prompt": {
+      const id = String(a.id ?? "");
+      const found = wave3State.savedPrompts.find((x) => x.id === id);
+      const now = Date.now();
+      const chatId = 9000 + state.createdChats.length + 1;
+      const modelRef = found?.modelRef ?? null;
+      const created = { id: chatId, title: "New chat", updatedAt: now, modelRef };
+      state.createdChats.unshift(created);
+      state.chatModel[chatId] = modelRef;
+      return {
+        id: chatId,
+        title: created.title,
+        modelRef,
+        systemPrompt: found?.systemPrompt ?? null,
+        leafMessageId: null,
+        createdAt: now,
+        updatedAt: now,
+        thinking: true,
+        thinkingLevel: null,
+        projectId: null,
+      };
+    }
+    case "list_mcp_prompts":
+      return [
+        {
+          server: "docs",
+          name: "review_pr",
+          title: "Review PR",
+          description: "Review a pull request diff for risks",
+          arguments: [{ name: "pr", description: "PR number", required: true }],
+        },
+      ];
+    case "preview_mcp_prompt": {
+      const server = String(a.server ?? "docs");
+      const name = String(a.name ?? "prompt");
+      return {
+        previewId: `prev_${++wave3State.nextPreviewId}`,
+        server,
+        name,
+        text: `user: Previewed prompt ${name} from ${server}.`,
+        truncated: false,
+      };
+    }
+    case "list_mcp_resources": {
+      const q = String(a.query ?? "").toLowerCase();
+      const all = [
+        { server: "docs", uri: "docs://guide/style", name: "Style guide", description: "Writing conventions", mimeType: "text/markdown" },
+      ];
+      return q ? all.filter((r) => r.name.toLowerCase().includes(q) || r.uri.toLowerCase().includes(q)) : all;
+    }
+    case "preview_mcp_resource": {
+      const server = String(a.server ?? "docs");
+      const uri = String(a.uri ?? "");
+      return {
+        previewId: `prev_${++wave3State.nextPreviewId}`,
+        server,
+        name: uri,
+        text: `Resource contents for ${uri}`,
+        truncated: false,
+      };
+    }
+    // [0.6.5 C3] Projects.
+    case "list_projects":
+      return wave3State.projects;
+    case "create_project": {
+      const name = String(a.name ?? "Project").trim();
+      const created = {
+        id: ++wave3State.nextProjectId,
+        name,
+        folder: null as string | null,
+        defaultModelRef: null as string | null,
+        folded: false,
+        chats: 0,
+        libraryId: null as number | null,
+      };
+      wave3State.projects.push(created);
+      void emit("projects-changed", null);
+      return created;
+    }
+    case "update_project": {
+      const id = Number(a.id);
+      const patch = (a.patch as Record<string, unknown> | undefined) ?? {};
+      let updated = wave3State.projects.find((p) => p.id === id);
+      if (updated) {
+        if (typeof patch.name === "string") updated.name = patch.name.trim();
+        if ("defaultModelRef" in patch) {
+          updated.defaultModelRef = typeof patch.defaultModelRef === "string" ? patch.defaultModelRef : null;
+        }
+        if (typeof patch.folded === "boolean") updated.folded = patch.folded;
+        if (typeof patch.ownLibrary === "boolean") {
+          updated.libraryId = patch.ownLibrary ? (updated.libraryId ?? id + 100) : null;
+        }
+        updated = { ...updated };
+        wave3State.projects = wave3State.projects.map((p) => (p.id === id ? updated! : p));
+        void emit("projects-changed", null);
+      }
+      return updated ?? null;
+    }
+    case "delete_project": {
+      const id = Number(a.id);
+      wave3State.projects = wave3State.projects.filter((p) => p.id !== id);
+      for (const [chatId, pid] of Object.entries(wave3State.chatProject)) {
+        if (pid === id) delete wave3State.chatProject[Number(chatId)];
+      }
+      void emit("projects-changed", null);
+      return null;
+    }
+    case "set_chat_project": {
+      const chatId = Number(a.chatId);
+      const pid = a.projectId == null ? null : Number(a.projectId);
+      wave3State.chatProject[chatId] = pid;
+      void emit("projects-changed", null);
+      return {
+        id: chatId,
+        title: CHATS.find((c) => c.id === chatId)?.title ?? "Chat",
+        modelRef: state.chatModel[chatId] ?? null,
+        systemPrompt: null,
+        leafMessageId: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        thinking: true,
+        thinkingLevel: null,
+        projectId: pid,
+      };
+    }
+    case "approve_project_folder": {
+      const id = Number(a.id);
+      const p = wave3State.projects.find((x) => x.id === id);
+      if (!p) return null;
+      p.folder = `/home/me/Projects/${p.name.toLowerCase().replace(/\s+/g, "-")}`;
+      void emit("projects-changed", null);
+      return { ...p };
+    }
+    case "remove_project_folder": {
+      const id = Number(a.id);
+      const p = wave3State.projects.find((x) => x.id === id);
+      if (!p) return null;
+      p.folder = null;
+      void emit("projects-changed", null);
+      return { ...p };
+    }
+    case "list_project_tools":
+      return [
+        { exposed: "read_file", server: "files", original: "read_file", description: "Read a file", enabledInChat: true, available: true, ready: true, builtin: true, companion: false, changed: false, shown: true, tokenEstimate: 120, guideTokens: 0, schemaError: null },
+        { exposed: "run_command", server: "terminal", original: "run_command", description: "Run a shell command", enabledInChat: false, available: true, ready: true, builtin: true, companion: false, changed: false, shown: false, tokenEstimate: 160, guideTokens: 0, schemaError: null },
+      ];
+    case "set_project_tools":
+      return null;
+    case "library_status": {
+      const libId = Number(a.libraryId ?? 1);
+      const mode = new URLSearchParams(location.search).get("library") ?? "reading";
+      const folders =
+        libId === 1
+          ? [
+              { id: 1, name: "Work", path: "/home/me/Documents/Work", ready: 812, skipped: 10, failed: 4, missing: false },
+              { id: 2, name: "Notes", path: "/home/me/Notes", ready: 95, skipped: 0, failed: 0, missing: false },
+            ]
+          : [];
+      return {
+        libraryId: libId,
+        model:
+          mode === "nomodel"
+            ? { state: "notOffered" }
+            : { state: "ready", name: "bge-small-en", size: 134_000_000, dev: false },
+        reranker: { state: "notOffered" },
+        folders,
+        state: mode === "idle" ? "idle" : mode === "nomodel" ? "needsModel" : "reading",
+        done: mode === "reading" ? 120 : 0,
+        total: mode === "reading" ? 900 : 0,
+        passages: libId === 1 ? 4820 : 0,
+        lastCheckedAt: Date.now() - 120_000,
+      };
+    }
+    case "library_rescan":
+    case "library_set_paused": {
+      const libId = Number(a.libraryId ?? 1);
+      return {
+        libraryId: libId,
+        model: { state: "ready", name: "bge-small-en", size: 134_000_000, dev: false },
+        reranker: { state: "notOffered" },
+        folders:
+          libId === 1
+            ? [
+                { id: 1, name: "Work", path: "/home/me/Documents/Work", ready: 812, skipped: 10, failed: 4, missing: false },
+                { id: 2, name: "Notes", path: "/home/me/Notes", ready: 95, skipped: 0, failed: 0, missing: false },
+              ]
+            : [],
+        state: cmd === "library_set_paused" && Boolean(a.paused) ? "paused" : "idle",
+        done: 0,
+        total: 0,
+        passages: 4820,
+        lastCheckedAt: Date.now(),
+      };
+    }
+    case "library_add_folder":
+      return { added: true, refused: null };
+    case "library_remove_folder":
+    case "library_delete_index":
+      return null;
+    case "library_files":
+      return a.filter === "failed"
+        ? [{ docId: 103, folderName: "Work", relPath: "corrupt.pdf", kind: "pdf", state: "failed", reason: null }]
+        : [
+            { docId: 101, folderName: "Work", relPath: "scanned-receipt.pdf", kind: "pdf", state: "skipped", reason: "scanned" },
+            { docId: 102, folderName: "Work", relPath: "protected.docx", kind: "docx", state: "skipped", reason: "locked" },
+          ];
+    case "library_create":
+      return { id: 2 };
+    case "library_delete":
+    case "library_open_file":
+    case "library_show_in_folder":
+    case "library_model_remove":
+      return null;
+    case "library_model_download":
+      return "library-dl-1";
+    // [0.6.5 E3.6, E5.5, E9.5] Terminal confinement, sealed preview status, synthetic click test.
+    case "get_terminal_confinement":
+      return { ...previewConfinement };
+    case "set_terminal_unconfined": {
+      previewConfinement.unconfined = Boolean(a.on);
+      const next = { ...previewConfinement };
+      void emit("terminal-confinement-changed", next);
+      return next;
+    }
+    case "preview_network_status":
+      return { sealed: previewSealed };
+    case "test_clicks": {
+      const round = Number(a.round ?? 1);
+      return {
+        answered: true,
+        hits: {
+          pixels: round <= 2,
+          grid1000: true,
+          box1000: round <= 3,
+          box1000Yx: false,
+        },
+      };
+    }
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":
@@ -2434,6 +3072,7 @@ export function installMocks() {
   (window as unknown as { __preview: unknown }).__preview = {
     unhandled,
     state,
+    counters: previewCounters,
     /** Voice's records (the mock's own; `?voice=none` and `?voice=model` choose the state). */
     voice,
     finishVoiceDownload,

@@ -729,6 +729,8 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> AppRe
     // 0.4.0: the dictation engine the same way.
     let _dictate_held = crate::dictate::hold_starts(&app);
     crate::dictate::stop(&app).await;
+    // 0.6.5 C1: stop library engines and background queue before replacing the binary.
+    crate::library::stop_all(&app).await;
     if STOP_BEFORE_INSTALL {
         stop_for_install(&app, &state).await;
     }

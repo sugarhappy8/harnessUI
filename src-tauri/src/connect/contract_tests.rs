@@ -22,11 +22,11 @@ fn contract() -> Value {
 fn every_connect_command_is_guarded_registered_listed_and_permitted() {
     let c = contract();
     let commands_obj = c["commands"].as_object().expect("commands object");
-    assert_eq!(commands_obj.len(), 17);
+    assert_eq!(commands_obj.len(), 18);
 
     let cmd_src = include_str!("commands.rs");
     let handlers: Vec<&str> = cmd_src.split("#[tauri::command]").skip(1).collect();
-    assert_eq!(handlers.len(), 17);
+    assert_eq!(handlers.len(), 18);
     for h in &handlers {
         let body = h.split_once('{').unwrap().1;
         let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
@@ -85,6 +85,41 @@ fn connect_events_enums_and_limits_match_contract_json() {
     };
 
     check_enum(
+        "ConnectRelayKind",
+        vec![
+            serde_json::to_value(ConnectRelayKindDto::Off).unwrap(),
+            serde_json::to_value(ConnectRelayKindDto::N0).unwrap(),
+            serde_json::to_value(ConnectRelayKindDto::Own).unwrap(),
+        ],
+    );
+    check_enum(
+        "ConnectRelayRegion",
+        vec![
+            serde_json::to_value(ConnectRelayRegionDto::Use1).unwrap(),
+            serde_json::to_value(ConnectRelayRegionDto::Usw1).unwrap(),
+            serde_json::to_value(ConnectRelayRegionDto::Euc1).unwrap(),
+            serde_json::to_value(ConnectRelayRegionDto::Aps1).unwrap(),
+        ],
+    );
+    check_enum(
+        "ConnectRelayState",
+        vec![
+            serde_json::to_value(ConnectRelayStateDto::Off).unwrap(),
+            serde_json::to_value(ConnectRelayStateDto::Connecting).unwrap(),
+            serde_json::to_value(ConnectRelayStateDto::Ready).unwrap(),
+            serde_json::to_value(ConnectRelayStateDto::Failed).unwrap(),
+        ],
+    );
+    check_enum(
+        "ConnectRelayFailure",
+        vec![
+            serde_json::to_value(ConnectRelayFailureDto::RelayUnreachable).unwrap(),
+            serde_json::to_value(ConnectRelayFailureDto::RelayRefused).unwrap(),
+            serde_json::to_value(ConnectRelayFailureDto::RelayCertificate).unwrap(),
+            serde_json::to_value(ConnectRelayFailureDto::RelayBadAddress).unwrap(),
+        ],
+    );
+    check_enum(
         "ConnectRoute",
         vec![
             serde_json::to_value(ConnectRouteDto::Lan).unwrap(),
@@ -137,6 +172,7 @@ fn connect_events_enums_and_limits_match_contract_json() {
             serde_json::to_value(ConnectPairReasonDto::NewerCode).unwrap(),
             serde_json::to_value(ConnectPairReasonDto::TooManyComputers).unwrap(),
             serde_json::to_value(ConnectPairReasonDto::Keychain).unwrap(),
+            serde_json::to_value(ConnectPairReasonDto::RelayNeeded).unwrap(),
         ],
     );
 
@@ -151,8 +187,9 @@ fn connect_events_enums_and_limits_match_contract_json() {
     );
     assert_eq!(
         limits["maxQrTextChars"],
-        json!(connect::limits::MAX_QR_TEXT_CHARS)
+        json!(connect::limits::QR_TEXT_MAX)
     );
+    assert_eq!(limits["relayUrlMax"], json!(connect::limits::RELAY_URL_MAX));
     assert_eq!(
         limits["scanMaxWidth"],
         json!(connect::limits::SCAN_MAX_WIDTH)
@@ -182,12 +219,21 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
         keep_awake: false,
         state: ConnectStateKindDto::Ready,
         blocked_reason: None,
+        relay: ConnectRelayDto {
+            kind: ConnectRelayKindDto::N0,
+            region: Some(ConnectRelayRegionDto::Euc1),
+            url: None,
+            state: ConnectRelayStateDto::Ready,
+            failure: None,
+        },
+        this_id: Some("b".repeat(64)),
         devices: vec![DeviceDto {
             id: "a".repeat(64),
             name: "MacBook Air".into(),
             paired_at: "2026-12-15T00:00:00Z".into(),
             can_use_mine: true,
             i_use_theirs: false,
+            relay: Some("https://euc1-1.relay.n0.iroh.link".into()),
             link: DeviceLinkDto {
                 state: ConnectLinkStateDto::Connected,
                 route: Some(ConnectRouteDto::Lan),
@@ -210,6 +256,7 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
                 size: 21,
                 cells: "1".repeat(441),
             },
+            text: "HUI1-ABCDEF".into(),
             code: "123 456".into(),
             expires_at: 1_900_000_000,
         }),
@@ -217,20 +264,31 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
             name: "MacBook Air".into(),
         }],
         first_notice_seen: true,
+        relay_notice_seen: true,
     };
     let val = serde_json::to_value(&status).unwrap();
     assert_eq!(val["allowRemoteLoad"], json!(false));
     assert_eq!(val["autoStopMinutes"], json!(1440));
     assert_eq!(val["keepAwake"], json!(false));
     assert_eq!(val["firstNoticeSeen"], json!(true));
+    assert_eq!(val["relayNoticeSeen"], json!(true));
+    assert_eq!(val["thisId"], json!("b".repeat(64)));
+    assert_eq!(val["relay"]["kind"], json!("n0"));
+    assert_eq!(val["relay"]["region"], json!("euc1"));
+    assert_eq!(val["relay"]["state"], json!("ready"));
     assert_eq!(val["devices"][0]["pairedAt"], json!("2026-12-15T00:00:00Z"));
     assert_eq!(val["devices"][0]["canUseMine"], json!(true));
     assert_eq!(val["devices"][0]["iUseTheirs"], json!(false));
+    assert_eq!(
+        val["devices"][0]["relay"],
+        json!("https://euc1-1.relay.n0.iroh.link")
+    );
     assert_eq!(val["devices"][0]["link"]["busyHere"], json!(false));
     assert_eq!(
         val["devices"][0]["link"]["canLoad"][0]["sizeGb"],
         json!(19.2)
     );
+    assert_eq!(val["window"]["text"], json!("HUI1-ABCDEF"));
     assert_eq!(val["window"]["expiresAt"], json!(1_900_000_000));
     assert_eq!(val["usingNow"][0]["name"], json!("MacBook Air"));
 }

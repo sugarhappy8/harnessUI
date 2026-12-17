@@ -4,64 +4,88 @@ import * as ipc from "../../lib/ipc";
 import type { CatalogListEntry, ErrorInfo, HubSort, RepoView, SearchResult } from "../../lib/types";
 import { licenseWords } from "../../lib/abilities";
 import { formatBytes } from "../../lib/format";
-import { BROWSE } from "../../lib/words";
+import { BROWSE, BROWSE_SHOW_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, useCompare, useRepoInComparison } from "../../store/compare";
 import { ErrorBanner } from "../ErrorBanner";
 import { FitDot } from "../FitBadge";
+import { CARD_OPEN_BUTTON, MODEL_GRID, NOTICE_CARD, PRIMARY_BUTTON, RESULT_CARD } from "../studio/styles";
+import { ChipGroup } from "../ui/ChipGroup";
+import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
 import { Badge } from "./Badge";
 import { CantOpenHint } from "./CantOpen";
 import { AddToComparison, Outside } from "./Compare";
+import { HardwareStrip } from "./HardwareStrip";
 import { RecommendedCard } from "./RecommendedCard";
 import { RepoDetail } from "./RepoDetail";
 import { tokenAction } from "./gated";
+import { Tip } from "../ui/Tip";
 
-/** One search result: opens the repository; Add to comparison puts it in without a file. */
+type BrowseShow = "chat" | "voice" | "pictures";
+
+const SHOW_OPTIONS: { value: BrowseShow; label: string }[] = [
+  { value: "chat", label: BROWSE_SHOW_WORDS.chat },
+  { value: "voice", label: BROWSE_SHOW_WORDS.voice },
+  { value: "pictures", label: BROWSE_SHOW_WORDS.pictures },
+];
+
+/** One search result: Studio's result card look; opens the repository; Add to comparison puts it in without a file. */
 function ResultRow(props: { repo: SearchResult; onOpen: () => void }) {
   const r = props.repo;
   const compare = useRepoInComparison(r.id);
   return (
-    <li className="flex items-center gap-2">
-      <button
-        type="button"
-        onClick={props.onOpen}
-        className={`group flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-sm hover:border-border-strong hover:bg-bg-muted ${FOCUS_RING}`}
-      >
-        {/* The hint sits under the name, not beside it: a long name keeps its room at any width. */}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate group-hover:underline" title={r.id}>
-            {r.id}
-          </span>
-          {r.unknownArchitecture && (
-            <span className="mt-0.5 block">
-              <CantOpenHint kind={r.unknownArchitecture} />
+    <li className={`${RESULT_CARD} justify-between gap-2 text-sm`}>
+      <div className="min-w-0 space-y-1">
+        <button
+          type="button"
+          onClick={props.onOpen}
+          className={`group flex w-full min-w-0 cursor-pointer items-start justify-between gap-2 text-left text-sm font-medium ${CARD_OPEN_BUTTON}`}
+        >
+          {/* The hint sits under the name, not beside it: a long name keeps its room at any width. */}
+          <span className="min-w-0 flex-1">
+            <span
+              className="block truncate group-hover:underline"
+              title={r.id} // title: shows the whole cut-off name
+            >
+              {r.id}
             </span>
+            {r.unknownArchitecture && (
+              <span className="mt-0.5 block font-normal">
+                <CantOpenHint kind={r.unknownArchitecture} />
+              </span>
+            )}
+          </span>
+          <ChevronRight size={14} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+        </button>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-muted">
+          {r.gated !== "no" && <Lock size={12} className="text-fg-muted" aria-label="gated" />}
+          {r.license && (
+            <Badge>
+              <Outside text={licenseWords(r.license)} cap={60} />
+            </Badge>
           )}
-        </span>
-        {r.gated !== "no" && <Lock size={12} className="text-fg-muted" aria-label="gated" />}
-        {r.license && (
-          <Badge>
-            <Outside text={licenseWords(r.license)} cap={60} />
-          </Badge>
-        )}
+          <span>{BROWSE.downloads(r.downloads)}</span>
+        </div>
         {r.estimate && (
           // An estimate from the model's size, never read from a file; the page has the real ones.
-          <span className="shrink-0 text-right" title={BROWSE.estimateNote}>
-            <span className="block text-xs text-fg-muted">{BROWSE.estimateAbout(formatBytes(r.estimate.sizeBytes))}</span>
-            <FitDot verdict={r.estimate.verdict} word={BROWSE.estimateWords[r.estimate.verdict]} />
-          </span>
+          <Tip content={BROWSE.estimateNote}>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+              <span>{BROWSE.estimateAbout(formatBytes(r.estimate.sizeBytes))}</span>
+              <FitDot verdict={r.estimate.verdict} word={BROWSE.estimateWords[r.estimate.verdict]} />
+            </div>
+          </Tip>
         )}
-        <span className="w-28 shrink-0 text-right text-xs text-fg-muted">{BROWSE.downloads(r.downloads)}</span>
-        <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
-      </button>
-      <AddToComparison
-        added={compare.added}
-        full={compare.full}
-        onAdd={() => void compare.add()}
-        onRemove={compare.remove}
-        name={r.id}
-      />
+      </div>
+      <div className="relative z-10 flex items-center justify-end pt-0.5">
+        <AddToComparison
+          added={compare.added}
+          full={compare.full}
+          onAdd={() => void compare.add()}
+          onRemove={compare.remove}
+          name={r.id}
+        />
+      </div>
     </li>
   );
 }
@@ -87,13 +111,14 @@ async function findRepo(id: string): Promise<OpenPage | null> {
   }
 }
 
-/** What a list answers (the text, the order and the checkbox), as one value to compare. */
+/** What a list answers (the text, the order and the GGUF toggle), as one value to compare. */
 function queryKey(text: string, sort: HubSort, allGguf: boolean): string {
   return JSON.stringify([text, sort, allGguf]);
 }
 
 /** Models → Browse: Hugging Face search, and a repository's page. */
 export function Browse(props: { onStarted: () => void }) {
+  const [show, setShow] = useState<BrowseShow>("chat");
   const [text, setText] = useState("");
   const [sort, setSort] = useState<HubSort>("downloads");
   const [allGguf, setAllGguf] = useState(false);
@@ -112,10 +137,10 @@ export function Browse(props: { onStarted: () => void }) {
   // Of two answers that cross, only the newest search's is kept (as the model list's reads).
   const asked = useRef(0);
   // The repository name the box last asked about. Each is looked up once, so Back to results,
-  // a new order or the checkbox searches for it instead of opening its page again.
+  // a new order or the GGUF link searches for it instead of opening its page again.
   const lookedUp = useRef<string | null>(null);
   // Counts what the person typed in the box. A repository found opens its page unless they typed
-  // something else since: a new order or the checkbox meanwhile does not stop it.
+  // something else since: a new order or the GGUF link meanwhile does not stop it.
   const typed = useRef(0);
   const compareFull = useCompare((s) => s.entries.length >= COMPARE_LIMIT);
 
@@ -135,7 +160,7 @@ export function Browse(props: { onStarted: () => void }) {
         const found = await findRepo(lookUp);
         if (found) {
           // A page opened from the list meanwhile stays. A newer search for the same text (a new
-          // order or the checkbox) goes on: Back to results shows its list. Text typed since has
+          // order or the GGUF link) goes on: Back to results shows its list. Text typed since has
           // a search of its own on the way.
           if (typedAt === typed.current) setPage((open) => open ?? found);
           return;
@@ -211,89 +236,135 @@ export function Browse(props: { onStarted: () => void }) {
   const none = !busy && !error && items.length === 0 && answered === queryKey(text, sort, allGguf);
   return (
     <div className="space-y-3">
-      <div className="flex gap-2">
-        <label className="relative flex-1">
-          <span className="sr-only">Search Hugging Face</span>
-          <Search size={14} className="absolute top-2 left-2 text-fg-muted" aria-hidden />
-          <input
-            value={text}
-            onChange={(e) => {
-              typed.current += 1;
-              setText(e.target.value);
-            }}
-            placeholder="Search models, or paste owner/repo"
-            className="w-full rounded-md border border-border bg-bg py-1.5 pr-2 pl-7 text-sm"
-          />
-        </label>
-        <select
-          aria-label="Sort by"
-          value={sort}
-          onChange={(e) => setSort(e.target.value as HubSort)}
-          className="rounded-md border border-border bg-bg px-2 text-sm"
-        >
-          <option value="downloads">Most downloaded</option>
-          <option value="trendingScore">Trending</option>
-          <option value="likes">Most liked</option>
-          <option value="lastModified">Recently updated</option>
-        </select>
+      <HardwareStrip />
+      <div className="flex flex-wrap items-center gap-2">
+        <ChipGroup
+          label={BROWSE_SHOW_WORDS.label}
+          value={show}
+          options={SHOW_OPTIONS}
+          onChange={setShow}
+          size="md"
+        />
+        {show === "chat" && (
+          <>
+            <label className="relative min-w-[12rem] flex-1">
+              <span className="sr-only">Search Hugging Face</span>
+              <Search size={14} className="absolute top-2 left-2 text-fg-muted" aria-hidden />
+              <input
+                value={text}
+                onChange={(e) => {
+                  typed.current += 1;
+                  setText(e.target.value);
+                }}
+                placeholder="Search models, or paste owner/repo"
+                className="w-full rounded-md border border-border bg-bg py-1.5 pr-2 pl-7 text-sm"
+              />
+            </label>
+            <SelectField
+              label="Sort by"
+              hideLabel
+              value={sort}
+              options={[
+                { value: "downloads", label: "Most downloaded" },
+                { value: "trendingScore", label: "Trending" },
+                { value: "likes", label: "Most liked" },
+                { value: "lastModified", label: "Recently updated" },
+              ]}
+              onChange={(v) => setSort(v as HubSort)}
+            />
+          </>
+        )}
       </div>
-      <label className="flex items-center gap-2 text-xs text-fg-muted">
-        <input type="checkbox" checked={allGguf} onChange={(e) => setAllGguf(e.target.checked)} />
-        Show all GGUF repositories (including speech, image and video models that cannot chat)
-      </label>
-      {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
-      {text.trim() === "" && !error && recommended && (
-        <section aria-labelledby="browse-recommended" className="space-y-2">
-          <div>
-            <h3 id="browse-recommended" className="text-sm font-semibold">
-              {BROWSE.recommended}
-            </h3>
-            <p className="text-xs text-fg-muted">{BROWSE.recommendedNote}</p>
-          </div>
-          {recommended.length === 0 ? (
-            <p className="text-sm text-fg-muted">{BROWSE.noneFit}</p>
-          ) : (
-            <ul className="space-y-2">
-              {(showAllRecommended ? recommended : recommended.slice(0, BROWSE.recommendedShown)).map((e) => (
-                <RecommendedCard
-                  key={e.catalog.id}
-                  entry={e}
-                  onOpen={(id) => setPage({ id })}
-                  onStarted={props.onStarted}
-                />
-              ))}
-            </ul>
+      {show === "voice" && (
+        <div className={`${NOTICE_CARD} flex flex-col items-start gap-3`}>
+          <p className="text-sm">{BROWSE_SHOW_WORDS.voiceCard}</p>
+          <button
+            type="button"
+            className={PRIMARY_BUTTON}
+            onClick={() => window.dispatchEvent(new CustomEvent("app:open-voice", { detail: "models" }))}
+          >
+            {BROWSE_SHOW_WORDS.voiceOpen}
+          </button>
+        </div>
+      )}
+      {show === "pictures" && (
+        <div className={`${NOTICE_CARD} flex flex-col items-start gap-3`}>
+          <p className="text-sm">{BROWSE_SHOW_WORDS.picturesCard}</p>
+          <button
+            type="button"
+            className={PRIMARY_BUTTON}
+            onClick={() => window.dispatchEvent(new CustomEvent("app:open-studio", { detail: "local" }))}
+          >
+            {BROWSE_SHOW_WORDS.picturesOpen}
+          </button>
+        </div>
+      )}
+      {show === "chat" && (
+        <>
+          {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
+          {text.trim() === "" && !error && recommended && (
+            <section aria-labelledby="browse-recommended" className="space-y-2">
+              <div>
+                <h3 id="browse-recommended" className="text-sm font-semibold">
+                  {BROWSE.recommended}
+                </h3>
+                <p className="text-xs text-fg-muted">{BROWSE.recommendedNote}</p>
+              </div>
+              {recommended.length === 0 ? (
+                <p className="text-sm text-fg-muted">{BROWSE.noneFit}</p>
+              ) : (
+                <ul className={MODEL_GRID}>
+                  {(showAllRecommended ? recommended : recommended.slice(0, BROWSE.recommendedShown)).map((e) => (
+                    <RecommendedCard
+                      key={e.catalog.id}
+                      entry={e}
+                      onOpen={(id) => setPage({ id })}
+                      onStarted={props.onStarted}
+                    />
+                  ))}
+                </ul>
+              )}
+              {recommended.length > BROWSE.recommendedShown && (
+                <button
+                  type="button"
+                  className="text-xs text-accent underline"
+                  onClick={() => setShowAllRecommended((v) => !v)}
+                >
+                  {showAllRecommended ? BROWSE.showFewer : BROWSE.showMore(recommended.length - BROWSE.recommendedShown)}
+                </button>
+              )}
+            </section>
           )}
-          {recommended.length > BROWSE.recommendedShown && (
-            <button
-              type="button"
-              className="text-xs text-accent underline"
-              onClick={() => setShowAllRecommended((v) => !v)}
-            >
-              {showAllRecommended ? BROWSE.showFewer : BROWSE.showMore(recommended.length - BROWSE.recommendedShown)}
+          {(items.length > 0 || none) && (
+            <h3 className="text-sm font-semibold">{text.trim() === "" ? BROWSE.popular : BROWSE.results}</h3>
+          )}
+          {compareFull && items.length > 0 && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
+          <ul className={MODEL_GRID}>
+            {items.map((r) => (
+              <ResultRow key={r.id} repo={r} onOpen={() => setPage({ id: r.id })} />
+            ))}
+          </ul>
+          {none && <p className="text-sm text-fg-muted">No matching models.</p>}
+          {items.some((r) => r.estimate) && <p className="text-xs text-fg-muted">{BROWSE.estimateNote}</p>}
+          {next && (
+            <button type="button" disabled={busy} onClick={() => void more()} className="text-sm text-accent disabled:opacity-40">
+              {busy ? "Loading…" : "Show more"}
             </button>
           )}
-        </section>
+          <div>
+            <button
+              type="button"
+              onClick={() => setAllGguf((v) => !v)}
+              className={`rounded-sm text-xs text-fg-muted underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
+            >
+              {allGguf ? BROWSE_SHOW_WORDS.chatOnly : BROWSE_SHOW_WORDS.everyGguf}
+            </button>
+          </div>
+          <p className="text-xs text-fg-muted">
+            Results come from huggingface.co. Model cards are shown as plain text, without images.
+          </p>
+        </>
       )}
-      {(items.length > 0 || none) && (
-        <h3 className="text-sm font-semibold">{text.trim() === "" ? BROWSE.popular : BROWSE.results}</h3>
-      )}
-      {compareFull && items.length > 0 && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
-      <ul className="space-y-1">
-        {items.map((r) => (
-          <ResultRow key={r.id} repo={r} onOpen={() => setPage({ id: r.id })} />
-        ))}
-      </ul>
-      {none && <p className="text-sm text-fg-muted">No matching models.</p>}
-      {items.some((r) => r.estimate) && <p className="text-xs text-fg-muted">{BROWSE.estimateNote}</p>}
-      {next && (
-        <button type="button" disabled={busy} onClick={() => void more()} className="text-sm text-accent disabled:opacity-40">
-          {busy ? "Loading…" : "Show more"}
-        </button>
-      )}
-      <p className="text-xs text-fg-muted">
-        Results come from huggingface.co. Model cards are shown as plain text, without images.
-      </p>
     </div>
   );
 }

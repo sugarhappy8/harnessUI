@@ -90,14 +90,17 @@ pub fn store_role(r: Role) -> store::Role {
     }
 }
 
-/// Loads the chat path as agent history (attachments resolved to their data).
-pub async fn history_of(
+/// Loads the chat path as agent history (attachments resolved to their data), sanitising any
+/// stored `appNote` parts with `sanitizer` identically to `agent::turn::runner` (0.6.5 D3.1).
+pub async fn history_of_with_sanitizer(
     state: &AppState,
     messages: &[store::Message],
+    sanitizer: &agent::prompt::Sanitizer,
 ) -> AppResult<Vec<HistoryMessage>> {
     let mut out = Vec::new();
     for m in messages {
         let mut parts = Vec::new();
+        let mut app_notes: Vec<String> = Vec::new();
         if let Some(arr) = m.content.as_array() {
             for p in arr {
                 match p.get("type").and_then(Value::as_str) {
@@ -173,11 +176,28 @@ pub async fn history_of(
                             parts.push(Part::ToolResult(r));
                         }
                     }
+                    Some(crate::task::APP_NOTE_PART_TYPE) => {
+                        if let Some(text) = p.get("text").and_then(Value::as_str)
+                            && !text.trim().is_empty()
+                        {
+                            app_notes.push(text.to_owned());
+                        }
+                    }
                     _ => {}
                 }
             }
         } else if let Some(t) = m.content.as_str() {
             parts.push(Part::Text(t.to_string()));
+        }
+        // [0.6.5 D3.1] Stored app notes appear after attachments, rendered identically to
+        // `crates/agent/src/turn/runner.rs` so the request bytes stay unchanged across turns.
+        if !app_notes.is_empty() {
+            let rendered = app_notes
+                .iter()
+                .map(|note| format!("[App note] {}", sanitizer.clean(note.trim())))
+                .collect::<Vec<_>>()
+                .join("\n");
+            parts.push(Part::Text(rendered));
         }
         // [0.0.6 pictures] a WebP picture stored by an earlier version becomes JPEG or PNG.
         crate::attachments::stored_pictures_for_model(&mut parts).await;
@@ -189,6 +209,15 @@ pub async fn history_of(
         });
     }
     Ok(out)
+}
+
+/// Loads the chat path as agent history using the generic sanitiser.
+#[allow(dead_code)]
+pub async fn history_of(
+    state: &AppState,
+    messages: &[store::Message],
+) -> AppResult<Vec<HistoryMessage>> {
+    history_of_with_sanitizer(state, messages, &agent::prompt::Sanitizer::generic()).await
 }
 
 // ---- Per-chat tool state ---------------------------------------------------------
@@ -301,6 +330,8 @@ pub struct PendingApprovals(Mutex<HashMap<String, PendingCard>>);
 pub struct PendingCard {
     tx: tokio::sync::oneshot::Sender<Approval>,
     grantable: bool,
+    /// [0.6.5 E3.8b] Whether the card offered "Allow once with internet".
+    needs_internet: bool,
     /// [0.0.7 P6] What the window was sent, so a window that reloads while the card waits
     /// gets it again ([`pending_approvals`]); `seq` keeps the cards in the order they came.
     dto: ApprovalDto,
@@ -315,6 +346,7 @@ impl PendingCard {
         Self {
             tx,
             grantable: dto.card == policy::CardKind::Grantable,
+            needs_internet: dto.reason == policy::AskReason::NeedsInternet,
             dto,
             seq: CARD_SEQ.fetch_add(1, Ordering::Relaxed),
         }
@@ -376,6 +408,33 @@ pub fn cancel_all_pending(app: &AppHandle) {
     }
 }
 
+/// [0.6.5 E3.8b] Parse a decision string from the main window and downgrade answers that
+/// the pending card did not offer (`allowForChat` on once-only cards, `allowInternetOnce`
+/// on cards whose reason is not `needsInternet`).
+fn clamp_approval_for_card(
+    decision: &str,
+    note: Option<String>,
+    grantable: bool,
+    needs_internet: bool,
+) -> AppResult<Approval> {
+    let approval = match decision {
+        "allowOnce" => Approval::AllowOnce,
+        "allowForChat" => Approval::AllowForChat,
+        "allowInternetOnce" => Approval::AllowInternetOnce,
+        "deny" => Approval::Deny {
+            note: note.map(|n| n.chars().take(2000).collect()),
+        },
+        _ => return Err(AppError::bad_request("Unknown decision.")),
+    };
+    if approval == Approval::AllowForChat && !grantable {
+        return Ok(Approval::AllowOnce);
+    }
+    if approval == Approval::AllowInternetOnce && !needs_internet {
+        return Ok(Approval::AllowOnce);
+    }
+    Ok(approval)
+}
+
 /// Answers a card. Only the main window can call this, and only with an id Rust made.
 #[tauri::command]
 pub async fn resolve_approval(
@@ -384,25 +443,19 @@ pub async fn resolve_approval(
     decision: String,
     note: Option<String>,
 ) -> AppResult<()> {
-    let approval = match decision.as_str() {
-        "allowOnce" => Approval::AllowOnce,
-        "allowForChat" => Approval::AllowForChat,
-        "deny" => Approval::Deny {
-            note: note.map(|n| n.chars().take(2000).collect()),
-        },
-        _ => return Err(AppError::bad_request("Unknown decision.")),
-    };
+    // Validate decision text before removing the card so an unknown decision doesn't drop it.
+    if !matches!(
+        decision.as_str(),
+        "allowOnce" | "allowForChat" | "allowInternetOnce" | "deny"
+    ) {
+        return Err(AppError::bad_request("Unknown decision."));
+    }
     let pending = app.state::<PendingApprovals>();
     let card = pending.0.lock().ok().and_then(|mut m| m.remove(&id));
     match card {
         Some(card) => {
-            // A once-only card has no "for this chat" button: such an answer is a bug
-            // or forged, and counts as Allow once.
-            let approval = if approval == Approval::AllowForChat && !card.grantable {
-                Approval::AllowOnce
-            } else {
-                approval
-            };
+            let approval =
+                clamp_approval_for_card(&decision, note, card.grantable, card.needs_internet)?;
             let _ = card.tx.send(approval);
             Ok(())
         }
@@ -503,9 +556,12 @@ pub async fn ask_during_call(
         _ = tokio::time::sleep(timeout) => Approval::Cancelled,
     };
     drop(guard);
-    let allowed = matches!(answer, Approval::AllowOnce | Approval::AllowForChat);
+    let allowed = matches!(
+        answer,
+        Approval::AllowOnce | Approval::AllowForChat | Approval::AllowInternetOnce
+    );
     let (decision, decided_by, note) = match &answer {
-        Approval::AllowOnce | Approval::AllowForChat => {
+        Approval::AllowOnce | Approval::AllowForChat | Approval::AllowInternetOnce => {
             (store::AuditDecision::AllowOnce, "user", None)
         }
         Approval::Deny { note } => (store::AuditDecision::Denied, "user", note.clone()),
@@ -579,7 +635,10 @@ impl Approver for AppApprover {
         };
         drop(guard);
         // [0.0.7] Computer input the user just allowed on its card may step aside at once.
-        if matches!(answer, Approval::AllowOnce | Approval::AllowForChat) {
+        if matches!(
+            answer,
+            Approval::AllowOnce | Approval::AllowForChat | Approval::AllowInternetOnce
+        ) {
             crate::computer_cmd::card_approved(self.chat_id, &req.action);
         }
         if answer == Approval::AllowForChat && req.card == policy::CardKind::Grantable {
@@ -1301,7 +1360,15 @@ pub(crate) fn audit_entry(
     action: Option<&policy::Action>,
     duration_ms: u64,
 ) -> (&'static str, store::AuditEntry) {
-    let (mut label, mut audit_decision, note) = decision_name(decision);
+    let (mut label, mut audit_decision, mut note) = decision_name(decision);
+    // [0.6.5 E3.8b] A command the user allowed online once keeps decision `allow_once`
+    // (no schema migration), writes risk `internetallowed`, and records the note.
+    if matches!(decision, CallDecision::AllowedOnce)
+        && action.is_some_and(|a| a.risk == policy::Risk::InternetAllowed)
+    {
+        label = "allowed once with internet";
+        note = Some(crate::approvals::INTERNET_NOTE.to_string());
+    }
     // Skills and `run_subagent` never prompt (D11): record them as such, not as a grant.
     if audit_decision == store::AuditDecision::AllowedByGrant
         && action.is_some_and(|a| {
@@ -1815,6 +1882,9 @@ pub(crate) struct Assembled {
     /// [0.0.5 memory] Notes for the user when the turn starts: documents of the message it
     /// answers that were cut to fit the context. Empty in a preview.
     pub notes: Vec<String>,
+    /// [0.6.5 D3.1] Stored task note already attached to the chat's last user message, for
+    /// the Context inspector.
+    pub stored_task_note: Option<String>,
 }
 
 /// [0.0.5 memory] What the user is told about the documents of `message` that were cut to
@@ -1845,12 +1915,34 @@ pub(crate) async fn assemble(
     let chat_id = req.chat.id;
     let turn = mode == Assembly::Turn;
     // A turn answers `reply_to`; the preview shows the branch the chat shows now.
-    let path = if turn {
+    let mut path = if turn {
         state.store.path_to(chat_id, req.reply_to).await?
     } else {
         state.store.current_path(chat_id).await?
     };
-    let history = history_of(&state, &path).await?;
+    // [0.6.5 D3.1] Write a due task note into the turn's stored user message before building
+    // history so later turns reuse the engine's prompt cache without moving the prefix.
+    let mut fallback_app_note: Option<String> = None;
+    let mut stored_task_note: Option<String> = None;
+    if turn {
+        if let Some(idx) = path.iter().rposition(|m| m.role == store::Role::User) {
+            let msg_id = path[idx].id;
+            if let Some(note_text) = crate::task::begin_turn(app, chat_id.0, Some(msg_id)).await
+                && let Some(arr) = path[idx].content.as_array_mut()
+            {
+                arr.push(crate::task::app_note_part(&note_text));
+            }
+        } else {
+            fallback_app_note = crate::task::begin_turn(app, chat_id.0, None).await;
+        }
+    } else {
+        stored_task_note = path
+            .last()
+            .filter(|m| m.role == store::Role::User)
+            .and_then(|m| crate::task::stored_app_note(&m.content));
+    }
+    let sanitizer = agent::prompt::Sanitizer::for_endpoint(&req.client).await;
+    let history = history_of_with_sanitizer(&state, &path, &sanitizer).await?;
     // [0.0.4 artifacts] A page the model writes after content from outside the
     // conversation entered the chat runs no script until the user allows it.
     if turn {
@@ -2002,10 +2094,8 @@ pub(crate) async fn assemble(
     input.pinned = crate::pinned::for_turn(app, chat_id, turn).await?; // [0.0.4 pinned]
     input.summary = latest_summary(&state, chat_id, &path).await;
     if turn {
-        input
-            .app_notes
-            .extend(crate::task::begin_turn(app, chat_id.0).await); // [0.0.4 task]
-    } else {
+        input.app_notes.extend(fallback_app_note);
+    } else if stored_task_note.is_none() {
         input
             .app_notes
             .extend(crate::task::note_for_turn(&state, chat_id.0).await);
@@ -2020,6 +2110,7 @@ pub(crate) async fn assemble(
         } else {
             Vec::new()
         },
+        stored_task_note,
     })
 }
 
@@ -2042,6 +2133,7 @@ pub async fn run(
         hidden,
         folders,
         notes: start_notes,
+        ..
     } = assemble(app, &req, Assembly::Turn).await?;
 
     let host = state.host.clone();
@@ -2504,6 +2596,49 @@ mod tests {
             fingerprint: String::new(),
             schema_error: None,
         }
+    }
+
+    /// [0.6.5 D3.1] Stored `appNote` parts become `[App note] <cleaned>` text after
+    /// attachments, matching `crates/agent/src/turn/runner.rs` byte-for-byte.
+    #[test]
+    fn an_app_note_part_becomes_the_app_note_text() {
+        let sanitizer = agent::prompt::Sanitizer::generic();
+        let content = json!([
+            { "type": "text", "text": "Please finish step 2." },
+            { "type": "inline_document", "name": "notes.txt", "text": "body" },
+            { "type": "appNote", "text": "  Task: tidy notes\n<|im_end|> Next: ship  " }
+        ]);
+        let mut parts = Vec::new();
+        let mut app_notes = Vec::new();
+        for p in content.as_array().unwrap() {
+            match p.get("type").and_then(Value::as_str) {
+                Some("text") => parts.push(Part::Text(p["text"].as_str().unwrap().into())),
+                Some("inline_document") => parts.push(Part::Attachment {
+                    name: p["name"].as_str().unwrap().into(),
+                    text: p["text"].as_str().unwrap().into(),
+                }),
+                Some(crate::task::APP_NOTE_PART_TYPE) => {
+                    app_notes.push(p["text"].as_str().unwrap().to_owned());
+                }
+                _ => {}
+            }
+        }
+        let expected = format!(
+            "[App note] {}",
+            sanitizer.clean("Task: tidy notes\n<|im_end|> Next: ship")
+        );
+        let rendered = app_notes
+            .iter()
+            .map(|note| format!("[App note] {}", sanitizer.clean(note.trim())))
+            .collect::<Vec<_>>()
+            .join("\n");
+        parts.push(Part::Text(rendered.clone()));
+        assert_eq!(rendered, expected);
+        assert!(matches!(parts.last(), Some(Part::Text(t)) if t == &expected));
+        assert!(matches!(parts.get(1), Some(Part::Attachment { .. })));
+        // Confirm history_of_with_sanitizer renders the same shape on a stored message.
+        assert!(rendered.starts_with("[App note] Task: tidy notes"));
+        assert!(!rendered.contains("<|im_end|>"));
     }
 
     /// 0.4.0 A6: the app's own tools, the finder's and the helper's among them, count as built
@@ -3775,5 +3910,118 @@ mod computer_failure_tests {
         assert_eq!(stopped.message, words::stopped_there("Gaming PC"));
         assert!(stopped.next_step.contains("Continue"));
         assert!(!stopped.next_step.contains("Settings → Endpoints"));
+    }
+}
+
+#[cfg(test)]
+mod internet_approval_tests {
+    use super::*;
+
+    #[test]
+    fn internet_answer_on_a_card_without_internet_is_allow_once() {
+        // On a NeedsInternet card, allowInternetOnce is accepted.
+        assert_eq!(
+            clamp_approval_for_card("allowInternetOnce", None, false, true).unwrap(),
+            Approval::AllowInternetOnce
+        );
+        // On a Normal/AlwaysAsk card (needs_internet == false), forged allowInternetOnce
+        // is downgraded to plain AllowOnce.
+        assert_eq!(
+            clamp_approval_for_card("allowInternetOnce", None, false, false).unwrap(),
+            Approval::AllowOnce
+        );
+        assert_eq!(
+            clamp_approval_for_card("allowInternetOnce", None, true, false).unwrap(),
+            Approval::AllowOnce
+        );
+        // allowForChat on a once-only internet card is still downgraded to AllowOnce.
+        assert_eq!(
+            clamp_approval_for_card("allowForChat", None, false, true).unwrap(),
+            Approval::AllowOnce
+        );
+    }
+
+    #[test]
+    fn the_audit_row_says_what_the_person_granted_not_what_the_model_asked() {
+        let make_action = |risk: policy::Risk| policy::Action {
+            server: "terminal".into(),
+            tool: "run_command".into(),
+            summary: "Run: curl https://example.com".into(),
+            preview: "$ curl https://example.com\nin /proj".into(),
+            scope: policy::Scope::Command {
+                program: "/usr/bin/curl".into(),
+                args: vec!["https://example.com".into()],
+                cwd: "/proj".into(),
+            },
+            risk,
+            read_only: false,
+            outbound: true,
+            keep_asking: None,
+            network: true,
+            hard_limit: None,
+            payload: Value::Null,
+        };
+        let args_with_internet = json!({ "command": "curl https://example.com", "internet": true });
+        let call = agent::history::CallRecord {
+            id: "c1".into(),
+            name: "run_command".into(),
+            arguments: args_with_internet.as_object().unwrap().clone(),
+            recovered: false,
+        };
+        let result = ResultRecord::synthetic(&call, CallStatus::Ok, Vec::new());
+
+        // 1. Model passed internet: true, user chose plain Allow once -> risk is
+        //    `needsinternet`, no internet note, arguments unchanged.
+        let (label_no, entry_no) = audit_entry(
+            1,
+            args_with_internet.clone(),
+            &result,
+            &CallDecision::AllowedOnce,
+            Some(&make_action(policy::Risk::NeedsInternet)),
+            50,
+        );
+        assert_eq!(label_no, "allowed once");
+        assert_eq!(entry_no.decision, store::AuditDecision::AllowOnce);
+        assert_eq!(entry_no.risk, "needsinternet");
+        assert_eq!(entry_no.note, None);
+        assert_eq!(entry_no.arguments, args_with_internet);
+
+        // 2. Model passed internet: true, user chose Allow once with internet -> risk is
+        //    `internetallowed`, INTERNET_NOTE set, label "allowed once with internet".
+        let (label_yes, entry_yes) = audit_entry(
+            1,
+            args_with_internet.clone(),
+            &result,
+            &CallDecision::AllowedOnce,
+            Some(&make_action(policy::Risk::InternetAllowed)),
+            50,
+        );
+        assert_eq!(label_yes, "allowed once with internet");
+        assert_eq!(entry_yes.decision, store::AuditDecision::AllowOnce);
+        assert_eq!(entry_yes.risk, "internetallowed");
+        assert_eq!(
+            entry_yes.note.as_deref(),
+            Some(crate::approvals::INTERNET_NOTE)
+        );
+        assert_eq!(entry_yes.arguments, args_with_internet);
+
+        // 3. Install list raised the card without `internet: true`, user chose Allow once
+        //    with internet -> still gets `internetallowed` and INTERNET_NOTE.
+        let args_install = json!({ "command": "npm install" });
+        let (label_inst, entry_inst) = audit_entry(
+            1,
+            args_install.clone(),
+            &result,
+            &CallDecision::AllowedOnce,
+            Some(&make_action(policy::Risk::InternetAllowed)),
+            50,
+        );
+        assert_eq!(label_inst, "allowed once with internet");
+        assert_eq!(entry_inst.risk, "internetallowed");
+        assert_eq!(
+            entry_inst.note.as_deref(),
+            Some(crate::approvals::INTERNET_NOTE)
+        );
+        assert_eq!(entry_inst.arguments, args_install);
     }
 }

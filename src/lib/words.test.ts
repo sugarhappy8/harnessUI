@@ -2156,9 +2156,9 @@ describe("Read aloud's and Settings → Voice's words (0.3.0 W4)", () => {
     expect(v.readAloud).toBe("Read replies aloud");
     expect(v.speed).toBe("Read-aloud speed");
     expect([0.75, 1, 1.25, 1.5].map(v.times)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
-    expect(v.keepLoaded).toBe("Keep the voice engine loaded");
+    expect(v.keepLoaded).toBe("Keep voice ready");
     expect([1, 5, 30, 60, 0].map(v.minutes)).toEqual(["1 minute", "5 minutes", "30 minutes", "1 hour", "Until the app quits"]);
-    expect(v.runOn).toBe("Run voice on");
+    expect(v.runOn).toBe("Where voice runs");
     expect(v.runOnChoice).toEqual({ auto: "Automatic", processor: "Processor only" });
     expect(v.defaultFolder).toBe("harnessUI/voice in your home folder");
     // Task FW2: what was made before stays in the old folder, found again only from there; and

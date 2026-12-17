@@ -162,14 +162,14 @@ describe("Settings → Studio", () => {
     button("Get models");
     screen.getByText("Studio engine: built in"); // LOCAL.engine.state "builtIn" (a Mac)
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-    const unload = screen.getByRole("radio", { name: "Unload the chat model" }) as HTMLInputElement;
-    expect(unload.checked).toBe(true);
+    const unload = screen.getByRole("radio", { name: "Unload the chat model" });
+    expect(unload.getAttribute("aria-checked")).toBe("true");
     screen.getByRole("radio", { name: "Use the processor for local pictures" });
     await click(screen.getByRole("radio", { name: "Ask" }));
     expect(api.studioSetPrefs).toHaveBeenLastCalledWith({ gpuPolicy: "ask" });
-    expect((screen.getByRole("radio", { name: "Ask" }) as HTMLInputElement).checked).toBe(true);
-    const reload = screen.getByRole("checkbox", { name: "Reload it after Studio" }) as HTMLInputElement;
-    expect(reload.checked).toBe(false);
+    expect(screen.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
+    const reload = screen.getByRole("switch", { name: "Reload it after Studio" });
+    expect(reload.getAttribute("aria-checked")).toBe("false");
     await click(reload);
     expect(api.studioSetPrefs).toHaveBeenLastCalledWith({ reloadChatAfter: true });
   });

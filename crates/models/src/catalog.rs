@@ -91,6 +91,24 @@ pub struct Catalog {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub dictation: BTreeMap<String, serde_json::Value>,
+
+    // ---- 0.6.5 Ask my folder (C1.4b): read by `embed::embed_catalog` and
+    // `embed::reranker_catalog`, raw so older builds ignore them and one bad entry never
+    // fails the rest of the catalog.
+    /// Local embedding models for Settings → Library, by id.
+    #[serde(
+        default,
+        deserialize_with = "embedding_or_empty",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub embedding: BTreeMap<String, serde_json::Value>,
+    /// Optional local reranker models for Settings → Library, by id.
+    #[serde(
+        default,
+        deserialize_with = "reranker_or_empty",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub reranker: BTreeMap<String, serde_json::Value>,
 }
 
 fn generators_or_empty<'de, D: serde::Deserializer<'de>>(
@@ -121,6 +139,18 @@ fn dictation_or_empty<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
     object_or_empty(d, "dictation")
+}
+
+fn embedding_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
+    object_or_empty(d, "embedding")
+}
+
+fn reranker_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
+    object_or_empty(d, "reranker")
 }
 
 /// Reads the catalog's `key` as a map of raw values. Anything but an object (a malformed
@@ -246,6 +276,41 @@ pub struct Entry {
     /// from (see [`Entry::source_repo`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// [0.6.5 E9.2] How this model writes computer-use click coordinates, when measured.
+    /// Read leniently: missing, null, non-string or unknown values become `None` without
+    /// failing the catalog.
+    #[serde(
+        default,
+        deserialize_with = "lenient_click_convention",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub click_convention: Option<ClickConvention>,
+}
+
+/// [0.6.5 E9.2] Coordinate convention stored on a catalog entry for computer use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClickConvention {
+    Pixels,
+    Grid1000,
+    Box1000,
+    Box1000Yx,
+}
+
+fn lenient_click_convention<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ClickConvention>, D::Error> {
+    let val = serde_json::Value::deserialize(d)?;
+    let Some(s) = val.as_str() else {
+        return Ok(None);
+    };
+    Ok(match s {
+        "pixels" => Some(ClickConvention::Pixels),
+        "grid1000" => Some(ClickConvention::Grid1000),
+        "box1000" => Some(ClickConvention::Box1000),
+        "box1000Yx" | "box1000yx" => Some(ClickConvention::Box1000Yx),
+        _ => None,
+    })
 }
 
 /// What a model can be "good at" (0.0.6 item 4), in the order the specification lists
@@ -1685,5 +1750,62 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn minimal_entry_json(extra: &str) -> String {
+        format!(
+            r#"{{
+                "name": "Test",
+                "repo": "org/model",
+                "revision": "0123456789abcdef0123456789abcdef01234567",
+                "files": [{{"path": "model.gguf", "size": 100}}],
+                "quant": "Q4_K_M",
+                "license": {{"spdx": "MIT"}}
+                {extra}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn click_convention_reads_and_may_be_missing_or_null() {
+        let missing: Entry = serde_json::from_str(&minimal_entry_json("")).unwrap();
+        assert_eq!(missing.click_convention, None);
+
+        let null_val: Entry =
+            serde_json::from_str(&minimal_entry_json(r#", "clickConvention": null"#)).unwrap();
+        assert_eq!(null_val.click_convention, None);
+
+        for (raw, expected) in [
+            ("pixels", ClickConvention::Pixels),
+            ("grid1000", ClickConvention::Grid1000),
+            ("box1000", ClickConvention::Box1000),
+            ("box1000Yx", ClickConvention::Box1000Yx),
+        ] {
+            let entry: Entry = serde_json::from_str(&minimal_entry_json(&format!(
+                r#", "clickConvention": "{raw}""#
+            )))
+            .unwrap();
+            assert_eq!(entry.click_convention, Some(expected), "{raw}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_click_convention_is_ignored_not_an_error() {
+        for raw in [
+            r#", "clickConvention": "futureGrid9999""#,
+            r#", "clickConvention": 123"#,
+            r#", "clickConvention": ["pixels"]"#,
+        ] {
+            let entry: Entry = serde_json::from_str(&minimal_entry_json(raw)).unwrap();
+            assert_eq!(entry.click_convention, None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn the_lower_case_spelling_is_accepted() {
+        let entry: Entry =
+            serde_json::from_str(&minimal_entry_json(r#", "clickConvention": "box1000yx""#))
+                .unwrap();
+        assert_eq!(entry.click_convention, Some(ClickConvention::Box1000Yx));
     }
 }

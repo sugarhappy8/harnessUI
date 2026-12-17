@@ -8,6 +8,7 @@ import { ChangedFiles, Checks } from "../task/TaskFacts";
 import { ByYou, LinkButton, Section, STEP_LABEL, STEP_MARK, StatusChip, when } from "../task/TaskParts";
 import { toProblem, useTasks } from "../task/state";
 import type { Task, TaskEdit, TaskStatus } from "../task/types";
+import { Tip } from "../ui/Tip";
 import { INPUT_DELAY_MS, useInputDelay } from "../../lib/useInputDelay";
 
 /** The message Resume sends: an ordinary message, through the ordinary send path. */
@@ -25,20 +26,20 @@ function headerButton(tone: "plain" | "accent" = "plain"): string {
 /** Resume. [0.0.7] It becomes usable as a reply ends, when the app may also bring its window
  *  back after stepping aside for computer use: clicks are ignored for a moment after it
  *  appears or becomes usable, and after the window comes back (`useInputDelay`). */
-function ResumeButton(props: { disabled: boolean; title: string | undefined; onResume: () => void }) {
+function ResumeButton(props: { disabled: boolean; hint: string | undefined; onResume: () => void }) {
   const { armed, armedRef } = useInputDelay(INPUT_DELAY_MS);
-  return (
+  const btn = (
     <button
       type="button"
       className={headerButton("accent") + " aria-disabled:opacity-50"}
       disabled={props.disabled}
       aria-disabled={!armed}
-      title={props.title}
       onClick={() => armedRef.current && props.onResume()}
     >
       <Play size={12} aria-hidden /> Resume
     </button>
   );
+  return props.hint ? <Tip content={props.hint}>{btn}</Tip> : btn;
 }
 
 /** The "Task" tab of the panel beside the chat: the goal, constraints, steps, changed files,
@@ -173,7 +174,7 @@ export function TaskTab(props: { chatId: number }) {
             <ResumeButton
               key={anyRunning ? "waiting" : "ready"}
               disabled={busy || anyRunning || activeChatId !== chatId}
-              title={anyRunning ? "Wait until the current reply ends." : undefined}
+              hint={anyRunning ? "Wait until the current reply ends." : undefined}
               onResume={() => void resume()}
             />
           )}

@@ -605,7 +605,18 @@ impl Gallery {
 
     /// Removes each added picture in `refs/` (`<sha256>.<ext>` of a picture type) that is
     /// not `in_use` by a run still kept. Any other file is left as it is.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn remove_unused_refs(&self, in_use: &BTreeSet<String>) {
+        self.remove_unused_refs_with_mode(in_use, &crate::set_aside::SweepMode::Delete);
+    }
+
+    /// Like [`Self::remove_unused_refs`], but moves unused pictures to `<gallery>/<name>/refs/`
+    /// when `mode` is [`crate::set_aside::SweepMode::SetAside`] (0.6.5 A1.5c).
+    pub fn remove_unused_refs_with_mode(
+        &self,
+        in_use: &BTreeSet<String>,
+        mode: &crate::set_aside::SweepMode,
+    ) {
         let dir = self.refs_dir();
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return;
@@ -620,7 +631,13 @@ impl Gallery {
             };
             let a_picture = PICTURE_TYPES.iter().any(|(_, known)| *known == ext);
             if a_picture && is_sha256(sha256) && !in_use.contains(sha256) {
-                remove_quietly(&dir.join(&name));
+                let path = dir.join(&name);
+                match mode {
+                    crate::set_aside::SweepMode::Delete => remove_quietly(&path),
+                    crate::set_aside::SweepMode::SetAside(folder) => {
+                        let _ = crate::set_aside::move_aside(&path, self.root(), folder);
+                    }
+                }
             }
         }
     }
@@ -1265,6 +1282,36 @@ mod tests {
                 format!("{}.png", "c".repeat(64)),
                 "notes.txt".to_owned()
             ]
+        );
+    }
+
+    #[test]
+    fn unused_refs_are_moved_aside_after_a_replacement() {
+        let scratch = Scratch::new();
+        let g = Gallery::new(scratch.path().into());
+        let refs = scratch.path().join("refs");
+        std::fs::create_dir_all(&refs).unwrap();
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        std::fs::write(refs.join(format!("{a}.png")), png(2, 2)).unwrap();
+        std::fs::write(
+            refs.join(format!("{b}.jpg")),
+            [0xFF, 0xD8, 0xFF, 0xE0, 1, 2],
+        )
+        .unwrap();
+
+        let in_use = BTreeSet::from([b.clone()]);
+        let mode = crate::set_aside::SweepMode::SetAside("set-aside-20261216-091500".into());
+        g.remove_unused_refs_with_mode(&in_use, &mode);
+
+        assert!(!refs.join(format!("{a}.png")).exists());
+        assert!(refs.join(format!("{b}.jpg")).exists());
+        assert!(
+            scratch
+                .path()
+                .join("set-aside-20261216-091500")
+                .join("refs")
+                .join(format!("{a}.png"))
+                .exists()
         );
     }
 

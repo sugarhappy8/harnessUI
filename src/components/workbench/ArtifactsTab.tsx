@@ -18,7 +18,8 @@ import {
   Trash2,
   Workflow,
 } from "lucide-react";
-import { ARTIFACT_EDIT } from "../../lib/words";
+import { ARTIFACT_EDIT, RUN_SCRIPTS } from "../../lib/words";
+import * as ipc from "../../lib/ipc";
 import { toErrorInfo, turnChatId, useApp } from "../../store/app";
 import { isLoadedNow } from "../../store/modelChange";
 import { Markdown } from "../Markdown";
@@ -27,6 +28,7 @@ import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
 import { ProblemList } from "../artifacts/ProblemList";
 import { SelectionBar } from "../artifacts/SelectionBar";
 import { SourceEditor, type TextRange } from "../artifacts/SourceEditor";
+import { Tip } from "../ui/Tip";
 import { inApp, runIsolationCheck } from "../artifacts/startup";
 import { reportKey, useArtifacts, type ArtifactSelection } from "../artifacts/state";
 import { runsScripts, useFrame } from "../artifacts/useFrame";
@@ -137,17 +139,31 @@ function IsolationNotice(props: { isolation: Isolation }) {
 
 /**
  * Says that a page is shown without its scripts because of when it was written, and lets
- * the user run them.
+ * the user run them. [0.6.5 E5.5] Reads `previewNetworkStatus()` so systems with the
+ * refusing proxy show the sealed wording while macOS 13 / unbound runs keep the warning.
  */
 function HeldNotice(props: { busy: boolean; onAllow: () => void }) {
+  const [sealed, setSealed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    try {
+      const fn = ipc.previewNetworkStatus;
+      if (typeof fn === "function") {
+        void fn()
+          .then((s) => alive && setSealed(Boolean(s?.sealed)))
+          .catch(() => undefined);
+      }
+    } catch {
+      // Partial ipc mock in unrelated tests keeps default open wording.
+    }
+    return () => {
+      alive = false;
+    };
+  }, []);
   return (
     <div role="status" className="flex items-start gap-2 border-b border-border bg-surface px-3 py-2 text-xs">
       <ShieldAlert size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden />
-      <p className="min-w-0 flex-1">
-        The model wrote this page after reading files, web pages or tool results in this chat, so its scripts are
-        off. A script in a preview cannot load anything or read your files, but it can connect to a server, and the
-        server&apos;s name can carry a little data out. Run the scripts if you trust what the model read.
-      </p>
+      <p className="min-w-0 flex-1">{sealed ? RUN_SCRIPTS.sealed : RUN_SCRIPTS.open}</p>
       <button type="button" className={SMALL_BUTTON} disabled={props.busy} onClick={props.onAllow}>
         Run scripts
       </button>
@@ -375,27 +391,32 @@ export function ArtifactsTab(props: { chatId: number }) {
           <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
             {renaming === null ? (
               <>
-                <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={artifact.title}>
+                <h2
+                  className="min-w-0 flex-1 truncate text-sm font-semibold"
+                  title={artifact.title} // title: shows the whole cut-off name
+                >
                   {artifact.title}
                 </h2>
-                <button
-                  type="button"
-                  aria-label="Rename"
-                  title="Rename"
-                  className={ICON_BUTTON}
-                  onClick={() => setRenaming(artifact.title)}
-                >
-                  <Pencil size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Delete artifact"
-                  title="Delete"
-                  className={ICON_BUTTON}
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  <Trash2 size={14} aria-hidden />
-                </button>
+                <Tip content="Rename">
+                  <button
+                    type="button"
+                    aria-label="Rename"
+                    className={ICON_BUTTON}
+                    onClick={() => setRenaming(artifact.title)}
+                  >
+                    <Pencil size={14} aria-hidden />
+                  </button>
+                </Tip>
+                <Tip content="Delete">
+                  <button
+                    type="button"
+                    aria-label="Delete artifact"
+                    className={ICON_BUTTON}
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                  </button>
+                </Tip>
               </>
             ) : (
               <form
@@ -458,29 +479,31 @@ export function ArtifactsTab(props: { chatId: number }) {
             </div>
 
             <div className="flex items-center gap-0.5" aria-label="Versions">
-              <button
-                type="button"
-                aria-label="Older version"
-                title={dirty ? "Save or discard your changes first" : "Older version"}
-                disabled={!older || dirty}
-                className={ICON_BUTTON}
-                onClick={() => older && select(artifact.id, older.version)}
-              >
-                <ChevronLeft size={14} aria-hidden />
-              </button>
+              <Tip content={dirty ? "Save or discard your changes first" : "Older version"}>
+                <button
+                  type="button"
+                  aria-label="Older version"
+                  disabled={!older || dirty}
+                  className={ICON_BUTTON}
+                  onClick={() => older && select(artifact.id, older.version)}
+                >
+                  <ChevronLeft size={14} aria-hidden />
+                </button>
+              </Tip>
               <span className="tabular-nums whitespace-nowrap">
                 Version {shown.version} of {artifact.latestVersion}
               </span>
-              <button
-                type="button"
-                aria-label="Newer version"
-                title={dirty ? "Save or discard your changes first" : "Newer version"}
-                disabled={!newer || dirty}
-                className={ICON_BUTTON}
-                onClick={() => newer && select(artifact.id, newer.version)}
-              >
-                <ChevronRight size={14} aria-hidden />
-              </button>
+              <Tip content={dirty ? "Save or discard your changes first" : "Newer version"}>
+                <button
+                  type="button"
+                  aria-label="Newer version"
+                  disabled={!newer || dirty}
+                  className={ICON_BUTTON}
+                  onClick={() => newer && select(artifact.id, newer.version)}
+                >
+                  <ChevronRight size={14} aria-hidden />
+                </button>
+              </Tip>
             </div>
             {versionInfo && (
               <span className="min-w-0 truncate text-fg-muted">
@@ -506,15 +529,16 @@ export function ArtifactsTab(props: { chatId: number }) {
             )}
             <div className="flex-1" />
             {visibleKey && (
-              <button
-                type="button"
-                aria-label="Reload preview"
-                title="Load the preview again"
-                className={ICON_BUTTON}
-                onClick={() => setReload((n) => n + 1)}
-              >
-                <RefreshCw size={14} aria-hidden />
-              </button>
+              <Tip content="Load the preview again">
+                <button
+                  type="button"
+                  aria-label="Reload preview"
+                  className={ICON_BUTTON}
+                  onClick={() => setReload((n) => n + 1)}
+                >
+                  <RefreshCw size={14} aria-hidden />
+                </button>
+              </Tip>
             )}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>

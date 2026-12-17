@@ -131,11 +131,18 @@ describe("SearchSettings", () => {
   it("saves how many pages are read and whether versions are matched", async () => {
     await show();
     await act(async () => {
-      fireEvent.change(screen.getByLabelText("Pages read per search"), { target: { value: "0" } });
+      fireEvent.pointerDown(screen.getByRole("combobox", { name: "Pages read per search" }), {
+        button: 0,
+        ctrlKey: false,
+        pointerType: "mouse",
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("option", { name: "None (summaries only)" }));
     });
     expect(apiMock.setSearchSettings).toHaveBeenLastCalledWith(expect.objectContaining({ pages: 0 }));
     await act(async () => {
-      fireEvent.click(screen.getByRole("checkbox", { name: /Match results to the library versions/ }));
+      fireEvent.click(screen.getByRole("switch", { name: /Match results to the library versions/ }));
     });
     expect(apiMock.setSearchSettings).toHaveBeenLastCalledWith(expect.objectContaining({ versionMatching: false, pages: 0 }));
   });

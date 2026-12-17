@@ -5,6 +5,7 @@
 //! re-checking it immediately before any side effect.
 
 pub mod checkpoint;
+pub mod docx;
 pub mod errors;
 pub mod files;
 pub mod git;
@@ -21,4 +22,7 @@ pub use checkpoint::Checkpoints;
 pub use files::{Disposal, FilesServer};
 pub use git::{GitBackend, GitConfig, GitServer, TokenSource};
 pub use skills::{Skill, SkillsServer};
-pub use terminal::{TerminalConfig, TerminalServer, TerminalShell};
+pub use terminal::{
+    ConfinementCheck, TerminalConfig, TerminalConfinement, TerminalServer, TerminalShell,
+    UNCONFINED_SWITCH_NAME,
+};

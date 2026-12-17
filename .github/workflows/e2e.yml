@@ -181,13 +181,49 @@ jobs:
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           $runtime = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).pv
           if (-not $runtime) { throw "No WebView2 runtime found in the registry." }
-          if (-not $env:EdgeWebDriver) { throw "This runner has no EdgeWebDriver variable." }
-          $driver = Join-Path $env:EdgeWebDriver 'msedgedriver.exe'
-          $version = (& $driver --version) -join ' '
           Write-Host "WebView2 runtime: $runtime"
-          Write-Host "Edge driver:      $version"
           $main = ($runtime -split '\.')[0]
-          if ($version -notmatch "\b$main\.") { throw "The Edge driver and the WebView2 runtime do not match (main version $main)." }
+          $driver = $null
+          if ($env:EdgeWebDriver) {
+            $pre = Join-Path $env:EdgeWebDriver 'msedgedriver.exe'
+            if (Test-Path $pre) {
+              $version = (& $pre --version) -join ' '
+              Write-Host "Preinstalled Edge driver: $version"
+              if ($version -match "\b$main\.") { $driver = $pre }
+            }
+          }
+          if (-not $driver) {
+            Write-Host "Downloading matching msedgedriver for WebView2 $runtime (major $main)..."
+            $dir = Join-Path $env:RUNNER_TEMP "msedgedriver-$main"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $zip = Join-Path $dir 'edgedriver_win64.zip'
+            $urls = @("https://msedgedriver.microsoft.com/$runtime/edgedriver_win64.zip")
+            try {
+              $latest = (Invoke-WebRequest -UseBasicParsing -Uri "https://msedgedriver.microsoft.com/LATEST_RELEASE_$main").Content.Trim()
+              if ($latest -and $latest -ne $runtime) {
+                $urls += "https://msedgedriver.microsoft.com/$latest/edgedriver_win64.zip"
+              }
+            } catch {
+              Write-Host "LATEST_RELEASE_$main lookup skipped: $($_.Exception.Message)"
+            }
+            $downloaded = $false
+            foreach ($u in $urls) {
+              try {
+                Write-Host "Trying $u"
+                Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $zip
+                $downloaded = $true
+                break
+              } catch {
+                Write-Host "Download failed from ${u}: $($_.Exception.Message)"
+              }
+            }
+            if (-not $downloaded) { throw "Could not download msedgedriver for WebView2 $runtime (main version $main)." }
+            Expand-Archive -Path $zip -DestinationPath $dir -Force
+            $driver = Join-Path $dir 'msedgedriver.exe'
+            $version = (& $driver --version) -join ' '
+            Write-Host "Downloaded Edge driver: $version"
+            if ($version -notmatch "\b$main\.") { throw "Downloaded Edge driver does not match WebView2 runtime (main version $main): $version" }
+          }
           "MSEDGEDRIVER=$driver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build the app (debug build)
         if: steps.guard.outputs.present == 'true'

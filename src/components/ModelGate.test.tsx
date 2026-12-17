@@ -50,7 +50,7 @@ describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
     expect(buttons()).toEqual(["Load it"]);
     const loadBtn = screen.getByRole("button", { name: "Load it" });
     expect(loadBtn.classList.contains("btn-primary")).toBe(true);
-    expect(loadBtn.title).toBe(CHAT_WORDS.modelGate.loadHintFree("b.gguf"));
+    expect(loadBtn.getAttribute("data-tip")).toBe(CHAT_WORDS.modelGate.loadHintFree("b.gguf"));
     fireEvent.click(loadBtn);
     expect(pickModel).toHaveBeenLastCalledWith(`local:${B}`);
   });
@@ -60,7 +60,7 @@ describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
     gate();
     expect(buttons()).toEqual(["Load it", "Use a.gguf instead"]);
     const loadBtn = screen.getByRole("button", { name: "Load it" });
-    expect(loadBtn.title).toBe(CHAT_WORDS.modelGate.loadHint("b.gguf"));
+    expect(loadBtn.getAttribute("data-tip")).toBe(CHAT_WORDS.modelGate.loadHint("b.gguf"));
     const insteadBtn = screen.getByRole("button", { name: "Use a.gguf instead" });
     expect(insteadBtn.classList.contains("underline")).toBe(true);
     expect(insteadBtn.classList.contains("btn-primary")).toBe(false);
@@ -178,9 +178,9 @@ describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
     const otherLine = document.querySelector("[data-cut='gate-other']") as HTMLElement;
     expect(otherLine.hasAttribute("title")).toBe(false);
     const drawn = otherLine.querySelector('[aria-hidden="true"]:not([data-cut-sizer])') as HTMLElement;
-    const tipHost = drawn.closest("[title]") as HTMLElement;
+    const tipHost = drawn.closest("[data-tip]") as HTMLElement;
     expect(tipHost.tagName).toBe("BUTTON");
-    expect(tipHost.getAttribute("title")).toBe(CHAT_WORDS.modelGate.continueHint(fullA));
+    expect(tipHost.getAttribute("data-tip")).toBe(CHAT_WORDS.modelGate.continueHint(fullA));
   });
 
   it("B6: after Load it, the card shows the load's stage and percent until the model is ready", async () => {

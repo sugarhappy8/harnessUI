@@ -289,6 +289,67 @@ def settings_radio(s, label):
     time.sleep(0.4)
 
 
+def pick_select(s, css, value):
+    """[0.6.5 B16] Chooses an option on a shared SelectField (or native <select>) by value."""
+    tag = s.execute("const el = document.querySelector(arguments[0]); return el ? el.tagName : null;", css)
+    if tag is None:
+        raise AssertionError(f"no select {css}")
+    if tag == "SELECT":
+        s.execute(
+            """
+            const el = document.querySelector(arguments[0]);
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, arguments[1]);
+            el.dispatchEvent(new Event('change', {bubbles: true}));
+            """,
+            css, value)
+        return
+    s.execute(
+        """
+        const el = document.querySelector(arguments[0]);
+        el.dispatchEvent(new PointerEvent('pointerdown', {button: 0, pointerType: 'mouse', bubbles: true}));
+        """,
+        css)
+    opt = s.wait_for(
+        lambda: s.execute(
+            """
+            const v = arguments[0];
+            return [...document.querySelectorAll('[role=option]')].find(
+              o => o.getAttribute('data-value') === v || (v === '' && o.getAttribute('data-value') === '__empty__')
+            ) || null;
+            """,
+            value) or False,
+        5,
+        f"option {value!r} on {css}",
+    )
+    s.execute("arguments[0].click();", opt)
+
+
+def select_options(s, css):
+    """[0.6.5 B16] Lists option values on a shared SelectField (or native <select>)."""
+    tag = s.execute("const el = document.querySelector(arguments[0]); return el ? el.tagName : null;", css)
+    if tag is None:
+        raise AssertionError(f"no select {css}")
+    if tag == "SELECT":
+        return s.execute("return [...document.querySelectorAll(arguments[0] + ' option')].map(o => o.value);", css)
+    s.execute(
+        """
+        const el = document.querySelector(arguments[0]);
+        el.dispatchEvent(new PointerEvent('pointerdown', {button: 0, pointerType: 'mouse', bubbles: true}));
+        """,
+        css)
+    vals = s.wait_for(
+        lambda: s.execute(
+            "const os = [...document.querySelectorAll('[role=option]')];"
+            " return os.length ? os.map(o => o.getAttribute('data-value')) : false;"
+        ),
+        5,
+        f"options on {css}",
+    )
+    s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
+    time.sleep(0.2)
+    return vals
+
+
 def set_panel(s, on: bool = True, timeout: float = 10):
     """[0.5.0 B1.1/B2.1] Opens or closes the Panel beside the chat via its direct header
     button (if shown) or More → 'Panel beside the chat'."""
@@ -463,7 +524,7 @@ def p_markdown(c, notes):
 def p_settings(c, notes):
     s = c.s
     s.click_button("Settings")
-    tabs = ["General", "Local models", "Endpoints", "Hugging Face", "MCP servers", "Skills", "Git", "Browser",
+    tabs = ["General", "Saved prompts", "Local models", "Endpoints", "Hugging Face", "Library", "MCP servers", "Skills", "Git", "Browser",
             "Computer use", "Permissions", "My computers", "Audit log", "What this app contacted", "Diagnostics"]
     for tab in tabs:
         s.click_button(tab)
@@ -576,7 +637,7 @@ def settings_section_list(s, notes):
                      f"{geo['dialogBottom']:.0f}, list {geo['listTop']:.0f}-{geo['listBottom']:.0f}, last tab ends at "
                      f"{geo['tabs'][-1]['bottom']:.0f}; on two lines: {wrapped}; outside: {outside}")
         s.screenshot(str(OUT / "settings-sections-1200x800.png"))
-        assert len(labels) == 19 and labels[-1] == "Diagnostics", labels
+        assert len(labels) == 21 and labels[-1] == "Diagnostics", labels
         assert geo["dialogTop"] >= 0 and geo["dialogBottom"] <= geo["inner"] + 0.5, geo
         assert geo["uncovered"], f"the dialog's title or Close button is covered at 1200x800: {geo['covered']}"
         for label in labels:
@@ -814,13 +875,13 @@ def p_folders(c, notes):
     assert work in panel and other in panel, panel[-600:]
     # [0.0.6 item 7] The folder chip in the chat header shows the same folders.
     s.wait_for(lambda: folder_chip(s) == f"Folders for this chat: {os.path.basename(work)} + 1 more", 10, "the folder chip")
-    radios = s.execute("return [...document.querySelectorAll('input[type=radio]')].map(r => ({v: r.value, c: r.checked, l: r.getAttribute('aria-label') || r.closest('label')?.innerText}));")
+    radios = s.execute("return [...document.querySelectorAll('[role=radiogroup][aria-label=\"Working folder\"] [role=radio]')].map(r => ({v: r.value, c: r.getAttribute('aria-checked') === 'true', l: r.getAttribute('aria-label') || r.innerText}));")
     notes.append("radios " + json.dumps(radios))
     assert any(r["c"] for r in radios), "no working folder selected in the panel"
     # Choose the other folder as working folder through the UI.
     s.execute(
         """
-        const r = [...document.querySelectorAll('input[type=radio]')].find(r => !r.checked);
+        const r = [...document.querySelectorAll('[role=radiogroup][aria-label="Working folder"] [role=radio]')].find(r => r.getAttribute('aria-checked') !== 'true');
         r.click();
         """
     )
@@ -1263,9 +1324,9 @@ def p_subagent(c, notes):
     assert "hand a task to a helper that works in its own context" in panel, panel[-600:]
     on = s.execute(
         """
-        const label = [...document.querySelectorAll('section > label')].find(l => l.innerText.trim().startsWith('Subagents'));
-        const box = label.querySelector('input');
-        const before = box.checked;
+        const label = [...document.querySelectorAll('section label')].find(l => l.innerText.trim().startsWith('Subagents'));
+        const box = document.getElementById(label.htmlFor);
+        const before = box.getAttribute('aria-checked') === 'true';
         box.click();
         label.scrollIntoView();
         return before;
@@ -1471,12 +1532,23 @@ def p_step_limit(c, notes):
         s.click_button("Settings")
         s.click_button("General")
         time.sleep(0.5)
-        radios = "[...document.querySelectorAll('[aria-label=\"Steps per turn\"] [role=radio]')]"
-        chosen = s.execute(f"return {radios}.filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.innerText);")
+        chips = (
+            "(() => { const g = [...document.querySelectorAll('[role=group]')].find(el => {"
+            " const lbl = el.getAttribute('aria-label');"
+            " const id = el.getAttribute('aria-labelledby');"
+            " const text = lbl || (id && document.getElementById(id)?.innerText) || '';"
+            " return text.trim() === 'Steps per turn'; });"
+            " return g ? [...g.querySelectorAll('button,[role=button],[role=radio]')] : []; })()"
+        )
+        chosen = s.execute(
+            f"return {chips}.filter(b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true').map(b => b.innerText.trim());"
+        )
         assert chosen == ["5"], chosen
-        s.execute(f"{radios}.find(b => b.innerText === '100').click();")
+        s.execute(f"{chips}.find(b => b.innerText.trim() === '100').click();")
         s.wait_for(lambda: s.invoke("get_setting", {"key": "stepsPerTurn"}) == 100, 10, "the choice is saved")
     finally:
+        s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
+        time.sleep(0.3)
         s.invoke("set_setting", {"key": "stepsPerTurn", "value": 50})
 
 
@@ -1610,7 +1682,24 @@ def p_allow_all(c, notes):
 
         # "Forget everything I allowed in this chat" ends Allow all in the chat too.
         s.click_button("Tools")
-        s.wait_text("Forget everything I allowed in this chat", 10)
+        # Wait for the Tools popover's async folders list to render before scrolling to the
+        # button at the bottom of the popover, so layout growth cannot shift it under the click.
+        s.wait_for(
+            lambda: "Forget everything I allowed in this chat" in s.page_text()
+            and str(c.work) in s.page_text(),
+            10,
+            "the Tools popover settled",
+        )
+        s.execute(
+            """
+            const b = [...document.querySelectorAll('button')]
+              .find(b => b.innerText.trim() === 'Forget everything I allowed in this chat');
+            const p = b && b.closest('[role=dialog]');
+            if (p) p.scrollTop = p.scrollHeight;
+            if (b) b.scrollIntoView({block: 'center', inline: 'nearest'});
+            """
+        )
+        time.sleep(0.3)
         s.click_button("Forget everything I allowed in this chat")
         s.wait_for(lambda: mode() is False, 10, "the chat back in Ask mode after Forget")
         s.wait_for(lambda: s.execute("return !!document.querySelector('button[aria-label=\"Ask first\"]');"), 10,
@@ -1952,7 +2041,7 @@ def p_tool_selection(c, notes):
         assert "Always included with the tools above" in panel and "find_tools" in panel, panel[-900:]
         assert "Tools (14)" in panel, "the header does not count the tools that are on"
         # 6. The switch: off shows every tool that is on, and the finder tools are gone.
-        s.execute("document.querySelector('input[role=switch]').click();")
+        s.execute("document.querySelector('[role=switch]').click();")
         s.wait_for(lambda: s.invoke("get_tool_selection")["auto"] is False, 10, "the setting to be saved")
         time.sleep(0.4)
         assert "on request" not in s.page_text(), "a tool is still marked on request with the selection off"
@@ -1990,6 +2079,68 @@ def p_tool_selection(c, notes):
         assert measured[True][0] < measured[False][0] or measured[False][0] <= 14, measured
     finally:
         s.invoke("set_tool_selection", {"auto": True})
+
+
+@probe("artifact_network")
+def p_artifact_network(c, notes):
+    """[0.6.5 E5.6] Sealed preview webview: a script with preconnect, dns-prefetch, a
+    dynamically added hint, a remote image and a WebRTC STUN peer connection under
+    .invalid sends nothing out; the refusing proxy logs refusals and no DNS lookup leaves."""
+    s = c.s
+    status = s.invoke("preview_network_status")
+    notes.append("preview_network_status: " + json.dumps(status))
+    assert status.get("sealed") is True, f"expected sealed preview network on Linux: {status}"
+    chat = new_chat(c, tools=["create_artifact", "read_artifact", "list_artifacts"])
+    s.wait_for(lambda: s.invoke("artifact_isolation")["state"] == "proven", 40, "the preview sandbox check")
+
+    hosts = [
+        "preconnect-probe.invalid",
+        "dns-prefetch-probe.invalid",
+        "script-hint-probe.invalid",
+        "img-probe.invalid",
+        "stun-probe.invalid",
+    ]
+    page = (
+        "<!doctype html><html><head>"
+        f"<link rel='preconnect' href='https://{hosts[0]}'>"
+        f"<link rel='dns-prefetch' href='//{hosts[1]}'>"
+        "</head><body>"
+        f"<img src='https://{hosts[3]}/pixel.png' alt='probe'>"
+        "<script>"
+        f"const l = document.createElement('link'); l.rel = 'preconnect'; l.href = 'https://{hosts[2]}'; document.head.appendChild(l);"
+        "try { fetch('https://" + hosts[3] + "/fetch'); } catch (_) {}"
+        "try {"
+        f"  const pc = new RTCPeerConnection({{iceServers: [{{urls: 'stun:{hosts[4]}:3478'}}]}});"
+        "  pc.createDataChannel('probe');"
+        "  pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => {});"
+        "} catch (_) {}"
+        "</script></body></html>"
+    )
+    Fake.queue.append({"tool_calls": [{"name": "create_artifact", "arguments": {
+        "title": "Network Probe", "kind": "html", "content": page,
+    }}]})
+    Fake.queue.append({"content": "Network probe page created."})
+    send(s, "create the network probe artifact")
+    wait_idle(s)
+    # Allow scripts if held (untrusted chat) and give the webview 2 seconds to attempt requests.
+    if "Run scripts" in s.page_text():
+        s.click_button("Run scripts")
+    time.sleep(2.0)
+
+    # Check the app log for proxy refusals (if the webview tried any request past CSP).
+    log_dir = getattr(c, "log_dir", None)
+    if log_dir and Path(log_dir).exists():
+        app_logs = "\n".join(p.read_text(errors="replace") for p in Path(log_dir).glob("*.log"))
+        refused = [line for line in app_logs.splitlines() if "webview network attempt refused:" in line]
+        notes.append(f"proxy refusals logged: {len(refused)}")
+
+    # Check E6.5's DNS recorder log if running inside an isolated namespace probe.
+    dns_log = os.environ.get("HARNESS_DNS_RECORDER_LOG")
+    if dns_log and Path(dns_log).exists():
+        dns_text = Path(dns_log).read_text(errors="replace").lower()
+        leaked = [h for h in hosts if h in dns_text]
+        notes.append("dns recorder checked: " + dns_log)
+        assert not leaked, f"DNS lookup leaked from preview webview: {leaked}"
 
 
 @probe("artifacts")
@@ -2584,10 +2735,10 @@ def p_search(c, notes):
         s.wait_for(lambda: s.execute("return document.querySelectorAll('button[data-citation=\"1\"]').length;") == 2, 15,
                    "the chips for [1]")
         chip = s.execute("const b = document.querySelector('button[data-citation=\"1\"]');"
-                         "return {text: b.innerText.trim(), title: b.getAttribute('title')};")
+                         "return {text: b.innerText.trim(), title: b.getAttribute('data-tip') || b.getAttribute('title')};")
         assert chip == {"text": "1", "title": "Heron migration routes — 127.0.0.1"}, chip
         missing = s.execute("const e = document.querySelector('[data-citation-missing=\"9\"]');"
-                            "return e ? {text: e.innerText, title: e.getAttribute('title'), tag: e.tagName} : null;")
+                            "return e ? {text: e.innerText, title: e.getAttribute('data-tip') || e.getAttribute('title'), tag: e.tagName} : null;")
         assert missing == {"text": "[9]", "title": "No such source", "tag": "SPAN"}, missing
         assert s.execute("return document.querySelector('button[data-citation=\"9\"]') === null;")
         # The card of the search lists what it found.
@@ -2667,7 +2818,7 @@ def p_pinned(c, notes):
             const box = document.querySelector('{aside} textarea[aria-label="New pinned instruction"]');
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, arguments[0]);
             box.dispatchEvent(new Event('input', {{bubbles: true}}));
-            const radio = [...document.querySelectorAll('{aside} input[name="pin-scope"]')][arguments[1] ? 1 : 0];
+            const radio = [...document.querySelectorAll('{aside} [aria-label="Pin for"] button, {aside} [role="radiogroup"][aria-label="Pin for"] [role="radio"]')][arguments[1] ? 1 : 0];
             radio.click();
             """, text, every_chat)
         time.sleep(0.3)
@@ -3235,7 +3386,7 @@ def p_context_inspector(c, notes):
     tools = [t for t in ["read_file", "list_dir", "update_task"] if t in c.all_tools]
     chat = new_chat(c, tools=tools)
     s.invoke("rename_chat", {"chatId": chat, "title": "Inspector"})
-    s.invoke("add_pin", {"chatId": chat, "text": pin_text, "everyChat": False})
+    s.invoke("add_pin", {"chatId": chat, "text": pin_text, "scope": "chat"})
     notes_file = c.work / "inspector-notes.txt"
     notes_file.write_text("the meeting is on Tuesday\n")
 
@@ -3657,12 +3808,7 @@ def p_compare_models(c, notes):
         s.wait_for(lambda: compare_settled(s), 60, what)
 
     def set_ctx(value):
-        s.execute(
-            """
-            const el = document.getElementById('compare-ctx');
-            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, arguments[0]);
-            el.dispatchEvent(new Event('change', {bubbles: true}));
-            """, value)
+        pick_select(s, "#compare-ctx", str(value))
 
     def answer(question, column):
         row = compare_row(s, question)
@@ -3782,7 +3928,33 @@ def p_compare_models(c, notes):
         # "Compare at": the default option names the defaults' size (Automatic on a fresh
         # profile: 32,768 tokens); a different size checks the fit again at that size.
         default_ctx = s.invoke("compare_facts", {"items": [{"catalogId": suggestions[0]["catalog"]["id"]}], "ctx": None})[0]["ctx"]
-        default_option = lambda: s.execute("return document.getElementById('compare-ctx').options[0].textContent;")
+        def default_option():
+            direct = s.execute(
+                """
+                const el = document.getElementById('compare-ctx');
+                if (!el) return null;
+                if (el.tagName === 'SELECT') return el.options[0]?.textContent || null;
+                if ((el.getAttribute('data-value') || '') === '__default__') return el.innerText.trim();
+                return false;
+                """
+            )
+            if direct is not False:
+                return direct
+            s.execute(
+                "document.getElementById('compare-ctx').dispatchEvent("
+                "new PointerEvent('pointerdown', {button: 0, pointerType: 'mouse', bubbles: true}));"
+            )
+            text = s.wait_for(
+                lambda: s.execute(
+                    "const o = document.querySelector('[role=option][data-value=\"__default__\"]');"
+                    " return o ? o.innerText.trim() : false;"
+                ),
+                5,
+                "the default option in #compare-ctx",
+            )
+            s.execute("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));")
+            time.sleep(0.2)
+            return text
         s.wait_for(lambda: default_option() == f"Same as your default ({words_tokens(default_ctx)})", 15,
                    f"the default option at {default_ctx}")
         notes.append(f"Compare at: {default_option()}")
@@ -3799,7 +3971,7 @@ def p_compare_models(c, notes):
             s.wait_for(lambda: f"Estimate for this computer at {words_tokens(chosen)}"
                        in answer("Will it fit on this computer?", 1), 30, f"the fit at {chosen}")
         settle()
-        assert s.execute("return document.getElementById('compare-ctx').value;") == str(chosen)
+        assert s.execute("const e = document.getElementById('compare-ctx'); return e ? (e.getAttribute('data-value') || e.value) : null;") == str(chosen)
         assert default_option() == f"Same as your default ({words_tokens(default_ctx)})", default_option()
         if before is not None:
             after = answer("Will it fit on this computer?", 1)
@@ -3918,7 +4090,7 @@ def p_compare_models(c, notes):
             s.wait_text(FAKE_BUSY, 20)
             assert COMPARE_FULL in s.page_text()
             state = s.execute("const b = document.querySelector(`button[aria-label=\"Add to comparison: ${arguments[0]}\"]`);"
-                              "return b ? [b.disabled, b.title] : null;", FAKE_BUSY)
+                              "return b ? [b.disabled, b.getAttribute('data-tip') || b.title] : null;", FAKE_BUSY)
             assert state == [True, COMPARE_FULL], state
 
             # A rate limit and a gated repository, each in its own words.
@@ -4245,14 +4417,7 @@ def p_model_settings(c, notes):
         return s.invoke("model_load_info", {"path": model})
 
     def set_select(css, value):
-        s.execute(
-            """
-            const el = document.querySelector(arguments[0]);
-            if (!el) throw new Error('no select ' + arguments[0]);
-            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, arguments[1]);
-            el.dispatchEvent(new Event('change', {bubbles: true}));
-            """,
-            css, value)
+        pick_select(s, css, value)
         time.sleep(0.2)
 
     def escape():
@@ -4348,7 +4513,7 @@ def p_model_settings(c, notes):
     s.wait_for(lambda: state()["state"] == "ready", 180, "model ready")
     s.wait_for(
         lambda: "Remembers about" in (s.execute(
-            "const b = document.querySelector('main header button[aria-label=\"Model menu\"]'); return b ? b.title : '';"
+            "const b = document.querySelector('main header button[aria-label=\"Model menu\"]'); return b ? (b.getAttribute('data-tip') || b.title || '') : '';"
         ) or ""),
         20,
         "ready line",
@@ -4393,7 +4558,7 @@ def p_model_settings(c, notes):
               overlap: picker.getBoundingClientRect().right > indicator.getBoundingClientRect().left + 0.5,
               name: Math.round(picker.querySelector('[data-model-name]').getBoundingClientRect().width),
               clipped: getComputedStyle(b).overflowX === 'hidden',
-              title: b.title,
+              title: b.getAttribute('data-tip') || b.title || '',
               change: !!ch && ch.getBoundingClientRect().top < row.getBoundingClientRect().bottom - 1,
             };
             """)
@@ -4449,12 +4614,18 @@ def p_model_settings(c, notes):
                   "Not recommended with 16 GB or less.",
                   "Apply and restart"):
         assert words in page, (words, page[-900:])
-    # Option text is not part of innerText: read what each select shows.
+    # Option text is not part of innerText: read what each visible default-inheriting select shows.
     # [0.0.6 item 6] Fine control's own settings start at Automatic (they have no defaults).
-    shown = s.execute("return [...document.querySelectorAll('[role=dialog] select:not([data-fine])')].map(e => e.selectedOptions[0].textContent);")
+    # [0.6.5 C23] Comboboxes inside closed <details> ("More options") have empty innerText, and
+    # #model-chat-format starts at "Automatic" rather than "Same as default (...)".
+    shown = s.execute(
+        "return [...document.querySelectorAll('[role=dialog] [role=combobox]:not([data-fine])')]"
+        ".filter(e => !e.closest('details:not([open])') && e.id !== 'model-chat-format')"
+        ".map(e => e.innerText.trim());"
+    )
     notes.append("panel shows: " + " | ".join(shown))
     assert shown and all(t.startswith("Same as default (") for t in shown), shown
-    options = s.execute("return [...document.querySelectorAll('#model-context option')].map(o => o.value);")
+    options = select_options(s, "#model-context")
     size = "fixed:4096" if "fixed:4096" in options else next(o for o in options if o.startswith("fixed:"))
     set_select("#model-context", size)
     set_select("#model-save-memory", "on")
@@ -4482,7 +4653,7 @@ def p_model_settings(c, notes):
     time.sleep(0.4)
     assert name in s.page_text()
     if real:
-        shown = s.execute("return document.querySelector('#model-context').value;")
+        shown = s.execute("const e = document.querySelector('#model-context'); return e ? (e.getAttribute('data-value') || e.value) : null;")
         assert shown == size, shown
     escape()
     escape()
@@ -4519,7 +4690,7 @@ def p_model_settings(c, notes):
     # [0.0.6 header-layout] The meter shows its numbers by the header's width (only the share
     # below a window of about 1,430 pixels); it is found by its tooltip, which has them all.
     def meter_shown():
-        return s.execute("return !!document.querySelector('main header [title^=\"How much it can remember\"]');")
+        return s.execute("return !!document.querySelector('main header [data-context-meter]');")
 
     try:
         wait_idle(s, 180)
@@ -4721,8 +4892,9 @@ def p_coding_apps(c, notes):
     assert "They work online with your own account. Every request asks you first, except in Full access." in panel, panel[-600:]
     before = s.execute(
         """
-        const box = [...document.querySelectorAll('input[role="switch"]')].find(i => i.closest('label').innerText.includes('Coding apps'));
-        const was = box.checked;
+        const label = [...document.querySelectorAll('label')].find(l => l.innerText.includes('Coding apps'));
+        const box = document.getElementById(label.htmlFor);
+        const was = box.getAttribute('aria-checked') === 'true';
         box.click();
         box.scrollIntoView();
         return was;
@@ -5165,10 +5337,10 @@ def p_other_apps(c, notes):
         real_click(s.wait_for(lambda: find_button(label), timeout, f"button {label!r} on the page"))
 
     def switched_on():
-        return s.execute(f"const p = {panel}; const i = p && p.querySelector('input[role=switch]'); return !!(i && i.checked);")
+        return s.execute(f"const p = {panel}; const i = p && p.querySelector('[role=switch]'); return !!(i && i.getAttribute('aria-checked') === 'true');")
 
     def toggle():
-        real_click(s.execute(f"return {panel}.querySelector('input[role=switch]');"))
+        real_click(s.execute(f"return {panel}.querySelector('[role=switch]');"))
 
     def open_page(tab="Other apps"):
         s.click_button(tab)
@@ -5307,7 +5479,7 @@ def p_other_apps(c, notes):
             s.wait_for(lambda: waiting_line in page(), 5, "the page saying what the restart waits for")
             assert "Restarting the model…" not in page(), page()
             # Only the restart waits: the switch and the key buttons still work meanwhile.
-            assert not s.execute(f"return {panel}.querySelector('input[role=switch]').disabled;")
+            assert not s.execute(f"return {panel}.querySelector('[role=switch]').disabled;")
             assert find_button("Make a new key") and find_button("Hide key"), page()
             s.screenshot(str(OUT / "other-apps-waiting.png"))
             time.sleep(2)
@@ -5519,7 +5691,7 @@ def p_folder_chip(c, notes):
         s.wait_for(lambda: folder_chip(s) == label + f"{c.work.name} + 2 more", 10, "the chip with three folders")
         s.screenshot(str(OUT / "folder-chip.png"))
         check_shown(f"{c.work.name} + 2 more", None)
-        assert "the file tools can use" in s.execute("return document.querySelector('[data-folder-chip]').title;")
+        assert "the file tools can use" in s.execute("const e = document.querySelector('[data-folder-chip]'); return e ? (e.getAttribute('data-tip') || e.title || '') : '';")
         # The narrowest window (720 pixels): compact header keeps Approval mode + More in the header,
         # and the working folder lives inside the More menu (0.5.0 B1.1).
         rect = s._req("GET", s._s("/window/rect"))
@@ -5566,7 +5738,7 @@ def p_folder_chip(c, notes):
         s.wait_for(lambda: s.execute(
             "return [...document.querySelectorAll('h2')].some(h => h.innerText.trim() === 'Tools for this chat');"), 10, "the Tools panel")
         s.wait_for(lambda: s.execute(
-            "const r = [...document.querySelectorAll('input[type=radio]')].find(r => r.checked); return r ? r.closest('label').title : null;")
+            "const r = [...document.querySelectorAll('[role=radiogroup][aria-label=\"Working folder\"] [role=radio]')].find(r => r.getAttribute('aria-checked') === 'true'); return r ? (r.querySelector('[title]')?.title || null) : null;")
             == other, 10, "the same working folder selected in the Tools panel")
         # The Tools panel's folder list shows the hidden characters escaped, like the chip: in its
         # text, in the full path on hover and in the Remove button's name.
@@ -5575,8 +5747,8 @@ def p_folder_chip(c, notes):
         assert odd_shown in text, text[-800:]
         seen = s.execute(
             "const g = document.querySelector('[role=radiogroup][aria-label=\"Working folder\"]'); "
-            "return g ? {html: g.innerHTML, titles: [...g.querySelectorAll('label')].map(l => l.title), "
-            "removes: [...g.querySelectorAll('button')].map(b => b.getAttribute('aria-label'))} : null;")
+            "return g ? {html: g.innerHTML, titles: [...g.querySelectorAll('[role=radio] [title]')].map(l => l.title), "
+            "removes: [...g.querySelectorAll('button:not([role=radio])')].map(b => b.getAttribute('aria-label'))} : null;")
         assert seen and "\u202e" not in seen["html"] and "\u200b" not in seen["html"], seen
         assert odd_shown in seen["titles"] and f"Remove {odd_shown} from this chat" in seen["removes"], seen
         notes.append(f"Tools panel shows {odd_shown!r}")
@@ -5615,7 +5787,7 @@ def p_folder_chip(c, notes):
         s.invoke("set_chat_approval_mode", {"chatId": chat, "mode": "allowAll"})
         s.wait_for(lambda: folder_chip(s) == label + c.work.name, 10, "the chip in Allow all")
         # Allow all: the folders hold the file tools, not the terminal, and the menu says so.
-        title = s.execute("return document.querySelector('[data-folder-chip]').title;")
+        title = s.execute("const e = document.querySelector('[data-folder-chip]'); return e ? (e.getAttribute('data-tip') || e.title || '') : '';")
         assert title.endswith("the file tools can use. In Allow all, terminal commands are not held to these folders."), title
         s.click_button(label + c.work.name)
         menu = menu_text()
@@ -5845,6 +6017,64 @@ PROBES.append(p_folder_chip)  # [0.0.6 item 7]
 PROBES.append(p_reverse_settings)  # [0.0.6 item 5, WP9d]
 
 
+@probe("projects")
+def p_projects(c, notes):
+    """[0.6.5 C3.4c] A project's folder is isolated to that project's chats: a chat outside
+    the project cannot read a file in the project's folder, while a chat inside it can."""
+    s = c.s
+    proj_dir = pathlib.Path(tempfile.mkdtemp(prefix="harness-proj-"))
+    secret = proj_dir / "chapter1.txt"
+    secret.write_text("Chapter 1: project secret\n", encoding="utf-8")
+    proj_id = None
+    try:
+        proj = s.invoke("create_project", {"name": "Book E2E"})
+        proj_id = proj["id"]
+        con = sqlite3.connect(c.db)
+        now = int(time.time() * 1000)
+        con.execute("UPDATE projects SET folder = ? WHERE id = ?", (str(proj_dir), proj_id))
+        con.execute(
+            "INSERT INTO approved_folders(path, chat_id, project_id, created_at) VALUES (?, NULL, ?, ?)",
+            (str(proj_dir), proj_id, now),
+        )
+        con.commit()
+        con.close()
+
+        outside = s.invoke("create_chat", {"modelRef": c.model_ref})["id"]
+        inside = s.invoke("create_chat", {"modelRef": c.model_ref, "projectId": proj_id})["id"]
+        assert s.invoke("list_approved_folders", {"chatId": outside}) is not None
+        out_paths = [f["path"] for f in s.invoke("list_approved_folders", {"chatId": outside})]
+        in_paths = [f["path"] for f in s.invoke("list_approved_folders", {"chatId": inside})]
+        assert str(proj_dir) not in out_paths, f"outside chat saw project folder: {out_paths}"
+        assert str(proj_dir) in in_paths, f"inside chat missed project folder: {in_paths}"
+
+        # A chat outside the project trying to read the file is refused by policy.
+        Fake.queue.append({"tool_calls": [{"name": "read_file", "arguments": {"path": str(secret)}}]})
+        Fake.queue.append({"content": "Refused."})
+        s.execute_async(
+            """
+            const [chatId, done] = arguments;
+            const cb = window.__TAURI_INTERNALS__.transformCallback(() => {});
+            window.__TAURI_INTERNALS__.invoke('send_message', {chatId, text: 'Read chapter1', parentId: null,
+                onEvent: '__CHANNEL__:' + cb})
+              .then(() => done({ok: true}))
+              .catch(e => done({ok: false, error: e}));
+            """, outside)
+        detail = s.invoke("get_chat", {"chatId": outside})
+        tool_texts = [m["toolResult"]["text"] for m in detail["messages"] if m.get("toolResult")]
+        assert not any("Chapter 1: project secret" in t for t in tool_texts), tool_texts
+        notes.append("project folder isolated from outside chats")
+    finally:
+        if proj_id is not None:
+            try:
+                s.invoke("delete_project", {"id": proj_id})
+            except WebDriverError:
+                pass
+        shutil.rmtree(proj_dir, ignore_errors=True)
+
+
+PROBES.append(p_projects)  # [0.6.5 C3.4c]
+
+
 @probe("model-list")
 def p_model_list(c, notes):
     """Owner's request for 0.0.6 (item 8, WP8): "when i download a new model it doesnt auto
@@ -5944,13 +6174,13 @@ def p_model_list(c, notes):
         and speed sub-lines) and their tooltip (the full path)."""
         return s.execute(
             """
-            return [...document.querySelectorAll('[role=menu] [role=menuitem][title]')]
+            return [...document.querySelectorAll('[role=menu] [role=menuitem][data-tip], [role=menu] [role=menuitem][title]')]
               .filter(e => !e.hasAttribute('aria-label'))
               .map(e => {
                 const cut = e.querySelector('[data-cut="picker"]');
                 const label = cut ? (cut.getAttribute('title') || cut.innerText).trim()
                                   : e.innerText.replace(/\\s+/g, ' ').trim();
-                return [label, e.title];
+                return [label, e.getAttribute('data-tip') || e.title];
               });
             """)
 
@@ -5958,14 +6188,14 @@ def p_model_list(c, notes):
         """The menu's local entries with their B11.2 second-line facts (quant, size, fit, folder hint)."""
         return s.execute(
             """
-            return [...document.querySelectorAll('[role=menu] [role=menuitem][title]')]
+            return [...document.querySelectorAll('[role=menu] [role=menuitem][data-tip], [role=menu] [role=menuitem][title]')]
               .filter(e => !e.hasAttribute('aria-label'))
               .map(e => {
                 const cut = e.querySelector('[data-cut="picker"]');
                 const label = cut ? (cut.getAttribute('title') || cut.innerText).trim()
                                   : e.innerText.replace(/\\s+/g, ' ').trim();
                 const facts = e.querySelector('[data-model-facts]');
-                return [label, e.title, facts ? facts.innerText.replace(/\\s+/g, ' ').trim() : ''];
+                return [label, e.getAttribute('data-tip') || e.title, facts ? facts.innerText.replace(/\\s+/g, ' ').trim() : ''];
               });
             """)
 
@@ -6242,7 +6472,7 @@ def p_reverse_tools(c, notes):
 
     section = """
         const sec = [...document.querySelectorAll('section')].find(s => {
-          const l = s.querySelector(':scope > label');
+          const l = s.querySelector(':scope > div > label, :scope > label');
           return l && l.innerText.trim() === 'Reverse engineering';
         });
     """
@@ -6256,7 +6486,7 @@ def p_reverse_tools(c, notes):
 
     def open_panel():
         escape()
-        s.execute("document.querySelector('button[title=\"Tools for this chat\"]').click();")
+        s.execute("document.querySelector('[data-tools-button]').click();")
         s.wait_for(lambda: s.execute(
             "return [...document.querySelectorAll('h2')].some(h => h.innerText.trim() === 'Tools for this chat');"), 10, "the Tools panel")
         s.wait_for(lambda: section_text() is not None, 10, "the Reverse engineering group")
@@ -6301,7 +6531,7 @@ def p_reverse_tools(c, notes):
         time.sleep(0.6)
         s.screenshot(str(OUT / "reverse-tools-not-set-up.png"))
         assert note in text and text.count(not_set_up) == 1, text
-        assert s.execute(section + "return sec.querySelector(':scope > label input').disabled;"), "switchable before set-up"
+        assert s.execute(section + "return sec.querySelector(':scope > div > button[role=checkbox]').disabled;"), "switchable before set-up"
         s.click_button("Set up reverse engineering")
         s.wait_for(lambda: "Lets the model look inside programs" in (s.execute(
             "const p = [...document.querySelectorAll('[role=tabpanel]')].find(e => e.getAttribute('data-state') === 'active');"
@@ -6317,7 +6547,7 @@ def p_reverse_tools(c, notes):
         s.execute(section + "const p = sec.closest('.overflow-y-auto'); if (p) p.scrollTop = sec.offsetTop - 8;")
         time.sleep(0.6)
         s.screenshot(str(OUT / "reverse-tools-no-decompiler.png"))
-        s.execute(section + "sec.querySelector(':scope > label input').click();")
+        s.execute(section + "sec.querySelector(':scope > div > button[role=checkbox]').click();")
         s.wait_for(lambda: all(t["enabledInChat"] for t in reverse_tools(chat)), 10, "the whole group switched on")
         tools = reverse_tools(chat)
         usable = [t["exposed"] for t in tools if t["available"]]
@@ -6452,14 +6682,7 @@ def p_fine_control(c, notes):
         return
 
     def set_select(css, value):
-        s.execute(
-            """
-            const el = document.querySelector(arguments[0]);
-            if (!el) throw new Error('no select ' + arguments[0]);
-            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, arguments[1]);
-            el.dispatchEvent(new Event('change', {bubbles: true}));
-            """,
-            css, value)
+        pick_select(s, css, value)
         time.sleep(0.3)
 
     def set_range(css, value):
@@ -6671,8 +6894,8 @@ def p_fine_control(c, notes):
         s.click(next(iter(click_reset.values())))
         time.sleep(0.4)
         assert " · changed" not in summary(), summary()
-        assert s.execute("return document.querySelector('#fine-threads').value;") == "auto"
-        assert s.execute("return document.querySelector('#fine-fast-attention').value;") == "auto"
+        assert s.execute("const e = document.querySelector('#fine-threads'); return e ? (e.getAttribute('data-value') || e.value) : null;") == "auto"
+        assert s.execute("const e = document.querySelector('#fine-fast-attention'); return e ? (e.getAttribute('data-value') || e.value) : null;") == "auto"
         # Nothing was saved.
         assert "fine" not in s.invoke("model_load_info", {"path": model})["overrides"]
         escape()
@@ -6877,14 +7100,15 @@ const usageForm = usage && [...usage.querySelectorAll('[data-usage]')].find(e =>
 const chip = h.querySelector('[data-folder-chip]');
 const mode = h.querySelector('button[aria-label="Ask first"], button[aria-label="Approval mode: Ask first"], button[aria-label="Allow all"], button[aria-label="Full access"]');
 const loading = h.querySelector('[data-loading-line]');
-const meter = h.querySelector('[title^="How much it can remember"]');
+const tip = e => (e && (e.getAttribute('data-tip') || e.title)) || '';
+const meter = h.querySelector('[data-context-meter]');
 // [header-layout r2] Thinking's words, the buttons' row, the Tools label, a failed load's
 // actions, the reply's speed, where the meter's group and the name's row sit, and a note.
 const think = h.querySelector('button[aria-label^="Thinking: "]');
 const controls = h.querySelector('[data-header-controls]');
 const compact = !controls && !!h.querySelector('[data-header-more]');
 const statusChip = h.querySelector('[data-header-status]');
-const toolsButton = h.querySelector('button[title="Tools for this chat"]');
+const toolsButton = h.querySelector('[data-tools-button]');
 const failedBox = h.querySelector('[data-header-state="failed"]');
 const speed = h.querySelector('[data-speed]');
 const where = e => { if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
@@ -6893,17 +7117,17 @@ const noteBox = h.querySelector('[data-header-state="ready"] [role="status"]');
 // whether the chat list shows, the chat's column and the Panel beside it, and a local model's
 // "Not loaded · Load" line.
 const showChats = h.querySelector('[data-show-chats]');
-const notLoaded = h.querySelector('[title="Not loaded"]');
+const notLoaded = h.querySelector('[data-model-state="unloaded"]');
 const aside = document.querySelector('aside[aria-label="Workbench"]');
 // Everything one can click or read on its own: none of them may cover another.
-const parts = [...h.querySelectorAll('button, [title^="How much it can remember"], [data-loading-line]')].filter(shown);
+const parts = [...h.querySelectorAll('button, [data-context-meter], [data-loading-line]')].filter(shown);
 const overlaps = [];
 for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
   const a = parts[i], b = parts[j];
   if (a.contains(b) || b.contains(a)) continue;
   const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
   const x = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left), y = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
-  if (x > 1 && y > 1) overlaps.push([text(a) || a.getAttribute('aria-label') || a.title, text(b) || b.getAttribute('aria-label') || b.title]);
+  if (x > 1 && y > 1) overlaps.push([text(a) || a.getAttribute('aria-label') || tip(a), text(b) || b.getAttribute('aria-label') || tip(b)]);
 }
 const outside = [...h.querySelectorAll('*')].filter(e => shown(e) && e.children.length === 0 && text(e))
   .filter(e => { const r = e.getBoundingClientRect(); return r.left < hr.left - 0.5 || r.right > hr.right + 0.5; }).map(text);
@@ -6917,7 +7141,7 @@ return {
     kind: statusChip.dataset.headerStatus,
     text: shownText(statusChip),
     label: statusChip.getAttribute('aria-label'),
-    title: statusChip.title,
+    title: tip(statusChip),
     cut: cut(statusChip),
   },
   over: h.scrollWidth > h.clientWidth + 0.5 || outside.length > 0,
@@ -6928,7 +7152,7 @@ return {
     const fullName = (sizer && sizer.dataset.full) || (name ? text(name) : '');
     const cutByComponent = !!(name && name.querySelector('.sr-only'));
     return {
-      title: picker.title,
+      title: tip(picker),
       text: fullName,
       whole: !!name && !cutByComponent && !ellipsis(name),
       width: name ? Math.round(name.clientWidth) : 0,
@@ -6936,18 +7160,18 @@ return {
     };
   })(),
   ready: ready && {
-    title: ready.title,
+    title: tip(ready),
     shown: readyPieces.filter(shown).map(e => [e.dataset.ready, text(e)]),
     cut: readyPieces.filter(cut).map(e => e.dataset.ready),
     line: shownText(ready.closest('[data-ready-line]') || readyBox),
   },
   // The usage line is one line of text: cut means its words run past its right edge.
-  usage: usage && { form: usageForm ? usageForm.dataset.usage : null, text: usageForm ? text(usageForm) : '', title: usage.title,
+  usage: usage && { form: usageForm ? usageForm.dataset.usage : null, text: usageForm ? text(usageForm) : '', title: tip(usage),
                     cut: usage.scrollWidth > usage.clientWidth + 0.5 || cutByClip(usage) || (!!usageForm && usageForm.getBoundingClientRect().right > usage.getBoundingClientRect().right + 0.5) },
   chip: chip && { text: shownText(chip), label: chip.getAttribute('aria-label'), cut: [...chip.querySelectorAll('*')].some(cut) },
   mode: mode && { text: shownText(mode), label: mode.getAttribute('aria-label') },
-  loading: loading && { text: shownText(loading), title: loading.title, cut: [...loading.querySelectorAll('[data-loading]')].filter(cut).map(e => e.dataset.loading) },
-  meter: meter && { text: shownText(meter), title: meter.title, cut: cut(meter) },
+  loading: loading && { text: shownText(loading), title: tip(loading), cut: [...loading.querySelectorAll('[data-loading]')].filter(cut).map(e => e.dataset.loading) },
+  meter: meter && { text: shownText(meter), title: tip(meter), cut: cut(meter) },
   thinking: think && { text: shownText(think), label: think.getAttribute('aria-label') },
   prompt: (() => { const b = h.querySelector('button[aria-label="System prompt"]'); return b && shownText(b); })(),
   controls: controls && { height: Math.round(controls.getBoundingClientRect().height), top: Math.round(controls.getBoundingClientRect().top) },
@@ -7231,7 +7455,7 @@ def p_header_layout(c, notes):
             s.invoke("plugin:event|emit", {"event": "runtime-status", "payload": payload})
             if payload["state"] == "ready" and payload.get("modelPath") != real_path[0]:
                 # [WW6 / 0.5.0 B3.1] Another model is loaded: wide/quiet `[title="Not loaded"]` or compact status chip.
-                selector = 'main header [title="Not loaded"], main header [data-header-status="notLoaded"]'
+                selector = 'main header [data-model-state="unloaded"], main header [data-header-status="notLoaded"]'
             elif payload["state"] == "starting":
                 selector = 'main header [data-loading-line], main header [data-header-status="loading"]'
             elif payload["state"] == "failed":
@@ -7275,7 +7499,7 @@ def p_header_layout(c, notes):
         open_chat("Header stream")
         send(s, "hello")
         wait_idle(s)
-        s.wait_for(lambda: s.execute("return !!document.querySelector('main header [title^=\"How much it can remember\"]');"), 10, "the meter")
+        s.wait_for(lambda: s.execute("return !!document.querySelector('main header [data-context-meter]');"), 10, "the meter")
         widths = [(720, False), (1024, False), (1200, False), (1200, True), (1366, True)]
         rect = s._req("GET", s._s("/window/rect"))
         idle_snap = {}
@@ -7348,7 +7572,7 @@ def p_header_layout(c, notes):
         both_modes(chat, "remote-empty", False)
         send(s, "hello")
         wait_idle(s)
-        s.wait_for(lambda: s.execute("return !!document.querySelector('main header [title^=\"How much it can remember\"]');"), 10, "the meter")
+        s.wait_for(lambda: s.execute("return !!document.querySelector('main header [data-context-meter]');"), 10, "the meter")
         both_modes(chat, "remote-messages", False)
         if not os.path.isfile(model):
             notes.append(f"the local model's states were skipped: no test model at {model}")
@@ -7368,7 +7592,7 @@ def p_header_layout(c, notes):
         s.invoke("set_chat_tools", {"chatId": local["id"], "enabled": c.default_tools})
         s.invoke("rename_chat", {"chatId": local["id"], "title": "Header local"})
         open_chat("Header local")
-        s.wait_for(lambda: "Remembers about" in s.execute("return document.querySelector('main header button[aria-label=\"Model menu\"]').title;"),
+        s.wait_for(lambda: "Remembers about" in s.execute("const b = document.querySelector('main header button[aria-label=\"Model menu\"]'); return b ? (b.getAttribute('data-tip') || b.title || '') : '';"),
                    20, "the ready line")
         both_modes(local["id"], "ready-empty", True)
         with_state(local["id"], "loading-empty", {"state": "starting", "progress": 0.45, "loadStage": {"kind": "readingModel"}})
@@ -7381,7 +7605,7 @@ def p_header_layout(c, notes):
         open_chat("Header remote")
         # The meter against the local model's size ("… 60 of 32,768 tokens used …"), with its bar.
         s.wait_for(lambda: " of " in (s.execute(
-            "const m = document.querySelector('main header [title^=\"How much it can remember\"]'); return m ? m.title : '';") or ""),
+            "const m = document.querySelector('main header [data-context-meter]'); return m ? (m.getAttribute('data-tip') || m.getAttribute('aria-label') || m.title || '') : '';") or ""),
             10, "the meter against the local model's size")
         both_modes(chat, "ready-messages", True)
         with_state(chat, "loading-messages", {"state": "starting", "progress": 0.45, "loadStage": {"kind": "readingModel"}})
@@ -7805,7 +8029,7 @@ def p_reverse_engineering(c, notes):
 
     section = """
         const sec = [...document.querySelectorAll('section')].find(s => {
-          const l = s.querySelector(':scope > label');
+          const l = s.querySelector(':scope > div > label, :scope > label');
           return l && l.innerText.trim() === 'Reverse engineering';
         });
     """
@@ -7882,9 +8106,9 @@ def p_reverse_engineering(c, notes):
         chat = new_chat(c)
         chat_now[0] = chat
         assert not any(t["enabledInChat"] for t in reverse_tools(chat)), "the group is on in a new chat"
-        s.execute("document.querySelector('button[title=\"Tools for this chat\"]').click();")
+        s.execute("document.querySelector('[data-tools-button]').click();")
         s.wait_for(lambda: s.execute(section + "return sec ? sec.innerText : null;"), 10, "the Reverse engineering group")
-        s.execute(section + "sec.querySelector(':scope > label input').click();")
+        s.execute(section + "sec.querySelector(':scope > div > button[role=checkbox]').click();")
         s.wait_for(lambda: all(t["enabledInChat"] and t["available"] for t in reverse_tools(chat)), 10,
                    "the whole group on and usable")
         escape()

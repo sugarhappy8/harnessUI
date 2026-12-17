@@ -79,7 +79,7 @@ describe("Settings → Voice", () => {
     expect(api.voiceSpeak).not.toHaveBeenCalled();
   });
 
-  it("shows design 6.7's controls in its order, as saved", async () => {
+  it("shows design 6.7's controls in its order, as saved, with Keep voice ready under Advanced", async () => {
     await shown();
     const model = screen.getByRole("combobox", { name: "Default voice model" });
     expect(model.textContent).toContain("Kokoro 82M");
@@ -91,12 +91,17 @@ describe("Settings → Voice", () => {
     const speed = screen.getByRole("group", { name: "Read-aloud speed" });
     expect(within(speed).getAllByRole("button").map((b) => b.textContent)).toEqual(["0.75×", "1×", "1.25×", "1.5×"]);
     expect(within(speed).getByRole("button", { name: "1×" }).getAttribute("aria-pressed")).toBe("true");
-    const keep = screen.getByRole("combobox", { name: "Keep the voice engine loaded" });
+    const runOn = screen.getByRole("radiogroup", { name: "Where voice runs" });
+    const auto = within(runOn).getByRole("radio", { name: /Automatic/ });
+    expect(auto.getAttribute("aria-checked")).toBe("true");
+    const adv = document.querySelector<HTMLDetailsElement>("details[data-advanced]")!;
+    expect(adv).not.toBeNull();
+    expect(adv.open).toBe(false);
+    adv.open = true;
+    const keep = within(adv).getByRole("combobox", { name: "Keep voice ready" });
     expect(keep.textContent).toContain("5 minutes");
-    const auto = screen.getByRole("radio", { name: "Automatic" }) as HTMLInputElement;
-    expect(auto.checked).toBe(true);
     const folder = screen.getByText("harnessUI/voice in your home folder");
-    const order = [model, voice, readAloud, speed, keep, auto, folder];
+    const order = [model, voice, readAloud, speed, auto, keep, folder];
     for (let i = 1; i < order.length; i++) expect(before(order[i - 1]!, order[i]!), `${i}`).toBe(true);
   });
 
@@ -120,61 +125,65 @@ describe("Settings → Voice", () => {
     expect(screen.getByRole("switch", { name: "Read replies aloud" }).getAttribute("aria-checked")).toBe("true");
     await click(screen.getByRole("button", { name: "1.25×" }));
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ readSpeed: 1.25 });
-    await choose("Keep the voice engine loaded", "Until the app quits");
+    document.querySelector<HTMLDetailsElement>("details[data-advanced]")!.open = true;
+    await choose("Keep voice ready", "Until the app quits");
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ keepLoadedMinutes: 0 });
-    await click(screen.getByRole("radio", { name: "Processor only" }));
+    await click(screen.getByRole("radio", { name: /Processor only/ }));
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ runOn: "processor" });
     expect(api.voiceSetPrefs).toHaveBeenCalledTimes(4);
   });
 
-  // [0.5.0 A8.2] *How long a pause ends my turn*: the Talk panel's wait after you stop talking.
+  // [0.5.0 A8.2 / 0.6.5 B16.3] *How long a pause ends my turn*: the Talk panel's wait after you stop talking, as chips.
   describe("how long a pause ends my turn", () => {
     const group = () => screen.getByRole("group", { name: "How long a pause ends my turn" });
-    const radio = (name: string) => within(group()).getByRole("radio", { name }) as HTMLInputElement;
+    const chip = (name: string) => within(group()).getByRole("button", { name });
 
     it("saves the pause choice", async () => {
       await shown();
-      await click(radio("Long"));
+      await click(chip("Long"));
       expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ talkPause: "long" });
-      expect(radio("Long").checked).toBe(true);
-      await click(radio("Short"));
+      expect(chip("Long").getAttribute("aria-pressed")).toBe("true");
+      await click(chip("Short"));
       expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ talkPause: "short" });
-      expect(radio("Short").checked).toBe(true);
-      await click(radio("Normal"));
+      expect(chip("Short").getAttribute("aria-pressed")).toBe("true");
+      await click(chip("Normal"));
       expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ talkPause: "normal" });
       expect(api.voiceSetPrefs).toHaveBeenCalledTimes(3);
     });
 
     it("offers Short, Normal and Long, with Normal chosen until it is changed, and says what they do", async () => {
       await shown();
-      expect(within(group()).getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["Short", "Normal", "Long"]);
-      expect(radio("Normal").checked).toBe(true);
-      expect(radio("Short").checked).toBe(false);
-      expect(radio("Long").checked).toBe(false);
+      expect(within(group()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Short", "Normal", "Long"]);
+      expect(chip("Normal").getAttribute("aria-pressed")).toBe("true");
+      expect(chip("Short").getAttribute("aria-pressed")).toBe("false");
+      expect(chip("Long").getAttribute("aria-pressed")).toBe("false");
       const hint = screen.getByText("Short sends sooner; Long waits for you to think.");
-      expect(group().getAttribute("aria-describedby")).toBe(hint.id);
-      // Only one of the three can be on: they are one group of radios.
-      expect(new Set(within(group()).getAllByRole("radio").map((r) => (r as HTMLInputElement).name)).size).toBe(1);
+      expect(group().parentElement?.getAttribute("aria-describedby")).toBe(hint.id);
     });
 
     it("shows the choice that is saved", async () => {
       await shown({ prefs: { ...SAVED, talkPause: "long" } });
-      expect(radio("Long").checked).toBe(true);
-      expect(radio("Normal").checked).toBe(false);
+      expect(chip("Long").getAttribute("aria-pressed")).toBe("true");
+      expect(chip("Normal").getAttribute("aria-pressed")).toBe("false");
     });
 
     it("sits with Talk's own heading, between the read-aloud speed and the voice engine", async () => {
       await shown();
       const heading = screen.getByRole("heading", { name: "Talk" });
       expect(screen.getByRole("region", { name: "Talk" }).contains(group())).toBe(true);
-      const order = [screen.getByRole("group", { name: "Read-aloud speed" }), heading, group(), screen.getByRole("combobox", { name: "Keep the voice engine loaded" })];
+      const order = [
+        screen.getByRole("group", { name: "Read-aloud speed" }),
+        heading,
+        group(),
+        screen.getByRole("radiogroup", { name: "Where voice runs" }),
+      ];
       for (let i = 1; i < order.length; i++) expect(before(order[i - 1]!, order[i]!), `${i}`).toBe(true);
     });
 
     it("is there with no voice model, since it is a setting and not a model", async () => {
       await shown({ models: models([]), prefs: PREFS });
-      expect(radio("Normal").checked).toBe(true);
-      await click(radio("Short"));
+      expect(chip("Normal").getAttribute("aria-pressed")).toBe("true");
+      await click(chip("Short"));
       expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ talkPause: "short" });
     });
 
@@ -186,21 +195,22 @@ describe("Settings → Voice", () => {
         nextStep: "Update the app to change them.",
         details: "",
       });
-      await click(radio("Long"));
+      await click(chip("Long"));
       const alert = screen.getByRole("alert");
       expect(alert.textContent).toBe("These settings were saved by a newer harnessUI. Update the app to change them.");
-      expect(group().contains(alert)).toBe(true);
-      expect(radio("Normal").checked).toBe(true);
-      expect(radio("Long").checked).toBe(false);
+      expect(group().parentElement!.contains(alert)).toBe(true);
+      expect(chip("Normal").getAttribute("aria-pressed")).toBe("true");
+      expect(chip("Long").getAttribute("aria-pressed")).toBe("false");
       // The next change clears it.
-      await click(radio("Short"));
+      await click(chip("Short"));
       expect(screen.queryByRole("alert")).toBeNull();
     });
   });
 
   it("offers the engine's times from a minute to an hour, and until the app quits", async () => {
     await shown();
-    expect(options("Keep the voice engine loaded")).toEqual([
+    document.querySelector<HTMLDetailsElement>("details[data-advanced]")!.open = true;
+    expect(options("Keep voice ready")).toEqual([
       "1 minute",
       "5 minutes",
       "10 minutes",

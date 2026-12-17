@@ -135,6 +135,7 @@ pub async fn save_pairing_safely(
         can_use_mine: false,
         i_use_theirs: false,
         last_addrs: Vec::new(),
+        relay: None,
         tunnel_port,
         provider_id,
     });

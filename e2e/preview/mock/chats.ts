@@ -33,6 +33,9 @@
 // message, as it does when it cannot take one (the box keeps it, the chat says why).
 // `?agent=run`: a reply first runs a command (with `hold=1` it keeps running). `?agent=ask`: a
 // reply first asks to write a file, with an approval card, and goes on when it is answered.
+// `?agent=many`: a reply runs three tools in a row (read, search, command); with `hold=1` the last
+// tool keeps running, and with `hold=tools` all three finish and the reply waits before its first
+// word.
 // `?changes=12` (0.5.0 E1.1): the reply of *Vulkan or ROCm on a 7600?* changed that many files (two
 // without it), so *Undo file changes* asks its question over a long list of them.
 import { emit } from "@tauri-apps/api/event";
@@ -348,6 +351,63 @@ export const REFUSED_MODELS: readonly string[] = TOOLS_REFUSED ? [REFUSED_MODEL]
 /** The chats made so far, kept so a sent message stays in its chat. */
 const made = new Map<number, ChatDetail>();
 
+const query = new URLSearchParams(location.search);
+const holdParam = query.get("hold");
+const hold = holdParam === "1";
+const holdTools = holdParam === "tools";
+const gap = query.get("gap") === "1";
+const refuse = query.get("refuse") === "1";
+const agent = query.get("agent");
+const unstored = query.get("unstored") === "1";
+/** `?longchat=1000` (0.6.5 D6.1): seeds chat 7 with that many messages (including tool steps and
+ *  20 branches), and streams a reply with 300 saved steps via `messageSaved`. */
+const longchatCount = Math.max(0, Number(query.get("longchat") || "0") || 0);
+const longchatSteps = Math.max(1, Number(query.get("steps") || "300") || 300);
+
+function buildLongChat(endsAt: number, count: number): MessageDto[] {
+  const drafts: Draft[] = [];
+  for (let i = 0; i < count; i++) {
+    const id = 10_000 + i;
+    const mod = i % 4;
+    const branched = i > 0 && i % 50 === 0;
+    const siblingIds = branched ? [id - 10_000 + 90_000, id] : [id];
+    if (mod === 0) {
+      drafts.push({ id, role: "user", text: `Step ${Math.floor(i / 4) + 1}: check module ${i % 17}.`, siblingIds });
+    } else if (mod === 1) {
+      drafts.push({
+        id,
+        role: "assistant",
+        text: "",
+        toolCalls: [{ id: `long_call_${id}`, name: "read_file", arguments: { path: `src/mod_${i % 17}.ts` }, recovered: false }],
+        tokensPerSecond: null,
+        siblingIds,
+      });
+    } else if (mod === 2) {
+      drafts.push({
+        id,
+        role: "tool",
+        text: "",
+        toolResult: {
+          callId: `long_call_${id - 1}`,
+          name: "read_file",
+          status: "ok",
+          text: `// src/mod_${(i - 1) % 17}.ts\nexport const n = ${i};\n`,
+          imageCount: 0,
+        },
+        siblingIds,
+      });
+    } else {
+      drafts.push({
+        id,
+        role: "assistant",
+        text: `Checked module ${(i - 3) % 17} (turn ${Math.floor(i / 4) + 1}); invariants hold.`,
+        siblingIds,
+      });
+    }
+  }
+  return thread(endsAt, drafts);
+}
+
 /** The mock's own record of chat `id`, made the first time it is asked for. */
 function kept(id: number): ChatDetail {
   let detail = made.get(id);
@@ -355,7 +415,12 @@ function kept(id: number): ChatDetail {
     const build = BUILDERS[id];
     const plain = chatDetail(id);
     const summary = CHATS.find((c) => c.id === id);
-    const messages = build && summary ? build(summary.updatedAt) : plain.messages;
+    const messages =
+      longchatCount > 0 && id === 7
+        ? buildLongChat(summary?.updatedAt ?? Date.now(), longchatCount)
+        : build && summary
+          ? build(summary.updatedAt)
+          : plain.messages;
     detail = { ...plain, chat: { ...plain.chat, leafMessageId: messages[messages.length - 1]?.id ?? null }, messages };
     // [0.5.0 A7.2] The chat and each reply of it name the model of the endpoint.
     if (TOOLS_REFUSED && id === 7) {
@@ -374,6 +439,42 @@ function kept(id: number): ChatDetail {
 export function chatFor(id: number): ChatDetail {
   const detail = kept(id);
   return { ...detail, chat: { ...detail.chat }, messages: [...detail.messages] };
+}
+
+/** Updates a reply's undone flag in the preview mock so Undo -> Redo round-trips like the app. */
+export function setReplyUndone(chatId: number, firstMessageId: number, undone: boolean) {
+  const detail = kept(chatId);
+  detail.messages = detail.messages.map((m) =>
+    m.id === firstMessageId && m.changes
+      ? {
+          ...m,
+          changes: {
+            ...m.changes,
+            undone,
+            files: m.changes.files.map((f) => ({ ...f, undone })),
+          },
+        }
+      : m,
+  );
+}
+
+/** [0.6.5 D6.2] What `get_messages_after` answers: messages strictly after `afterId` on the
+ *  current path, or a `pathChanged` error if `afterId` is not on the path. */
+export function messagesAfter(id: number, afterId: number): { messages: MessageDto[]; parentSiblingIds: number[] } {
+  const detail = kept(id);
+  const idx = detail.messages.findIndex((m) => m.id === afterId);
+  if (idx === -1) {
+    throw {
+      code: "pathChanged",
+      message: "The chat's branch changed while reading new messages.",
+      nextStep: "",
+      details: "",
+    };
+  }
+  return {
+    messages: detail.messages.slice(idx + 1),
+    parentSiblingIds: [...(detail.messages[idx]?.siblingIds ?? [afterId])],
+  };
 }
 
 // ---- a reply being written ----------------------------------------------------------------------
@@ -408,12 +509,6 @@ Let it cool for an hour before you cut it.`;
 
 /** `?hold=1`: how much of `REPLY` is written before it stops and stays being written. */
 const HOLD_AT = REPLY.indexOf("## Baking day") + 40;
-const query = new URLSearchParams(location.search);
-const hold = query.get("hold") === "1";
-const gap = query.get("gap") === "1";
-const refuse = query.get("refuse") === "1";
-const agent = query.get("agent");
-const unstored = query.get("unstored") === "1";
 
 /** The reply on its way: ended by `stopReply`. */
 let writing: { stop(): void } | null = null;
@@ -526,12 +621,58 @@ const CALLS: Record<string, Call> = {
       reason: "normal",
     },
   },
+  internet: {
+    callId: "call_curl",
+    name: "run_command",
+    arguments: { command: "curl -I https://example.com", internet: true },
+    lines: ["HTTP/2 200", "content-type: text/html; charset=UTF-8"],
+    ask: {
+      id: "ask-internet",
+      callId: "call_curl",
+      server: "terminal",
+      tool: "run_command",
+      summary: "Run command: curl -I https://example.com",
+      preview: "curl -I https://example.com",
+      card: "onceOnly",
+      reason: "needsInternet",
+    },
+  },
 };
 
+/** [0.6.5 B7.1] Three consecutive tools for `?agent=many` (read, search, command). */
+const MANY_CALLS: Call[] = [
+  {
+    callId: "call_many_read",
+    name: "read_file",
+    arguments: { path: "src/lib/layout.ts" },
+    lines: ["export function useWide(): boolean { return true; }"],
+    ask: null,
+  },
+  {
+    callId: "call_many_search",
+    name: "search_files",
+    arguments: { query: "useWide" },
+    lines: ["src/components/ChatView.tsx:54:import { useWide } from '../lib/useWide';"],
+    ask: null,
+  },
+  {
+    callId: "call_many_cmd",
+    name: "run_command",
+    arguments: { command: "npm test -- src/store" },
+    lines: TEST_LOG.split("\n"),
+    ask: null,
+  },
+];
+
 /** Runs `call` for chat `chatId` as the app's agent does: started, asked (when it asks),
- *  its output, finished. With `?hold=1` it never finishes. Answers its status: "ok" or
+ *  its output, finished. With `holdHere` it never finishes. Answers its status: "ok" or
  *  "denied". */
-async function runTool(chatId: number, call: Call, send: (e: TurnStreamEvent) => void): Promise<string> {
+async function runTool(
+  chatId: number,
+  call: Call,
+  send: (e: TurnStreamEvent) => void,
+  holdHere: boolean = hold,
+): Promise<string> {
   send({ type: "toolStarted", callId: call.callId, name: call.name, arguments: call.arguments, recovered: false });
   let decision = "allowOnce";
   if (call.ask) {
@@ -552,8 +693,15 @@ async function runTool(chatId: number, call: Call, send: (e: TurnStreamEvent) =>
     output += `${line}\n`;
     send({ type: "toolProgress", callId: call.callId, text: `${line}\n` });
   }
-  if (hold) await new Promise(() => undefined);
-  const decided = decision === "allowForChat" ? "Allowed for this chat" : call.ask ? "Allowed once" : "Allowed by your settings";
+  if (holdHere) await new Promise(() => undefined);
+  const decided =
+    decision === "allowInternetOnce"
+      ? "Allowed once with internet"
+      : decision === "allowForChat"
+        ? "Allowed for this chat"
+        : call.ask
+          ? "Allowed once"
+          : "Allowed by your settings";
   send({ type: "toolFinished", callId: call.callId, name: call.name, status: "ok", text: output, decision: decided, durationMs: 1840, ui: null });
   return "ok";
 }
@@ -582,6 +730,80 @@ export function writeReply(
   const userId = text === null ? null : store({ role: "user", text });
   const send = (e: TurnStreamEvent) => channel.onmessage(e);
   send({ type: "started", userMessageId: userId });
+  // `?longchat=1000`: stream `longchatSteps` (default 300) saved tool steps via `messageSaved`.
+  if (longchatCount > 0) {
+    return (async () => {
+      let stopped = false;
+      writing = {
+        stop: () => {
+          stopped = true;
+        },
+      };
+      for (let step = 0; step < longchatSteps && !stopped; step++) {
+        const callId = `long_step_${step}`;
+        const path = `src/step_${step % 25}.ts`;
+        send({ type: "toolStarted", callId, name: "read_file", arguments: { path }, recovered: false });
+        send({
+          type: "toolFinished",
+          callId,
+          name: "read_file",
+          status: "ok",
+          text: `Checked ${path} (step ${step + 1}).`,
+          decision: "Allowed by your settings",
+          durationMs: 2,
+          ui: null,
+        });
+        const asked = store({
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: callId, name: "read_file", arguments: { path }, recovered: false }],
+          tokensPerSecond: null,
+        });
+        send({ type: "messageSaved", messageId: asked, role: "assistant" });
+        const result = store({
+          role: "tool",
+          text: "",
+          toolResult: { callId, name: "read_file", status: "ok", text: `Checked ${path}.`, imageCount: 0 },
+        });
+        send({ type: "messageSaved", messageId: result, role: "tool" });
+        if (step % 10 === 9) {
+          await new Promise<void>((r) => window.setTimeout(r, 0));
+        }
+      }
+      if (stopped) {
+        writing = null;
+        send({ type: "finished", status: "stopped", message: null });
+        return;
+      }
+      await writeText(send, store);
+    })();
+  }
+  // `?agent=many`: three tools in a row; `hold=1` holds on the last tool, `hold=tools` waits
+  // after all three finish before the reply's first word.
+  if (agent === "many") {
+    return (async () => {
+      for (let idx = 0; idx < MANY_CALLS.length; idx++) {
+        const c = MANY_CALLS[idx]!;
+        const status = await runTool(chatId, c, send, hold && idx === MANY_CALLS.length - 1);
+        const asked = store({
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: c.callId, name: c.name, arguments: c.arguments, recovered: false }],
+          tokensPerSecond: null,
+        });
+        send({ type: "messageSaved", messageId: asked, role: "assistant" });
+        const output = status === "ok" ? c.lines.join("\n") : "Denied.";
+        const result = store({
+          role: "tool",
+          text: "",
+          toolResult: { callId: c.callId, name: c.name, status, text: output, imageCount: 0 },
+        });
+        send({ type: "messageSaved", messageId: result, role: "tool" });
+      }
+      if (holdTools) await new Promise(() => undefined);
+      await writeText(send, store);
+    })();
+  }
   // `?agent=`: a tool first, stored as the reply's first step with its result.
   const call = agent ? CALLS[agent] : undefined;
   const first = call
@@ -602,7 +824,7 @@ export function writeReply(
         send({ type: "messageSaved", messageId: result, role: "tool" });
       })
     : Promise.resolve();
-  return first.then(() => writeText(send, store));
+  return first.then(() => (holdTools ? new Promise(() => undefined) : writeText(send, store)));
 }
 
 /** Writes `REPLY` in pieces through `send` and stores it with `store`; ends when it is stored. */

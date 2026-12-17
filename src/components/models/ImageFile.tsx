@@ -8,6 +8,7 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { isLoadedNow, reloadModel } from "../../store/modelChange";
 import { visiblePath } from "../FolderChip";
 import { tokenAction } from "./gated";
+import { Tip } from "../ui/Tip";
 
 /** Whether the model loads with an image file it can read (the "vision" badge). */
 export function seesImages(m: InstalledModel): boolean {
@@ -186,16 +187,16 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
           ? IMAGE_FILE_WORDS.downloadAnother
           : IMAGE_FILE_WORDS.download;
     lines.push(
-      <button
-        key="download"
-        type="button"
-        disabled={starting}
-        onClick={() => void start(offer.sizeBytes)}
-        title={visiblePath(offer.file)}
-        className={link}
-      >
-        <Download size={12} aria-hidden /> {label} ({formatBytes(offer.sizeBytes)})
-      </button>,
+      <Tip key="download" content={visiblePath(offer.file)}>
+        <button
+          type="button"
+          disabled={starting}
+          onClick={() => void start(offer.sizeBytes)}
+          className={link}
+        >
+          <Download size={12} aria-hidden /> {label} ({formatBytes(offer.sizeBytes)})
+        </button>
+      </Tip>,
     );
   } else if (wanted && offer?.kind === "noOther" && unreadable) {
     lines.push(<span key="none">{IMAGE_FILE_WORDS.noOther}</span>);

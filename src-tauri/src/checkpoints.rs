@@ -85,6 +85,94 @@ pub async fn undo_reply_changes(
     Ok(report.into())
 }
 
+/// Puts back the files undone by [`undo_reply_changes`] that are still exactly as Undo left
+/// them (0.6.5 B8.2). Refused while a reply is being written.
+#[tauri::command]
+pub async fn redo_reply_changes(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    chat_id: ChatId,
+    first_message_id: MessageId,
+) -> AppResult<UndoReportDto> {
+    crate::commands::only_main_window(window.label())?;
+    if state.generation.running_chat().is_some() {
+        return Err(AppError::bad_request(
+            "A reply is being written. Redo its file changes when it has finished.",
+        ));
+    }
+    let message = state
+        .store
+        .get_message(first_message_id)
+        .await?
+        .filter(|m| m.chat_id == chat_id)
+        .ok_or_else(|| AppError::not_found("message"))?;
+    let cp = state.checkpoints.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        cp.redo(chat_id.0, message.id.0, &tools::Disposal::Trash)
+    })
+    .await
+    .map_err(|e| AppError::bad_request(e.to_string()))?;
+    Ok(report.into())
+}
+
+/// Returns a unified diff for one text file changed by the reply starting at
+/// `first_message_id` (0.6.5 B8.4).
+#[tauri::command]
+pub async fn reply_change_diff(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    chat_id: ChatId,
+    first_message_id: MessageId,
+    path: String,
+) -> AppResult<String> {
+    crate::commands::only_main_window(window.label())?;
+    let message = state
+        .store
+        .get_message(first_message_id)
+        .await?
+        .filter(|m| m.chat_id == chat_id)
+        .ok_or_else(|| AppError::not_found("message"))?;
+    let cp = state.checkpoints.clone();
+    let diff = tokio::task::spawn_blocking(move || cp.diff(chat_id.0, message.id.0, &path))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
+    diff.map_err(|err| {
+        use tools::checkpoint::DiffError;
+        match err {
+            DiffError::NotInReply => AppError::new(
+                "diff_not_in_reply",
+                "That file was not changed in this reply.",
+                String::new(),
+                String::new(),
+            ),
+            DiffError::NoCopy => AppError::new(
+                "diff_no_copy",
+                "No copy of this file was kept, so its changes can't be shown.",
+                String::new(),
+                String::new(),
+            ),
+            DiffError::ChangedSince => AppError::new(
+                "diff_changed_since",
+                "This file changed after the reply, so its changes can't be shown.",
+                String::new(),
+                String::new(),
+            ),
+            DiffError::NotText => AppError::new(
+                "diff_not_text",
+                "This file is not text, so its changes can't be shown.",
+                String::new(),
+                String::new(),
+            ),
+            DiffError::TooLarge => AppError::new(
+                "diff_too_large",
+                "This file is too large to show its changes.",
+                String::new(),
+                String::new(),
+            ),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,9 +204,66 @@ mod tests {
     }
 
     #[test]
+    fn redo_reply_changes_is_for_the_main_window_only() {
+        assert!(include_str!("../capabilities/main.json").contains("\"allow-redo-reply-changes\""));
+        for other in [
+            include_str!("../capabilities/overlay.json"),
+            include_str!("../capabilities/indicator.json"),
+        ] {
+            assert!(!other.contains("redo-reply-changes"));
+        }
+        assert!(
+            include_str!("../commands.list")
+                .lines()
+                .any(|l| l.trim() == "redo_reply_changes")
+        );
+        assert!(include_str!("lib.rs").contains("checkpoints::redo_reply_changes,"));
+        let body = include_str!("checkpoints.rs")
+            .split_once("pub async fn redo_reply_changes(")
+            .unwrap()
+            .1;
+        let body = body.split_once('{').unwrap().1;
+        let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
+        assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
+    }
+
+    #[test]
+    fn reply_change_diff_is_for_the_main_window_only() {
+        assert!(include_str!("../capabilities/main.json").contains("\"allow-reply-change-diff\""));
+        for other in [
+            include_str!("../capabilities/overlay.json"),
+            include_str!("../capabilities/indicator.json"),
+        ] {
+            assert!(!other.contains("reply-change-diff"));
+        }
+        assert!(
+            include_str!("../commands.list")
+                .lines()
+                .any(|l| l.trim() == "reply_change_diff")
+        );
+        assert!(include_str!("lib.rs").contains("checkpoints::reply_change_diff,"));
+        let body = include_str!("checkpoints.rs")
+            .split_once("pub async fn reply_change_diff(")
+            .unwrap()
+            .1;
+        let body = body.split_once('{').unwrap().1;
+        let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
+        assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
+    }
+
+    #[test]
     fn undo_is_refused_while_a_reply_is_written() {
         let body = include_str!("checkpoints.rs")
             .split_once("pub async fn undo_reply_changes(")
+            .unwrap()
+            .1;
+        assert!(body.contains("state.generation.running_chat().is_some()"));
+    }
+
+    #[test]
+    fn redo_is_refused_while_a_reply_is_written() {
+        let body = include_str!("checkpoints.rs")
+            .split_once("pub async fn redo_reply_changes(")
             .unwrap()
             .1;
         assert!(body.contains("state.generation.running_chat().is_some()"));

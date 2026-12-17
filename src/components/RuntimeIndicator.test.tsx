@@ -184,7 +184,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
   it("has a menu with Reload, Model settings… and Unload to free memory", async () => {
     await show(status());
     // The whole line, reason included, even when a narrow header shortens it.
-    expect(screen.getByRole("button", { name: "Model menu" }).title).toBe(
+    expect(screen.getByRole("button", { name: "Model menu" }).getAttribute("data-tip")).toBe(
       "Remembers about 24,000 words (Automatic)\n/models/a.gguf",
     );
     await openMenu();
@@ -447,7 +447,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     await show(status());
     expect(text()).toContain("Used by another app");
     const button = screen.getByRole("button", { name: "Model menu" });
-    expect(button.title).toBe("Remembers about 24,000 words (Automatic)\nUsed by another app\n/models/a.gguf");
+    expect(button.getAttribute("data-tip")).toBe("Remembers about 24,000 words (Automatic)\nUsed by another app\n/models/a.gguf");
     await openMenu();
     expect(screen.getByRole("menu").textContent).toContain("Used by another app");
   });
@@ -465,7 +465,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     const path = "/models/X-\u202Efuug.Q4_K_M.gguf\u200B";
     await show(status({ modelName: "X-\u202Efuug.Q4_K_M.gguf\u200B", modelPath: path }), chat(`local:${path}`));
     const button = screen.getByRole("button", { name: "Model menu" });
-    expect(button.title).toBe("Remembers about 24,000 words (Automatic)\n/models/X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
+    expect(button.getAttribute("data-tip")).toBe("Remembers about 24,000 words (Automatic)\n/models/X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
     await openMenu();
     const menu = screen.getByRole("menu");
     expect(menu.textContent).toContain("X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B} · runs on Graphics card (Vulkan)");
@@ -499,7 +499,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     expect(line.firstElementChild?.contains(button)).toBe(true);
     expect(line.lastElementChild?.textContent).toBe("·Change");
     // The whole line stays in the tooltip and the menu.
-    expect(button.title.split("\n")[0]).toBe("Remembers about 24,000 words (Automatic)");
+    expect((button.getAttribute("data-tip") ?? "").split("\n")[0]).toBe("Remembers about 24,000 words (Automatic)");
   });
 
   // [0.3.0 C4 fix 1] The model chip beside the line has the one green dot while its model is
@@ -521,7 +521,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     await show(status({ state: "starting", progress: 0.45, loadStage: { kind: "readingModel" } }));
     const line = document.querySelector("[data-loading-line]") as HTMLElement;
     // The whole line is its tooltip.
-    expect(line.title).toBe("Loading model · Reading the model file 45%");
+    expect(line.getAttribute("data-tip")).toBe("Loading model · Reading the model file 45%");
     const piece = (name: string) => line.querySelector(`[data-loading="${name}"]`) as HTMLElement;
     expect(piece("start").textContent).toBe("Loading model");
     expect(piece("stage").textContent).toBe(" · Reading the model file");
@@ -533,7 +533,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     // Without a percentage the line ends in "…".
     cleanup();
     await show(status({ state: "starting", progress: null, loadStage: null }));
-    expect((document.querySelector("[data-loading-line]") as HTMLElement).title).toBe("Loading model…");
+    expect((document.querySelector("[data-loading-line]") as HTMLElement).getAttribute("data-tip")).toBe("Loading model…");
   });
 
   it("keeps both actions of a failed load in sight, never on a hidden line (header-layout r2)", async () => {
@@ -757,7 +757,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
       await show(status({ state: "stopped", modelPath: null, modelName: null, nCtx: null, unloadedPath }));
       const load = screen.getByRole("button", { name: "Load" });
       const line = load.parentElement as HTMLElement;
-      expect(line.getAttribute("title")).toBe(words);
+      expect(line.getAttribute("data-model-state")).toBe("unloaded");
       const shown = screen.getByText(words);
       expect(shown.className).toContain("@max-xl:hidden");
       expect((shown.nextElementSibling as HTMLElement).className).toContain("@max-xl:hidden");
@@ -898,7 +898,7 @@ describe("RuntimeIndicator: a chat whose model is not the one loaded (0.3.0)", (
     expect(text()).not.toMatch(/Remembers|24,000|Change|Settings changed/);
     expect(ipcMock.shareStatus).not.toHaveBeenCalled();
     const load = screen.getByRole("button", { name: "Load" });
-    expect((load.parentElement as HTMLElement).title).toBe("Not loaded");
+    expect((load.parentElement as HTMLElement).getAttribute("data-model-state")).toBe("unloaded");
     expect(text()).toContain("Not loaded");
     await click(load);
     await vi.waitFor(() => expect(ipcMock.loadLocalModel).toHaveBeenCalledWith("/models/b.gguf", null, true));
@@ -985,7 +985,7 @@ describe("RuntimeIndicator: a switch to this chat's model runs (0.3.0)", () => {
     useWaiting.setState({ change: null, kind: "switch", path: "/models/b.gguf" });
     await show(runtime, chat(B));
     const line = document.querySelector("[data-loading-line]") as HTMLElement;
-    expect(line.title).toBe("Loading model…");
+    expect(line.getAttribute("data-tip")).toBe("Loading model…");
     expect(line.getAttribute("data-header-state")).toBe("loading");
     expect((line.querySelector("[data-loading='start']") as HTMLElement).textContent).toBe("Loading model");
     // Nothing to click twice, and nothing of the other model.
@@ -1000,7 +1000,7 @@ describe("RuntimeIndicator: a switch to this chat's model runs (0.3.0)", () => {
       status({ modelPath: "/models/b.gguf", modelName: "b.gguf", state: "starting", progress: 0.45, loadStage: { kind: "readingModel" } }),
       chat(B),
     );
-    expect((document.querySelector("[data-loading-line]") as HTMLElement).title).toBe(
+    expect((document.querySelector("[data-loading-line]") as HTMLElement).getAttribute("data-tip")).toBe(
       "Loading model · Reading the model file 45%",
     );
   });
@@ -1094,7 +1094,7 @@ describe("RuntimeIndicator: freeing the loaded model's memory from a chat on ano
     await show(status(), chat(B));
     const load = screen.getByRole("button", { name: "Load" });
     const line = load.parentElement as HTMLElement;
-    expect(line.getAttribute("title")).toBe("Not loaded");
+    expect(line.getAttribute("data-model-state")).toBe("unloaded");
     const menu = screen.getByRole("button", { name: "Model menu" });
     expect(line.firstElementChild).toBe(menu);
     // The menu's button is the state's words; the words and the dot before Load go in the
@@ -1182,7 +1182,7 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
     // The words whole in a tooltip, where the line is cut.
     const words = screen.getByRole("status").querySelector("span") as HTMLElement;
     expect(words.textContent).toBe("Restarts when the reply ends");
-    expect(words.title).toBe("Restarts when the reply ends");
+    expect(words.getAttribute("data-tip")).toBe("Restarts when the reply ends");
     expect(classes(words)).toContain("truncate");
   });
 
@@ -1403,7 +1403,7 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     );
     btn = screen.getByRole("button", { name: "Model ready" });
     expect(btn.querySelector("[data-chip-meter='gauge']")).toBeTruthy();
-    expect(btn.title).toBe("How much it can remember: 4,000 tokens used (about 3,000 words)");
+    expect(btn.getAttribute("data-tip")).toBe("How much it can remember: 4,000 tokens used (about 3,000 words)");
     expect(btn.textContent).not.toContain("tokens");
 
     // both null -> Gauge
@@ -1503,7 +1503,7 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
     const quietEl = document.querySelector("[data-header-quiet]") as HTMLElement;
     expect(quietEl).toBeTruthy();
-    expect(quietEl.getAttribute("title")).toBe("Not loaded");
+    expect(quietEl.getAttribute("data-model-state")).toBe("unloaded");
     // Only sr-only text, no visible words.
     const srOnly = quietEl.querySelector(".sr-only");
     expect(srOnly?.textContent).toBe("Not loaded");
@@ -1523,7 +1523,7 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     });
     render(<RuntimeIndicator quiet />);
     expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(document.querySelector("[title='Not loaded']")).toBeTruthy();
+    expect(document.querySelector("[data-model-state='unloaded']")).toBeTruthy();
   });
 
   it("B3: quiet with a change waiting keeps the waiting line and its Cancel", async () => {
@@ -1567,7 +1567,7 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
       expect(cls, c).toContain(c);
     }
     expect(cls).not.toContain("underline");
-    expect(load.closest("[title='Not loaded']")).toBeTruthy();
+    expect(load.closest("[data-model-state='unloaded']")).toBeTruthy();
     await click(load);
     expect(pickModel).toHaveBeenCalledWith(B);
   });
@@ -1588,5 +1588,33 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     expect(cls).not.toContain("underline");
     const voice = screen.getByRole("button", { name: "Open Voice" });
     expect(voice.className.split(" ")).toContain("underline");
+  });
+
+  it("D3.2: shows idle unload minutes (full and short) with Load, and keeps manual unload wording", async () => {
+    const idleRt = status({
+      state: "stopped",
+      modelPath: null,
+      modelName: null,
+      unloadedPath: "/models/a.gguf",
+      unloadReason: { kind: "idle", minutes: 15 },
+    });
+    useApp.setState({ runtime: idleRt, detail: chat("local:/models/a.gguf"), modelOptions: [] });
+    render(<RuntimeIndicator />);
+    expect(screen.getByText("Unloaded: not used for 15 minutes")).toBeTruthy();
+    expect(screen.getByText("Unloaded · 15 min")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+    cleanup();
+
+    const userRt = status({
+      state: "stopped",
+      modelPath: null,
+      modelName: null,
+      unloadedPath: "/models/a.gguf",
+      unloadReason: { kind: "user" },
+    });
+    useApp.setState({ runtime: userRt, detail: chat("local:/models/a.gguf"), modelOptions: [] });
+    render(<RuntimeIndicator />);
+    expect(screen.getByText("Unloaded to free memory")).toBeTruthy();
+    expect(screen.queryByText(/not used for/)).toBeNull();
   });
 });

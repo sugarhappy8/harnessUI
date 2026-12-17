@@ -32,6 +32,8 @@ pub mod sd;
 pub mod voice;
 // 0.4.0 speaking instead of typing: the catalog's speech-to-text models.
 pub mod dictate;
+// 0.6.5 Ask my folder (C1.4b): the catalog's local embedding and reranker models.
+pub mod embed;
 pub use gguf::{TensorEntry, TensorShape, read_tensor_shapes, read_tensor_table};
 pub use layers::{LayerSize, LayerSizes};
 // 0.0.7 P1: the conversation memory as llama.cpp allocates it, layer by layer.

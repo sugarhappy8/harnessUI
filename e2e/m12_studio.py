@@ -640,8 +640,13 @@ def c_save_delete(c, notes):
     assert sorted(p.name for p in folder.iterdir()) == ["waves.mp4"], list(folder.iterdir())
     pointer_click_found(
         s,
-        "return [...document.querySelectorAll('[role=dialog] button')].find(b => b.innerText.trim() === 'Delete') || null;",
-        what="Delete",
+        "return document.querySelector('[role=dialog] button[aria-label=\"More actions\"]') || null;",
+        what="More actions",
+    )
+    pointer_click_found(
+        s,
+        "return [...document.querySelectorAll('[role=menuitem]')].find(m => m.innerText.trim() === 'Delete') || null;",
+        what="Delete in More actions",
     )
     pointer_click_found(
         s,

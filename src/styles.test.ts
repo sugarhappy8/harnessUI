@@ -320,4 +320,17 @@ describe("no fixed px font sizes (0.5.0 E1.2)", () => {
     expect(badPx, "fixed px font sizes").toEqual([]);
     expect(tooSmall, "font sizes smaller than 0.75rem").toEqual([]);
   });
+
+  it("B7: sets success, warning and danger status words on the card's surface at 4.5:1 or more", () => {
+    for (const [theme, decls] of [
+      ["light", LIGHT],
+      ["dark", DARK],
+      ["dark by system", DARK_BY_SYSTEM],
+    ] as const) {
+      const surface = rgb(token(decls, "surface"));
+      for (const name of ["success", "warning", "danger"]) {
+        expect(ratio(rgb(token(decls, name)), surface), `${theme} --${name} on --surface`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
 });

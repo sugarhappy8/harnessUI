@@ -4,6 +4,8 @@ import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import * as api from "./sources/api";
 import type { SearchProvider, SearchSettings as Settings, TestSearch } from "./sources/types";
+import { SelectField } from "./ui/SelectField";
+import { SwitchField } from "./ui/SwitchField";
 
 const PROVIDERS: { id: SearchProvider; name: string; about: string }[] = [
   { id: "duckduckgo", name: "DuckDuckGo", about: "No account and no key needed." },
@@ -139,11 +141,6 @@ export function SearchSettings() {
   const unsaved = provider !== settings.provider;
   return (
     <div className="space-y-4 text-sm">
-      <h2 className="text-lg font-medium">Search</h2>
-      <p className="text-fg-muted">
-        When the model searches the web, the search is sent to the service chosen here, and the pages it finds are
-        then fetched from their own sites. Every search asks for your approval first, like other tools.
-      </p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
       <section className="space-y-2">
@@ -166,6 +163,10 @@ export function SearchSettings() {
             </button>
           ))}
         </div>
+        <p className="text-xs text-fg-muted">
+          When the model searches the web, the search is sent to the service chosen here, and the pages it finds are
+          then fetched from their own sites. Every search asks for your approval first, like other tools.
+        </p>
         {provider === "brave" && (
           <KeyField provider="brave" name="Brave Search" isSet={settings.braveKeySet} onChanged={apply} onError={setError} />
         )}
@@ -208,42 +209,29 @@ export function SearchSettings() {
 
       <section className="space-y-2">
         <h3 className="font-medium">Reading pages</h3>
-        <label className="flex items-center gap-2">
-          <span>Pages read per search</span>
-          <select
-            aria-label="Pages read per search"
-            value={settings.pages}
-            onChange={(e) => save({ pages: Number(e.target.value) })}
-            className="rounded-md border border-border bg-bg px-2 py-1"
-          >
-            {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <option key={n} value={n}>
-                {n === 0 ? "None (summaries only)" : n}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="max-w-xs">
+          <SelectField
+            label="Pages read per search"
+            value={String(settings.pages)}
+            options={[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+              value: String(n),
+              label: n === 0 ? "None (summaries only)" : String(n),
+            }))}
+            onChange={(v) => save({ pages: Number(v) })}
+          />
+        </div>
         <p className="text-xs text-fg-muted">
           Pages are never read from this computer or your local network, whatever a search result or a redirect points to.
         </p>
       </section>
 
       <section className="space-y-1">
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={settings.versionMatching}
-            onChange={(e) => save({ versionMatching: e.target.checked })}
-          />
-          <span>Match results to the library versions this project uses</span>
-        </label>
-        <p className="pl-6 text-xs text-fg-muted">
-          The versions are read from the project files in the chat&apos;s working folder (package.json, Cargo.toml,
-          pyproject.toml, requirements.txt, go.mod). When a question is about one of those libraries, its version is
-          added to the search, and its package index (npm, PyPI or crates.io) is asked once where its documentation
-          is. Official documentation is listed first either way.
-        </p>
+        <SwitchField
+          label="Match results to the library versions this project uses"
+          description="The versions are read from the project files in the chat's working folder (package.json, Cargo.toml, pyproject.toml, requirements.txt, go.mod). When a question is about one of those libraries, its version is added to the search, and its package index (npm, PyPI or crates.io) is asked once where its documentation is. Official documentation is listed first either way."
+          checked={settings.versionMatching}
+          onChange={(checked) => save({ versionMatching: checked })}
+        />
       </section>
 
       <section className="space-y-2">

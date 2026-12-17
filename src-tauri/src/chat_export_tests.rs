@@ -106,6 +106,7 @@ fn web_source(url: &str, title: &str, site: &str) -> NewSource {
         official: false,
         version_note: None,
         fetched_at: None,
+        ..NewSource::default()
     }
 }
 

@@ -14,6 +14,12 @@ pub enum Risk {
     Normal,
     /// Always shows a card with Allow once / Deny only.
     AlwaysAsk,
+    /// [0.6.5 E3.8a] A confined terminal command that wants internet access: always shows
+    /// a once-only internet card in Ask first and Allow all (never covered by grants).
+    NeedsInternet,
+    /// [0.6.5 E3.8a] Set only by the agent turn runner after the user answered
+    /// `AllowInternetOnce` on a `NeedsInternet` card; never trusted from a describer.
+    InternetAllowed,
 }
 
 /// What a grant for this chat is keyed on (the "covers" column of 13.3).
@@ -113,6 +119,11 @@ pub enum Scope {
         origin: String,
         folder: String,
     },
+    /// Searching or reading passages from the user's local library (0.6.5 C1.6:
+    /// `search_library` and `read_passage`). One grant covers both for this chat.
+    /// Read-only and non-network, so Allow all runs it without a card while Ask first
+    /// asks once; its results still count as outside content for later outbound actions.
+    Library,
 }
 
 impl Scope {
@@ -226,6 +237,8 @@ pub enum AskReason {
     /// The chat is in Allow all and this is one of the actions that still ask
     /// ([`Action::keep_asking`] says which kind).
     StillAsksInAllowAll,
+    /// [0.6.5 E3.8a] Confined terminal command wants internet access; always once-only.
+    NeedsInternet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,6 +318,15 @@ pub fn evaluate(action: &Action, turn: &TurnContext, grants: &dyn Grants) -> Dec
     // and the owner's rule for Full access is that nothing asks.
     if turn.full_access {
         return Decision::AllowedByFullAccess;
+    }
+    // [0.6.5 E3.8a] Confined terminal commands wanting the internet always ask with a
+    // once-only internet card in Ask first and Allow all; grants never cover the internet.
+    // A stray InternetAllowed from a describer is treated identically.
+    if matches!(action.risk, Risk::NeedsInternet | Risk::InternetAllowed) {
+        return Decision::Ask {
+            card: CardKind::OnceOnly,
+            reason: AskReason::NeedsInternet,
+        };
     }
     // A task for a coding app always asks with Allow once / Deny in Ask first and Allow all,
     // whatever the describer said (D11).
@@ -1379,6 +1401,87 @@ mod tests {
         assert_eq!(
             serde_json::to_value(scope("https://a.example", "/p")).unwrap(),
             serde_json::json!({"type": "siteCapture", "origin": "https://a.example", "folder": "/p"})
+        );
+    }
+
+    #[test]
+    fn library_scope_asks_once_and_runs_in_allow_all() {
+        let lib = Action {
+            server: "library".into(),
+            tool: "search_library".into(),
+            ..action(Scope::Library, Risk::Normal, true, false)
+        };
+        let none: BTreeSet<Scope> = BTreeSet::new();
+        let granted: BTreeSet<Scope> = BTreeSet::from([Scope::Library]);
+        assert_eq!(
+            evaluate(&lib, &ready(), &none),
+            Decision::Ask {
+                card: CardKind::Grantable,
+                reason: AskReason::Normal
+            }
+        );
+        assert_eq!(evaluate(&lib, &ready(), &granted), Decision::AllowedByGrant);
+        // Allow all runs library without asking, even after earlier outside content.
+        let allow_all = TurnContext {
+            allow_all: true,
+            untrusted_in_turn: true,
+            ..ready()
+        };
+        assert_eq!(evaluate(&lib, &allow_all, &none), Decision::AllowedByMode);
+        let full = TurnContext {
+            full_access: true,
+            ..ready()
+        };
+        assert_eq!(evaluate(&lib, &full, &none), Decision::AllowedByFullAccess);
+        assert_eq!(
+            serde_json::to_value(Scope::Library).unwrap(),
+            serde_json::json!({"type": "library"})
+        );
+    }
+
+    #[test]
+    fn needs_internet_asks_once_only_in_ask_and_allow_all_and_never_by_grant() {
+        let scope = Scope::Command {
+            program: "/usr/bin/curl".into(),
+            args: vec!["https://example.com".into()],
+            cwd: "/p".into(),
+        };
+        let granted: BTreeSet<Scope> = BTreeSet::from([scope.clone()]);
+        for risk in [Risk::NeedsInternet, Risk::InternetAllowed] {
+            let act = action(scope.clone(), risk, false, true);
+            // Ask first, even with a grant for the exact command: always once-only NeedsInternet.
+            assert_eq!(
+                evaluate(&act, &ready(), &granted),
+                Decision::Ask {
+                    card: CardKind::OnceOnly,
+                    reason: AskReason::NeedsInternet,
+                }
+            );
+            // Allow all: also once-only NeedsInternet.
+            let allow_all = TurnContext {
+                allow_all: true,
+                ..ready()
+            };
+            assert_eq!(
+                evaluate(&act, &allow_all, &granted),
+                Decision::Ask {
+                    card: CardKind::OnceOnly,
+                    reason: AskReason::NeedsInternet,
+                }
+            );
+            // Full access: allowed without asking.
+            let full = TurnContext {
+                full_access: true,
+                ..ready()
+            };
+            assert_eq!(
+                evaluate(&act, &full, &granted),
+                Decision::AllowedByFullAccess
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(AskReason::NeedsInternet).unwrap(),
+            serde_json::json!("needsInternet")
         );
     }
 }

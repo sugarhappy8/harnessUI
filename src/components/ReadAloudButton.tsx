@@ -5,6 +5,7 @@ import { LIVE, openVoice, openVoiceForModel, readState, retryLive, useReadAloud,
 import { processorNote, useVoice } from "../store/voice";
 import { ErrorBanner } from "./ErrorBanner";
 import { ICON_BUTTON } from "./studio/styles";
+import { Tip } from "./ui/Tip";
 
 // Read aloud in the chat (0.3.0 Task W4, design 6.6): the speaker button after Copy on a finished
 // reply, and what is said under the reply about it (store/readAloud.ts does the reading). The
@@ -43,20 +44,21 @@ export function ReadAloudButton(props: { messageId: number; text: string; classN
   const state = useReadAloud((s) => readState(s, props.messageId));
   const reading = state === "loading" || state === "playing";
   return (
-    <button
-      type="button"
-      aria-label={label(state)}
-      title={label(state)}
-      data-read-aloud={state}
-      onClick={() => {
-        const store = useReadAloud.getState();
-        if (reading) store.stop();
-        else store.play(props.messageId, props.text);
-      }}
-      className={props.className}
-    >
-      <Icon state={state} />
-    </button>
+    <Tip content={label(state)}>
+      <button
+        type="button"
+        aria-label={label(state)}
+        data-read-aloud={state}
+        onClick={() => {
+          const store = useReadAloud.getState();
+          if (reading) store.stop();
+          else store.play(props.messageId, props.text);
+        }}
+        className={props.className}
+      >
+        <Icon state={state} />
+      </button>
+    </Tip>
   );
 }
 
@@ -135,16 +137,17 @@ export function LiveReadAloud(props: { ended?: boolean }) {
     <div data-read-aloud-live className="mb-3">
       {state !== "error" && (
         <div className="flex items-center gap-1.5 text-meta">
-          <button
-            type="button"
-            aria-label={label(state)}
-            title={label(state)}
-            data-read-aloud={state}
-            onClick={() => useReadAloud.getState().stop()}
-            className={ICON_BUTTON}
-          >
-            <Icon state={state} />
-          </button>
+          <Tip content={label(state)}>
+            <button
+              type="button"
+              aria-label={label(state)}
+              data-read-aloud={state}
+              onClick={() => useReadAloud.getState().stop()}
+              className={ICON_BUTTON}
+            >
+              <Icon state={state} />
+            </button>
+          </Tip>
           <span aria-hidden>{label(state)}</span>
         </div>
       )}

@@ -9,11 +9,14 @@ import {
   CHAT_WORDS,
   COMPOSER_WORDS,
   EXPORT_WORDS,
+  IDLE_UNLOAD_WORDS,
+  PROJECT_WORDS,
   THINKING_HEADER,
   retryCanWork,
   switchWaitingReason,
 } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
+import { useProjects } from "../store/projects";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
@@ -31,6 +34,7 @@ import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ExportChatDialog } from "./ExportChatDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
+import { ToolGroup } from "./ToolGroup";
 import { ToolsPanel } from "./ToolsPanel";
 import { ApprovalModeMenu } from "./AllowAllButton";
 import { FolderChip, visiblePath } from "./FolderChip";
@@ -54,6 +58,7 @@ import { HeaderMoreMenu, MORE_MENU_ITEM, THINKING_MENU_OPTIONS } from "./HeaderM
 import { CHAT_COLUMN } from "./chatStyles";
 import { setThinkingLevel, thinkingLevelWord, thinkingMenuKey } from "./chatThinking";
 import { toolsJustRun, waitLine } from "../lib/waitWords";
+import { drawsMessage, stepPart, toolRuns } from "../lib/toolGroups";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
@@ -94,7 +99,11 @@ const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }
       {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
       <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
       {name !== null && (
-        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(fileTitle ?? name)}>
+        <bdi
+          dir="ltr"
+          className="truncate text-meta"
+          title={visiblePath(fileTitle ?? name)} // title: shows the whole cut-off name
+        >
           {visiblePath(name)}
         </bdi>
       )}
@@ -184,35 +193,45 @@ export function contextMeterTitle(used: number, nCtx: number | null): string {
 /** How much of the context window the last request filled. */
 export function ContextMeter(props: { used: number; nCtx: number | null }) {
   if (!props.nCtx) {
+    const tip = contextMeterTitle(props.used, null);
     return (
-      <span
-        className="shrink-0 text-xs whitespace-nowrap text-fg-muted tabular-nums"
-        title={contextMeterTitle(props.used, null)}
-      >
-        {props.used.toLocaleString()} tokens
-      </span>
+      <Tip content={tip}>
+        <span
+          data-context-meter
+          tabIndex={0}
+          aria-label={tip}
+          className={`shrink-0 rounded-sm text-xs whitespace-nowrap text-fg-muted tabular-nums ${FOCUS_RING}`}
+        >
+          {props.used.toLocaleString()} tokens
+        </span>
+      </Tip>
     );
   }
   const pct = Math.min(100, Math.round((props.used / props.nCtx) * 100));
   const tone = pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent";
+  const tip = contextMeterTitle(props.used, props.nCtx);
   return (
-    <span
-      className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap text-fg-muted tabular-nums"
-      title={contextMeterTitle(props.used, props.nCtx)}
-    >
-      <span className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-        <span className={"block h-full rounded-full transition-[width] duration-500 " + tone} style={{ width: `${pct}%` }} />
+    <Tip content={tip}>
+      <span
+        data-context-meter
+        tabIndex={0}
+        aria-label={tip}
+        className={`flex shrink-0 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted tabular-nums ${FOCUS_RING}`}
+      >
+        <span className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+          <span className={"block h-full rounded-full transition-[width] duration-500 " + tone} style={{ width: `${pct}%` }} />
+        </span>
+        {/* [0.0.6 header-layout] By the header's width: every number from @6xl (a window from
+            about 1,430 pixels), the share in a middle header, the bar alone in the narrowest. The
+            tooltip always has them all, in tokens and words. */}
+        <span className="hidden @6xl:inline" data-meter="full">
+          {formatCount(props.used)} / {formatCount(props.nCtx)} tokens ({pct}%)
+        </span>
+        <span className="hidden @md:inline @6xl:hidden" data-meter="short">
+          {pct}%
+        </span>
       </span>
-      {/* [0.0.6 header-layout] By the header's width: every number from @6xl (a window from
-          about 1,430 pixels), the share in a middle header, the bar alone in the narrowest. The
-          tooltip always has them all, in tokens and words. */}
-      <span className="hidden @6xl:inline" data-meter="full">
-        {formatCount(props.used)} / {formatCount(props.nCtx)} tokens ({pct}%)
-      </span>
-      <span className="hidden @md:inline @6xl:hidden" data-meter="short">
-        {pct}%
-      </span>
-    </span>
+    </Tip>
   );
 }
 
@@ -298,6 +317,7 @@ export function ChatView(
     stoppedTurns,
     continueTurn,
     dismissStoppedTurn,
+    pickModel,
   } = useApp();
   // A change of what is loaded that waits, and the model a switch loads while its call runs.
   const waiting = useWaiting((s) => s.change);
@@ -305,6 +325,20 @@ export function ChatView(
   const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const projects = useProjects((s) => s.projects);
+  const activeProject =
+    detail?.chat.projectId != null ? (projects.find((p) => p.id === detail.chat.projectId) ?? null) : null;
+  // [0.6.5 B14.2] Composer's "+" menu and "/" list open the instructions dialog via this event.
+  useEffect(() => {
+    const onOpenInstructions = (event: Event) => {
+      const targetId = (event as CustomEvent<unknown>).detail;
+      if (detail && (targetId === detail.chat.id || targetId == null)) {
+        setPromptOpen(true);
+      }
+    };
+    window.addEventListener("app:open-chat-instructions", onOpenInstructions);
+    return () => window.removeEventListener("app:open-chat-instructions", onOpenInstructions);
+  }, [detail]);
   // [0.3.0 W4] Reading aloud follows the chat: the reply being written, with *Read replies
   // aloud* on, and what stops reading (a new send, Stop, another chat, leaving the chat).
   useEffect(() => followReplies(), []);
@@ -483,6 +517,14 @@ export function ChatView(
   // [0.5.0 B3.1] Shared show predicate: while ModelGate shows above the box, the header goes quiet,
   // the box asks to load a model, and Load it takes the single main button slot (B3.4).
   const gate = detail !== null && gateShows(modelRef, runtime, cantOpen, switching);
+  // [0.6.5 D3.2b] After an idle unload, the composer stays open; Send reloads the model first.
+  const idleUnloaded =
+    localPath !== null &&
+    runtime?.state === "stopped" &&
+    runtime.unloadedPath !== null &&
+    runtime.unloadReason?.kind === "idle" &&
+    !cantOpen &&
+    !switching;
   let disabledReason: string | null = null;
   // [0.4.0 A3] A model that is loading holds Send back instead of refusing it: the message
   // waits in the box and goes out when the model is ready (Composer).
@@ -510,6 +552,8 @@ export function ChatView(
   } else if (gate) {
     disabledReason = CHAT_WORDS.loadToContinue;
     talkChatFix = otherModel || runtime?.unloadedPath ? "load" : "chooseOrLoad";
+  } else if (idleUnloaded) {
+    talkChatFix = "load";
   } else if (modelRef.startsWith("local:") && runtime?.state === "starting") holdReason = STILL_LOADING;
   // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
   // own, else what the header offers (RuntimeIndicator: no Try again when it cannot work).
@@ -693,6 +737,59 @@ export function ChatView(
     </Tip>
   );
 
+  const projectLink = activeProject && (
+    <Tip content={PROJECT_WORDS.editProject}>
+      <button
+        type="button"
+        data-project-link={activeProject.id}
+        onClick={() => useProjects.getState().openEditDialog(activeProject.id)}
+        className={`${HEADER_CONTROL} max-w-[10rem] px-2 text-xs text-fg-muted hover:text-fg`}
+      >
+        <span className="truncate">{visiblePath(activeProject.name)}</span>
+        <span aria-hidden>›</span>
+      </button>
+    </Tip>
+  );
+
+  // [0.6.5 B7.1] Group 2+ consecutive tool calls with no drawn message between them under one row.
+  const waitingIds = new Set(chatApprovals.map((a) => a.callId));
+  const trailingLiveTools = live
+    ? live.tools.filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
+    : [];
+  const runs = toolRuns(
+    shown,
+    trailingLiveTools.map((t) => t.callId),
+  );
+  const allCalls = new Map<string, ToolCallView>();
+  for (const m of shown) {
+    for (const c of m.toolCalls) {
+      const r = results.get(c.id);
+      const liveTool = live?.tools.find((t) => t.callId === c.id);
+      allCalls.set(
+        c.id,
+        liveTool ?? {
+          callId: c.id,
+          name: c.name,
+          arguments: c.arguments,
+          recovered: c.recovered,
+          // [0.0.7 P6] Running only while its own turn runs, in this chat.
+          status: r?.status ?? (busyHere && m.id > lastUserId ? "running" : "cancelled"),
+          text: r?.text ?? "",
+        },
+      );
+    }
+  }
+  for (const t of trailingLiveTools) {
+    allCalls.set(t.callId, t);
+  }
+  const groupedLiveIds = new Set<string>();
+  for (const run of runs) {
+    if (run.firstMessageId !== null) {
+      for (const id of run.callIds) groupedLiveIds.add(id);
+    }
+  }
+  const liveOnlyRun = runs.find((r) => r.firstMessageId === null) ?? null;
+
   return (
     <main className="studio-page flex min-w-0 flex-1 flex-col">
       {!wide ? (
@@ -702,6 +799,7 @@ export function ChatView(
           className="glass @container z-10 flex flex-wrap items-center gap-1 border-b border-border px-3 py-2"
         >
           {showChatsButton}
+          {projectLink}
           {detail ? (
             <>
               {/* [0.5.0 B1.1] Reserve room for ModelPicker (min 9.75rem) plus the compact status
@@ -810,6 +908,7 @@ export function ChatView(
             data-model-line
             className="flex items-center gap-x-1.5 gap-y-1 has-[[data-lines-below]]:items-start @max-[22.25rem]:flex-wrap @2xl:col-start-1 @2xl:row-start-1"
           >
+            {projectLink}
             <ModelPicker />
             <CloudMark host={detail?.chat.cloudHost} />
             <ComputerChip computer={detail?.chat.computer} />
@@ -851,7 +950,6 @@ export function ChatView(
                   <button
                     type="button"
                     aria-label={thinkingLabel}
-                    title={thinkingLabel}
                     className={THINKING_BUTTON}
                   >
                     <Brain size={15} aria-hidden />
@@ -954,13 +1052,7 @@ export function ChatView(
                   {CHAT_WORDS.carriedNote(m.carriedFrom)}
                 </p>
               )}
-              {m.carriedFrom == null &&
-                (m.text ||
-                  m.reasoning ||
-                  m.role === "user" ||
-                  m.error ||
-                  m.toolCalls.length === 0 ||
-                  m.siblingIds.length > 1) && (
+              {drawsMessage(m) && (
                 <MessageItem
                   message={m}
                   isLastAssistant={m.id === lastAssistantId}
@@ -984,30 +1076,39 @@ export function ChatView(
                   }
                 />
               )}
-              {m.toolCalls.map((c) => {
-                const r = results.get(c.id);
-                const liveTool = live?.tools.find((t) => t.callId === c.id);
-                const waiting = chatApprovals.some((a) => a.callId === c.id);
-                const stored: ToolCallView = liveTool ?? {
-                  callId: c.id,
-                  name: c.name,
-                  arguments: c.arguments,
-                  recovered: c.recovered,
-                  // [0.0.7 P6] Running only while its own turn runs, in this chat.
-                  status: r?.status ?? (busyHere && m.id > lastUserId ? "running" : "cancelled"),
-                  text: r?.text ?? "",
-                };
-                // [0.6.0 B9.1] While an approval card is open for this call, hide the waiting tool
-                // card so the action shows once; once answered, its status moves on and it returns.
-                // Keep `run_subagent` visible in "waiting" status: the approval card is for one of
-                // the helper's inner actions, not `run_subagent` itself, and the card carries its
-                // live progress line.
-                if (waiting && stored.status === "running") {
-                  if (stored.name !== "run_subagent") return null;
-                  return <ToolCallCard key={c.id} call={{ ...stored, status: "waiting" }} />;
+              {(() => {
+                const part = stepPart(runs, m);
+                if (part.kind === "inRun") return null;
+                if (part.kind === "start") {
+                  const groupCalls = part.run.callIds
+                    .map((id) => allCalls.get(id))
+                    .filter((c): c is ToolCallView => c !== undefined);
+                  const groupRunning = groupCalls.some((c) => c.status === "running" || c.status === "waiting");
+                  return (
+                    <ToolGroup
+                      key={part.run.callIds[0]}
+                      calls={groupCalls}
+                      running={groupRunning}
+                      waitingIds={waitingIds}
+                    />
+                  );
                 }
-                return <ToolCallCard key={c.id} call={stored} />;
-              })}
+                return m.toolCalls.map((c) => {
+                  const stored = allCalls.get(c.id);
+                  if (!stored) return null;
+                  const waiting = waitingIds.has(c.id);
+                  // [0.6.0 B9.1] While an approval card is open for this call, hide the waiting tool
+                  // card so the action shows once; once answered, its status moves on and it returns.
+                  // Keep `run_subagent` visible in "waiting" status: the approval card is for one of
+                  // the helper's inner actions, not `run_subagent` itself, and the card carries its
+                  // live progress line.
+                  if (waiting && stored.status === "running") {
+                    if (stored.name !== "run_subagent") return null;
+                    return <ToolCallCard key={c.id} call={{ ...stored, status: "waiting" }} />;
+                  }
+                  return <ToolCallCard key={c.id} call={stored} />;
+                });
+              })()}
               {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
                 <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
               )}
@@ -1019,14 +1120,31 @@ export function ChatView(
             // when the reply is stored.
             <div className={"enter-fade space-y-2 py-[3px]" + (liveContinues ? CONTINUES : "")}>
               {!liveContinues && <ReplyAuthor modelRef={null} />}
-              {live.tools
-                .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
-                .map((t) => {
-                  // [0.6.0 B9.1] Same rule for live tool calls waiting on an open approval card.
-                  const waiting = t.status === "running" && chatApprovals.some((a) => a.callId === t.callId);
-                  if (waiting && t.name !== "run_subagent") return null;
-                  return <ToolCallCard key={t.callId} call={waiting ? { ...t, status: "waiting" } : t} />;
-                })}
+              {liveOnlyRun ? (
+                (() => {
+                  const groupCalls = liveOnlyRun.callIds
+                    .map((id) => allCalls.get(id))
+                    .filter((c): c is ToolCallView => c !== undefined);
+                  const groupRunning = groupCalls.some((c) => c.status === "running" || c.status === "waiting");
+                  return (
+                    <ToolGroup
+                      key={liveOnlyRun.callIds[0]}
+                      calls={groupCalls}
+                      running={groupRunning}
+                      waitingIds={waitingIds}
+                    />
+                  );
+                })()
+              ) : (
+                trailingLiveTools
+                  .filter((t) => !groupedLiveIds.has(t.callId))
+                  .map((t) => {
+                    // [0.6.0 B9.1] Same rule for live tool calls waiting on an open approval card.
+                    const waiting = t.status === "running" && waitingIds.has(t.callId);
+                    if (waiting && t.name !== "run_subagent") return null;
+                    return <ToolCallCard key={t.callId} call={waiting ? { ...t, status: "waiting" } : t} />;
+                  })
+              )}
               {live.reasoning && (
                 // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
                 <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
@@ -1098,20 +1216,26 @@ export function ChatView(
             </div>
           )}
           {chatApprovals.map((a) => (
-            <ApprovalCard key={a.id} request={a} onDecide={(d, note) => void decideApproval(a.id, d, note)} />
+            <ApprovalCard
+              key={a.id}
+              request={a}
+              cloudHost={detail?.chat.cloudHost ?? null}
+              onDecide={(d, note) => void decideApproval(a.id, d, note)}
+            />
           ))}
         </div>
       </div>
         {!pinned && isList && (
-          <button
-            type="button"
-            onClick={() => toBottom(true)}
-            aria-label="Jump to the latest message"
-            title="Jump to the latest message"
-            className={`enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg ${FOCUS_RING}`}
-          >
-            <ArrowDown size={16} aria-hidden />
-          </button>
+          <Tip content="Jump to the latest message">
+            <button
+              type="button"
+              onClick={() => toBottom(true)}
+              aria-label="Jump to the latest message"
+              className={`enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg ${FOCUS_RING}`}
+            >
+              <ArrowDown size={16} aria-hidden />
+            </button>
+          </Tip>
         )}
       </div>
       {/* [WW2 R2-18] A reply that waits for an answer is said here, politely, without moving
@@ -1202,9 +1326,13 @@ export function ChatView(
         disabledReason={disabledReason}
         holdReason={holdReason}
         talkChatFix={talkChatFix}
+        idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
+        onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
         picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
-        onSend={(t, images, documents, mentions) => send(t, undefined, images, documents, mentions)}
+        onSend={(t, images, documents, mentions, mcpItems) =>
+          send(t, undefined, images, documents, mentions, undefined, mcpItems)
+        }
         onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
       />
       <SystemPromptDialog

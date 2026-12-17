@@ -385,3 +385,25 @@ fn a_run_saved_before_failed_commands_loads() {
     assert_eq!(saved["tasks"][0]["failedCommands"], 0);
     assert_eq!(saved["totals"]["failedCommands"], 0);
 }
+
+#[test]
+fn a_benchmark_run_gives_its_terminal_the_benchmark_rule_and_its_own_temp_folder() {
+    let base = tools::TerminalConfig::default();
+    let temp = Workspace::create_temp().unwrap();
+    let cfg = benchmark_terminal(&base, temp.path());
+    assert_eq!(
+        cfg.confinement,
+        tools::TerminalConfinement::Benchmark {
+            temp_dir: temp.path().to_path_buf(),
+        }
+    );
+    assert_eq!(
+        cfg.base_env.get("TMPDIR").map(String::as_str),
+        Some(temp.path().to_string_lossy().as_ref())
+    );
+    let name = temp.path().file_name().unwrap().to_string_lossy();
+    assert!(
+        name.starts_with(crate::evals::workspace::TMP_PREFIX),
+        "{name}"
+    );
+}

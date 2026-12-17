@@ -19,12 +19,25 @@ use serde::{Deserialize, Serialize};
 use crate::Store;
 use crate::chats::ensure_chat;
 use crate::error::StoreError;
-use crate::ids::{ChatId, now_ms};
+use crate::ids::{ChatId, ProjectId, now_ms};
+use crate::projects::ensure_project;
 
-/// The most pins that may apply to one chat: its own and those for every chat together.
+/// The most pins that may apply to one chat: every-chat, its project's, and its own together.
 pub const MAX_PINS_PER_CHAT: usize = 20;
 /// The most characters one pin may have.
 pub const MAX_PIN_CHARS: usize = 1_000;
+
+/// Which chats a pinned instruction applies to (0.6.5 C3.2b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PinScope {
+    /// Only one chat.
+    Chat,
+    /// Every chat in one project.
+    Project,
+    /// Every chat.
+    EveryChat,
+}
 
 /// A row of `pinned_instructions`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,8 +45,10 @@ pub const MAX_PIN_CHARS: usize = 1_000;
 pub struct Pin {
     /// Row id.
     pub id: i64,
-    /// The chat it is pinned for. `None`: every chat.
+    /// The chat it is pinned for, if chat-scoped.
     pub chat_id: Option<ChatId>,
+    /// The project it is pinned for, if project-scoped.
+    pub project_id: Option<ProjectId>,
     /// The instruction, as the user wrote it ([`clean_pin_text`]).
     pub text: String,
     /// Where it stands among the pins of the same kind, lowest first.
@@ -43,9 +58,20 @@ pub struct Pin {
 }
 
 impl Pin {
-    /// True for a pin that applies to every chat.
+    /// True for a pin that applies to every chat (neither chat-scoped nor project-scoped).
     pub fn for_every_chat(&self) -> bool {
-        self.chat_id.is_none()
+        self.chat_id.is_none() && self.project_id.is_none()
+    }
+
+    /// Which scope this pin belongs to.
+    pub fn scope(&self) -> PinScope {
+        if self.chat_id.is_some() {
+            PinScope::Chat
+        } else if self.project_id.is_some() {
+            PinScope::Project
+        } else {
+            PinScope::EveryChat
+        }
     }
 }
 
@@ -107,15 +133,16 @@ fn checked_text(text: &str) -> Result<String, StoreError> {
     Ok(text)
 }
 
-const COLUMNS: &str = "id, chat_id, text, position, created_at";
+const COLUMNS: &str = "id, chat_id, project_id, text, position, created_at";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Pin> {
     Ok(Pin {
         id: r.get(0)?,
         chat_id: r.get(1)?,
-        text: r.get(2)?,
-        position: r.get(3)?,
-        created_at: r.get(4)?,
+        project_id: r.get(2)?,
+        text: r.get(3)?,
+        position: r.get(4)?,
+        created_at: r.get(5)?,
     })
 }
 
@@ -124,58 +151,159 @@ fn get(conn: &Connection, id: i64) -> Result<Option<Pin>, StoreError> {
     Ok(conn.query_row(&sql, [id], from_row).optional()?)
 }
 
-/// The pin `id`, if it applies to `chat`: one of the chat's own or one for every chat.
-/// Another chat's pin is "not found", exactly like one that does not exist.
+/// Returns the project a chat belongs to, or `NotFound` if the chat does not exist.
+fn chat_project(conn: &Connection, chat: ChatId) -> Result<Option<ProjectId>, StoreError> {
+    conn.query_row("SELECT project_id FROM chats WHERE id = ?1", [chat], |r| {
+        r.get(0)
+    })
+    .optional()?
+    .ok_or_else(|| StoreError::not_found("chat", chat.0))
+}
+
+/// The pin `id`, if it applies to `chat`: for every chat, for `chat`'s project, or `chat`'s
+/// own. Another chat's or another project's pin is "not found", exactly like one that does
+/// not exist.
 fn applying(conn: &Connection, chat: ChatId, id: i64) -> Result<Pin, StoreError> {
-    ensure_chat(conn, chat)?;
+    let project = chat_project(conn, chat)?;
     get(conn, id)?
-        .filter(|pin| pin.chat_id.is_none_or(|owner| owner == chat))
+        .filter(|pin| {
+            pin.for_every_chat()
+                || pin.chat_id == Some(chat)
+                || (project.is_some() && pin.project_id == project)
+        })
+        .ok_or_else(|| StoreError::not_found("pinned instruction", id))
+}
+
+/// The pin `id`, if it belongs to `project`.
+fn applying_to_project(conn: &Connection, project: ProjectId, id: i64) -> Result<Pin, StoreError> {
+    ensure_project(conn, project)?;
+    get(conn, id)?
+        .filter(|pin| pin.project_id == Some(project))
         .ok_or_else(|| StoreError::not_found("pinned instruction", id))
 }
 
 fn for_chat(conn: &Connection, chat: ChatId) -> Result<Vec<Pin>, StoreError> {
     let sql = format!(
-        "SELECT {COLUMNS} FROM pinned_instructions WHERE chat_id IS NULL OR chat_id = ?1 \
-         ORDER BY chat_id IS NOT NULL, position, id"
+        "SELECT {COLUMNS} FROM pinned_instructions \
+         WHERE (chat_id IS NULL AND project_id IS NULL) \
+            OR project_id = (SELECT project_id FROM chats WHERE id = ?1) \
+            OR chat_id = ?1 \
+         ORDER BY CASE \
+             WHEN chat_id IS NULL AND project_id IS NULL THEN 0 \
+             WHEN project_id IS NOT NULL THEN 1 \
+             ELSE 2 \
+         END, position, id"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([chat], from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn for_project(conn: &Connection, project: ProjectId) -> Result<Vec<Pin>, StoreError> {
+    ensure_project(conn, project)?;
+    let sql = format!(
+        "SELECT {COLUMNS} FROM pinned_instructions WHERE project_id = ?1 ORDER BY position, id"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map([project], from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// How many pins are for every chat.
-fn count_for_every_chat(conn: &Connection) -> Result<usize, StoreError> {
+pub(crate) fn count_for_every_chat(conn: &Connection) -> Result<usize, StoreError> {
     let n: i64 = conn.query_row(
-        "SELECT count(*) FROM pinned_instructions WHERE chat_id IS NULL",
+        "SELECT count(*) FROM pinned_instructions WHERE chat_id IS NULL AND project_id IS NULL",
         [],
         |r| r.get(0),
     )?;
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
-/// How many pins are the chat's own.
-fn count_own(conn: &Connection, chat: ChatId) -> Result<usize, StoreError> {
+/// How many pins belong to `project` (optionally excluding `except`).
+pub(crate) fn count_for_project(
+    conn: &Connection,
+    project: ProjectId,
+    except: Option<i64>,
+) -> Result<usize, StoreError> {
     let n: i64 = conn.query_row(
-        "SELECT count(*) FROM pinned_instructions WHERE chat_id = ?1",
-        [chat],
+        "SELECT count(*) FROM pinned_instructions WHERE project_id = ?1 AND id IS NOT ?2",
+        params![project, except],
         |r| r.get(0),
     )?;
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
-/// The chat with the most pins of its own, leaving out the pin `except`: (chat, title,
-/// count). `None` when no chat has a pin of its own.
+/// How many pins are the chat's own (optionally excluding `except`).
+pub(crate) fn count_own(
+    conn: &Connection,
+    chat: ChatId,
+    except: Option<i64>,
+) -> Result<usize, StoreError> {
+    let n: i64 = conn.query_row(
+        "SELECT count(*) FROM pinned_instructions WHERE chat_id = ?1 AND id IS NOT ?2",
+        params![chat, except],
+        |r| r.get(0),
+    )?;
+    Ok(usize::try_from(n).unwrap_or(usize::MAX))
+}
+
+/// Total pins applying to `chat` right now (every-chat + project + own, excluding `except`).
+fn count_non_global_for_chat(
+    conn: &Connection,
+    chat: ChatId,
+    except: Option<i64>,
+) -> Result<usize, StoreError> {
+    let project = chat_project(conn, chat)?;
+    let own = count_own(conn, chat, except)?;
+    let proj = match project {
+        Some(p) => count_for_project(conn, p, except)?,
+        None => 0,
+    };
+    Ok(own.saturating_add(proj))
+}
+
+/// The chat with the most non-global (own + project) pins, leaving out `except`:
+/// `(chat, title, count)`. `None` when no chat exists.
 fn fullest_chat(
     conn: &Connection,
     except: Option<i64>,
 ) -> Result<Option<(ChatId, String, usize)>, StoreError> {
     let row = conn
         .query_row(
-            "SELECT p.chat_id, c.title, count(*) AS n FROM pinned_instructions p \
-             JOIN chats c ON c.id = p.chat_id \
-             WHERE p.chat_id IS NOT NULL AND p.id IS NOT ?1 \
-             GROUP BY p.chat_id ORDER BY n DESC, p.chat_id LIMIT 1",
+            "SELECT c.id, c.title, \
+             (SELECT count(*) FROM pinned_instructions p \
+              WHERE p.id IS NOT ?1 \
+                AND (p.chat_id = c.id OR (c.project_id IS NOT NULL AND p.project_id = c.project_id))) AS n \
+             FROM chats c \
+             ORDER BY n DESC, c.id ASC LIMIT 1",
             [except],
+            |r| {
+                Ok((
+                    r.get::<_, ChatId>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row.map(|(chat, title, n)| (chat, title, usize::try_from(n).unwrap_or(usize::MAX))))
+}
+
+/// The chat inside `project` with the most own pins, leaving out `except`.
+fn fullest_chat_in_project(
+    conn: &Connection,
+    project: ProjectId,
+    except: Option<i64>,
+) -> Result<Option<(ChatId, String, usize)>, StoreError> {
+    let row = conn
+        .query_row(
+            "SELECT c.id, c.title, \
+             (SELECT count(*) FROM pinned_instructions p \
+              WHERE p.chat_id = c.id AND p.id IS NOT ?2) AS n \
+             FROM chats c \
+             WHERE c.project_id = ?1 \
+             ORDER BY n DESC, c.id ASC LIMIT 1",
+            params![project, except],
             |r| {
                 Ok((
                     r.get::<_, ChatId>(0)?,
@@ -195,50 +323,50 @@ fn chat_is_full() -> StoreError {
     ))
 }
 
+fn clean_title(title: &str) -> String {
+    let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.chars().count() > 60 {
+        format!("{}…", title.chars().take(59).collect::<String>())
+    } else {
+        title
+    }
+}
+
 /// Fails unless one more pin may apply to `chat`.
-fn room_in_chat(conn: &Connection, chat: ChatId) -> Result<(), StoreError> {
-    if count_for_every_chat(conn)? + count_own(conn, chat)? >= MAX_PINS_PER_CHAT {
+fn room_in_chat(conn: &Connection, chat: ChatId, moving: Option<i64>) -> Result<(), StoreError> {
+    let every = count_for_every_chat(conn)?;
+    let non_global = count_non_global_for_chat(conn, chat, moving)?;
+    if every + non_global >= MAX_PINS_PER_CHAT {
         return Err(chat_is_full());
     }
     Ok(())
 }
 
-/// Fails unless one more pin may apply to every chat: the chat with the most pins of its
-/// own must still have room. `acting` is the chat the user is in (for the wording);
-/// `moving` is a pin of a chat that is about to become that one more pin.
+/// Fails unless one more pin may apply to every chat: the chat with the most pins must still
+/// have room. `acting` is the chat the user is in (for the wording); `moving` is a pin that
+/// is about to become that one more pin.
 fn room_in_every_chat(
     conn: &Connection,
     acting: ChatId,
     moving: Option<i64>,
 ) -> Result<(), StoreError> {
     let every = count_for_every_chat(conn)?;
-    let Some((chat, title, own)) = fullest_chat(conn, moving)? else {
+    let Some((chat, title, non_global)) = fullest_chat(conn, moving)? else {
         return if every >= MAX_PINS_PER_CHAT {
             Err(chat_is_full())
         } else {
             Ok(())
         };
     };
-    if every + own < MAX_PINS_PER_CHAT {
+    if every + non_global < MAX_PINS_PER_CHAT {
         return Ok(());
     }
     // The chat the user is in may be full too; that is the plainer thing to say.
-    let moving_is_actings = moving.is_some_and(|id| {
-        get(conn, id)
-            .ok()
-            .flatten()
-            .is_some_and(|pin| pin.chat_id == Some(acting))
-    });
-    let acting_own = count_own(conn, acting)?.saturating_sub(usize::from(moving_is_actings));
-    if chat == acting || every + acting_own >= MAX_PINS_PER_CHAT {
+    let acting_non_global = count_non_global_for_chat(conn, acting, moving)?;
+    if chat == acting || every + acting_non_global >= MAX_PINS_PER_CHAT {
         return Err(chat_is_full());
     }
-    let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title: String = if title.chars().count() > 60 {
-        format!("{}…", title.chars().take(59).collect::<String>())
-    } else {
-        title
-    };
+    let title = clean_title(&title);
     Err(StoreError::InvalidInput(format!(
         "The chat “{title}” already has {MAX_PINS_PER_CHAT} pinned instructions, counting \
          those for every chat, so nothing more can be pinned for every chat. Remove one \
@@ -246,35 +374,108 @@ fn room_in_every_chat(
     )))
 }
 
-/// The position after the last pin of a kind.
-fn next_position(conn: &Connection, chat: Option<ChatId>) -> Result<i64, StoreError> {
+/// Fails unless one more pin may belong to `project`.
+fn room_in_project(
+    conn: &Connection,
+    project: ProjectId,
+    acting: Option<ChatId>,
+    moving: Option<i64>,
+) -> Result<(), StoreError> {
+    let every = count_for_every_chat(conn)?;
+    let proj = count_for_project(conn, project, moving)?;
+    let Some((chat, title, own)) = fullest_chat_in_project(conn, project, moving)? else {
+        if every + proj >= MAX_PINS_PER_CHAT {
+            return Err(StoreError::InvalidInput(format!(
+                "This project already has {MAX_PINS_PER_CHAT} pinned instructions, counting \
+                 those for every chat. Remove one first."
+            )));
+        }
+        return Ok(());
+    };
+    if every + proj + own < MAX_PINS_PER_CHAT {
+        return Ok(());
+    }
+    if let Some(acting) = acting {
+        let acting_own = count_own(conn, acting, moving)?;
+        if chat == acting || every + proj + acting_own >= MAX_PINS_PER_CHAT {
+            return Err(chat_is_full());
+        }
+    }
+    let title = clean_title(&title);
+    Err(StoreError::InvalidInput(format!(
+        "The chat “{title}” already has {MAX_PINS_PER_CHAT} pinned instructions, counting \
+         those for this project and every chat. Remove one first."
+    )))
+}
+
+/// The position after the last pin of a scope.
+fn next_position(
+    conn: &Connection,
+    chat: Option<ChatId>,
+    project: Option<ProjectId>,
+) -> Result<i64, StoreError> {
     Ok(conn.query_row(
-        "SELECT COALESCE(MAX(position), -1) + 1 FROM pinned_instructions WHERE chat_id IS ?1",
-        [chat],
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM pinned_instructions \
+         WHERE chat_id IS ?1 AND project_id IS ?2",
+        params![chat, project],
         |r| r.get(0),
     )?)
 }
 
-fn add(
+fn add_scoped(
     conn: &mut Connection,
     chat: ChatId,
-    every_chat: bool,
+    scope: PinScope,
     text: &str,
 ) -> Result<Pin, StoreError> {
     let text = checked_text(text)?;
     let tx = conn.transaction()?;
-    ensure_chat(&tx, chat)?;
-    if every_chat {
-        room_in_every_chat(&tx, chat, None)?;
-    } else {
-        room_in_chat(&tx, chat)?;
-    }
-    let owner = (!every_chat).then_some(chat);
-    let position = next_position(&tx, owner)?;
+    let project = chat_project(&tx, chat)?;
+    let (owner_chat, owner_project) = match scope {
+        PinScope::Chat => {
+            room_in_chat(&tx, chat, None)?;
+            (Some(chat), None)
+        }
+        PinScope::EveryChat => {
+            room_in_every_chat(&tx, chat, None)?;
+            (None, None)
+        }
+        PinScope::Project => {
+            let Some(project) = project else {
+                return Err(StoreError::InvalidInput(
+                    "This chat is not in a project.".into(),
+                ));
+            };
+            room_in_project(&tx, project, Some(chat), None)?;
+            (None, Some(project))
+        }
+    };
+    let position = next_position(&tx, owner_chat, owner_project)?;
     tx.execute(
-        "INSERT INTO pinned_instructions (chat_id, text, position, created_at) \
-         VALUES (?1, ?2, ?3, ?4)",
-        params![owner, text, position, now_ms()],
+        "INSERT INTO pinned_instructions (chat_id, project_id, text, position, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![owner_chat, owner_project, text, position, now_ms()],
+    )?;
+    let id = tx.last_insert_rowid();
+    let pin = get(&tx, id)?.ok_or_else(|| StoreError::not_found("pinned instruction", id))?;
+    tx.commit()?;
+    Ok(pin)
+}
+
+fn add_for_project(
+    conn: &mut Connection,
+    project: ProjectId,
+    text: &str,
+) -> Result<Pin, StoreError> {
+    let text = checked_text(text)?;
+    let tx = conn.transaction()?;
+    ensure_project(&tx, project)?;
+    room_in_project(&tx, project, None, None)?;
+    let position = next_position(&tx, None, Some(project))?;
+    tx.execute(
+        "INSERT INTO pinned_instructions (chat_id, project_id, text, position, created_at) \
+         VALUES (NULL, ?1, ?2, ?3, ?4)",
+        params![project, text, position, now_ms()],
     )?;
     let id = tx.last_insert_rowid();
     let pin = get(&tx, id)?.ok_or_else(|| StoreError::not_found("pinned instruction", id))?;
@@ -295,6 +496,24 @@ fn edit(conn: &mut Connection, chat: ChatId, id: i64, text: &str) -> Result<Pin,
     Ok(pin)
 }
 
+fn edit_for_project(
+    conn: &mut Connection,
+    project: ProjectId,
+    id: i64,
+    text: &str,
+) -> Result<Pin, StoreError> {
+    let text = checked_text(text)?;
+    let tx = conn.transaction()?;
+    let mut pin = applying_to_project(&tx, project, id)?;
+    tx.execute(
+        "UPDATE pinned_instructions SET text = ?1 WHERE id = ?2",
+        params![text, id],
+    )?;
+    tx.commit()?;
+    pin.text = text;
+    Ok(pin)
+}
+
 fn remove(conn: &mut Connection, chat: ChatId, id: i64) -> Result<(), StoreError> {
     let tx = conn.transaction()?;
     applying(&tx, chat, id)?;
@@ -303,20 +522,29 @@ fn remove(conn: &mut Connection, chat: ChatId, id: i64) -> Result<(), StoreError
     Ok(())
 }
 
-/// Moves a pin one place up or down among the pins of its kind. At the end of its group it
-/// stays where it is.
-fn shift(conn: &mut Connection, chat: ChatId, id: i64, up: bool) -> Result<(), StoreError> {
+fn remove_for_project(
+    conn: &mut Connection,
+    project: ProjectId,
+    id: i64,
+) -> Result<(), StoreError> {
     let tx = conn.transaction()?;
-    let pin = applying(&tx, chat, id)?;
+    applying_to_project(&tx, project, id)?;
+    tx.execute("DELETE FROM pinned_instructions WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn shift_in_group(tx: &Connection, pin: &Pin, up: bool) -> Result<(), StoreError> {
     let mut ids: Vec<i64> = {
         let mut stmt = tx.prepare_cached(
-            "SELECT id FROM pinned_instructions WHERE chat_id IS ?1 ORDER BY position, id",
+            "SELECT id FROM pinned_instructions \
+             WHERE chat_id IS ?1 AND project_id IS ?2 ORDER BY position, id",
         )?;
-        let rows = stmt.query_map([pin.chat_id], |r| r.get(0))?;
+        let rows = stmt.query_map(params![pin.chat_id, pin.project_id], |r| r.get(0))?;
         rows.collect::<Result<_, _>>()?
     };
-    let Some(at) = ids.iter().position(|other| *other == id) else {
-        return Err(StoreError::not_found("pinned instruction", id));
+    let Some(at) = ids.iter().position(|other| *other == pin.id) else {
+        return Err(StoreError::not_found("pinned instruction", pin.id));
     };
     let to = if up {
         at.checked_sub(1)
@@ -334,35 +562,70 @@ fn shift(conn: &mut Connection, chat: ChatId, id: i64, up: bool) -> Result<(), S
             )?;
         }
     }
+    Ok(())
+}
+
+/// Moves a pin one place up or down among the pins of its kind. At the end of its group it
+/// stays where it is.
+fn shift(conn: &mut Connection, chat: ChatId, id: i64, up: bool) -> Result<(), StoreError> {
+    let tx = conn.transaction()?;
+    let pin = applying(&tx, chat, id)?;
+    shift_in_group(&tx, &pin, up)?;
     tx.commit()?;
     Ok(())
 }
 
-/// Makes a pin one for every chat, or one of `chat`'s own. It goes to the end of its new
-/// group.
-fn set_scope(
+fn shift_for_project(
+    conn: &mut Connection,
+    project: ProjectId,
+    id: i64,
+    up: bool,
+) -> Result<(), StoreError> {
+    let tx = conn.transaction()?;
+    let pin = applying_to_project(&tx, project, id)?;
+    shift_in_group(&tx, &pin, up)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Moves a pin that applies to `chat` to `scope` (`Chat`, `Project`, or `EveryChat`). It goes
+/// to the end of its new group.
+fn set_scope_to(
     conn: &mut Connection,
     chat: ChatId,
     id: i64,
-    every_chat: bool,
+    scope: PinScope,
 ) -> Result<Pin, StoreError> {
     let tx = conn.transaction()?;
     let pin = applying(&tx, chat, id)?;
-    if pin.for_every_chat() == every_chat {
+    if pin.scope() == scope {
         return Ok(pin);
     }
-    let owner = if every_chat {
-        // Other chats get one more pin; the pin's own chat keeps its number.
-        room_in_every_chat(&tx, chat, Some(id))?;
-        None
-    } else {
-        // The number that applies to this chat stays the same, and falls everywhere else.
-        Some(chat)
+    let project = chat_project(&tx, chat)?;
+    let (new_chat, new_project) = match scope {
+        PinScope::Chat => (Some(chat), None),
+        PinScope::EveryChat => {
+            room_in_every_chat(&tx, chat, Some(id))?;
+            (None, None)
+        }
+        PinScope::Project => {
+            let Some(project) = project else {
+                return Err(StoreError::InvalidInput(
+                    "This chat is not in a project.".into(),
+                ));
+            };
+            // Moving from EveryChat shrinks the pin's reach; moving from Chat widens it
+            // to the project's other chats.
+            if pin.scope() == PinScope::Chat {
+                room_in_project(&tx, project, Some(chat), Some(id))?;
+            }
+            (None, Some(project))
+        }
     };
-    let position = next_position(&tx, owner)?;
+    let position = next_position(&tx, new_chat, new_project)?;
     tx.execute(
-        "UPDATE pinned_instructions SET chat_id = ?1, position = ?2 WHERE id = ?3",
-        params![owner, position, id],
+        "UPDATE pinned_instructions SET chat_id = ?1, project_id = ?2, position = ?3 WHERE id = ?4",
+        params![new_chat, new_project, position, id],
     )?;
     let pin = get(&tx, id)?.ok_or_else(|| StoreError::not_found("pinned instruction", id))?;
     tx.commit()?;
@@ -414,34 +677,58 @@ fn pin_message(conn: &mut Connection, chat: ChatId, message: i64) -> Result<Pin,
             "This message has no text to pin.".into(),
         ));
     }
-    add(conn, chat, false, &text)
+    add_scoped(conn, chat, PinScope::Chat, &text)
 }
 
 impl Store {
-    /// The pins that apply to a chat: those for every chat, then the chat's own, each
-    /// group in the user's order. Pins of other chats are never among them.
+    /// The pins that apply to a chat: those for every chat, then its project's pins, then
+    /// the chat's own, each group in the user's order.
     pub async fn pins_for_chat(&self, chat_id: ChatId) -> Result<Vec<Pin>, StoreError> {
         self.call(move |c| for_chat(c, chat_id)).await
     }
 
+    /// A project's own pins, in the user's order (0.6.5 C3.2b).
+    pub async fn pins_for_project(&self, project_id: ProjectId) -> Result<Vec<Pin>, StoreError> {
+        self.call(move |c| for_project(c, project_id)).await
+    }
+
+    /// Pins `text` for `chat_id` at `scope` (`Chat`, `Project`, or `EveryChat`).
+    pub async fn add_pin_scoped(
+        &self,
+        chat_id: ChatId,
+        scope: PinScope,
+        text: String,
+    ) -> Result<Pin, StoreError> {
+        self.call(move |c| add_scoped(c, chat_id, scope, &text))
+            .await
+    }
+
     /// Pins `text` for `chat_id`, or for every chat, after the pins already there.
-    ///
-    /// Fails with [`StoreError::InvalidInput`] and a sentence for the user when the text
-    /// is empty, has more than [`MAX_PIN_CHARS`] characters, or when a chat would have
-    /// more than [`MAX_PINS_PER_CHAT`] pins applying to it; with [`StoreError::NotFound`]
-    /// when the chat does not exist.
     pub async fn add_pin(
         &self,
         chat_id: ChatId,
         every_chat: bool,
         text: String,
     ) -> Result<Pin, StoreError> {
-        self.call(move |c| add(c, chat_id, every_chat, &text)).await
+        let scope = if every_chat {
+            PinScope::EveryChat
+        } else {
+            PinScope::Chat
+        };
+        self.add_pin_scoped(chat_id, scope, text).await
+    }
+
+    /// Pins `text` directly for `project_id` (without requiring a chat).
+    pub async fn add_project_pin(
+        &self,
+        project_id: ProjectId,
+        text: String,
+    ) -> Result<Pin, StoreError> {
+        self.call(move |c| add_for_project(c, project_id, &text))
+            .await
     }
 
     /// Replaces the text of a pin that applies to `chat_id`. Its place and its kind stay.
-    /// The same checks on the text as [`Store::add_pin`]; another chat's pin is
-    /// [`StoreError::NotFound`].
     pub async fn edit_pin(
         &self,
         chat_id: ChatId,
@@ -451,39 +738,82 @@ impl Store {
         self.call(move |c| edit(c, chat_id, id, &text)).await
     }
 
+    /// Replaces the text of one of `project_id`'s own pins.
+    pub async fn edit_project_pin(
+        &self,
+        project_id: ProjectId,
+        id: i64,
+        text: String,
+    ) -> Result<Pin, StoreError> {
+        self.call(move |c| edit_for_project(c, project_id, id, &text))
+            .await
+    }
+
     /// Removes a pin that applies to `chat_id`. Another chat's pin is
     /// [`StoreError::NotFound`].
     pub async fn remove_pin(&self, chat_id: ChatId, id: i64) -> Result<(), StoreError> {
         self.call(move |c| remove(c, chat_id, id)).await
     }
 
+    /// Removes one of `project_id`'s own pins.
+    pub async fn remove_project_pin(
+        &self,
+        project_id: ProjectId,
+        id: i64,
+    ) -> Result<(), StoreError> {
+        self.call(move |c| remove_for_project(c, project_id, id))
+            .await
+    }
+
     /// Moves a pin that applies to `chat_id` one place up or down among the pins of its
-    /// kind (pins for every chat always come before a chat's own). At the end of its group
-    /// nothing changes.
+    /// scope. At the end of its group nothing changes.
     pub async fn move_pin(&self, chat_id: ChatId, id: i64, up: bool) -> Result<(), StoreError> {
         self.call(move |c| shift(c, chat_id, id, up)).await
     }
 
+    /// Moves one of `project_id`'s own pins one place up or down.
+    pub async fn move_project_pin(
+        &self,
+        project_id: ProjectId,
+        id: i64,
+        up: bool,
+    ) -> Result<(), StoreError> {
+        self.call(move |c| shift_for_project(c, project_id, id, up))
+            .await
+    }
+
     /// Pins the text of the user's own message `message_id` for `chat_id`, read from the
-    /// database. Fails with [`StoreError::NotFound`] (`"message"`) unless the message is in
-    /// that chat and has the user role; with [`StoreError::InvalidInput`] when its text is
-    /// longer than [`MAX_PIN_CHARS`], empty, or the chat is full.
+    /// database.
     pub async fn pin_message(&self, chat_id: ChatId, message_id: i64) -> Result<Pin, StoreError> {
         self.call(move |c| pin_message(c, chat_id, message_id))
             .await
     }
 
+    /// Moves a pin that applies to `chat_id` to `scope` (`Chat`, `Project`, or `EveryChat`).
+    pub async fn set_pin_scope_to(
+        &self,
+        chat_id: ChatId,
+        id: i64,
+        scope: PinScope,
+    ) -> Result<Pin, StoreError> {
+        self.call(move |c| set_scope_to(c, chat_id, id, scope))
+            .await
+    }
+
     /// Makes a pin that applies to `chat_id` one for every chat (`every_chat`), or one of
-    /// this chat's own. It goes to the end of its new group. Fails like
-    /// [`Store::add_pin`] when another chat would then have too many.
+    /// this chat's own.
     pub async fn set_pin_scope(
         &self,
         chat_id: ChatId,
         id: i64,
         every_chat: bool,
     ) -> Result<Pin, StoreError> {
-        self.call(move |c| set_scope(c, chat_id, id, every_chat))
-            .await
+        let scope = if every_chat {
+            PinScope::EveryChat
+        } else {
+            PinScope::Chat
+        };
+        self.set_pin_scope_to(chat_id, id, scope).await
     }
 }
 
@@ -1117,5 +1447,91 @@ mod tests {
         store.remove_pin(a, second.id).await.expect("remove");
         assert_eq!(store.pins_for_chat(a).await.expect("pins").len(), 1);
         assert_eq!(everything_else(&store).await, before);
+    }
+
+    #[tokio::test]
+    async fn moving_a_chat_out_of_a_project_drops_its_pins_and_folder() {
+        let store = Store::open_in_memory().expect("open");
+        let p = store.create_project("Book".into()).await.expect("project");
+        store
+            .set_project_folder(p.id, "/tmp/book".into())
+            .await
+            .expect("folder");
+        store
+            .add_project_pin(p.id, "British English".into())
+            .await
+            .expect("pin");
+        let chat_id = store
+            .create_chat_in_project(p.id, NewChat::default())
+            .await
+            .expect("chat");
+        assert_eq!(
+            store
+                .get_chat(chat_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .working_folder
+                .as_deref(),
+            Some("/tmp/book")
+        );
+        assert_eq!(store.pins_for_chat(chat_id).await.unwrap().len(), 1);
+
+        store
+            .set_chat_project(chat_id, None)
+            .await
+            .expect("move out");
+        let chat = store.get_chat(chat_id).await.unwrap().unwrap();
+        assert_eq!(chat.project_id, None);
+        assert_eq!(chat.working_folder, None);
+        assert!(store.pins_for_chat(chat_id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_project_keeps_its_chats_and_removes_its_pins_and_folder() {
+        let store = Store::open_in_memory().expect("open");
+        let p = store.create_project("Book".into()).await.expect("project");
+        store
+            .set_project_folder(p.id, "/tmp/book".into())
+            .await
+            .expect("folder");
+        store
+            .add_project_pin(p.id, "Keep concise".into())
+            .await
+            .expect("pin");
+        let chat_id = store
+            .create_chat_in_project(p.id, NewChat::default())
+            .await
+            .expect("chat");
+        store.delete_project(p.id).await.expect("delete");
+        let chat = store.get_chat(chat_id).await.unwrap().expect("chat stays");
+        assert_eq!(chat.project_id, None);
+        assert_eq!(chat.working_folder, None);
+        assert!(store.pins_for_chat(chat_id).await.unwrap().is_empty());
+        assert!(store.list_approved_folders().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn moving_a_chat_into_a_project_respects_the_pin_limit() {
+        let store = Store::open_in_memory().expect("open");
+        let p = store.create_project("Book".into()).await.expect("project");
+        for i in 0..5 {
+            store
+                .add_project_pin(p.id, format!("proj {i}"))
+                .await
+                .expect("proj pin");
+        }
+        let c = store.create_chat(NewChat::default()).await.expect("chat");
+        for i in 0..16 {
+            store
+                .add_pin_scoped(c, PinScope::Chat, format!("own {i}"))
+                .await
+                .expect("own pin");
+        }
+        let err = store
+            .set_chat_project(c, Some(p.id))
+            .await
+            .expect_err("over 20 pins");
+        assert!(matches!(err, StoreError::InvalidInput(_)));
     }
 }

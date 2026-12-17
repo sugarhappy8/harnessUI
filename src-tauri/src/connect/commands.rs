@@ -62,6 +62,20 @@ pub async fn set_connect_options(
 }
 
 #[tauri::command]
+pub async fn set_connect_relay(
+    window: tauri::WebviewWindow,
+    connect: State<'_, Arc<ConnectState>>,
+    kind: String,
+    region: Option<String>,
+    url: Option<String>,
+) -> AppResult<ConnectStatusDto> {
+    crate::commands::only_main_window(window.label())?;
+    connect
+        .set_relay(&kind, region.as_deref(), url.as_deref())
+        .await
+}
+
+#[tauri::command]
 pub async fn connect_pair_open(
     window: tauri::WebviewWindow,
     connect: State<'_, Arc<ConnectState>>,

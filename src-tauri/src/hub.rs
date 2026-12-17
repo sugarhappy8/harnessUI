@@ -22,7 +22,8 @@ use crate::state::AppState;
 mod compare;
 // 0.3.0 (V9): Voice's search reads its files through the same session cache.
 pub(crate) use compare::{
-    Hub, Installed, LiveHub, catalog_name_of, catalog_temperature_of, is_commit, remember_up_to,
+    Hub, Installed, LiveHub, catalog_click_convention_of, catalog_name_of, catalog_temperature_of,
+    is_commit, remember_up_to,
 };
 // 0.3.0 (F7): what the runner makes of one file, from the file's own first bytes.
 pub(crate) mod file_check;
@@ -1825,6 +1826,8 @@ pub(crate) async fn app_model_files(
     files.extend(crate::voice::models::voice_model_paths(store, models_dir).await?);
     // 0.4.0: and both files of the speech model.
     files.extend(crate::dictate::models::dictate_model_paths(store).await?);
+    // 0.6.5 C1: and the library embedding and reranker models.
+    files.extend(crate::library::models::library_model_paths(store).await?);
     Ok(files)
 }
 

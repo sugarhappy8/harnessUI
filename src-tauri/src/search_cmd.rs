@@ -367,6 +367,10 @@ pub struct SourceDto {
     pub queries: Vec<String>,
     pub fetched_at: Option<i64>,
     pub created_at: i64,
+    /// `"web"` or `"library"` (0.6.5 C1.3).
+    pub kind: String,
+    /// 1-based page number for paginated library documents.
+    pub page: Option<u32>,
 }
 
 impl From<store::Source> for SourceDto {
@@ -384,6 +388,8 @@ impl From<store::Source> for SourceDto {
             queries: s.query.lines().map(str::to_string).collect(),
             fetched_at: s.fetched_at,
             created_at: s.created_at,
+            kind: s.kind.as_str().to_owned(),
+            page: s.page,
         }
     }
 }
@@ -665,6 +671,7 @@ pub(crate) async fn run_web_search(
                     .as_deref()
                     .map(|note| clean_line(note, 120)),
                 fetched_at: hit.fetched_at,
+                ..store::NewSource::default()
             }
         })
         .collect();

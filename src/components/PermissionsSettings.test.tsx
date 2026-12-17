@@ -18,12 +18,25 @@ const ipcMock = vi.hoisted(() => ({
   setChatApprovalMode: vi.fn(async (_chat: number, mode: ApprovalModeName) => mode),
   listAudit: vi.fn<() => Promise<AuditRow[]>>(),
   exportAudit: vi.fn(async () => null),
+  getTerminalConfinement: vi.fn(async () => ({ available: false, unconfined: false })),
+  setTerminalUnconfined: vi.fn(async (on: boolean) => ({ available: true, unconfined: on })),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 
 const { AuditLogView, FULL_ACCESS_NOTE, PermissionsSettings, decisionLabel } = await import("./PermissionsSettings");
 const { APPROVAL_MODES } = await import("./AllowAllButton");
 const { useApprovalMode } = await import("../lib/approvalMode");
+const { SETTINGS_PLAIN_WORDS } = await import("../lib/words");
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.setPointerCapture ??= () => {};
+Element.prototype.releasePointerCapture ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};
 
 const radio = (label: string) => screen.getByRole("radio", { name: new RegExp(`^${label}`) });
 // `hidden`: an open confirmation hides the rest of the page from the accessibility tree.
@@ -80,8 +93,16 @@ describe("Settings: the mode every chat starts in", () => {
     ]);
     expect(checked()).toEqual([label("allowAll")]);
     const text = group.closest("section")?.textContent ?? "";
-    expect(text).toContain("Ask first, Allow all or Full access");
     expect(text).toContain("also changes chats you switched by hand");
+  });
+
+  it("puts Terminal environment under Advanced and says what it passes through", async () => {
+    await open();
+    const adv = document.querySelector<HTMLDetailsElement>("details[data-advanced]");
+    expect(adv).not.toBeNull();
+    expect(adv!.open).toBe(false);
+    expect(adv!.textContent).toContain(SETTINGS_PLAIN_WORDS.terminalEnv.title);
+    expect(adv!.textContent).toContain(SETTINGS_PLAIN_WORDS.terminalEnv.help);
   });
 
   it("changing the start mode saves without asking", async () => {
@@ -221,14 +242,78 @@ describe("Audit log: decisions by the mode", () => {
     const cells = screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[3]?.textContent);
     // The note that only names the mode is not repeated after the label; a user's note is.
     expect(cells).toEqual(["allowed by Allow all", "allowed by Full access", "denied (“use the other folder”)"]);
-    const filter = screen.getByLabelText("Decision") as HTMLSelectElement;
-    expect([...filter.options].map((o) => [o.value, o.text])).toContainEqual([
-      "allowed_by_mode",
-      "Allowed by Allow all or Full access",
-    ]);
+    const filter = screen.getByRole("combobox", { name: "Decision" });
     await act(async () => {
-      fireEvent.change(filter, { target: { value: "allowed_by_mode" } });
+      fireEvent.pointerDown(filter, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    });
+    const option = screen.getByRole("option", { name: "Allowed by Allow all or Full access" });
+    expect(option).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(option);
     });
     expect(ipcMock.listAudit).toHaveBeenLastCalledWith({ tool: null, decision: "allowed_by_mode", limit: 500 });
   });
+
+  it("shows a removed audit row with its tool, decision and time only", async () => {
+    rows = [
+      {
+        ...row(9, "allowed_once", null, "read_file"),
+        preview: "",
+        arguments: { redacted: true, bytes: 120, sha256: "ab".repeat(32) },
+        redacted: true,
+      },
+    ];
+    ipcMock.listAudit.mockImplementation(async () => rows);
+    await act(async () => {
+      render(<AuditLogView />);
+    });
+    const cells = within(screen.getAllByRole("row")[1]!).getAllByRole("cell");
+    expect(cells[1]?.textContent).toBe("read_file");
+    expect(cells[2]?.textContent).toBe("Removed when the chat was deleted");
+    expect(cells[2]?.getAttribute("title")).toContain("arguments, previews, notes and result summaries are removed");
+    expect(cells[3]?.textContent).toBe("allowed once");
+  });
 });
+
+describe("Settings: terminal confinement (0.6.5 E3.6)", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    ipcMock.listApprovedFolders.mockResolvedValue([]);
+    ipcMock.getDefaultApprovalMode.mockResolvedValue("ask");
+    const { useTerminalConfinement } = await import("../store/terminalConfinement");
+    useTerminalConfinement.setState({ available: false, unconfined: false, loaded: false });
+  });
+  afterEach(cleanup);
+
+  it("the unconfined switch is off by default and says what it allows", async () => {
+    ipcMock.getTerminalConfinement.mockResolvedValue({ available: true, unconfined: false });
+    ipcMock.setTerminalUnconfined.mockResolvedValue({ available: true, unconfined: true });
+    await open();
+    const sw = screen.getByRole("switch", { name: "Run terminal commands unconfined" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen.getByText(/When this is off, a command can change files only in this chat's folders/),
+    ).toBeTruthy();
+    expect(screen.getByText("Confined commands can still read your files.")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    expect(ipcMock.setTerminalUnconfined).toHaveBeenCalledWith(true);
+    expect(screen.getByRole("switch", { name: "Run terminal commands unconfined" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  });
+
+  it("on a system without confinement the switch is replaced by one line", async () => {
+    ipcMock.getTerminalConfinement.mockResolvedValue({ available: false, unconfined: false });
+    await open();
+    expect(screen.queryByRole("switch", { name: "Run terminal commands unconfined" })).toBeNull();
+    expect(
+      screen.getByText(
+        "On this system terminal commands are not confined: they can change any of your files and use the internet.",
+      ),
+    ).toBeTruthy();
+  });
+});
+

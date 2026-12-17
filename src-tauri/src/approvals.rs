@@ -50,6 +50,11 @@ pub const ALLOW_ALL_DEFAULT: &str = "allowAllDefault";
 /// is `allowed_by_mode` and this note names the mode.
 pub const FULL_ACCESS_NOTE: &str = "Full access";
 
+/// [0.6.5 E3.8b] The note on an audit row of a terminal command the user allowed online
+/// once. The audit table's list of decisions is not changed (no migration): the row's
+/// decision stays `allow_once`, its risk is `internetallowed`, and this note says so.
+pub const INTERNET_NOTE: &str = "Internet allowed for this command";
+
 /// How a chat's tool calls are approved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -30,10 +30,24 @@ vi.mock("./FolderChip", async (original) => ({
 vi.mock("./AllowAllButton", () => ({ ApprovalModeMenu: () => null }));
 vi.mock("./SystemPromptDialog", () => ({ SystemPromptDialog: () => null }));
 vi.mock("./Composer", () => ({
-  Composer: (p: { disabledReason: string | null; holdReason?: string | null; talkChatFix?: string | null }) => (
-    <p data-testid="composer" data-hold={String(p.holdReason != null)} data-talk-fix={String(p.talkChatFix)}>
-      {p.disabledReason ?? p.holdReason ?? "ready"}
-    </p>
+  Composer: (p: {
+    disabledReason: string | null;
+    holdReason?: string | null;
+    talkChatFix?: string | null;
+    idleUnloadHint?: string | null;
+    onWakeBeforeSend?: (() => void) | null;
+  }) => (
+    <div>
+      <p data-testid="composer" data-hold={String(p.holdReason != null)} data-talk-fix={String(p.talkChatFix)}>
+        {p.disabledReason ?? p.holdReason ?? "ready"}
+      </p>
+      {p.idleUnloadHint && <p data-testid="idle-hint">{p.idleUnloadHint}</p>}
+      {p.onWakeBeforeSend && (
+        <button type="button" data-testid="wake-send" onClick={p.onWakeBeforeSend}>
+          Wake send
+        </button>
+      )}
+    </div>
   ),
 }));
 
@@ -317,17 +331,17 @@ describe("the message box with no chat open", () => {
 describe("the header of a chat whose model is not the one loaded", () => {
   afterEach(cleanup);
 
-  const meter = () => document.querySelector("[title^='How much it can remember']") as HTMLElement | null;
+  const meter = () => document.querySelector("[data-context-meter]") as HTMLElement | null;
   const tools = () => screen.getByTestId("tools");
 
   it("measures the chat against its own model's memory, never the loaded model's", () => {
     show(holding("ready", B), `local:${B}`, ANSWERED);
-    expect(meter()?.title).toBe("How much it can remember: 60 of 4,096 tokens used (fewer than 100 of about 3,000 words)");
+    expect(meter()?.getAttribute("data-tip")).toBe("How much it can remember: 60 of 4,096 tokens used (fewer than 100 of about 3,000 words)");
     expect(tools().dataset.nCtx).toBe("4096");
     cleanup();
     // Model A is loaded: its 4,096 tokens say nothing about model B.
     show(holding("ready", A), `local:${B}`, ANSWERED);
-    expect(meter()?.title).toBe("How much it can remember: 60 tokens used");
+    expect(meter()?.getAttribute("data-tip")).toBe("How much it can remember: 60 tokens used");
     expect(tools().dataset.nCtx).toBe("null");
   });
 
@@ -457,5 +471,31 @@ describe("what Talk's list offers for the chat model (0.4.1 T5 M3)", () => {
   it("nothing while the model is still loading", () => {
     show(holding("starting", A));
     expect(fix()).toBe("null");
+  });
+});
+
+describe("idle unload keeps the composer open and reloads on Send (0.6.5 D3.2b)", () => {
+  afterEach(cleanup);
+
+  it("after an idle unload, hides the gate, keeps the box usable, shows the hint, and wakes on Send", () => {
+    const pickModel = vi.fn(async () => undefined);
+    useApp.setState({ pickModel });
+    const idleRt: RuntimeStatus = { ...stopped(A), unloadReason: { kind: "idle", minutes: 15 } };
+    expect(show(idleRt)).toBe("ready");
+    expect(document.querySelector("[data-model-gate]")).toBeNull();
+    expect(screen.getByTestId("runtime").getAttribute("data-quiet")).toBe("0");
+    expect(screen.getByTestId("idle-hint").textContent).toBe(
+      "Send loads the model again before it answers, which takes a few seconds.",
+    );
+    screen.getByTestId("wake-send").click();
+    expect(pickModel).toHaveBeenCalledWith(`local:${A}`);
+  });
+
+  it("after a manual unload, keeps the gate and disabled composer without the idle hint", () => {
+    const userRt: RuntimeStatus = { ...stopped(A), unloadReason: { kind: "user" } };
+    expect(show(userRt)).toBe("Load a model to continue.");
+    expect(document.querySelector("[data-model-gate]")).not.toBeNull();
+    expect(screen.queryByTestId("idle-hint")).toBeNull();
+    expect(screen.queryByTestId("wake-send")).toBeNull();
   });
 });

@@ -90,7 +90,7 @@ pub fn route_for_socket(addr: SocketAddr) -> Route {
 }
 
 /// Reads the route from an iroh connection's currently selected path (falling back to the first
-/// open IP path). Never returns `Route::Relay` in Phase 1.
+/// open path). Returns `Route::Relay` when the selected path goes through a relay.
 #[must_use]
 pub fn route_for_connection(conn: &Connection) -> Route {
     let paths = conn.paths();
@@ -100,6 +100,7 @@ pub fn route_for_connection(conn: &Connection) -> Route {
         .or_else(|| paths.iter().next());
     match chosen.map(|p| p.remote_addr().clone()) {
         Some(TransportAddr::Ip(sock)) => route_for_socket(sock),
+        Some(TransportAddr::Relay(_)) => Route::Relay,
         _ => Route::Lan,
     }
 }

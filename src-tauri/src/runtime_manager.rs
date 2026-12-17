@@ -172,6 +172,8 @@ pub struct RuntimeManager {
     /// 0.1.0: the lease that lets a local Studio job hold the graphics card; a load waits
     /// while it does ([`Self::set_studio_gate`]).
     studio_gate: StdMutex<Option<Arc<dyn StudioGate>>>,
+    /// [0.6.5 D3.2] Idle-unload timer for the local chat model.
+    idle: StdMutex<crate::idle::IdleTimer>,
 }
 
 impl RuntimeManager {
@@ -191,6 +193,21 @@ impl RuntimeManager {
             gate: Arc::new(ChangeGate::default()),
             report: StdMutex::new(None),
             studio_gate: StdMutex::new(None),
+            idle: StdMutex::new(crate::idle::IdleTimer::new(0, crate::idle::system_now_ms())),
+        }
+    }
+
+    /// [0.6.5 D3.2] Updates the idle-unload threshold in minutes (`0` = Never).
+    pub fn set_idle_minutes(&self, minutes: u32) {
+        if let Ok(mut timer) = self.idle.lock() {
+            timer.set_minutes(minutes, crate::idle::system_now_ms());
+        }
+    }
+
+    /// [0.6.5 D3.2] Records activity so the idle-unload countdown restarts from now.
+    pub fn keep_awake(&self) {
+        if let Ok(mut timer) = self.idle.lock() {
+            timer.touch(crate::idle::system_now_ms());
         }
     }
 
@@ -272,11 +289,16 @@ impl RuntimeManager {
 
     /// The running server's address and key, if a model is loaded and ready.
     pub async fn endpoint(&self) -> Option<(String, String, PathBuf, u32)> {
-        self.endpoint
+        let ep = self
+            .endpoint
             .lock()
             .ok()
             .and_then(|e| e.clone())
-            .map(|e| (e.base_url, e.api_key, e.model, e.n_ctx))
+            .map(|e| (e.base_url, e.api_key, e.model, e.n_ctx));
+        if ep.is_some() {
+            self.keep_awake();
+        }
+        ep
     }
 
     /// [0.6.0 D5.2a] Measures reply generation speed ("Say hello.", 24 tokens) and prompt-reading
@@ -643,21 +665,98 @@ impl RuntimeManager {
         let path = self.status().model_path;
         self.stop_server().await;
         if let Some(path) = path {
-            self.update(|s| s.unloaded_path = Some(path));
+            self.update(|s| {
+                s.unloaded_path = Some(path);
+                s.unload_reason = Some(crate::dto::UnloadReasonDto::User);
+            });
+        }
+    }
+
+    /// [0.6.5 D3.2] Unloads the local model after quiet minutes, going through
+    /// [`Self::before_change`] and recording `UnloadReasonDto::Idle { minutes }`.
+    pub async fn unload_when_idle(&self, busy: &BusyCounter, minutes: u32) -> bool {
+        if self.status().state != RuntimeStateDto::Ready || !busy.snapshot().is_idle() {
+            return false;
+        }
+        // Never interrupt a load currently setting up.
+        let Ok(setup) = self.load_setup.try_lock() else {
+            return false;
+        };
+        drop(setup);
+        if self.before_change(busy, true).await.is_err() {
+            return false;
+        }
+        // Re-check after waiting: a load or another turn may have run meanwhile.
+        let Ok(_setup) = self.load_setup.try_lock() else {
+            return false;
+        };
+        if self.status().state != RuntimeStateDto::Ready || !busy.snapshot().is_idle() {
+            return false;
+        }
+        let still_due = self
+            .idle
+            .lock()
+            .ok()
+            .and_then(|t| t.due(crate::idle::system_now_ms()));
+        let Some(due_minutes) = still_due else {
+            return false;
+        };
+        let path = self.status().model_path;
+        self.stop_server().await;
+        if let Some(path) = path {
+            let reason_minutes = if due_minutes > 0 {
+                due_minutes
+            } else {
+                minutes
+            };
+            self.update(|s| {
+                apply_idle_unload_status(s, path, reason_minutes);
+            });
+            tracing::info!(
+                minutes = reason_minutes,
+                "unloaded local chat model after idle timeout"
+            );
+            return true;
+        }
+        false
+    }
+
+    /// [0.6.5 D3.2] Called once a minute by the app's background ticker: touches the idle
+    /// timer while anything uses the model, and triggers [`Self::unload_when_idle`] when due.
+    pub async fn tick_idle(&self, busy: &BusyCounter) {
+        let now = crate::idle::system_now_ms();
+        let status = self.status();
+        let is_busy = !busy.snapshot().is_idle();
+        let action = {
+            let Ok(mut timer) = self.idle.lock() else {
+                return;
+            };
+            idle_tick_step(&mut timer, &status, is_busy, now)
+        };
+        if let IdleTickAction::Unload { minutes } = action {
+            let _ = self.unload_when_idle(busy, minutes).await;
         }
     }
 
     /// Puts "Unloaded to free memory · Load" back as it was (the backend check, when
     /// nothing was loaded before it).
     pub fn set_unloaded_path(&self, path: Option<String>) {
-        self.update(|s| s.unloaded_path = path);
+        self.update(|s| {
+            s.unloaded_path = path.clone();
+            if path.is_none() {
+                s.unload_reason = None;
+            }
+        });
     }
 
     /// The model at `path` was removed from Installed: "Unloaded to free memory · Load"
     /// no longer offers it.
     pub fn forget_unloaded(&self, path: &str) {
         if self.status().unloaded_path.as_deref() == Some(path) {
-            self.update(|s| s.unloaded_path = None);
+            self.update(|s| {
+                s.unloaded_path = None;
+                s.unload_reason = None;
+            });
         }
     }
 
@@ -791,6 +890,8 @@ impl RuntimeManager {
             crate::voice::stop_if_on_card(&self.app).await;
             // 0.4.0: so does the dictation engine.
             crate::dictate::stop_if_on_card(&self.app).await;
+            // 0.6.5 C1: and the library engines.
+            crate::library::stop_if_on_card(&self.app).await;
             return StudioPass(None);
         };
         let pass = pass_studio_gate(Arc::clone(&gate), |waiting| {
@@ -809,6 +910,8 @@ impl RuntimeManager {
         crate::voice::stop_if_on_card(&self.app).await;
         // 0.4.0: the dictation engine gives way the same way.
         crate::dictate::stop_if_on_card(&self.app).await;
+        // 0.6.5 C1: and the library engines too.
+        crate::library::stop_if_on_card(&self.app).await;
         if gate.take_reprobe() {
             self.backends(true).await;
         }
@@ -895,6 +998,7 @@ impl RuntimeManager {
         if let Ok(mut t) = self.tail.lock() {
             t.clear();
         }
+        self.keep_awake();
         self.update(|s| {
             *s = RuntimeStatusDto {
                 state: RuntimeStateDto::Starting,
@@ -1031,6 +1135,7 @@ impl RuntimeManager {
                             n_ctx: props.n_ctx,
                         });
                     }
+                    me2.keep_awake();
                     me2.update(|s| {
                         s.state = RuntimeStateDto::Ready;
                         s.progress = Some(1.0);
@@ -1406,6 +1511,8 @@ fn launch_config(
         ctx_checkpoints: settings.ctx_checkpoints,
         // 0.5.0 D1: Faster replies, on the processor as on a graphics card.
         speculation: settings.speculation.clone(),
+        // 0.6.5 C23: optional built-in --chat-template override.
+        chat_template: settings.chat_template.clone(),
         ..LaunchConfig::new(model, settings.ctx, port, api_key)
     }
 }
@@ -1812,6 +1919,50 @@ pub fn local_client(base_url: String, key: String) -> AppResult<agent::OpenAiCli
     config.request_timeout = None;
     config.connect_timeout = Duration::from_secs(5);
     agent::OpenAiClient::new(config).map_err(AppError::from)
+}
+
+/// [0.6.5 D3.2] Outcome of one 1-minute idle tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdleTickAction {
+    /// Model is in use (or not loaded / still loading) or not yet quiet long enough.
+    Keep,
+    /// Model is ready, idle, and has exceeded its quiet threshold.
+    Unload { minutes: u32 },
+}
+
+/// [0.6.5 D3.2] Pure decision for one 1-minute idle tick:
+/// - While `is_busy` (any chat turn, model check, other app, or paired computer), touches the
+///   timer so the quiet count starts fresh once the work finishes.
+/// - While a load is in progress (`Starting`), touches the timer and never interrupts it.
+/// - Only when `Ready` and not busy, returns [`IdleTickAction::Unload`] once `timer.due(now)`
+///   fires.
+pub(crate) fn idle_tick_step(
+    timer: &mut crate::idle::IdleTimer,
+    status: &RuntimeStatusDto,
+    is_busy: bool,
+    now_ms: u64,
+) -> IdleTickAction {
+    if is_busy || status.state == RuntimeStateDto::Starting {
+        timer.touch(now_ms);
+        return IdleTickAction::Keep;
+    }
+    if status.state != RuntimeStateDto::Ready {
+        return IdleTickAction::Keep;
+    }
+    match timer.due(now_ms) {
+        Some(minutes) => IdleTickAction::Unload { minutes },
+        None => IdleTickAction::Keep,
+    }
+}
+
+/// [0.6.5 D3.2] Applies the stopped + idle-unload status fields after the server stops.
+pub(crate) fn apply_idle_unload_status(s: &mut RuntimeStatusDto, path: String, minutes: u32) {
+    *s = RuntimeStatusDto {
+        state: RuntimeStateDto::Stopped,
+        unloaded_path: Some(path),
+        unload_reason: Some(crate::dto::UnloadReasonDto::Idle { minutes }),
+        ..Default::default()
+    };
 }
 
 #[cfg(test)]
@@ -2241,6 +2392,7 @@ mod tests {
             mmproj: None,
             fine: Default::default(),
             speculation: Default::default(),
+            chat_template: None,
         }
     }
 
@@ -3036,6 +3188,86 @@ mod tests {
         assert_eq!(
             req2["messages"][0]["content"],
             crate::model_speed::SPEED_PROMPT
+        );
+    }
+
+    #[test]
+    fn idle_unload_sets_the_reason_and_the_path() {
+        let mut status = RuntimeStatusDto {
+            state: RuntimeStateDto::Ready,
+            model_path: Some("/models/qwen3.gguf".into()),
+            ..Default::default()
+        };
+        let mut timer = crate::idle::IdleTimer::new(15, 0);
+        assert_eq!(
+            idle_tick_step(&mut timer, &status, false, 14 * 60_000),
+            IdleTickAction::Keep
+        );
+        assert_eq!(
+            idle_tick_step(&mut timer, &status, false, 15 * 60_000),
+            IdleTickAction::Unload { minutes: 15 }
+        );
+        let path = status.model_path.clone().unwrap();
+        apply_idle_unload_status(&mut status, path, 15);
+        assert_eq!(status.state, RuntimeStateDto::Stopped);
+        assert_eq!(status.unloaded_path.as_deref(), Some("/models/qwen3.gguf"));
+        assert_eq!(
+            status.unload_reason,
+            Some(crate::dto::UnloadReasonDto::Idle { minutes: 15 })
+        );
+    }
+
+    #[test]
+    fn idle_unload_waits_while_busy_and_counts_again_after() {
+        let status = RuntimeStatusDto {
+            state: RuntimeStateDto::Ready,
+            model_path: Some("/models/qwen3.gguf".into()),
+            ..Default::default()
+        };
+        let mut timer = crate::idle::IdleTimer::new(5, 0);
+        // Busy past the 5-minute threshold: never unloads and touches the timer.
+        assert_eq!(
+            idle_tick_step(&mut timer, &status, true, 10 * 60_000),
+            IdleTickAction::Keep
+        );
+        // Immediately after work ends (4 minutes later): still within the fresh 5-minute window.
+        assert_eq!(
+            idle_tick_step(&mut timer, &status, false, 14 * 60_000),
+            IdleTickAction::Keep
+        );
+        // Full 5 quiet minutes after work ended: now due.
+        assert_eq!(
+            idle_tick_step(&mut timer, &status, false, 15 * 60_000),
+            IdleTickAction::Unload { minutes: 5 }
+        );
+    }
+
+    #[test]
+    fn idle_unload_never_interrupts_a_load() {
+        let loading = RuntimeStatusDto {
+            state: RuntimeStateDto::Starting,
+            model_path: Some("/models/big.gguf".into()),
+            ..Default::default()
+        };
+        let mut timer = crate::idle::IdleTimer::new(5, 0);
+        // Even if loading takes longer than the idle threshold, it is never interrupted
+        // and the idle countdown starts fresh once loading finishes.
+        assert_eq!(
+            idle_tick_step(&mut timer, &loading, false, 8 * 60_000),
+            IdleTickAction::Keep
+        );
+        let ready = RuntimeStatusDto {
+            state: RuntimeStateDto::Ready,
+            model_path: Some("/models/big.gguf".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            idle_tick_step(&mut timer, &ready, false, 12 * 60_000),
+            IdleTickAction::Keep
+        );
+        assert_eq!(
+            idle_tick_step(&mut timer, &ready, false, 13 * 60_000),
+            IdleTickAction::Unload { minutes: 5 }
         );
     }
 }

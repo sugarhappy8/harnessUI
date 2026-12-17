@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../store/app";
 import { APP_NAME } from "../lib/app";
-import { backendWords, loadStageWords, readyLine } from "../lib/words";
+import { backendWords, COMPOSER_ACTION_WORDS, loadStageWords, readyLine } from "../lib/words";
 import { runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
 import { CHAT_COLUMN } from "./chatStyles";
@@ -145,7 +145,7 @@ function ModelCard(props: { onOpenModels: () => void }) {
               key={o.ref}
               type="button"
               onClick={() => void pickModel(o.ref)}
-              title={visiblePath(o.label)}
+              title={visiblePath(o.label)} // title: shows the whole cut-off name
               className={`flex max-w-full items-center gap-1.5 ${SECONDARY_BUTTON}`}
             >
               {o.source === "local" ? <HardDrive size={14} aria-hidden /> : <Globe size={14} aria-hidden />}
@@ -216,6 +216,22 @@ export function EmptyChat() {
           <p className="text-sm text-fg-muted">Or begin with one of these.</p>
         </div>
         <Ideas />
+        <div className="enter-fade flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-fg-muted">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("app:open-slash"))}
+            className={`rounded-md px-1 py-0.5 text-fg-muted underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
+          >
+            {COMPOSER_ACTION_WORDS.whatCanItDo}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("app:open-shortcuts"))}
+            className={`rounded-md px-1 py-0.5 text-fg-muted underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
+          >
+            {COMPOSER_ACTION_WORDS.shortcuts}
+          </button>
+        </div>
       </div>
     </div>
   );

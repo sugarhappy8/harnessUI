@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Pin } from "lucide-react";
 import { toErrorInfo, useApp } from "../../store/app";
 import { ICON_BUTTON } from "../studio/styles";
+import { Tip } from "../ui/Tip";
 import { pinMessage } from "./api";
 
 /** The "Pin" action on one of the user's own messages: pins its text for the open chat.
@@ -27,17 +28,18 @@ export function PinMessageButton(props: { messageId: number }) {
   }
   const label = done ? "Pinned for this chat" : "Pin for this chat";
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={busy}
-      onClick={() => void pin()}
-      // One of a message's small buttons: the same box as the others beside it (MessageItem.tsx).
-      className={`${ICON_BUTTON} disabled:pointer-events-none`}
-      data-pin-message={props.messageId}
-    >
-      {done ? <Check size={14} aria-hidden className="text-accent" /> : <Pin size={14} aria-hidden />}
-    </button>
+    <Tip content={label}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={busy}
+        onClick={() => void pin()}
+        // One of a message's small buttons: the same box as the others beside it (MessageItem.tsx).
+        className={`${ICON_BUTTON} disabled:pointer-events-none`}
+        data-pin-message={props.messageId}
+      >
+        {done ? <Check size={14} aria-hidden className="text-accent" /> : <Pin size={14} aria-hidden />}
+      </button>
+    </Tip>
   );
 }

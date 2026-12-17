@@ -4,6 +4,8 @@ import type { ErrorInfo } from "../../lib/types";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
+import { SelectField } from "../ui/SelectField";
+import { Tip } from "../ui/Tip";
 import {
   benchConfirm,
   useEndpointHost,
@@ -42,10 +44,16 @@ export function RunTable(props: { run: BenchRun }) {
           <tr>
             <th className="py-1 pr-2 font-normal">Task</th>
             <th className="py-1 pr-2 font-normal">Result</th>
-            <th className="py-1 pr-2 font-normal" title="Edits that failed, and files left not parsing">Broken edits</th>
+            <th className="py-1 pr-2 font-normal">
+              <Tip content="Edits that failed, and files left not parsing">
+                <span>Broken edits</span>
+              </Tip>
+            </th>
             <th className="py-1 pr-2 font-normal">Tool failures</th>
-            <th className="py-1 pr-2 font-normal" title="Commands that ran and ended with a failure, such as failing tests">
-              Failed commands
+            <th className="py-1 pr-2 font-normal">
+              <Tip content="Commands that ran and ended with a failure, such as failing tests">
+                <span>Failed commands</span>
+              </Tip>
             </th>
             <th className="py-1 pr-2 font-normal">Blocked</th>
             <th className="py-1 pr-2 font-normal">Steps</th>
@@ -57,8 +65,14 @@ export function RunTable(props: { run: BenchRun }) {
           {run.tasks.map((r) => (
             <tr key={r.name} className="border-t border-border">
               <td className="py-1 pr-2">{r.title}</td>
-              <td className={`py-1 pr-2 ${STATUS_CLASS[r.status]}`} title={r.note}>
-                {r.status}
+              <td className={`py-1 pr-2 ${STATUS_CLASS[r.status]}`}>
+                {r.note ? (
+                  <Tip content={r.note}>
+                    <span>{r.status}</span>
+                  </Tip>
+                ) : (
+                  r.status
+                )}
               </td>
               <td className="py-1 pr-2">{r.brokenEdits}</td>
               <td className="py-1 pr-2">{r.toolFailures}</td>
@@ -250,41 +264,36 @@ export function Benchmarks() {
       </div>
       {running && <ProgressLine progress={progress} idle="Starting the benchmark" />}
       {runs.length > 0 && (
-        <div className="grid grid-cols-[7rem_1fr] items-center gap-2 text-sm">
-          <label htmlFor="bench-run">Run</label>
-          <select
+        <div className="space-y-2 text-sm">
+          <SelectField
             id="bench-run"
-            value={shown?.id ?? ""}
-            onChange={(e) => void show(e.target.value, "shown")}
-            className="min-w-0 rounded-md border border-border bg-bg px-2 py-1"
-          >
-            <option value="">Choose a run</option>
-            {runs.map((r) => (
-              <option key={r.id} value={r.id}>
-                {runName(r)} · {totalsWords(r.totals)}
-                {r.cancelled ? " (ended early)" : ""}
-              </option>
-            ))}
-          </select>
+            label="Run"
+            value={shown?.id ?? "__none__"}
+            options={[
+              { value: "__none__", label: "Choose a run" },
+              ...runs.map((r) => ({
+                value: r.id,
+                label: `${runName(r)} · ${totalsWords(r.totals)}${r.cancelled ? " (ended early)" : ""}`,
+              })),
+            ]}
+            onChange={(v) => void show(v === "__none__" ? "" : v, "shown")}
+          />
           {shown && runs.length > 1 && (
-            <>
-              <label htmlFor="bench-compare">Compare with</label>
-              <select
-                id="bench-compare"
-                value={other?.id ?? ""}
-                onChange={(e) => void show(e.target.value, "other")}
-                className="min-w-0 rounded-md border border-border bg-bg px-2 py-1"
-              >
-                <option value="">Nothing</option>
-                {runs
+            <SelectField
+              id="bench-compare"
+              label="Compare with"
+              value={other?.id ?? "__none__"}
+              options={[
+                { value: "__none__", label: "Nothing" },
+                ...runs
                   .filter((r) => r.id !== shown.id)
-                  .map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {runName(r)} · {totalsWords(r.totals)}
-                    </option>
-                  ))}
-              </select>
-            </>
+                  .map((r) => ({
+                    value: r.id,
+                    label: `${runName(r)} · ${totalsWords(r.totals)}`,
+                  })),
+              ]}
+              onChange={(v) => void show(v === "__none__" ? "" : v, "other")}
+            />
           )}
         </div>
       )}

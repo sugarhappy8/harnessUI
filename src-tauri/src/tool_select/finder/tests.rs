@@ -1020,6 +1020,8 @@ fn the_answer_names_groups_that_are_off_without_listing_their_tools() {
             "coding_apps",
             // [0.0.6 item 5] rea's group, off in new chats.
             "reverse",
+            // [0.6.5 C1] Ask my folder's library group, off in new chats.
+            "library",
         ],
     );
     let off = vec!["git".to_string(), "browser".to_string()];

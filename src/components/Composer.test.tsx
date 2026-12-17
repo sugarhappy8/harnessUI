@@ -2,12 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../lib/testing/renderWithUi";
 import { COMPOSE_IMAGES_EVENT } from "../lib/composeImages";
-import type { MentionCheck, MentionHit, MentionInput, MentionSearch } from "../lib/types";
+import type { McpResourceInfo, MentionCheck, MentionHit, MentionInput, MentionSearch } from "../lib/types";
 import { RUN } from "./studio/fixtures/models";
 
 const ipcMock = vi.hoisted(() => ({
   searchMentions: vi.fn<(chatId: number | null, query: string, limit?: number) => Promise<MentionSearch>>(),
   resolveMentions: vi.fn<(chatId: number, mentions: MentionInput[]) => Promise<MentionCheck[]>>(),
+  listSkills: vi.fn(async () => ({ skills: [], folder: "", warnings: [] })),
+  listChatTools: vi.fn(async () => []),
+  listPromptTools: vi.fn(async () => []),
+  listSavedPrompts: vi.fn(async () => []),
+  listMcpPrompts: vi.fn(async () => []),
+  listMcpResources: vi.fn<(query?: string) => Promise<McpResourceInfo[]>>(async () => []),
+  previewMcpPrompt: vi.fn(),
+  previewMcpResource: vi.fn(),
+  startChatWithPrompt: vi.fn(),
+  approveFolder: vi.fn(async () => null),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("./AllowAllButton", () => ({ ApprovalHint: () => null }));
@@ -801,7 +811,7 @@ describe("the message box's order (0.3.0 C3)", () => {
       screen.getByRole("group", { name: "Attachments" }),
       screen.getByRole("list", { name: "Mentions" }),
       box,
-      screen.getByRole("button", { name: "Attach files" }),
+      screen.getByRole("button", { name: "Add to this message" }),
       screen.getByRole("button", { name: "Dictate: speak instead of typing" }),
       screen.getByRole("button", { name: "Talk with the model" }),
       screen.getByRole("button", { name: "Send" }),
@@ -841,7 +851,7 @@ describe("mention text", () => {
   });
 });
 
-describe("the message box's buttons (0.5.0 B4, B12)", () => {
+describe("the message box's buttons (0.5.0 B4, B12, 0.6.5 B14)", () => {
   afterEach(cleanup);
 
   it("B4.1: the box is a container named box and uses CHAT_COLUMN", () => {
@@ -856,10 +866,10 @@ describe("the message box's buttons (0.5.0 B4, B12)", () => {
     expect(tokens).toContain("max-w-[45rem]");
   });
 
-  it("B4.1: Attach, Dictate and Talk each have a word, drawn from 44rem, and keep their names", () => {
+  it("B4.1/B14: Add, Dictate and Talk each have a word, drawn from 44rem, and keep their names", () => {
     setup();
     for (const [name, word] of [
-      ["Attach files", "Attach"],
+      ["Add to this message", "Add"],
       ["Dictate: speak instead of typing", "Dictate"],
       ["Talk with the model", "Talk"],
     ] as const) {
@@ -1004,17 +1014,17 @@ describe("what the box says about attachments (WW2 R2-22)", () => {
 });
 
 // [0.4.0 B2] Speaking instead of typing: audio files wait as chips with *Turn into text*, are
-// never sent with the message, and their words land in the box; the microphone sits by Attach.
+// never sent with the message, and their words land in the box; the microphone sits by Add.
 describe("audio files and the microphone (0.4.0 B2)", () => {
   afterEach(cleanup);
 
   const mp3 = (name = "memo.mp3", bytes = 3) => new File([new Uint8Array(bytes)], name, { type: "audio/mpeg" });
 
-  it("takes audio files in the picker, and has the microphone beside Attach", () => {
+  it("takes audio files in the picker, and has the microphone beside Add", () => {
     setup();
     const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
     for (const ext of [".wav", ".mp3", ".flac", ".ogg"]) expect(input.accept.split(",")).toContain(ext);
-    expect(screen.getByRole("button", { name: "Attach files" }).title).toBe("Attach images, PDFs, text files or audio");
+    expect(screen.getByRole("button", { name: "Add to this message" }).getAttribute("data-tip")).toBe("Add to this message");
     screen.getByRole("button", { name: "Dictate: speak instead of typing" });
   });
 
@@ -1063,3 +1073,95 @@ describe("audio files and the microphone (0.4.0 B2)", () => {
     }
   });
 });
+
+// [0.6.5 B14/C5] The "/" list, "+" menu actions, Esc preventDefault, and MCP prompt/resource chips.
+describe("Composer / list and MCP items (0.6.5 B14/C5)", () => {
+  afterEach(() => {
+    cleanup();
+    useDrafts.setState({ byChat: {} });
+  });
+
+  it("closes the / list with Esc (preventDefault) and keeps the text", async () => {
+    const { box } = setup();
+    type(box, "/to");
+    const list = await screen.findByRole("listbox", { name: "Actions and prompts" });
+    expect(within(list).getAllByRole("option").length).toBeGreaterThan(0);
+    const ev = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    box.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Actions and prompts" })).toBeNull());
+    expect(box.value).toBe("/to");
+  });
+
+  it("Tools… from / sets the header store's toolsOpen", async () => {
+    const { useHeader } = await import("../store/header");
+    useHeader.setState({ toolsOpen: false, panelMounted: true });
+    const { box } = setup();
+    type(box, "/tools");
+    const list = await screen.findByRole("listbox", { name: "Actions and prompts" });
+    expect(within(list).getByRole("option", { name: /Tools…/ })).toBeTruthy();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(useHeader.getState().toolsOpen).toBe(true);
+    expect(box.value).toBe("");
+  });
+
+  it("app:open-slash puts / in an empty box and opens the list", async () => {
+    const { box } = setup();
+    act(() => {
+      window.dispatchEvent(new Event("app:open-slash"));
+    });
+    expect(box.value).toBe("/");
+    expect(await screen.findByRole("listbox", { name: "Actions and prompts" })).toBeTruthy();
+  });
+
+  it("sends the default sentence when only an MCP prompt is attached", async () => {
+    const { onSend } = setup(3);
+    act(() => {
+      useDrafts.setState({
+        byChat: {
+          "3": {
+            id: 99,
+            text: "",
+            images: [],
+            cut: false,
+            documents: [],
+            filesCut: false,
+            chips: [],
+            mcpItems: [{ previewId: "prev_1", server: "docs", kind: "prompt", name: "Review PR" }],
+            problem: null,
+            audios: [],
+          },
+        },
+      });
+    });
+    expect(screen.getByText("Review PR")).toBeTruthy();
+    const sendBtn = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(sendBtn);
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenCalledWith("Please use the attached prompt.", [], [], [], [{ previewId: "prev_1" }]);
+  });
+
+  it("shows MCP resources under @ and previews before attaching", async () => {
+    ipcMock.listMcpResources.mockResolvedValueOnce([
+      { server: "docs", uri: "file:///guide.md", name: "Guide", description: "Team guide", mimeType: "text/markdown" },
+    ]);
+    ipcMock.previewMcpResource.mockResolvedValueOnce({
+      previewId: "prev_res_1",
+      server: "docs",
+      name: "Guide",
+      text: "Hello from MCP resource",
+      truncated: false,
+    });
+    const { box } = setup(3);
+    type(box, "@gui");
+    const opt = await screen.findByRole("option", { name: /Guide/ });
+    fireEvent.click(opt);
+    expect(await screen.findByText("Hello from MCP resource")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    expect(screen.getByText("Guide")).toBeTruthy();
+  });
+});
+

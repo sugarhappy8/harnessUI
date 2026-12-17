@@ -326,10 +326,10 @@ export function capabilities(model: MediaModel): ("canEdit" | "transparent")[] {
   return can;
 }
 
-/** A cloud model's price in one muted line: its price, or "price unknown" (an OpenRouter
- *  picture's price is asked once it is picked). */
+/** A cloud model's price in one muted line: its price, "Price shown before you run" (an OpenRouter
+ *  picture's price is asked once it is picked), or "price unknown" when no price exists. */
 export function priceLine(model: MediaModel, company: Company): string {
-  return priceNotAsked(model, company) ? MODEL_SHEET.priceUnknown : priceHint(model, company);
+  return priceNotAsked(model, company) ? MODEL_SHEET.priceBeforeRun : priceHint(model, company);
 }
 
 /** An installed model's type in plain words: "SDXL · picture", "FLUX.1 Kontext · picture edit";

@@ -9,7 +9,7 @@
 use std::fmt;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
@@ -21,6 +21,9 @@ use crate::schema::MIGRATIONS;
 /// Work sent to the database thread.
 type Job = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
 
+/// Callback returning available free bytes on the filesystem containing `path`.
+pub type FreeBytesFn = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
 /// How long SQLite waits on a lock held by another connection before giving up.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
@@ -30,6 +33,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 #[derive(Clone)]
 pub struct Store {
     tx: mpsc::Sender<Job>,
+    db_path: Option<PathBuf>,
+    free_bytes: Option<FreeBytesFn>,
 }
 
 impl fmt::Debug for Store {
@@ -40,11 +45,24 @@ impl fmt::Debug for Store {
 
 /// How [`Store::open_with`] opens the database file. The default asks for nothing more than
 /// [`Store::open`] does.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct OpenOptions {
     /// 0.5.0 A1.1: write a copy of the file before its schema is upgraded. `None` makes no
     /// copy.
     pub copy_before_upgrade: Option<UpgradeCopy>,
+    /// 0.6.5 E2.4: reports available free bytes on disk so the one-time compaction after
+    /// deleting a chat runs only when there is enough room. `None` skips the one-time
+    /// `VACUUM` while still running incremental vacuum and WAL truncation.
+    pub free_bytes: Option<FreeBytesFn>,
+}
+
+impl fmt::Debug for OpenOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenOptions")
+            .field("copy_before_upgrade", &self.copy_before_upgrade)
+            .field("free_bytes", &self.free_bytes.as_ref().map(|_| ".."))
+            .finish()
+    }
 }
 
 /// A copy of the database file written just before its schema is upgraded (0.5.0 A1.1).
@@ -83,11 +101,15 @@ impl Store {
     }
 
     /// [`Store::open`] with [`OpenOptions`]: 0.5.0 A1.1, a copy of the file before its schema
-    /// is upgraded ([`UpgradeCopy`]).
+    /// is upgraded ([`UpgradeCopy`]), and 0.6.5 E2.4 disk-space callback for compaction.
     pub async fn open_with(path: &Path, options: OpenOptions) -> Result<Store, StoreError> {
         let path: PathBuf = path.to_path_buf();
+        let db_path = Some(path.clone());
+        let free_bytes = options.free_bytes.clone();
         let (init_tx, init_rx) = oneshot::channel();
         let store = spawn(
+            db_path,
+            free_bytes,
             move || open_file(&path, &options),
             move |result| {
                 // The receiver only disappears if the caller's future was dropped.
@@ -104,6 +126,8 @@ impl Store {
     pub fn open_in_memory() -> Result<Store, StoreError> {
         let (init_tx, init_rx) = mpsc::sync_channel(1);
         let store = spawn(
+            None,
+            None,
             || {
                 let mut conn = Connection::open_in_memory()?;
                 configure(&mut conn, None)?;
@@ -142,6 +166,92 @@ impl Store {
         self.tx.send(job).map_err(|_| StoreError::Closed)?;
         rx.await.map_err(|_| StoreError::Closed)?
     }
+
+    /// Writes a consistent, verified copy of this database to `dest` via `VACUUM INTO` on the
+    /// store's own database thread (0.6.5 A1.5a).
+    ///
+    /// Running the snapshot through the single live connection avoids opening and closing a second
+    /// file descriptor on `app.db` in the same process, which on POSIX cancels SQLite's `fcntl`
+    /// locks and lets other connections unlink `-wal`/`-shm` out from under the running store.
+    pub async fn copy_to(
+        &self,
+        dest: &Path,
+    ) -> Result<crate::copy::CopyInfo, crate::copy::CopyError> {
+        let dest = dest.to_path_buf();
+        let (tx, rx) = oneshot::channel();
+        let job: Job = Box::new(move |conn: &mut Connection| {
+            let result = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+                crate::copy::copy_from_connection(conn, &dest)
+            })) {
+                Ok(res) => res,
+                Err(_) => {
+                    roll_back_after_panic(conn);
+                    Err(crate::copy::CopyError::Io(std::io::Error::other(
+                        "database thread panicked",
+                    )))
+                }
+            };
+            let _ = tx.send(result);
+        });
+        self.tx.send(job).map_err(|_| {
+            crate::copy::CopyError::Io(std::io::Error::other("database thread is closed"))
+        })?;
+        rx.await.map_err(|_| {
+            crate::copy::CopyError::Io(std::io::Error::other("database thread is closed"))
+        })?
+    }
+
+    /// Reclaims deleted space and truncates the WAL on file-backed databases after a chat
+    /// deletion (0.6.5 E2.4). Best-effort: logs warnings without paths and never fails the
+    /// caller's delete.
+    pub(crate) async fn compact_after_delete(&self) {
+        let Some(db_path) = self.db_path.clone() else {
+            return;
+        };
+        let free_bytes = self.free_bytes.clone();
+        let _ = self
+            .call(move |conn| {
+                compact_after_delete_conn(conn, &db_path, free_bytes.as_ref());
+                Ok(())
+            })
+            .await;
+    }
+}
+
+/// Switches an older file database to `auto_vacuum = INCREMENTAL` once (when free disk space
+/// permits), runs `incremental_vacuum`, and truncates the WAL (0.6.5 E2.4).
+fn compact_after_delete_conn(conn: &Connection, db_path: &Path, free_bytes: Option<&FreeBytesFn>) {
+    let auto_vacuum: i64 = conn
+        .pragma_query_value(None, "auto_vacuum", |r| r.get(0))
+        .unwrap_or(0);
+    if auto_vacuum != 2 {
+        let db_total = crate::copy::database_bytes(db_path);
+        let data_dir = db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let tmp_dir = std::env::temp_dir();
+        let has_room = free_bytes.is_some_and(|probe| {
+            let data_free = probe(data_dir);
+            let tmp_free = probe(&tmp_dir);
+            match (data_free, tmp_free) {
+                (Some(df), Some(tf)) => df >= db_total.saturating_mul(2) && tf >= db_total,
+                _ => false,
+            }
+        });
+        if has_room {
+            if let Err(err) = conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;") {
+                tracing::warn!(error = %err, "one-time database compaction failed");
+            }
+        } else {
+            tracing::warn!("skipping one-time database compaction: insufficient free space");
+        }
+    } else if let Err(err) = conn.execute_batch("PRAGMA incremental_vacuum;") {
+        tracing::warn!(error = %err, "incremental database vacuum failed");
+    }
+    if let Err(err) = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+        tracing::warn!(error = %err, "WAL truncation after delete failed");
+    }
 }
 
 /// After a job panicked: a `rusqlite::Transaction` rolls back when it is dropped during
@@ -156,7 +266,12 @@ fn roll_back_after_panic(conn: &Connection) {
 }
 
 /// Starts the database thread. `open` runs on the thread; its outcome goes to `report`.
-fn spawn<O, R>(open: O, report: R) -> Result<Store, StoreError>
+fn spawn<O, R>(
+    db_path: Option<PathBuf>,
+    free_bytes: Option<FreeBytesFn>,
+    open: O,
+    report: R,
+) -> Result<Store, StoreError>
 where
     O: FnOnce() -> Result<Connection, StoreError> + Send + 'static,
     R: FnOnce(Result<(), StoreError>) + Send + 'static,
@@ -182,7 +297,11 @@ where
                 tracing::warn!(error = %err, "closing the database failed");
             }
         })?;
-    Ok(Store { tx })
+    Ok(Store {
+        tx,
+        db_path,
+        free_bytes,
+    })
 }
 
 /// Opens the database file and prepares it.
@@ -205,6 +324,16 @@ struct DbFile<'a> {
 /// ask for.
 fn configure(conn: &mut Connection, file: Option<DbFile<'_>>) -> Result<(), StoreError> {
     conn.busy_timeout(BUSY_TIMEOUT)?;
+    // 0.6.5 E2.4: brand-new file databases start in INCREMENTAL auto-vacuum mode before WAL
+    // and tables are created so deletes never need a full-file VACUUM later.
+    if file.is_some() {
+        let user_version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let objects: i64 =
+            conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+        if user_version == 0 && objects == 0 {
+            conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+        }
+    }
     let mode: String =
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
     if file.is_some() && !mode.eq_ignore_ascii_case("wal") {
@@ -213,6 +342,7 @@ fn configure(conn: &mut Connection, file: Option<DbFile<'_>>) -> Result<(), Stor
     }
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "secure_delete", "ON")?;
     // Makes the row deletions done by `INSERT OR REPLACE` fire DELETE triggers, so a
     // REPLACE cannot get round audit_log's append-only trigger. None of this schema's
     // triggers writes to a table that has triggers, so nothing recurses.
@@ -508,13 +638,21 @@ mod tests {
         // A handle whose thread is gone: the receiver is dropped.
         let (tx, rx) = mpsc::channel::<Job>();
         drop(rx);
-        let store = Store { tx };
+        let store = Store {
+            tx,
+            db_path: None,
+            free_bytes: None,
+        };
         let err = store.get_setting::<u32>("k").await.expect_err("closed");
         assert!(matches!(err, StoreError::Closed));
 
         // A thread that drops the job without answering.
         let (tx, rx) = mpsc::channel::<Job>();
-        let store = Store { tx };
+        let store = Store {
+            tx,
+            db_path: None,
+            free_bytes: None,
+        };
         let consumer = std::thread::spawn(move || {
             while let Ok(job) = rx.recv() {
                 drop(job);
@@ -573,6 +711,7 @@ mod tests {
                 label: label.to_owned(),
                 keep: 2,
             }),
+            free_bytes: None,
         }
     }
 
@@ -1170,5 +1309,197 @@ mod tests {
         }
         // The app labels its copies with its version, which must pass.
         assert!(is_copy_label(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test]
+    async fn a_new_database_starts_with_incremental_compaction_and_wipes_deleted_text() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.db");
+        let opts = OpenOptions {
+            copy_before_upgrade: None,
+            free_bytes: Some(Arc::new(|_| Some(1024 * 1024 * 1024))),
+        };
+        let store = Store::open_with(&path, opts).await.expect("open");
+        let (av, sd): (i64, i64) = store
+            .call(|c| {
+                Ok((
+                    c.pragma_query_value(None, "auto_vacuum", |r| r.get(0))?,
+                    c.pragma_query_value(None, "secure_delete", |r| r.get(0))?,
+                ))
+            })
+            .await
+            .expect("pragmas");
+        assert_eq!(av, 2, "INCREMENTAL auto_vacuum");
+        assert_eq!(sd, 1, "secure_delete ON");
+
+        let marker = "DELETED_CHAT_CANARY_XYZZY_98765";
+        let cid = store
+            .create_chat(crate::chats::NewChat {
+                title: "secret".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat");
+        store
+            .insert_message(crate::chats::NewMessage {
+                chat_id: cid,
+                parent_id: None,
+                role: crate::chats::Role::User,
+                content: serde_json::json!([{ "type": "text", "text": marker }]),
+                reasoning: None,
+                status: crate::chats::MessageStatus::Complete,
+                model_ref: None,
+                search_text: marker.into(),
+            })
+            .await
+            .expect("msg");
+        store.delete_chat(cid).await.expect("delete");
+        drop(store);
+
+        let bytes = std::fs::read(&path).expect("read db");
+        assert!(
+            !bytes.windows(marker.len()).any(|w| w == marker.as_bytes()),
+            "deleted message text lingered in app.db"
+        );
+        let wal = path.with_file_name("app.db-wal");
+        if wal.exists() {
+            let wal_bytes = std::fs::read(&wal).expect("read wal");
+            assert!(
+                !wal_bytes
+                    .windows(marker.len())
+                    .any(|w| w == marker.as_bytes()),
+                "deleted message text lingered in app.db-wal"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn compaction_switches_older_db_when_space_allows_and_skips_when_tight() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("legacy.db");
+        old_database(&path);
+
+        // Tight free space -> skips one-time VACUUM (auto_vacuum stays 0).
+        let tight = Store::open_with(
+            &path,
+            OpenOptions {
+                copy_before_upgrade: None,
+                free_bytes: Some(Arc::new(|_| Some(10))),
+            },
+        )
+        .await
+        .expect("open tight");
+        let cid = tight
+            .create_chat(crate::chats::NewChat {
+                title: "x".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        tight.delete_chat(cid).await.unwrap();
+        let av_tight: i64 = tight
+            .call(|c| Ok(c.pragma_query_value(None, "auto_vacuum", |r| r.get(0))?))
+            .await
+            .unwrap();
+        assert_eq!(av_tight, 0);
+        drop(tight);
+
+        // Ample free space -> switches to INCREMENTAL (2) once.
+        let roomy = Store::open_with(
+            &path,
+            OpenOptions {
+                copy_before_upgrade: None,
+                free_bytes: Some(Arc::new(|_| Some(1024 * 1024 * 1024))),
+            },
+        )
+        .await
+        .expect("open roomy");
+        let cid2 = roomy
+            .create_chat(crate::chats::NewChat {
+                title: "y".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        roomy.delete_chat(cid2).await.unwrap();
+        let av_roomy: i64 = roomy
+            .call(|c| Ok(c.pragma_query_value(None, "auto_vacuum", |r| r.get(0))?))
+            .await
+            .unwrap();
+        assert_eq!(av_roomy, 2);
+    }
+
+    #[tokio::test]
+    async fn copy_to_preserves_wal_and_external_visibility() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("app.db");
+        let store = Store::open_with(
+            &path,
+            OpenOptions {
+                copy_before_upgrade: None,
+                free_bytes: Some(Arc::new(|_| Some(1024 * 1024 * 1024))),
+            },
+        )
+        .await
+        .expect("open");
+        let c1 = store
+            .create_chat(crate::chats::NewChat {
+                title: "before-copy".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat 1");
+
+        let copy_path = dir.path().join("backups").join("app-2026-12-17.db");
+        let info = store.copy_to(&copy_path).await.expect("copy_to");
+        assert_eq!(info.user_version, crate::latest_schema_version());
+        assert!(copy_path.exists());
+
+        // WAL and SHM stay alive after copy_to, and an independent connection opening, writing,
+        // and closing must not unlink them out from under the running Store.
+        {
+            let ext = Connection::open(&path).expect("ext 1");
+            ext.execute(
+                "INSERT INTO approved_folders (path, chat_id, created_at) VALUES (?1, ?2, 1)",
+                rusqlite::params!["/ext-1", c1.0],
+            )
+            .expect("ext insert 1");
+        }
+        assert!(
+            dir.path().join("app.db-wal").exists(),
+            "app.db-wal must remain while Store is open"
+        );
+        let folders1 = store.approved_folders_for_chat(c1).await.expect("list 1");
+        assert_eq!(folders1.len(), 1);
+        assert_eq!(folders1[0].path, "/ext-1");
+
+        // A second external write after a Store write and a chat delete must still be visible.
+        let c2 = store
+            .create_chat(crate::chats::NewChat {
+                title: "to-delete".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat 2");
+        store.delete_chat(c2).await.expect("delete");
+
+        let c3 = store
+            .create_chat(crate::chats::NewChat {
+                title: "after-delete".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat 3");
+        {
+            let ext = Connection::open(&path).expect("ext 2");
+            ext.execute(
+                "INSERT INTO approved_folders (path, chat_id, created_at) VALUES (?1, ?2, 2)",
+                rusqlite::params!["/ext-2", c3.0],
+            )
+            .expect("ext insert 2");
+        }
+        let folders3 = store.approved_folders_for_chat(c3).await.expect("list 3");
+        assert_eq!(folders3.len(), 1);
+        assert_eq!(folders3[0].path, "/ext-2");
     }
 }

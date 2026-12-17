@@ -21,6 +21,21 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: Where to build macOS (local-mac self-hosted or GitHub-hosted)
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - github
+      windows_runner:
+        description: Where to build Windows (local-win self-hosted or GitHub-hosted)
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - github
 
 permissions:
   contents: write
@@ -94,7 +109,8 @@ jobs:
       matrix:
         include:
           - name: Windows
-            os: windows-2025
+            github-os: windows-2025
+            local-os: '["self-hosted", "Windows", "X64", "local-win"]'
             target: x86_64-pc-windows-msvc
             rust-targets: x86_64-pc-windows-msvc
             args: --bundles nsis
@@ -103,13 +119,17 @@ jobs:
             pattern: "*-setup.exe"
           # Apple silicon macOS disk image (Intel Macs were dropped in 0.6.0; last Intel release is 0.5.2).
           - name: macOS
-            os: macos-26
+            github-os: macos-26
+            local-os: '["self-hosted", "macOS", "ARM64", "local-mac"]'
             target: aarch64-apple-darwin
             rust-targets: aarch64-apple-darwin
             args: --target aarch64-apple-darwin --bundles app,dmg
             bundle: target/aarch64-apple-darwin/release/bundle/dmg
             pattern: "*.dmg"
-    runs-on: ${{ matrix.os }}
+    # Builds run on the owner's local-mac / local-win self-hosted runners by default.
+    # Set repo vars RELEASE_MAC_RUNNER=github or RELEASE_WINDOWS_RUNNER=github (or pick
+    # "github" in Run workflow) to fall back to GitHub-hosted runners.
+    runs-on: ${{ ((matrix.name == 'macOS' && ((github.event_name == 'workflow_dispatch' && inputs.mac_runner == 'github') || (github.event_name != 'workflow_dispatch' && vars.RELEASE_MAC_RUNNER == 'github'))) || (matrix.name == 'Windows' && ((github.event_name == 'workflow_dispatch' && inputs.windows_runner == 'github') || (github.event_name != 'workflow_dispatch' && vars.RELEASE_WINDOWS_RUNNER == 'github')))) && matrix.github-os || fromJSON(matrix.local-os) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # What's new: this version's entry in CHANGELOG.md as plain text, without the download

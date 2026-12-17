@@ -4,6 +4,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
+import { Tip } from "../ui/Tip";
 import {
   checkConfirm,
   useEndpointHost,
@@ -156,9 +157,16 @@ export function ModelCheck() {
                       </td>
                       {PROBES.map((p) => {
                         const r = v.probes.find((x) => x.probe === p.name);
+                        const label = r ? (r.passed ? "passed" : "failed") : "-";
                         return (
-                          <td key={p.name} className={`py-1 pr-3 ${r?.passed ? "text-success" : "text-fg-muted"}`} title={r?.note}>
-                            {r ? (r.passed ? "passed" : "failed") : "-"}
+                          <td key={p.name} className={`py-1 pr-3 ${r?.passed ? "text-success" : "text-fg-muted"}`}>
+                            {r?.note ? (
+                              <Tip content={r.note}>
+                                <span>{label}</span>
+                              </Tip>
+                            ) : (
+                              label
+                            )}
                           </td>
                         );
                       })}

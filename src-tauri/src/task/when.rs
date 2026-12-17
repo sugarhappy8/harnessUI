@@ -1,9 +1,9 @@
 //! When the task note goes with a turn.
 //!
-//! The note is added to the turn's user message and not stored, so the next request shows
-//! that message without it. A local server can then reuse its cached prompt only up to
-//! that message and has to read the whole previous turn again. So the note is sent only
-//! when the model's picture of the task may be out of date:
+//! [0.6.5 D3.1] When a note is due, it is stored on the turn's user message as an `appNote`
+//! part before the request is built. Because it stays with that message on later turns, a local
+//! server can reuse its cached prompt across turns instead of re-reading the conversation. The
+//! note is still written only when the model's picture of the task may be out of date:
 //!
 //! 1. the first real turn of the chat since the app started (the cache is cold anyway);
 //! 2. the user changed, paused, resumed or finished the task since the model last saw it;
@@ -68,7 +68,6 @@ pub fn reason(task: &Task, seen: Option<Seen>, summary: Option<i64>) -> Option<R
 /// The note the next real turn carries for `task`: the rendered note when one is due.
 pub fn note_if_due(task: &Task, seen: Option<Seen>, summary: Option<i64>) -> Option<String> {
     reason(task, seen, summary)?;
-    // TODO(0.0.5): store the note with its message so it never has to be taken out of a later request
     note::for_turn(task)
 }
 

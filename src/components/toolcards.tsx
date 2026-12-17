@@ -29,6 +29,9 @@ export const TOOL_CARD_EXTRAS: Record<string, (call: ToolCallView) => ReactNode>
     </>
   ),
   read_source: readSourceExtra,
+  // [0.6.5 C1.7b] Library passages found or expanded: chips link to the Sources tab.
+  search_library: searchHitsExtra,
+  read_passage: readSourceExtra,
   // [0.4.0 A6] A running command can be ended on its own, without ending the reply.
   run_command: terminalCardExtra,
 };

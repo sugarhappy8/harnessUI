@@ -531,8 +531,8 @@ describe("a message's actions (0.3.0 C2)", () => {
     expect(box.classList.contains("opacity-0")).toBe(false);
     expect(box.classList.contains("hidden")).toBe(false);
     expect(copy.closest(".opacity-0, .hidden, [hidden], [inert], [aria-hidden='true']")).toBeNull();
-    // Their names, the title and their order stay: [0.3.0 W4] Read aloud comes after Copy.
-    expect(again.getAttribute("title")).toBe("Regenerate");
+    // Their names and their order stay: [0.3.0 W4] Read aloud comes after Copy.
+    expect(again.getAttribute("aria-label")).toBe("Regenerate");
     // [0.4.0 A3] And the word is visible beside the icon.
     expect(again.textContent).toContain("Regenerate");
     expect(screen.getByText("Regenerate", { selector: "span" })).toBeTruthy();
@@ -555,7 +555,7 @@ describe("a message's actions (0.3.0 C2)", () => {
     const edit = screen.getByRole("button", { name: "Edit and resend" });
     const pin = screen.getByRole("button", { name: "Pin for this chat" });
     expectShownWhenWanted([edit, pin], screen.getByText("What's wrong here?"));
-    expect(edit.getAttribute("title")).toBe("Edit and resend");
+    expect(edit.getAttribute("data-tip")).toBe("Edit and resend");
     const order = screen.getAllByRole("button");
     expect(order.indexOf(pin)).toBe(order.indexOf(edit) + 1);
   });
@@ -578,7 +578,7 @@ describe("a message's actions (0.3.0 C2)", () => {
       expect(hidden.contains(b)).toBe(false);
       expect(b.closest(".opacity-0")).toBeNull();
     }
-    expect(speed.getAttribute("title")).toBe(tip);
+    expect(speed.getAttribute("data-tip")).toBe(tip);
   });
 
   it("my message's versions stay in sight beside its hidden actions", async () => {
@@ -737,7 +737,7 @@ describe("Read aloud (0.3.0 W4)", () => {
     const read = screen.getByRole("button", { name: "Read aloud" });
     expect(read.parentElement).toBe(copy.parentElement);
     expect(read.className).toBe(copy.className);
-    expect(read.getAttribute("title")).toBe("Read aloud");
+    expect(read.getAttribute("data-tip")).toBe("Read aloud");
     const order = screen.getAllByRole("button");
     expect(order.indexOf(read)).toBe(order.indexOf(copy) + 1);
     const box = read.parentElement as HTMLElement;
@@ -767,7 +767,7 @@ describe("Read aloud (0.3.0 W4)", () => {
       for (let i = 0; i < 20; i++) await Promise.resolve();
     });
     const stop = screen.getByRole("button", { name: "Stop reading" });
-    expect(stop.getAttribute("title")).toBe("Stop reading");
+    expect(stop.getAttribute("data-tip")).toBe("Stop reading");
     await press("Stop reading");
     expect(voiceApi.voiceSpeakCancel).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Read aloud" })).toBeTruthy();

@@ -74,9 +74,9 @@ describe("FirstRun preselection", () => {
   it("preselects nothing when no tested entry fits, even if untested ones do", async () => {
     info = base(null, [suggestion("small-untested", false), suggestion("other-untested", false)]);
     await show();
-    const radios = screen.getAllByRole("radio") as HTMLInputElement[];
+    const radios = screen.getAllByRole("radio");
     expect(radios).toHaveLength(2);
-    expect(radios.some((r) => r.checked)).toBe(false);
+    expect(radios.some((r) => r.getAttribute("aria-checked") === "true")).toBe(false);
     expect((screen.getByRole("button", { name: "Download" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/none is\s+preselected automatically/)).toBeTruthy();
   });
@@ -84,8 +84,8 @@ describe("FirstRun preselection", () => {
   it("preselects the tested pick", async () => {
     info = base("tested-one", [suggestion("untested-first", false), suggestion("tested-one", true)]);
     await show();
-    const radios = screen.getAllByRole("radio") as HTMLInputElement[];
-    expect(radios.map((r) => r.checked)).toEqual([false, true]);
+    const radios = screen.getAllByRole("radio");
+    expect(radios.map((r) => r.getAttribute("aria-checked") === "true")).toEqual([false, true]);
     expect(screen.getByRole("button", { name: "Download tested-one" })).toBeTruthy();
   });
 });
@@ -167,9 +167,11 @@ describe("FirstRun rows", () => {
   });
 
   it("the radio is in the brand colour", async () => {
-    info = base(null, [suggestion("a", false)]);
+    info = base("a", [suggestion("a", true)]);
     await show();
-    for (const r of screen.getAllByRole("radio")) expect(r.className).toContain("accent-[var(--accent)]");
+    for (const r of screen.getAllByRole("radio")) {
+      expect(r.querySelector(".bg-accent")).toBeTruthy();
+    }
   });
 
   it("B18.3: shows one closing line under the buttons and draws Skip for now as a normal second button", async () => {

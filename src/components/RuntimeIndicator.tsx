@@ -10,6 +10,7 @@ import {
   cantOpenReason,
   CONNECT,
   HEADER,
+  IDLE_UNLOAD_WORDS,
   loadStageWords,
   readyLineParts,
   retryCanWork,
@@ -356,30 +357,31 @@ function StatusChip(props: {
 
   return (
     <Popover.Root>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          data-header-status={status.kind}
-          aria-label={status.label}
-          title={tipTitle}
-          className={`${HEADER_CONTROL} min-w-7 justify-center px-2`}
-        >
-          {status.dot === "amber" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />}
-          {status.dot === "red" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />}
-          {status.dot === "spinner" && <Loader2 size={13} aria-hidden className="shrink-0 animate-spin text-fg-muted" />}
-          {status.word !== null && <span className="whitespace-nowrap">{status.word}</span>}
-          {showMeter &&
-            (meter.kind === "bar" ? (
-              <span data-chip-meter="bar" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted">
-                <span className={`block h-full rounded-full ${meter.tone}`} style={{ width: `${meter.pct}%` }} />
-              </span>
-            ) : meter.kind === "empty" ? (
-              <span data-chip-meter="empty" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" />
-            ) : (
-              <Gauge data-chip-meter="gauge" size={14} aria-hidden className="shrink-0 text-fg-muted" />
-            ))}
-        </button>
-      </Popover.Trigger>
+      <Tip content={tipTitle}>
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            data-header-status={status.kind}
+            aria-label={status.label}
+            className={`${HEADER_CONTROL} min-w-7 justify-center px-2`}
+          >
+            {status.dot === "amber" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />}
+            {status.dot === "red" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />}
+            {status.dot === "spinner" && <Loader2 size={13} aria-hidden className="shrink-0 animate-spin text-fg-muted" />}
+            {status.word !== null && <span className="whitespace-nowrap">{status.word}</span>}
+            {showMeter &&
+              (meter.kind === "bar" ? (
+                <span data-chip-meter="bar" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted">
+                  <span className={`block h-full rounded-full ${meter.tone}`} style={{ width: `${meter.pct}%` }} />
+                </span>
+              ) : meter.kind === "empty" ? (
+                <span data-chip-meter="empty" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" />
+              ) : (
+                <Gauge data-chip-meter="gauge" size={14} aria-hidden className="shrink-0 text-fg-muted" />
+              ))}
+          </button>
+        </Popover.Trigger>
+      </Tip>
       <Popover.Portal>
         <Popover.Content
           align="start"
@@ -442,9 +444,11 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
 function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
   return (
     <div className="flex max-w-[34rem] min-w-0 items-center gap-1.5 text-xs text-warning" role="status">
-      <span className="truncate" title={props.words}>
-        {props.words}
-      </span>
+      <Tip content={props.words} side="bottom">
+        <span tabIndex={0} className={`truncate rounded-sm ${FOCUS_RING}`}>
+          {props.words}
+        </span>
+      </Tip>
       <span aria-hidden>·</span>
       <button
         type="button"
@@ -518,43 +522,46 @@ function Status(props: { quiet?: boolean } = {}) {
     const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
     const stage = mine && runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
     const end = pct !== null ? ` ${pct}%` : "…";
+    const loadingTip = `Loading model${stage}${end}`;
     // [0.0.6 header-layout] The bar first, then the words on a row one line high: what does not
     // fit moves onto its hidden second line whole (the percentage, which the bar also shows,
     // then the stage), so "Loading model" is never cut.
     // The whole line is the tooltip. The line asks the header for the bar and "Loading model…"
     // only (`min-w`, a size container), and takes what the row has left.
     return (
-      <div
-        data-header-state="loading"
-        data-loading-line
-        title={`Loading model${stage}${end}`}
-        className="@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 text-xs whitespace-nowrap text-fg-muted"
-        aria-live="polite"
-      >
-        {pct !== null ? (
-          <div className="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-            <div
-              className="brand-gradient h-full rounded-full transition-[width] duration-300 ease-out"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-        ) : (
-          <div className="progress-indeterminate h-1.5 w-12 shrink-0 rounded-full bg-bg-muted" aria-hidden />
-        )}
-        <span className="flex h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4">
-          <span data-loading="start" className="shrink-0">
-            Loading model
-          </span>
-          {stage && (
-            <span data-loading="stage" className="whitespace-pre">
-              {stage}
-            </span>
+      <Tip content={loadingTip}>
+        <div
+          data-header-state="loading"
+          data-loading-line
+          tabIndex={0}
+          className={`@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted ${FOCUS_RING}`}
+          aria-live="polite"
+        >
+          {pct !== null ? (
+            <div className="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+              <div
+                className="brand-gradient h-full rounded-full transition-[width] duration-300 ease-out"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          ) : (
+            <div className="progress-indeterminate h-1.5 w-12 shrink-0 rounded-full bg-bg-muted" aria-hidden />
           )}
-          <span data-loading="progress" className="whitespace-pre">
-            {end}
+          <span className="flex h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4">
+            <span data-loading="start" className="shrink-0">
+              Loading model
+            </span>
+            {stage && (
+              <span data-loading="stage" className="whitespace-pre">
+                {stage}
+              </span>
+            )}
+            <span data-loading="progress" className="whitespace-pre">
+              {end}
+            </span>
           </span>
-        </span>
-      </div>
+        </div>
+      </Tip>
     );
   }
 
@@ -584,6 +591,14 @@ function Status(props: { quiet?: boolean } = {}) {
     const usedByLines = usingComputers.map((u) => CONNECT.usedBy(u.name));
     // [0.3.0 P1] The waiting line and Studio's wait are one line each.
     const waitLine = waitingLine || studioWait;
+    const menuTip = [
+      full,
+      shared ? "Used by another app" : null,
+      ...usedByLines,
+      runtime.modelPath && visiblePath(runtime.modelPath),
+    ]
+      .filter(Boolean)
+      .join("\n");
     return (
       <div
         data-header-state="ready"
@@ -609,20 +624,9 @@ function Status(props: { quiet?: boolean } = {}) {
           className="flex h-4 min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden leading-4 whitespace-nowrap text-fg-muted"
         >
           <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                aria-label="Model menu"
-                title={[
-                  full,
-                  shared ? "Used by another app" : null,
-                  ...usedByLines,
-                  runtime.modelPath && visiblePath(runtime.modelPath),
-                ]
-                  .filter(Boolean)
-                  .join("\n")}
-                className={MENU_BUTTON}
-              >
+            <Tip content={menuTip}>
+              <DropdownMenu.Trigger asChild>
+                <button type="button" aria-label="Model menu" className={MENU_BUTTON}>
                 {/* [0.3.0 C4] No dot of its own: the model chip beside the line has the green dot
                     while its model is ready, and two side by side said one thing twice. */}
                 {parts ? (
@@ -648,7 +652,8 @@ function Status(props: { quiet?: boolean } = {}) {
                   <span>{full}</span>
                 )}
               </button>
-            </DropdownMenu.Trigger>
+              </DropdownMenu.Trigger>
+            </Tip>
             <DropdownMenu.Portal>
               <DropdownMenu.Content align="start" sideOffset={4} className={MENU_LIST}>
                 <DropdownMenu.Label className="px-2.5 py-1 text-xs text-fg-muted">
@@ -707,7 +712,10 @@ function Status(props: { quiet?: boolean } = {}) {
         ) : (
           top && (
             <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning" role="status">
-              <span className="line-clamp-2 min-w-0" title={top.text}>
+              <span
+                className="line-clamp-2 min-w-0"
+                title={top.text} // title: shows the whole cut-off name
+              >
                 {top.text}
               </span>
               {top.action && (
@@ -771,7 +779,7 @@ function Status(props: { quiet?: boolean } = {}) {
                 className="line-clamp-2 min-w-0 wrap-anywhere"
                 role="status"
                 // The short words stand for the failure's own long sentence: that is the tooltip.
-                title={(unreadable && runtime.error?.message) || why}
+                title={(unreadable && runtime.error?.message) || why} // title: shows the whole cut-off name
               >
                 {why}
               </span>
@@ -813,22 +821,35 @@ function Status(props: { quiet?: boolean } = {}) {
   // [0.3.0 F7] A chat on a file the app refuses to load (the list dims it) says why in place of
   // the state, and Choose another model in place of Load, which could only be refused again.
   const unloaded = runtime.unloadedPath !== null;
+  const idleMinutes =
+    unloaded && runtime.unloadReason?.kind === "idle" ? runtime.unloadReason.minutes : null;
   const stateWords = cantOpen
     ? cantOpenReason(cantOpen.cantOpenWhy)
-    : unloaded
-      ? "Unloaded to free memory"
-      : "Not loaded";
-  const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
+    : idleMinutes !== null
+      ? IDLE_UNLOAD_WORDS.headerIdle(idleMinutes)
+      : unloaded
+        ? "Unloaded to free memory"
+        : "Not loaded";
+  const words =
+    idleMinutes !== null && !cantOpen ? (
+      <>
+        <span className="truncate @max-xl:hidden">{stateWords}</span>
+        <span className="hidden truncate @max-xl:inline">{IDLE_UNLOAD_WORDS.headerIdleShort(idleMinutes)}</span>
+      </>
+    ) : (
+      <span className="truncate @max-xl:hidden">{stateWords}</span>
+    );
   const quiet = props.quiet === true && !cantOpen;
   const quietMoreButton = `flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
+  const modelState = cantOpen ? "cant-open" : "unloaded";
   const notLoaded = quiet ? (
     // [0.5.0 B3.1] While the not-loaded card shows above the box, the header goes quiet: keep
-    // the title and sr-only words for screen readers and probes, and keep the 24x24 Model menu
+    // the data-model-state hook and sr-only words for screen readers and probes, and keep the 24x24 Model menu
     // dots when another model is ready so its memory can still be freed from here.
     <span
       data-header-quiet
+      data-model-state={modelState}
       className="flex min-h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted"
-      title={stateWords}
     >
       <span className="sr-only">{stateWords}</span>
       {runtime.state === "ready" && (
@@ -856,7 +877,10 @@ function Status(props: { quiet?: boolean } = {}) {
     // the menu's button keeps its box and Load stays inside the header. [0.3.0 P1] As high as
     // the menu's button (`min-h-6`) with or without it, so a waiting line under it can put
     // this line's centre on the chip's.
-    <span className="flex min-h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted" title={stateWords}>
+    <span
+      data-model-state={modelState}
+      className="flex min-h-6 shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-muted"
+    >
       {runtime.state === "ready" ? (
         // Another chat's model is loaded and ready: its memory can be freed from here, as from
         // its own chat. The state's words are the Model menu's button, as on the ready line,
@@ -884,7 +908,7 @@ function Status(props: { quiet?: boolean } = {}) {
       ) : (
         words
       )}
-      <span aria-hidden className="@max-xl:hidden">
+      <span aria-hidden className={idleMinutes !== null && !cantOpen ? undefined : "@max-xl:hidden"}>
         ·
       </span>
       {/* 0.3.0 Voice: a voice model is got in Voice; the way there comes first. */}

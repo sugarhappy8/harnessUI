@@ -54,6 +54,10 @@ pub struct Verdict {
     /// Allow all (0.0.4): the command names a network program or cannot be fully broken
     /// down, so it asks once untrusted content has entered the turn.
     pub network: bool,
+    /// [0.6.5 E3.8a] Narrower than `network`: the command names a network program, git
+    /// network subcommand, or package install/download and therefore asks for internet
+    /// access when confined.
+    pub internet: bool,
 }
 
 const BASH_KINDS: &[&str] = &[
@@ -853,6 +857,7 @@ pub fn classify(shell: Shell, line: &str) -> Verdict {
                 read_only,
                 keep_asking: mode.keep_asking,
                 network: mode.network,
+                internet: mode.internet,
             }
         }
         Parsed::Complex { reason } => Verdict {
@@ -864,6 +869,7 @@ pub fn classify(shell: Shell, line: &str) -> Verdict {
             read_only: false,
             keep_asking: mode.keep_asking,
             network: mode.network,
+            internet: mode.internet,
         },
     }
 }

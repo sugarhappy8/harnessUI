@@ -208,7 +208,14 @@ pub async fn local_models(deps: &LocalCmdDeps) -> AppResult<LocalModelsDto> {
         .count();
     let total = deps.hardware.device_total_bytes().await;
     Ok(LocalModelsDto {
-        hardware: hardware_line(deps, &device, total, &backend, description.as_deref()),
+        hardware: hardware_line_from(
+            &device,
+            total,
+            &backend,
+            description.as_deref(),
+            deps.ram_total_bytes,
+            deps.free_disk_bytes,
+        ),
         engine: deps.engine.clone(),
         installed,
         recommended,
@@ -221,16 +228,40 @@ pub async fn local_models(deps: &LocalCmdDeps) -> AppResult<LocalModelsDto> {
     })
 }
 
+/// [0.6.5 B17.1] Builds the shared "This computer" hardware strip without reading the store:
+/// target device (counting the loaded chat model's share as free), card total when known, system
+/// memory, and models-folder free disk space.
+pub(crate) async fn this_computer_line(
+    hardware: &dyn LocalHardware,
+    ram_total_bytes: Option<u64>,
+    free_disk_bytes: Option<u64>,
+) -> HardwareLineDto {
+    let (target, backend, description) = hardware.target().await;
+    let device = with_device_free(target, |free| {
+        free.saturating_add(hardware.chat_device_bytes().unwrap_or(0))
+    });
+    let total = hardware.device_total_bytes().await;
+    hardware_line_from(
+        &device,
+        total,
+        &backend,
+        description.as_deref(),
+        ram_total_bytes,
+        free_disk_bytes,
+    )
+}
+
 /// The header's line: the device by name, its memory (a card's total, `total`, as its probe
 /// says, or its free memory with the chat model's share counted as free when the probe does
 /// not say; Apple silicon's working set), the computer's memory and the models folder's free
 /// space.
-fn hardware_line(
-    deps: &LocalCmdDeps,
+fn hardware_line_from(
     device: &Target,
     total: Option<u64>,
     backend: &str,
     description: Option<&str>,
+    ram_total_bytes: Option<u64>,
+    free_disk_bytes: Option<u64>,
 ) -> HardwareLineDto {
     let (graphics_bytes, shared_memory) = match *device {
         Target::Gpu { free_bytes, .. } => (Some(total.unwrap_or(free_bytes)), false),
@@ -243,8 +274,8 @@ fn hardware_line(
         device: device_label(description, backend),
         graphics_bytes,
         shared_memory,
-        ram_bytes: deps.ram_total_bytes,
-        free_disk_bytes: deps.free_disk_bytes,
+        ram_bytes: ram_total_bytes,
+        free_disk_bytes,
     }
 }
 
@@ -1122,6 +1153,21 @@ pub async fn studio_local_models(
     local_models(&app_deps(&app, &studio, None).await).await
 }
 
+/// [0.6.5 B17.1] This computer's hardware strip (graphics card/chip, memory, free disk).
+/// Reads no store rows and sends nothing.
+#[tauri::command]
+pub async fn this_computer(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> AppResult<HardwareLineDto> {
+    only_main_window(window.label())?;
+    let models_dir = crate::hub::models_dir(&app).await;
+    let hardware = AppHardware(app.clone());
+    let ram_total_bytes = models::hardware::system_memory().map(|m| m.total_bytes);
+    let free_disk_bytes = reverse::diskspace::free_bytes(&models_dir);
+    Ok(this_computer_line(&hardware, ram_total_bytes, free_disk_bytes).await)
+}
+
 /// Search (or Enter) in Get models: Hugging Face's picture, video or LoRA
 /// repositories matching `text`, with the stored token, so gated repositories are found.
 #[tauri::command]
@@ -1889,6 +1935,30 @@ pub(crate) mod tests {
         let local = local_models(&deps(cpu(16), &scratch)).await.unwrap();
         assert_eq!(local.hardware.device, "Processor");
         assert_eq!(local.hardware.graphics_bytes, None);
+    }
+
+    /// [0.6.5 B17.1] `this_computer_line` produces the exact same strip as `local_models().hardware`.
+    #[tokio::test]
+    async fn this_computer_line_matches_the_studio_line() {
+        let scratch = Scratch::new();
+        let d = deps(gpu(7, 32).total(8), &scratch);
+        let studio_hw = local_models(&d).await.unwrap().hardware;
+        let line =
+            this_computer_line(d.hardware.as_ref(), d.ram_total_bytes, d.free_disk_bytes).await;
+        assert_eq!(line, studio_hw);
+    }
+
+    /// [0.6.5 B17.1] A card with 4 GB free and the chat model's 2 GB gives the card's total when
+    /// known, else 6 GB (free + chat model's share).
+    #[tokio::test]
+    async fn this_computer_line_counts_the_chat_models_share_as_free() {
+        let with_total = gpu(4, 32).chat(2).total(8);
+        let line = this_computer_line(&with_total, Some(32 * GB), Some(500 * GB)).await;
+        assert_eq!(line.graphics_bytes, Some(8 * GB));
+
+        let without_total = gpu(4, 32).chat(2);
+        let line = this_computer_line(&without_total, Some(32 * GB), Some(500 * GB)).await;
+        assert_eq!(line.graphics_bytes, Some(6 * GB));
     }
 
     /// A licence for commercial use under a revenue limit.

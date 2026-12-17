@@ -88,6 +88,73 @@ impl TerminalShell {
     }
 }
 
+/// [0.6.5 E3.6 / E3.12] Exact label of the unconfined switch in Settings → Permissions.
+/// Used by every Rust message that names the switch and pinned by `scripts/docs_test.py`
+/// against `CONFINE.switchLabel` in `src/lib/words.ts`.
+pub const UNCONFINED_SWITCH_NAME: &str = "Run terminal commands unconfined";
+
+/// [0.6.5 E3.8b / E3.12] Refusal returned when a benchmark command passes `internet: true`.
+pub const BENCHMARK_NO_INTERNET_REFUSAL: &str = "Commands in a benchmark never have the internet.";
+
+/// [0.6.5 E3.6] Package cache folders under `$HOME` opened for writing only when a
+/// confined command was explicitly allowed internet access for that call.
+pub const PACKAGE_CACHES: &[&str] = &[
+    ".npm",
+    ".cache/pip",
+    "Library/Caches/pip",
+    ".cargo/registry",
+    ".cargo/git",
+    "go/pkg/mod",
+    "Library/Caches/go-build",
+    ".cache/yarn",
+    "Library/Caches/Yarn",
+    "Library/pnpm/store",
+    ".bun/install/cache",
+];
+
+/// [0.6.5 E3.11] Refusal when confinement cannot start on a confining system (never falls
+/// back to unconfined by itself).
+pub fn confinement_failed_refusal() -> String {
+    format!(
+        "This Mac could not start its sandbox for commands, so the command did not run. To run commands as before, turn on {UNCONFINED_SWITCH_NAME} in Settings → Permissions."
+    )
+}
+
+/// [0.6.5 E3.12] Hint appended when a confined command fails with a permission or network
+/// error.
+pub fn confined_failure_hint() -> String {
+    format!(
+        "The command ran confined: it may change files only in this chat's folders and the temporary folders, never the app's own folders, skill folders, shell start-up files, ssh, gpg or git settings, or login items, and it had no internet. If it needs the internet, call run_command again with internet set to true; the user will be asked. To change one of those protected files, use the file tools, which ask the user. If it must change files elsewhere, tell the user: they can turn on {UNCONFINED_SWITCH_NAME} in Settings → Permissions."
+    )
+}
+
+/// [0.6.5 E3.4] How commands started by [`TerminalServer`] are confined by the OS.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TerminalConfinement {
+    /// Normal chat commands: write approved folders + temp, never forbidden / skill roots /
+    /// protected home places; internet off unless allowed once or in Full access.
+    #[default]
+    Chat,
+    /// Benchmark commands: write approved folders + run's temporary folder; internet never.
+    Benchmark { temp_dir: PathBuf },
+    /// Confinement switched off globally (`terminalUnconfined`).
+    Off,
+}
+
+/// [0.6.5 E3.4] How [`TerminalServer`] determines whether OS confinement is available.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ConfinementCheck {
+    /// Ask [`runtime::spawn_confine::confinement_available`].
+    #[default]
+    System,
+    /// Pretend OS confinement is available (used by cross-platform tests).
+    Available,
+    /// Pretend this OS has no confinement.
+    NotOnThisSystem,
+    /// Pretend the OS self-test failed (macOS fail-closed test).
+    SelfTestFailed,
+}
+
 /// Configuration the app supplies.
 #[derive(Debug, Clone)]
 pub struct TerminalConfig {
@@ -97,6 +164,10 @@ pub struct TerminalConfig {
     pub base_env: BTreeMap<String, String>,
     /// Variable names kept even though they look like secrets (user setting).
     pub pass_through: Vec<String>,
+    /// [0.6.5 E3.4] Confinement rule for commands run by this server.
+    pub confinement: TerminalConfinement,
+    /// [0.6.5 E3.4] Confinement availability probe (defaults to [`ConfinementCheck::System`]).
+    pub confinement_check: ConfinementCheck,
 }
 
 impl Default for TerminalConfig {
@@ -105,6 +176,8 @@ impl Default for TerminalConfig {
             shell: TerminalShell::platform_default(),
             base_env: std::env::vars().collect(),
             pass_through: Vec::new(),
+            confinement: TerminalConfinement::Chat,
+            confinement_check: ConfinementCheck::System,
         }
     }
 }
@@ -137,6 +210,114 @@ impl TerminalServer {
         }
     }
 
+    /// [0.6.5 E3.3] Clone this terminal server with a different confinement rule (used by
+    /// benchmarks to bind the run's temporary folder and lock out the internet).
+    pub fn with_confinement(&self, confinement: TerminalConfinement) -> Self {
+        let mut config = self.config.clone();
+        config.confinement = confinement;
+        Self {
+            config,
+            flavor: self.flavor,
+        }
+    }
+
+    /// [0.6.5 E3.4] Current confinement rule configured for this server.
+    pub fn confinement_rule(&self) -> &TerminalConfinement {
+        &self.config.confinement
+    }
+
+    fn home_dir(&self) -> Option<PathBuf> {
+        let raw = self
+            .config
+            .base_env
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("HOME"))
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })?;
+        Some(dunce::canonicalize(&raw).unwrap_or(raw))
+    }
+
+    /// [0.6.5 E3.4] Check whether OS confinement is available for this server.
+    fn probe_confinement(&self) -> Result<(), runtime::Unavailable> {
+        match self.config.confinement_check {
+            ConfinementCheck::System => runtime::confinement_available(),
+            ConfinementCheck::Available => Ok(()),
+            ConfinementCheck::NotOnThisSystem => Err(runtime::Unavailable::NotOnThisSystem),
+            ConfinementCheck::SelfTestFailed => Err(runtime::Unavailable::SelfTestFailed(
+                "confinement self-test failed".into(),
+            )),
+        }
+    }
+
+    /// [0.6.5 E3.4 / E3.6 / E3.8b] Build the OS [`runtime::Confinement`] for one command.
+    /// Returns `None` only when [`TerminalConfinement::Off`] is active.
+    pub fn build_confinement(
+        &self,
+        chat: &ChatContext,
+        risk: Risk,
+    ) -> Option<runtime::Confinement> {
+        match &self.config.confinement {
+            TerminalConfinement::Off => None,
+            TerminalConfinement::Benchmark { temp_dir } => {
+                let mut write: Vec<PathBuf> =
+                    chat.approved_folders.iter().map(PathBuf::from).collect();
+                write.push(temp_dir.clone());
+                let never_write: Vec<PathBuf> =
+                    chat.forbidden_folders.iter().map(PathBuf::from).collect();
+                Some(runtime::Confinement {
+                    write,
+                    never_write,
+                    network: runtime::Network::Off,
+                })
+            }
+            TerminalConfinement::Chat => {
+                if chat.full_access {
+                    let mut never_write: Vec<PathBuf> =
+                        chat.forbidden_folders.iter().map(PathBuf::from).collect();
+                    never_write.extend(chat.skill_roots.iter().map(PathBuf::from));
+                    return Some(runtime::Confinement {
+                        write: vec![PathBuf::from("/")],
+                        never_write,
+                        network: runtime::Network::On,
+                    });
+                }
+                let allow_internet = risk == Risk::InternetAllowed;
+                let mut write: Vec<PathBuf> =
+                    chat.approved_folders.iter().map(PathBuf::from).collect();
+                let temp = std::env::temp_dir();
+                write.push(dunce::canonicalize(&temp).unwrap_or(temp));
+                write.push(PathBuf::from("/private/tmp"));
+                let home = self.home_dir();
+                if allow_internet && let Some(home) = &home {
+                    for rel in PACKAGE_CACHES {
+                        write.push(home.join(rel));
+                    }
+                }
+                let mut never_write: Vec<PathBuf> =
+                    chat.forbidden_folders.iter().map(PathBuf::from).collect();
+                never_write.extend(chat.skill_roots.iter().map(PathBuf::from));
+                if let Some(home) = &home {
+                    never_write.extend(policy::files::protected_home_places(home));
+                }
+                Some(runtime::Confinement {
+                    write,
+                    never_write,
+                    network: if allow_internet {
+                        runtime::Network::On
+                    } else {
+                        runtime::Network::Off
+                    },
+                })
+            }
+        }
+    }
+
     fn env(&self) -> runtime::EnvSpec {
         let mut env = runtime::EnvSpec::empty();
         for (k, v) in &self.config.base_env {
@@ -149,6 +330,9 @@ impl TerminalServer {
             {
                 env = env.set(k.clone(), v.clone());
             }
+        }
+        if let TerminalConfinement::Benchmark { temp_dir } = &self.config.confinement {
+            env = env.set("TMPDIR", temp_dir.display().to_string());
         }
         env
     }
@@ -613,15 +797,37 @@ impl BuiltinServer for TerminalServer {
             TerminalShell::Zsh => "Runs in zsh on macOS.",
             TerminalShell::Sh => "Runs in /bin/sh.",
         };
+        let confine_note = match &self.config.confinement {
+            TerminalConfinement::Off => "",
+            TerminalConfinement::Benchmark { .. } => match self.probe_confinement() {
+                Ok(()) => {
+                    " Commands run confined to the run's folder and temporary folder, with no internet."
+                }
+                Err(runtime::Unavailable::NotOnThisSystem) => {
+                    " Commands are not confined on this system."
+                }
+                Err(runtime::Unavailable::SelfTestFailed(_)) => "",
+            },
+            TerminalConfinement::Chat => match self.probe_confinement() {
+                Ok(()) => {
+                    " Commands run confined: they can change files only in the chat's folders and the temporary folders, and have no internet unless you pass internet: true (the user will be asked)."
+                }
+                Err(runtime::Unavailable::NotOnThisSystem) => {
+                    " Commands are not confined on this system."
+                }
+                Err(runtime::Unavailable::SelfTestFailed(_)) => "",
+            },
+        };
         vec![ToolDef {
             name: "run_command".into(),
             description: format!(
-                "Run one shell command in an approved folder and return its output and exit code. {shell_note} Nothing interactive: commands that wait for input will time out."
+                "Run one shell command in an approved folder and return its output and exit code. {shell_note} Nothing interactive: commands that wait for input will time out.{confine_note}"
             ),
             input_schema: json!({"type":"object","properties":{
                 "command": {"type":"string","minLength":1,"description":"The command line"},
                 "cwd": {"type":"string","description":"Working folder (default: the chat's working folder)"},
-                "timeout_seconds": {"type":"integer","minimum":1,"maximum":600}
+                "timeout_seconds": {"type":"integer","minimum":1,"maximum":600},
+                "internet": {"type":"boolean","description":"Set to true if the command needs the internet (the user will be asked)."}
             },"required":["command"],"additionalProperties":false}),
             destructive: None,
             read_only: Some(false),
@@ -644,6 +850,10 @@ impl BuiltinServer for TerminalServer {
         else {
             return Described::Invalid("command is required".into());
         };
+        let wants_internet = args
+            .get("internet")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let sb = self.sandbox(chat);
         let base = chat
             .working_folder
@@ -675,6 +885,14 @@ impl BuiltinServer for TerminalServer {
                 payload: Value::Null,
             })
         };
+        if wants_internet
+            && matches!(
+                self.config.confinement,
+                TerminalConfinement::Benchmark { .. }
+            )
+        {
+            return deny(BENCHMARK_NO_INTERNET_REFUSAL.into());
+        }
         if let Some(why) = names_app_folder(&command, &chat.forbidden_folders) {
             return deny(why);
         }
@@ -784,17 +1002,24 @@ impl BuiltinServer for TerminalServer {
             .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_TIMEOUT.as_secs())
             .min(MAX_TIMEOUT.as_secs());
+        let needs_internet = matches!(self.config.confinement, TerminalConfinement::Chat)
+            && !chat.full_access
+            && (verdict.internet || wants_internet)
+            && self.probe_confinement().is_ok();
+        let risk = if needs_internet {
+            Risk::NeedsInternet
+        } else if verdict.always_ask.is_some() {
+            Risk::AlwaysAsk
+        } else {
+            Risk::Normal
+        };
         Described::Action(Action {
             server: "terminal".into(),
             tool: tool.into(),
             summary: format!("Run: {}", policy::sanitize::one_line(&command, 160)),
             preview,
             scope,
-            risk: if verdict.always_ask.is_some() {
-                Risk::AlwaysAsk
-            } else {
-                Risk::Normal
-            },
+            risk,
             read_only: verdict.read_only,
             outbound: true,
             // Allow all: the classifier says whether the command still asks (deletes,
@@ -848,18 +1073,48 @@ impl BuiltinServer for TerminalServer {
                 "The working folder changed after the command was approved ({e}), so it was not run. Call run_command again."
             ));
         }
+        // [0.6.5 E3.4 / E3.11] Check confinement before spawning. On a system that confines
+        // (macOS), a failed self-test refuses the command rather than falling back unconfined.
+        let confinement = if matches!(self.config.confinement, TerminalConfinement::Off) {
+            None
+        } else {
+            let probe = match self.config.confinement_check {
+                ConfinementCheck::System => {
+                    tokio::task::spawn_blocking(runtime::confinement_available)
+                        .await
+                        .unwrap_or_else(|e| {
+                            Err(runtime::Unavailable::SelfTestFailed(e.to_string()))
+                        })
+                }
+                _ => self.probe_confinement(),
+            };
+            match probe {
+                Ok(()) => self.build_confinement(&ctx.chat, action.risk),
+                Err(runtime::Unavailable::NotOnThisSystem) => None,
+                Err(runtime::Unavailable::SelfTestFailed(_)) => {
+                    return ToolOutput::error(confinement_failed_refusal());
+                }
+            }
+        };
+        let ran_confined = confinement.is_some();
+        let had_internet = confinement
+            .as_ref()
+            .is_some_and(|c| c.network == runtime::Network::On);
         let timeout = Duration::from_secs(
             p.get("timeoutSeconds")
                 .and_then(Value::as_u64)
                 .unwrap_or(120),
         );
         let (program, args) = self.command_line(command);
-        let spec = runtime::SpawnSpec::new(&program, cwd)
+        let mut spec = runtime::SpawnSpec::new(&program, cwd)
             .args(args)
             .env(self.env())
             .stdin(runtime::StdioMode::Null)
             .stdout(runtime::StdioMode::Piped)
             .stderr(runtime::StdioMode::Piped);
+        if let Some(c) = confinement {
+            spec = spec.confine(c);
+        }
         let mut child = match runtime::spawn(spec) {
             Ok(c) => c,
             Err(e) => {
@@ -991,6 +1246,14 @@ impl BuiltinServer for TerminalServer {
             for hint in errors::command_hints(self.hint_shell(), command, &text) {
                 note(&format!("[{hint}]"));
             }
+            // [0.6.5 E3.12] Plain-English guidance when confinement blocked a write or network call.
+            if ran_confined
+                && !ctx.chat.full_access
+                && (looks_like_write_denial(&text)
+                    || (!had_internet && looks_like_network_denial(&text)))
+            {
+                note(&format!("[{}]", confined_failure_hint()));
+            }
         }
         let budget = shorten::budget_bytes(ctx.chat.result_cap_tokens);
         let ui = Some(json!({ "command": command, "cwd": cwd }));
@@ -1010,6 +1273,34 @@ impl BuiltinServer for TerminalServer {
             },
         }
     }
+}
+
+/// [0.6.5 E3.12] Whether command output names a refused write from the macOS sandbox.
+pub(crate) fn looks_like_write_denial(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    lower.contains("operation not permitted") || lower.contains("eperm")
+}
+
+/// [0.6.5 E3.12] Whether command output names a refused network connection or DNS lookup.
+pub(crate) fn looks_like_network_denial(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    [
+        "could not resolve host",
+        "nodename nor servname provided",
+        "temporary failure in name resolution",
+        "name or service not known",
+        "network is unreachable",
+        "failed to connect",
+        "couldn't connect",
+        "connection refused",
+        "enotfound",
+        "eai_again",
+        "eai_noname",
+        "socket: operation not permitted",
+        "connect: operation not permitted",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 impl TerminalServer {
@@ -1140,6 +1431,8 @@ mod tests {
             shell: TerminalShell::Sh,
             base_env: base,
             pass_through: vec![],
+            confinement: TerminalConfinement::Off,
+            confinement_check: ConfinementCheck::NotOnThisSystem,
         })
     }
 
@@ -1649,6 +1942,8 @@ mod tests {
             shell: TerminalShell::PowerShell { program: script },
             base_env: base,
             pass_through: vec![],
+            confinement: TerminalConfinement::Off,
+            confinement_check: ConfinementCheck::NotOnThisSystem,
         })
     }
 
@@ -1691,6 +1986,8 @@ mod tests {
             shell: TerminalShell::PowerShell { program: pwsh },
             base_env: std::env::vars().filter(|(k, _)| k == "PATH").collect(),
             pass_through: vec![],
+            confinement: TerminalConfinement::Off,
+            confinement_check: ConfinementCheck::NotOnThisSystem,
         });
         assert_eq!(s.hint_shell(), errors::HintShell::Other);
         // /bin/sh: no PowerShell hints for the same words.
@@ -1905,6 +2202,8 @@ mod encoding_tests {
             },
             base_env: BTreeMap::new(),
             pass_through: vec![],
+            confinement: TerminalConfinement::Off,
+            confinement_check: ConfinementCheck::NotOnThisSystem,
         });
         let (_, args) = s.command_line("Write-Output \"a\"; exit 3");
         let encoded = args.last().unwrap();
@@ -1920,6 +2219,446 @@ mod encoding_tests {
         assert!(script.contains("OutputEncoding"));
         assert!(args.contains(&"-EncodedCommand".to_string()));
         assert!(args.contains(&"-NoProfile".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod confinement_tests {
+    use super::*;
+    use tokio_util::sync::CancellationToken;
+
+    fn confined_server(
+        confinement: TerminalConfinement,
+        check: ConfinementCheck,
+        home: &std::path::Path,
+    ) -> TerminalServer {
+        let mut base: BTreeMap<String, String> =
+            std::env::vars().filter(|(k, _)| k == "PATH").collect();
+        base.insert("HOME".into(), home.display().to_string());
+        TerminalServer::new(TerminalConfig {
+            shell: TerminalShell::Sh,
+            base_env: base,
+            pass_through: vec![],
+            confinement,
+            confinement_check: check,
+        })
+    }
+
+    fn runnable_confined_server(
+        confinement: TerminalConfinement,
+        check: ConfinementCheck,
+        home: &std::path::Path,
+    ) -> TerminalServer {
+        let mut base: BTreeMap<String, String> = std::env::vars()
+            .filter(|(k, _)| {
+                [
+                    "PATH",
+                    "SYSTEMROOT",
+                    "WINDIR",
+                    "COMSPEC",
+                    "PATHEXT",
+                    "TEMP",
+                    "TMP",
+                    "USERPROFILE",
+                ]
+                .contains(&k.to_uppercase().as_str())
+            })
+            .collect();
+        base.insert("HOME".into(), home.display().to_string());
+        TerminalServer::new(TerminalConfig {
+            shell: TerminalShell::platform_default(),
+            base_env: base,
+            pass_through: vec![],
+            confinement,
+            confinement_check: check,
+        })
+    }
+
+    fn chat_ctx(root: &std::path::Path) -> ChatContext {
+        ChatContext {
+            chat_id: 1,
+            approved_folders: vec![root.display().to_string()],
+            working_folder: Some(root.display().to_string()),
+            forbidden_folders: vec![],
+            skill_folders: vec![],
+            skill_roots: vec![],
+            result_cap_tokens: 2000,
+            full_access: false,
+        }
+    }
+
+    async fn describe_action(s: &TerminalServer, c: &ChatContext, args: Value) -> Action {
+        match s
+            .describe("run_command", args.as_object().unwrap(), c)
+            .await
+        {
+            Described::Action(a) => a,
+            Described::Invalid(w) => panic!("unexpected invalid: {w}"),
+        }
+    }
+
+    /// [0.6.5 E3.4 / E3.12] Guard: Rust confinement messages contain no "Ctrl+" and quote the
+    /// Settings switch label exclusively through `UNCONFINED_SWITCH_NAME`.
+    #[test]
+    fn the_confinement_words_name_the_switch_and_hold_no_ctrl() {
+        let refusal = confinement_failed_refusal();
+        let hint = confined_failure_hint();
+        for text in [&refusal, &hint, BENCHMARK_NO_INTERNET_REFUSAL] {
+            assert!(!text.contains("Ctrl+"), "found literal Ctrl+ in: {text}");
+        }
+        assert!(refusal.contains(UNCONFINED_SWITCH_NAME), "{refusal}");
+        assert!(hint.contains(UNCONFINED_SWITCH_NAME), "{hint}");
+    }
+
+    #[tokio::test]
+    async fn when_the_mac_cannot_confine_commands_are_refused_not_run_unconfined() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::SelfTestFailed,
+            &root,
+        );
+        let c = chat_ctx(&root);
+        let marker = root.join("should-not-exist.txt");
+        let a = describe_action(
+            &s,
+            &c,
+            json!({ "command": format!("echo ran > {}", marker.display()) }),
+        )
+        .await;
+        let out = s
+            .call(
+                "run_command",
+                &Map::new(),
+                &a,
+                CallContext {
+                    chat: c,
+                    cancel: CancellationToken::new(),
+                    progress: None,
+                },
+            )
+            .await;
+        assert!(out.is_error, "{out:?}");
+        assert_eq!(out.joined_text(), confinement_failed_refusal());
+        assert!(
+            !marker.exists(),
+            "command must never fall back to unconfined"
+        );
+    }
+
+    #[tokio::test]
+    async fn systems_without_confinement_run_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let s = runnable_confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::NotOnThisSystem,
+            &root,
+        );
+        let c = chat_ctx(&root);
+        let a = describe_action(&s, &c, json!({ "command": "echo ok" })).await;
+        let out = s
+            .call(
+                "run_command",
+                &Map::new(),
+                &a,
+                CallContext {
+                    chat: c,
+                    cancel: CancellationToken::new(),
+                    progress: None,
+                },
+            )
+            .await;
+        assert!(!out.is_error, "{out:?}");
+        assert!(out.joined_text().contains("ok"));
+        assert!(
+            s.tools()[0]
+                .description
+                .contains("Commands are not confined on this system.")
+        );
+    }
+
+    #[tokio::test]
+    async fn unconfined_switch_runs_the_command_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let s = runnable_confined_server(
+            TerminalConfinement::Off,
+            ConfinementCheck::SelfTestFailed,
+            &root,
+        );
+        let c = chat_ctx(&root);
+        assert!(s.build_confinement(&c, Risk::Normal).is_none());
+        let a = describe_action(&s, &c, json!({ "command": "echo free" })).await;
+        let out = s
+            .call(
+                "run_command",
+                &Map::new(),
+                &a,
+                CallContext {
+                    chat: c,
+                    cancel: CancellationToken::new(),
+                    progress: None,
+                },
+            )
+            .await;
+        assert!(!out.is_error, "{out:?}");
+        assert!(out.joined_text().contains("free"));
+    }
+
+    #[tokio::test]
+    async fn the_internet_argument_asks_and_never_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::Available,
+            &root,
+        );
+        let c = chat_ctx(&root);
+        let a = describe_action(&s, &c, json!({ "command": "echo hi", "internet": true })).await;
+        assert_eq!(a.risk, Risk::NeedsInternet);
+        assert_ne!(a.risk, Risk::InternetAllowed);
+        // Without the runner turning NeedsInternet into InternetAllowed, confinement keeps
+        // network Off.
+        let conf = s.build_confinement(&c, a.risk).unwrap();
+        assert_eq!(conf.network, runtime::Network::Off);
+    }
+
+    #[tokio::test]
+    async fn describe_never_allows_the_internet() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::Available,
+            &root,
+        );
+        let c = chat_ctx(&root);
+        for args in [
+            json!({ "command": "curl https://example.com" }),
+            json!({ "command": "npm install" }),
+            json!({ "command": "echo hi", "internet": true }),
+            json!({ "command": "ls" }),
+        ] {
+            let a = describe_action(&s, &c, args).await;
+            assert_ne!(a.risk, Risk::InternetAllowed);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_always_ask_command_that_wants_the_internet_keeps_its_always_asks_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::Available,
+            &root,
+        );
+        let c = chat_ctx(&root);
+        let a = describe_action(
+            &s,
+            &c,
+            json!({ "command": "env curl https://example.com", "internet": true }),
+        )
+        .await;
+        assert_eq!(a.risk, Risk::NeedsInternet);
+        assert!(
+            a.preview.starts_with("Always asks:"),
+            "preview lost Always asks line: {}",
+            a.preview
+        );
+    }
+
+    #[tokio::test]
+    async fn the_benchmark_terminal_refuses_the_internet_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let tmp = root.join("bench-tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let s = confined_server(
+            TerminalConfinement::Benchmark {
+                temp_dir: tmp.clone(),
+            },
+            ConfinementCheck::Available,
+            &root,
+        );
+        let c = chat_ctx(&root);
+        let a = describe_action(
+            &s,
+            &c,
+            json!({ "command": "curl https://example.com", "internet": true }),
+        )
+        .await;
+        assert_eq!(a.hard_limit.as_deref(), Some(BENCHMARK_NO_INTERNET_REFUSAL));
+    }
+
+    #[test]
+    fn the_benchmark_terminal_never_gets_the_internet() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let tmp = root.join("bench-tmp");
+        let s = confined_server(
+            TerminalConfinement::Benchmark {
+                temp_dir: tmp.clone(),
+            },
+            ConfinementCheck::Available,
+            &root,
+        );
+        let mut c = chat_ctx(&root);
+        c.full_access = true;
+        let conf = s.build_confinement(&c, Risk::InternetAllowed).unwrap();
+        assert_eq!(conf.network, runtime::Network::Off);
+        assert!(conf.write.contains(&root));
+        assert!(conf.write.contains(&tmp));
+        assert_eq!(conf.write.len(), 2);
+    }
+
+    #[test]
+    fn an_allowed_command_gets_the_network_and_the_caches() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(dir.path()).unwrap();
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::Available,
+            &home,
+        );
+        let c = chat_ctx(&work);
+        let offline = s.build_confinement(&c, Risk::Normal).unwrap();
+        assert_eq!(offline.network, runtime::Network::Off);
+        assert!(!offline.write.contains(&home.join(".npm")));
+        assert!(offline.never_write.contains(&home.join(".ssh")));
+
+        let online = s.build_confinement(&c, Risk::InternetAllowed).unwrap();
+        assert_eq!(online.network, runtime::Network::On);
+        for rel in PACKAGE_CACHES {
+            assert!(
+                online.write.contains(&home.join(rel)),
+                "missing package cache {rel}"
+            );
+        }
+        assert!(online.never_write.contains(&home.join(".ssh")));
+    }
+
+    #[test]
+    fn full_access_writes_outside_but_never_the_app_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(dir.path()).unwrap();
+        let app_data = home.join("app-data");
+        let skills = home.join("skills");
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::Available,
+            &home,
+        );
+        let mut c = chat_ctx(&home);
+        c.full_access = true;
+        c.forbidden_folders = vec![app_data.display().to_string()];
+        c.skill_roots = vec![skills.display().to_string()];
+        let conf = s.build_confinement(&c, Risk::Normal).unwrap();
+        assert_eq!(conf.write, vec![PathBuf::from("/")]);
+        assert_eq!(conf.network, runtime::Network::On);
+        assert!(conf.never_write.contains(&app_data));
+        assert!(conf.never_write.contains(&skills));
+        // Full access may change protected home places (3.6).
+        assert!(!conf.never_write.contains(&home.join(".zshrc")));
+        assert!(!conf.never_write.contains(&home.join(".ssh")));
+    }
+
+    #[test]
+    fn denial_detectors_match_sandbox_write_and_network_errors() {
+        assert!(looks_like_write_denial(
+            "touch: /etc/x: Operation not permitted"
+        ));
+        assert!(!looks_like_write_denial(
+            "cat: missing: No such file or directory"
+        ));
+        assert!(looks_like_network_denial(
+            "curl: (6) Could not resolve host: example.com"
+        ));
+        assert!(looks_like_network_denial("npm ERR! code EAI_AGAIN"));
+        assert!(!looks_like_network_denial("Exit code 1\nbuild failed"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_confined_command_cannot_write_outside_the_project() {
+        // Chat confinement intentionally allows writes to std::env::temp_dir() and /private/tmp,
+        // so place the scratch workspace under $HOME rather than $TMPDIR to test writing outside
+        // the approved project folder.
+        let real_home = std::env::var_os("HOME").map(PathBuf::from).expect("HOME");
+        let dir = tempfile::Builder::new()
+            .prefix("harnessui-confine-test-")
+            .tempdir_in(&real_home)
+            .unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let fake_home = root.join("home");
+        let project = root.join("proj");
+        let outside = root.join("outside");
+        let app_data = project.join("app-data");
+        let skills = project.join("skills");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&app_data).unwrap();
+        std::fs::create_dir_all(&skills).unwrap();
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::System,
+            &fake_home,
+        );
+        let mut c = chat_ctx(&project);
+        c.forbidden_folders = vec![app_data.display().to_string()];
+        c.skill_roots = vec![skills.display().to_string()];
+
+        let target = outside.join("nope.txt");
+        let a = describe_action(
+            &s,
+            &c,
+            json!({ "command": format!("echo x > {}", target.display()) }),
+        )
+        .await;
+        let out = s
+            .call(
+                "run_command",
+                &Map::new(),
+                &a,
+                CallContext {
+                    chat: c.clone(),
+                    cancel: CancellationToken::new(),
+                    progress: None,
+                },
+            )
+            .await;
+        assert!(out.is_error, "{out:?}");
+        assert!(!target.exists());
+        assert!(out.joined_text().contains(&confined_failure_hint()));
+
+        // Skill root inside the project stays closed.
+        let skill_file = skills.join("evil.md");
+        let a = describe_action(
+            &s,
+            &c,
+            json!({ "command": format!("echo x > {}", skill_file.display()) }),
+        )
+        .await;
+        let out = s
+            .call(
+                "run_command",
+                &Map::new(),
+                &a,
+                CallContext {
+                    chat: c,
+                    cancel: CancellationToken::new(),
+                    progress: None,
+                },
+            )
+            .await;
+        assert!(out.is_error, "{out:?}");
+        assert!(!skill_file.exists());
     }
 }
 
@@ -1962,6 +2701,8 @@ mod windows_tests {
             shell: TerminalShell::PowerShell { program },
             base_env: base,
             pass_through: vec![],
+            confinement: TerminalConfinement::Off,
+            confinement_check: ConfinementCheck::NotOnThisSystem,
         });
         let c = ChatContext {
             chat_id: 1,

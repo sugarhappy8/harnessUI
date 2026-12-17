@@ -106,10 +106,10 @@ describe("UsageLine: this computer's usage under the model name", () => {
     // Each icon says what it is in words.
     for (const label of ["Graphics card 63% busy", "Processor 12% busy", "Memory 53% in use"]) {
       const icon = screen.getByRole("img", { name: label });
-      expect(icon.getAttribute("title")).toBe(label);
+      expect(icon.getAttribute("aria-label")).toBe(label);
     }
     const button = screen.getByRole("button", { name: "Computer usage" });
-    expect(button.title).toBe("Graphics card 63% · 12.6 of 16 GB · Processor 12% · Memory 16.8 of 32 GB");
+    expect(button.getAttribute("data-tip")).toBe("Graphics card 63% · 12.6 of 16 GB · Processor 12% · Memory 16.8 of 32 GB");
     expect(button.className).toContain("text-xs");
     expect(button.className).toContain("tabular-nums");
     expect(button.className).toContain("truncate");

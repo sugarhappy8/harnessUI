@@ -244,6 +244,8 @@ pub struct ApprovalRequest {
 pub enum Approval {
     /// Run this call.
     AllowOnce,
+    /// [0.6.5 E3.8b] Run this confined terminal command once with internet access.
+    AllowInternetOnce,
     /// Run this call and grant its scope for the chat (the app records the grant).
     AllowForChat,
     /// Do not run it; the note goes back to the model.

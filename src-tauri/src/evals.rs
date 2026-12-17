@@ -30,4 +30,4 @@ pub mod verify;
 pub mod workspace;
 
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;

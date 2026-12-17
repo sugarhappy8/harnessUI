@@ -337,7 +337,7 @@ describe("speed-up file and engine speed commands (0.6.0 D1.4b, D1.4c, D5.3a)", 
 describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
   afterEach(() => core.invoke.mockReset());
 
-  it("wires all 17 connect IPC commands with their exact names and payloads", async () => {
+  it("wires all 18 connect IPC commands with their exact names and payloads", async () => {
     const mod = await import("./ipc");
     core.invoke.mockResolvedValue({});
 
@@ -355,6 +355,12 @@ describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
       allowRemoteLoad: true,
       autoStopMinutes: 60,
       keepAwake: false,
+    });
+
+    await mod.setConnectRelay({ kind: "n0", region: "euc1" });
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_relay", {
+      kind: "n0",
+      region: "euc1",
     });
 
     await mod.connectPairOpen();
@@ -427,4 +433,323 @@ describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
   });
 });
 
+describe("Wave 1B commands (0.6.5 B13, A1.7)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
 
+  it("invokes set_chat_pinned and take_start_notices and listens to db-problem", async () => {
+    const { setChatPinned, takeStartNotices, onDbProblem } = await import("./ipc");
+    core.invoke.mockResolvedValue(undefined);
+    await setChatPinned(42, true);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_pinned", { chatId: 42, pinned: true });
+
+    core.invoke.mockResolvedValue({ crashed: null, notices: [], dbProblem: false });
+    await expect(takeStartNotices()).resolves.toEqual({ crashed: null, notices: [], dbProblem: false });
+    expect(core.invoke).toHaveBeenLastCalledWith("take_start_notices");
+
+    const onProb = vi.fn();
+    await onDbProblem(onProb);
+    expect(events.listen).toHaveBeenLastCalledWith("db-problem", expect.any(Function));
+  });
+});
+
+describe("Wave 2 commands (0.6.5 C2 step 2, B8)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes backup, restore, redo, and diff commands and listens to progress events", async () => {
+    const mod = await import("./ipc");
+    core.invoke.mockResolvedValueOnce({ galleryBytes: 100, galleryFiles: 2 });
+    await mod.backupOverview();
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_overview");
+
+    core.invoke.mockResolvedValueOnce({ path: "/tmp/b.zip", bytes: 123, files: 4, missing: 0 });
+    await mod.backupCreate(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_create", { includeGallery: true });
+
+    core.invoke.mockResolvedValueOnce({ token: "t1", info: { chats: 1 } });
+    await mod.backupInspect();
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_inspect");
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.backupRestore("t1");
+    expect(core.invoke).toHaveBeenLastCalledWith("backup_restore", { token: "t1" });
+
+    core.invoke.mockResolvedValueOnce({ restored: ["/a"], removed: [], skipped: [] });
+    await mod.redoReplyChanges(4, 12);
+    expect(core.invoke).toHaveBeenLastCalledWith("redo_reply_changes", { chatId: 4, firstMessageId: 12 });
+
+    core.invoke.mockResolvedValueOnce("+line");
+    await mod.replyChangeDiff(4, 12, "/a");
+    expect(core.invoke).toHaveBeenLastCalledWith("reply_change_diff", {
+      chatId: 4,
+      firstMessageId: 12,
+      path: "/a",
+    });
+
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValue(unlisten);
+    await mod.onBackupProgress(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("backup-progress", expect.any(Function));
+    await mod.onRestoreProgress(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("restore-progress", expect.any(Function));
+  });
+});
+
+describe("Wave 3 commands (0.6.5 C5, C3)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes saved prompt, MCP prompt/resource, and project commands with expected payloads", async () => {
+    const mod = await import("./ipc");
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listSavedPrompts();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_saved_prompts");
+
+    const prompt = {
+      id: "",
+      name: "Translate",
+      text: "Translate to {language}:",
+      modelRef: null,
+      systemPrompt: null,
+      tools: null,
+      starterKey: null,
+    };
+    core.invoke.mockResolvedValueOnce({ ...prompt, id: "sp_1" });
+    await mod.saveSavedPrompt(prompt);
+    expect(core.invoke).toHaveBeenLastCalledWith("save_saved_prompt", { prompt });
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.deleteSavedPrompt("sp_1");
+    expect(core.invoke).toHaveBeenLastCalledWith("delete_saved_prompt", { id: "sp_1" });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.restoreStarterPrompts();
+    expect(core.invoke).toHaveBeenLastCalledWith("restore_starter_prompts");
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listPromptTools();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_prompt_tools");
+
+    core.invoke.mockResolvedValueOnce({ id: 9 });
+    await mod.startChatWithPrompt("sp_1");
+    expect(core.invoke).toHaveBeenLastCalledWith("start_chat_with_prompt", { id: "sp_1" });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listMcpPrompts();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_mcp_prompts");
+
+    core.invoke.mockResolvedValueOnce({ previewId: "p1", server: "s", name: "n", text: "t", truncated: false });
+    await mod.previewMcpPrompt("s", "n", { k: "v" });
+    expect(core.invoke).toHaveBeenLastCalledWith("preview_mcp_prompt", { server: "s", name: "n", arguments: { k: "v" } });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listMcpResources("guide");
+    expect(core.invoke).toHaveBeenLastCalledWith("list_mcp_resources", { query: "guide" });
+
+    core.invoke.mockResolvedValueOnce({ previewId: "p2", server: "s", name: "u", text: "t", truncated: false });
+    await mod.previewMcpResource("s", "docs://u");
+    expect(core.invoke).toHaveBeenLastCalledWith("preview_mcp_resource", { server: "s", uri: "docs://u" });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listProjects();
+    expect(core.invoke).toHaveBeenLastCalledWith("list_projects");
+
+    core.invoke.mockResolvedValueOnce({ id: 1, name: "Book" });
+    await mod.createProject("Book");
+    expect(core.invoke).toHaveBeenLastCalledWith("create_project", { name: "Book" });
+
+    core.invoke.mockResolvedValueOnce({ id: 1, name: "Novel" });
+    await mod.updateProject(1, { name: "Novel", ownLibrary: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("update_project", {
+      id: 1,
+      patch: { name: "Novel", ownLibrary: true },
+    });
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.deleteProject(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("delete_project", { id: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 3, projectId: 1 });
+    await mod.setChatProject(3, 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_chat_project", { chatId: 3, projectId: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 1, folder: "/book" });
+    await mod.approveProjectFolder(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("approve_project_folder", { id: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 1, folder: null });
+    await mod.removeProjectFolder(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("remove_project_folder", { id: 1 });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listProjectTools(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_project_tools", { projectId: 1 });
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.setProjectTools(1, ["read_file"]);
+    expect(core.invoke).toHaveBeenLastCalledWith("set_project_tools", { projectId: 1, enabled: ["read_file"] });
+
+    core.invoke.mockResolvedValueOnce([]);
+    await mod.listChats(null, 500, 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("list_chats", { query: null, limit: 500, projectId: 1 });
+
+    core.invoke.mockResolvedValueOnce({ id: 10 });
+    await mod.createChat("local:/a.gguf", 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("create_chat", { modelRef: "local:/a.gguf", projectId: 1 });
+
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValueOnce(unlisten);
+    await mod.onProjectsChanged(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("projects-changed", expect.any(Function));
+  });
+});
+
+describe("Wave 4 commands (0.6.5 C1 Ask my folder)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes all 13 library_* commands and listens to library-changed", async () => {
+    const mod = await import("./ipc");
+    core.invoke.mockResolvedValue({ libraryId: 1 });
+
+    await mod.libraryStatus(2);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_status", { libraryId: 2 });
+
+    await mod.libraryAddFolder(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_add_folder", { libraryId: 1 });
+
+    await mod.libraryRemoveFolder(5);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_remove_folder", { folderId: 5 });
+
+    await mod.libraryRescan();
+    expect(core.invoke).toHaveBeenLastCalledWith("library_rescan");
+
+    await mod.librarySetPaused(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_set_paused", { paused: true });
+
+    await mod.libraryFiles("skipped", 0, 200, 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_files", {
+      libraryId: 1,
+      filter: "skipped",
+      offset: 0,
+      limit: 200,
+    });
+
+    await mod.libraryDeleteIndex();
+    expect(core.invoke).toHaveBeenLastCalledWith("library_delete_index");
+
+    await mod.libraryCreate("Research");
+    expect(core.invoke).toHaveBeenLastCalledWith("library_create", { name: "Research" });
+
+    await mod.libraryDelete(3);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_delete", { libraryId: 3 });
+
+    await mod.libraryOpenFile(7, 2);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_open_file", { chatId: 7, n: 2 });
+
+    await mod.libraryShowInFolder(7, 2);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_show_in_folder", { chatId: 7, n: 2 });
+
+    await mod.libraryModelDownload("embed");
+    expect(core.invoke).toHaveBeenLastCalledWith("library_model_download", { which: "embed" });
+
+    await mod.libraryModelRemove("rerank");
+    expect(core.invoke).toHaveBeenLastCalledWith("library_model_remove", { which: "rerank" });
+
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValueOnce(unlisten);
+    await mod.onLibraryChanged(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("library-changed", expect.any(Function));
+  });
+});
+
+describe("idle unload and incremental long chats (0.6.5 D3.2, D6.2)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("calls keep_chat_model_awake and get_messages_after with camelCase args", async () => {
+    const { keepChatModelAwake, getMessagesAfter } = await import("./ipc");
+    core.invoke.mockResolvedValueOnce(undefined);
+    await expect(keepChatModelAwake()).resolves.toBeUndefined();
+    expect(core.invoke).toHaveBeenLastCalledWith("keep_chat_model_awake");
+
+    core.invoke.mockResolvedValueOnce({ messages: [], parentSiblingIds: [1] });
+    await expect(getMessagesAfter(7, 42)).resolves.toEqual({ messages: [], parentSiblingIds: [1] });
+    expect(core.invoke).toHaveBeenLastCalledWith("get_messages_after", { chatId: 7, afterId: 42 });
+  });
+});
+
+describe("Wave 6 commands (0.6.5 E3, E5, E9)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes resolveApproval(allowInternetOnce), confinement, preview_network_status, and test_clicks", async () => {
+    const mod = await import("./ipc");
+
+    core.invoke.mockResolvedValueOnce(undefined);
+    await mod.resolveApproval("req-internet", "allowInternetOnce", null);
+    expect(core.invoke).toHaveBeenLastCalledWith("resolve_approval", {
+      id: "req-internet",
+      decision: "allowInternetOnce",
+      note: null,
+    });
+
+    core.invoke.mockResolvedValueOnce({ available: true, unconfined: false });
+    await expect(mod.getTerminalConfinement()).resolves.toEqual({ available: true, unconfined: false });
+    expect(core.invoke).toHaveBeenLastCalledWith("get_terminal_confinement");
+
+    core.invoke.mockResolvedValueOnce({ available: true, unconfined: true });
+    await expect(mod.setTerminalUnconfined(true)).resolves.toEqual({ available: true, unconfined: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("set_terminal_unconfined", { on: true });
+
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValueOnce(unlisten);
+    await mod.onTerminalConfinementChanged(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("terminal-confinement-changed", expect.any(Function));
+
+    core.invoke.mockResolvedValueOnce({ sealed: true });
+    await expect(mod.previewNetworkStatus()).resolves.toEqual({ sealed: true });
+    expect(core.invoke).toHaveBeenLastCalledWith("preview_network_status");
+
+    const round = {
+      answered: true,
+      hits: { pixels: false, grid1000: true, box1000: false, box1000Yx: false },
+    };
+    core.invoke.mockResolvedValueOnce(round);
+    await expect(mod.testClicks("remote:3:model", 2, true)).resolves.toEqual(round);
+    expect(core.invoke).toHaveBeenLastCalledWith("test_clicks", {
+      modelRef: "remote:3:model",
+      round: 2,
+      confirmedRemote: true,
+    });
+  });
+});
+
+describe("thisComputer command (0.6.5 B17.1)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("thisComputer invokes this_computer", async () => {
+    const { thisComputer } = await import("./ipc");
+    const hw = {
+      device: "AMD Radeon RX 7600",
+      graphicsBytes: 8e9,
+      sharedMemory: false,
+      ramBytes: 32e9,
+      freeDiskBytes: 500e9,
+    };
+    core.invoke.mockResolvedValueOnce(hw);
+    await expect(thisComputer()).resolves.toEqual(hw);
+    expect(core.invoke).toHaveBeenLastCalledWith("this_computer");
+  });
+});

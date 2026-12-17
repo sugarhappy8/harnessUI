@@ -92,6 +92,8 @@ connect = { workspace = true }
 keepawake = { workspace = true }
 gethostname = { workspace = true }
 zeroize = { workspace = true }
+# 0.6.5 C2 step 2: reading and writing full backup archives (.zip).
+zip = { workspace = true }
 
 [dev-dependencies]
 # Tests only: `HfClient::for_test`, so a Hub client can talk plain HTTP to a server on this
@@ -100,6 +102,8 @@ models = { workspace = true, features = ["test-support"] }
 # Tests only: a paused clock the test moves itself (`tokio::time::pause` and `advance`), so
 # an engine that never answers is waited for without waiting (studio/local.rs).
 tokio = { workspace = true, features = ["test-util"] }
+# Tests only: throwaway directories for recovery, backup and logging tests.
+tempfile = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 # Reading the Windows build number (ROCm needs Windows 11 25H2); same major as Tauri.
@@ -113,3 +117,10 @@ workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Reads the overlay window's number so the computer-use injector can look through it.
 objc2 = { workspace = true }
+# [0.6.5 E5.4] Runtime lookup of macOS 14 Network.framework proxy helpers via dlsym(RTLD_DEFAULT).
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# [0.6.5 E5.3] Debug builds only: bypass localhost/127.0.0.1 on WebKitGTK's custom refusing proxy
+# so the local Vite devUrl (http://localhost:1420) still loads during Linux E2E runs.
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }

@@ -1,0 +1,1450 @@
+//! Ask my folder (0.6.5 C1.3): local document libraries, watched folders, scanned files,
+//! and indexed passages (text + 8-bit vectors + FTS5 index).
+//!
+//! Privacy invariant: this module writes **no log lines** (no tracing or log macros, and
+//! no stdout/stderr printing). Errors are returned to callers, which log only counts and
+//! ids. Deletions always run under `PRAGMA secure_delete = ON` (restoring the previous value
+//! afterward), explicitly delete `library_chunks` before any cascading delete so FTS5 delete
+//! triggers run, optimize/clear the FTS5 index, and checkpoint the WAL with `TRUNCATE`.
+
+use std::collections::HashSet;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+use crate::Store;
+use crate::error::StoreError;
+use crate::ids::{now_ms, sql_enum, sql_limit};
+
+/// The default library ("Your library") created by the `LIBRARY` migration. Cannot be deleted.
+pub const DEFAULT_LIBRARY_ID: i64 = 1;
+
+/// Maximum rows returned by [`Store::list_library_files`].
+pub const MAX_LIBRARY_FILES_PAGE: u32 = 200;
+
+sql_enum!(
+    /// Supported document kinds in a local library.
+    LibraryDocKind, "library document kind" {
+        /// PDF document.
+        Pdf => "pdf",
+        /// Word (.docx) document.
+        Docx => "docx",
+        /// Markdown text document.
+        Md => "md",
+        /// Plain text document.
+        Txt => "txt",
+    }
+);
+
+sql_enum!(
+    /// Indexing state of one library document.
+    LibraryDocState, "library document state" {
+        /// Queued to be read and embedded.
+        Pending => "pending",
+        /// Indexed and searchable.
+        Ready => "ready",
+        /// Skipped (see [`LibrarySkipReason`]).
+        Skipped => "skipped",
+        /// Reading or embedding failed.
+        Failed => "failed",
+    }
+);
+
+sql_enum!(
+    /// Why a library document was skipped or failed.
+    LibrarySkipReason, "library skip reason" {
+        /// Scanned PDF with no extractable text layer.
+        Scanned => "scanned",
+        /// File exceeds the size limit.
+        TooBig => "too_big",
+        /// Password-protected or locked file.
+        Locked => "locked",
+        /// Unreadable or corrupt file.
+        Unreadable => "unreadable",
+        /// Library passage cap reached.
+        Full => "full",
+        /// Cloud placeholder file (OneDrive / iCloud Drive) not present locally.
+        OnlineOnly => "online_only",
+    }
+);
+
+/// A row of `libraries`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Library {
+    /// Row id (`1` is the default library).
+    pub id: i64,
+    /// Display name.
+    pub name: String,
+    /// Embedding model id that produced the stored vectors, if any.
+    pub model_id: Option<String>,
+    /// Vector dimensions (32..=4096) for `model_id`.
+    pub dims: Option<u32>,
+    /// Unix ms when created.
+    pub created_at: i64,
+}
+
+/// A row of `library_folders`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryFolder {
+    /// Row id.
+    pub id: i64,
+    /// Owning library id.
+    pub library_id: i64,
+    /// Canonical folder path.
+    pub path: String,
+    /// Unix ms when added.
+    pub added_at: i64,
+    /// Unix ms of the last scan, if any.
+    pub scanned_at: Option<i64>,
+}
+
+/// One pending document queued for reading and embedding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingLibraryDoc {
+    /// Document row id.
+    pub doc_id: i64,
+    /// Library id that owns this document's folder.
+    pub library_id: i64,
+    /// Folder row id.
+    pub folder_id: i64,
+    /// Canonical folder root path.
+    pub folder_path: String,
+    /// Path relative to `folder_path` (with `/` separators).
+    pub rel_path: String,
+    /// Document kind.
+    pub kind: LibraryDocKind,
+    /// File size in bytes when last scanned.
+    pub size_bytes: u64,
+    /// Modification time in Unix ms when last scanned.
+    pub mtime_ms: i64,
+    /// Number of failed attempts so far.
+    pub tries: u32,
+}
+
+/// Where a document lives on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocLocation {
+    /// Owning library id.
+    pub library_id: i64,
+    /// Folder row id.
+    pub folder_id: i64,
+    /// Canonical folder path.
+    pub folder_path: String,
+    /// Path relative to `folder_path`.
+    pub rel_path: String,
+    /// Document kind.
+    pub kind: LibraryDocKind,
+}
+
+/// Input passage for [`Store::replace_library_chunks`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewLibraryChunk {
+    /// 0-based order within the document.
+    pub ordinal: u32,
+    /// 1-based page number (e.g. for PDFs), if known.
+    pub page: Option<u32>,
+    /// Cleaned passage text.
+    pub text: String,
+    /// Quantised 8-bit vector bytes followed by little-endian f32 scale.
+    pub vector: Vec<u8>,
+}
+
+/// One stored passage with its document and folder context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryChunkDetail {
+    /// Chunk row id.
+    pub id: i64,
+    /// Library id.
+    pub library_id: i64,
+    /// Document row id.
+    pub doc_id: i64,
+    /// Folder row id.
+    pub folder_id: i64,
+    /// Canonical folder path.
+    pub folder_path: String,
+    /// Relative file path inside `folder_path`.
+    pub rel_path: String,
+    /// Document kind.
+    pub kind: LibraryDocKind,
+    /// 0-based passage index within the document.
+    pub ordinal: u32,
+    /// 1-based page number, if known.
+    pub page: Option<u32>,
+    /// Passage text.
+    pub text: String,
+}
+
+/// One FTS5 match returned by [`Store::library_fts_hits`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LibraryFtsHit {
+    /// Matching chunk id.
+    pub chunk_id: i64,
+    /// BM25 score (more negative is stronger in SQLite FTS5).
+    pub bm25: f64,
+}
+
+/// Document state counts for one library folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderCounts {
+    /// Folder row id.
+    pub folder_id: i64,
+    /// Ready documents.
+    pub ready: u64,
+    /// Skipped documents.
+    pub skipped: u64,
+    /// Failed documents.
+    pub failed: u64,
+    /// Pending documents.
+    pub pending: u64,
+}
+
+/// Summary counts for a library.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryCounts {
+    /// Per-folder document counts.
+    pub folders: Vec<FolderCounts>,
+    /// Total indexed passages in this library.
+    pub passages: u64,
+}
+
+/// Filter for [`Store::list_library_files`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryFileFilter {
+    /// Optional folder id filter.
+    pub folder_id: Option<i64>,
+    /// Optional state filter.
+    pub state: Option<LibraryDocState>,
+}
+
+/// One row returned by [`Store::list_library_files`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryFileRow {
+    /// Document row id.
+    pub doc_id: i64,
+    /// Folder row id.
+    pub folder_id: i64,
+    /// Canonical folder path.
+    pub folder_path: String,
+    /// Path relative to `folder_path`.
+    pub rel_path: String,
+    /// Document kind.
+    pub kind: LibraryDocKind,
+    /// File size in bytes.
+    pub size_bytes: u64,
+    /// Indexing state.
+    pub state: LibraryDocState,
+    /// Optional skip/failure reason.
+    pub reason: Option<LibrarySkipReason>,
+    /// Last indexed timestamp in Unix ms, if ready.
+    pub indexed_at: Option<i64>,
+}
+
+/// Runs `f` with `PRAGMA secure_delete = ON`, then restores the prior setting even on error.
+fn with_secure_delete<T, F>(conn: &mut Connection, f: F) -> Result<T, StoreError>
+where
+    F: FnOnce(&mut Connection) -> Result<T, StoreError>,
+{
+    let prev: i64 = conn.pragma_query_value(None, "secure_delete", |r| r.get(0))?;
+    conn.pragma_update(None, "secure_delete", "ON")?;
+    let outcome = f(conn);
+    let restore = match prev {
+        0 => "OFF",
+        2 => "FAST",
+        _ => "ON",
+    };
+    let _ = conn.pragma_update(None, "secure_delete", restore);
+    outcome
+}
+
+fn checkpoint_wal_truncate(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    Ok(())
+}
+
+fn ensure_library(conn: &Connection, id: i64) -> Result<(), StoreError> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM libraries WHERE id = ?1)",
+        [id],
+        |r| r.get(0),
+    )?;
+    if exists {
+        Ok(())
+    } else {
+        Err(StoreError::not_found("library", id))
+    }
+}
+
+fn library_from_row(r: &Row<'_>) -> rusqlite::Result<Library> {
+    Ok(Library {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        model_id: r.get(2)?,
+        dims: r.get(3)?,
+        created_at: r.get(4)?,
+    })
+}
+
+fn folder_from_row(r: &Row<'_>) -> rusqlite::Result<LibraryFolder> {
+    Ok(LibraryFolder {
+        id: r.get(0)?,
+        library_id: r.get(1)?,
+        path: r.get(2)?,
+        added_at: r.get(3)?,
+        scanned_at: r.get(4)?,
+    })
+}
+
+fn create_library(conn: &Connection, name: &str) -> Result<i64, StoreError> {
+    let trimmed = name.trim();
+    let chars = trimmed.chars().count();
+    if chars == 0 || chars > 80 {
+        return Err(StoreError::InvalidInput(
+            "Library name must be 1 to 80 characters.".into(),
+        ));
+    }
+    conn.execute(
+        "INSERT INTO libraries (name, created_at) VALUES (?1, ?2)",
+        params![trimmed, now_ms()],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn list_libraries(conn: &Connection) -> Result<Vec<Library>, StoreError> {
+    let mut stmt = conn
+        .prepare_cached("SELECT id, name, model_id, dims, created_at FROM libraries ORDER BY id")?;
+    let rows = stmt.query_map([], library_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn get_library(conn: &Connection, id: i64) -> Result<Option<Library>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT id, name, model_id, dims, created_at FROM libraries WHERE id = ?1",
+            [id],
+            library_from_row,
+        )
+        .optional()?)
+}
+
+fn delete_library(conn: &mut Connection, id: i64) -> Result<(), StoreError> {
+    if id == DEFAULT_LIBRARY_ID {
+        return Err(StoreError::InvalidInput(
+            "The default library cannot be deleted.".into(),
+        ));
+    }
+    with_secure_delete(conn, |conn| {
+        let tx = conn.transaction()?;
+        ensure_library(&tx, id)?;
+        // Delete passages explicitly before cascading so FTS5 delete triggers run for every row.
+        tx.execute(
+            "DELETE FROM library_chunks WHERE doc_id IN ( \
+                SELECT d.id FROM library_docs d \
+                JOIN library_folders f ON f.id = d.folder_id \
+                WHERE f.library_id = ?1 \
+            )",
+            [id],
+        )?;
+        tx.execute("DELETE FROM libraries WHERE id = ?1", [id])?;
+        tx.execute(
+            "INSERT INTO library_chunks_fts(library_chunks_fts) VALUES('optimize')",
+            [],
+        )?;
+        tx.commit()?;
+        checkpoint_wal_truncate(conn)?;
+        Ok(())
+    })
+}
+
+fn set_library_model(
+    conn: &Connection,
+    library_id: i64,
+    model_id: Option<String>,
+    dims: Option<u32>,
+) -> Result<(), StoreError> {
+    ensure_library(conn, library_id)?;
+    if let Some(d) = dims
+        && !(32..=4096).contains(&d)
+    {
+        return Err(StoreError::InvalidInput(
+            "Library vector dims must be between 32 and 4096.".into(),
+        ));
+    }
+    conn.execute(
+        "UPDATE libraries SET model_id = ?1, dims = ?2 WHERE id = ?3",
+        params![model_id, dims, library_id],
+    )?;
+    Ok(())
+}
+
+fn add_library_folder(
+    conn: &Connection,
+    library_id: i64,
+    path: String,
+) -> Result<LibraryFolder, StoreError> {
+    if path.is_empty() {
+        return Err(StoreError::InvalidInput("folder path is empty".into()));
+    }
+    ensure_library(conn, library_id)?;
+    let existing: Option<LibraryFolder> = conn
+        .query_row(
+            "SELECT id, library_id, path, added_at, scanned_at FROM library_folders \
+             WHERE library_id = ?1 AND path = ?2",
+            params![library_id, path],
+            folder_from_row,
+        )
+        .optional()?;
+    if let Some(folder) = existing {
+        return Ok(folder);
+    }
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO library_folders (library_id, path, added_at) VALUES (?1, ?2, ?3)",
+        params![library_id, path, now],
+    )?;
+    let id = conn.last_insert_rowid();
+    Ok(LibraryFolder {
+        id,
+        library_id,
+        path,
+        added_at: now,
+        scanned_at: None,
+    })
+}
+
+fn list_library_folders(
+    conn: &Connection,
+    library_id: i64,
+) -> Result<Vec<LibraryFolder>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, library_id, path, added_at, scanned_at FROM library_folders \
+         WHERE library_id = ?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map([library_id], folder_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn all_library_folders(conn: &Connection) -> Result<Vec<LibraryFolder>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, library_id, path, added_at, scanned_at FROM library_folders ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], folder_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn remove_library_folder(conn: &mut Connection, folder_id: i64) -> Result<bool, StoreError> {
+    with_secure_delete(conn, |conn| {
+        let tx = conn.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM library_folders WHERE id = ?1)",
+            [folder_id],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM library_chunks WHERE doc_id IN ( \
+                SELECT id FROM library_docs WHERE folder_id = ?1 \
+            )",
+            [folder_id],
+        )?;
+        tx.execute("DELETE FROM library_folders WHERE id = ?1", [folder_id])?;
+        tx.execute(
+            "INSERT INTO library_chunks_fts(library_chunks_fts) VALUES('optimize')",
+            [],
+        )?;
+        tx.commit()?;
+        checkpoint_wal_truncate(conn)?;
+        Ok(true)
+    })
+}
+
+fn mark_folder_scanned(conn: &Connection, folder_id: i64, at_ms: i64) -> Result<(), StoreError> {
+    let n = conn.execute(
+        "UPDATE library_folders SET scanned_at = ?1 WHERE id = ?2",
+        params![at_ms, folder_id],
+    )?;
+    if n == 0 {
+        Err(StoreError::not_found("library folder", folder_id))
+    } else {
+        Ok(())
+    }
+}
+
+fn upsert_doc(
+    conn: &mut Connection,
+    folder_id: i64,
+    rel_path: String,
+    kind: LibraryDocKind,
+    size_bytes: u64,
+    mtime_ms: i64,
+    online_only: bool,
+) -> Result<(i64, bool), StoreError> {
+    let size_i64 = i64::try_from(size_bytes)
+        .map_err(|_| StoreError::InvalidInput("file size out of range".into()))?;
+    let tx = conn.transaction()?;
+    let existing: Option<(i64, i64, i64, LibraryDocState, Option<LibrarySkipReason>)> = tx
+        .query_row(
+            "SELECT id, size_bytes, mtime_ms, state, reason FROM library_docs \
+             WHERE folder_id = ?1 AND rel_path = ?2",
+            params![folder_id, rel_path],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+
+    let result = match existing {
+        None => {
+            let (state, reason, needs_reading) = if online_only {
+                (
+                    LibraryDocState::Skipped,
+                    Some(LibrarySkipReason::OnlineOnly),
+                    false,
+                )
+            } else {
+                (LibraryDocState::Pending, None, true)
+            };
+            tx.execute(
+                "INSERT INTO library_docs (folder_id, rel_path, kind, size_bytes, mtime_ms, state, reason) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![folder_id, rel_path, kind, size_i64, mtime_ms, state, reason],
+            )?;
+            (tx.last_insert_rowid(), needs_reading)
+        }
+        Some((doc_id, old_size, old_mtime, old_state, old_reason)) => {
+            if online_only {
+                if old_state != LibraryDocState::Skipped
+                    || old_reason != Some(LibrarySkipReason::OnlineOnly)
+                    || old_size != size_i64
+                    || old_mtime != mtime_ms
+                {
+                    tx.execute(
+                        "UPDATE library_docs SET kind = ?1, size_bytes = ?2, mtime_ms = ?3, \
+                         state = 'skipped', reason = 'online_only' WHERE id = ?4",
+                        params![kind, size_i64, mtime_ms, doc_id],
+                    )?;
+                }
+                (doc_id, false)
+            } else {
+                let changed = old_size != size_i64
+                    || old_mtime != mtime_ms
+                    || old_reason == Some(LibrarySkipReason::OnlineOnly);
+                if changed {
+                    tx.execute(
+                        "UPDATE library_docs SET kind = ?1, size_bytes = ?2, mtime_ms = ?3, \
+                         state = 'pending', reason = NULL, tries = 0 WHERE id = ?4",
+                        params![kind, size_i64, mtime_ms, doc_id],
+                    )?;
+                    (doc_id, true)
+                } else {
+                    (doc_id, old_state == LibraryDocState::Pending)
+                }
+            }
+        }
+    };
+    tx.commit()?;
+    Ok(result)
+}
+
+fn mark_doc(
+    conn: &Connection,
+    doc_id: i64,
+    state: LibraryDocState,
+    reason: Option<LibrarySkipReason>,
+) -> Result<(), StoreError> {
+    let n = conn.execute(
+        "UPDATE library_docs SET state = ?1, reason = ?2 WHERE id = ?3",
+        params![state, reason, doc_id],
+    )?;
+    if n == 0 {
+        Err(StoreError::not_found("library document", doc_id))
+    } else {
+        Ok(())
+    }
+}
+
+fn bump_tries(conn: &Connection, doc_id: i64) -> Result<u32, StoreError> {
+    let n = conn.execute(
+        "UPDATE library_docs SET tries = tries + 1 WHERE id = ?1",
+        [doc_id],
+    )?;
+    if n == 0 {
+        return Err(StoreError::not_found("library document", doc_id));
+    }
+    let tries: i64 = conn.query_row(
+        "SELECT tries FROM library_docs WHERE id = ?1",
+        [doc_id],
+        |r| r.get(0),
+    )?;
+    Ok(u32::try_from(tries).unwrap_or(u32::MAX))
+}
+
+fn pending_docs(conn: &Connection, limit: u32) -> Result<Vec<PendingLibraryDoc>, StoreError> {
+    let limit = sql_limit(limit);
+    let mut stmt = conn.prepare_cached(
+        "SELECT d.id, f.library_id, d.folder_id, f.path, d.rel_path, d.kind, \
+                d.size_bytes, d.mtime_ms, d.tries \
+         FROM library_docs d \
+         JOIN library_folders f ON f.id = d.folder_id \
+         WHERE d.state = 'pending' \
+         ORDER BY d.id ASC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map([limit], |r| {
+        Ok(PendingLibraryDoc {
+            doc_id: r.get(0)?,
+            library_id: r.get(1)?,
+            folder_id: r.get(2)?,
+            folder_path: r.get(3)?,
+            rel_path: r.get(4)?,
+            kind: r.get(5)?,
+            size_bytes: r.get(6)?,
+            mtime_ms: r.get(7)?,
+            tries: r.get(8)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn path_is_under(rel_path: &str, dir: &str) -> bool {
+    if dir.is_empty() {
+        return true;
+    }
+    let prefix = dir.trim_end_matches('/');
+    rel_path
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn delete_missing_docs(
+    conn: &mut Connection,
+    folder_id: i64,
+    under: &[String],
+    seen: &[String],
+) -> Result<usize, StoreError> {
+    if under.is_empty() {
+        return Ok(0);
+    }
+    let seen_set: HashSet<&str> = seen.iter().map(String::as_str).collect();
+    with_secure_delete(conn, |conn| {
+        let tx = conn.transaction()?;
+        let existing: Vec<(i64, String)> = {
+            let mut stmt =
+                tx.prepare("SELECT id, rel_path FROM library_docs WHERE folder_id = ?1")?;
+            let rows = stmt.query_map([folder_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let to_delete: Vec<i64> = existing
+            .into_iter()
+            .filter(|(_, rel)| {
+                under.iter().any(|dir| path_is_under(rel, dir)) && !seen_set.contains(rel.as_str())
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for doc_id in &to_delete {
+            tx.execute("DELETE FROM library_chunks WHERE doc_id = ?1", [doc_id])?;
+            tx.execute("DELETE FROM library_docs WHERE id = ?1", [doc_id])?;
+        }
+        tx.commit()?;
+        Ok(to_delete.len())
+    })
+}
+
+fn doc_location(conn: &Connection, doc_id: i64) -> Result<Option<DocLocation>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT f.library_id, d.folder_id, f.path, d.rel_path, d.kind \
+             FROM library_docs d \
+             JOIN library_folders f ON f.id = d.folder_id \
+             WHERE d.id = ?1",
+            [doc_id],
+            |r| {
+                Ok(DocLocation {
+                    library_id: r.get(0)?,
+                    folder_id: r.get(1)?,
+                    folder_path: r.get(2)?,
+                    rel_path: r.get(3)?,
+                    kind: r.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn replace_chunks(
+    conn: &mut Connection,
+    doc_id: i64,
+    chunks: Vec<NewLibraryChunk>,
+    size_bytes: u64,
+    mtime_ms: i64,
+) -> Result<(), StoreError> {
+    let size_i64 = i64::try_from(size_bytes)
+        .map_err(|_| StoreError::InvalidInput("file size out of range".into()))?;
+    with_secure_delete(conn, |conn| {
+        let tx = conn.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM library_docs WHERE id = ?1)",
+            [doc_id],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Err(StoreError::not_found("library document", doc_id));
+        }
+        tx.execute("DELETE FROM library_chunks WHERE doc_id = ?1", [doc_id])?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO library_chunks (doc_id, ordinal, page, text, vector) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for chunk in chunks {
+                stmt.execute(params![
+                    doc_id,
+                    chunk.ordinal,
+                    chunk.page,
+                    chunk.text,
+                    chunk.vector
+                ])?;
+            }
+        }
+        tx.execute(
+            "UPDATE library_docs SET state = 'ready', reason = NULL, size_bytes = ?1, \
+             mtime_ms = ?2, indexed_at = ?3 WHERE id = ?4",
+            params![size_i64, mtime_ms, now_ms(), doc_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+fn clear_library_passages(conn: &mut Connection, library_id: i64) -> Result<(), StoreError> {
+    with_secure_delete(conn, |conn| {
+        let tx = conn.transaction()?;
+        ensure_library(&tx, library_id)?;
+        tx.execute(
+            "DELETE FROM library_chunks WHERE doc_id IN ( \
+                SELECT d.id FROM library_docs d \
+                JOIN library_folders f ON f.id = d.folder_id \
+                WHERE f.library_id = ?1 \
+            )",
+            [library_id],
+        )?;
+        tx.execute(
+            "UPDATE library_docs SET state = 'pending', reason = NULL, tries = 0, indexed_at = NULL \
+             WHERE folder_id IN (SELECT id FROM library_folders WHERE library_id = ?1) \
+               AND NOT (state = 'skipped' AND reason = 'online_only')",
+            [library_id],
+        )?;
+        tx.execute(
+            "UPDATE libraries SET model_id = NULL, dims = NULL WHERE id = ?1",
+            [library_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+fn chunk_vectors(conn: &Connection, library_id: i64) -> Result<Vec<(i64, Vec<u8>)>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT c.id, c.vector \
+         FROM library_chunks c \
+         JOIN library_docs d ON d.id = c.doc_id \
+         JOIN library_folders f ON f.id = d.folder_id \
+         WHERE f.library_id = ?1 \
+         ORDER BY c.id",
+    )?;
+    let rows = stmt.query_map([library_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn fts_query_for_terms(terms: &str) -> Option<String> {
+    let tokens: Vec<String> = terms
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .take(16)
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" OR "))
+    }
+}
+
+fn fts_hits(
+    conn: &Connection,
+    library_id: i64,
+    terms: &str,
+    limit: u32,
+) -> Result<Vec<LibraryFtsHit>, StoreError> {
+    let Some(match_expr) = fts_query_for_terms(terms) else {
+        return Ok(Vec::new());
+    };
+    let limit = sql_limit(limit);
+    let mut stmt = conn.prepare_cached(
+        "SELECT c.id, bm25(library_chunks_fts) AS score \
+         FROM library_chunks_fts \
+         JOIN library_chunks c ON c.id = library_chunks_fts.rowid \
+         JOIN library_docs d ON d.id = c.doc_id \
+         JOIN library_folders f ON f.id = d.folder_id \
+         WHERE library_chunks_fts MATCH ?1 AND f.library_id = ?2 \
+         ORDER BY score ASC, c.id ASC LIMIT ?3",
+    )?;
+    let rows = stmt.query_map(params![match_expr, library_id, limit], |r| {
+        Ok(LibraryFtsHit {
+            chunk_id: r.get(0)?,
+            bm25: r.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn chunk_detail_from_row(r: &Row<'_>) -> rusqlite::Result<LibraryChunkDetail> {
+    Ok(LibraryChunkDetail {
+        id: r.get(0)?,
+        library_id: r.get(1)?,
+        doc_id: r.get(2)?,
+        folder_id: r.get(3)?,
+        folder_path: r.get(4)?,
+        rel_path: r.get(5)?,
+        kind: r.get(6)?,
+        ordinal: r.get(7)?,
+        page: r.get(8)?,
+        text: r.get(9)?,
+    })
+}
+
+const CHUNK_DETAIL_SQL: &str = "SELECT c.id, f.library_id, c.doc_id, d.folder_id, f.path, \
+    d.rel_path, d.kind, c.ordinal, c.page, c.text \
+    FROM library_chunks c \
+    JOIN library_docs d ON d.id = c.doc_id \
+    JOIN library_folders f ON f.id = d.folder_id";
+
+fn get_chunk(conn: &Connection, chunk_id: i64) -> Result<Option<LibraryChunkDetail>, StoreError> {
+    let sql = format!("{CHUNK_DETAIL_SQL} WHERE c.id = ?1");
+    Ok(conn
+        .query_row(&sql, [chunk_id], chunk_detail_from_row)
+        .optional()?)
+}
+
+fn chunk_neighbours(
+    conn: &Connection,
+    chunk_id: i64,
+    before: u32,
+    after: u32,
+    max_chars: usize,
+) -> Result<Vec<LibraryChunkDetail>, StoreError> {
+    let Some(center) = get_chunk(conn, chunk_id)? else {
+        return Ok(Vec::new());
+    };
+    let start_ord = center.ordinal.saturating_sub(before);
+    let end_ord = center.ordinal.saturating_add(after);
+    let sql = format!(
+        "{CHUNK_DETAIL_SQL} WHERE c.doc_id = ?1 AND c.ordinal BETWEEN ?2 AND ?3 \
+         ORDER BY c.ordinal ASC"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(
+        params![center.doc_id, start_ord, end_ord],
+        chunk_detail_from_row,
+    )?;
+    let all: Vec<LibraryChunkDetail> = rows.collect::<Result<_, _>>()?;
+
+    let mut total_chars = 0usize;
+    let mut kept = Vec::new();
+    for item in all {
+        let len = item.text.chars().count();
+        if !kept.is_empty() && total_chars.saturating_add(len) > max_chars {
+            break;
+        }
+        total_chars = total_chars.saturating_add(len);
+        kept.push(item);
+    }
+    Ok(kept)
+}
+
+fn library_counts(conn: &Connection, library_id: i64) -> Result<LibraryCounts, StoreError> {
+    let folders: Vec<FolderCounts> = {
+        let mut stmt = conn.prepare_cached(
+            "SELECT f.id, \
+                COALESCE(SUM(CASE WHEN d.state = 'ready' THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN d.state = 'skipped' THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN d.state = 'failed' THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN d.state = 'pending' THEN 1 ELSE 0 END), 0) \
+             FROM library_folders f \
+             LEFT JOIN library_docs d ON d.folder_id = f.id \
+             WHERE f.library_id = ?1 \
+             GROUP BY f.id ORDER BY f.id",
+        )?;
+        let rows = stmt.query_map([library_id], |r| {
+            Ok(FolderCounts {
+                folder_id: r.get(0)?,
+                ready: r.get(1)?,
+                skipped: r.get(2)?,
+                failed: r.get(3)?,
+                pending: r.get(4)?,
+            })
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let passages: u64 = conn.query_row(
+        "SELECT count(*) FROM library_chunks c \
+         JOIN library_docs d ON d.id = c.doc_id \
+         JOIN library_folders f ON f.id = d.folder_id \
+         WHERE f.library_id = ?1",
+        [library_id],
+        |r| r.get(0),
+    )?;
+    Ok(LibraryCounts { folders, passages })
+}
+
+fn list_library_files(
+    conn: &Connection,
+    library_id: i64,
+    filter: LibraryFileFilter,
+    offset: u32,
+    limit: u32,
+) -> Result<(Vec<LibraryFileRow>, u64), StoreError> {
+    let capped = if limit == 0 {
+        MAX_LIBRARY_FILES_PAGE
+    } else {
+        limit.min(MAX_LIBRARY_FILES_PAGE)
+    };
+    let total: u64 = conn.query_row(
+        "SELECT count(*) FROM library_docs d \
+         JOIN library_folders f ON f.id = d.folder_id \
+         WHERE f.library_id = ?1 \
+           AND (?2 IS NULL OR d.folder_id = ?2) \
+           AND (?3 IS NULL OR d.state = ?3)",
+        params![library_id, filter.folder_id, filter.state],
+        |r| r.get(0),
+    )?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT d.id, d.folder_id, f.path, d.rel_path, d.kind, d.size_bytes, \
+                d.state, d.reason, d.indexed_at \
+         FROM library_docs d \
+         JOIN library_folders f ON f.id = d.folder_id \
+         WHERE f.library_id = ?1 \
+           AND (?2 IS NULL OR d.folder_id = ?2) \
+           AND (?3 IS NULL OR d.state = ?3) \
+         ORDER BY f.id ASC, d.rel_path ASC LIMIT ?4 OFFSET ?5",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            library_id,
+            filter.folder_id,
+            filter.state,
+            i64::from(capped),
+            i64::from(offset)
+        ],
+        |r| {
+            Ok(LibraryFileRow {
+                doc_id: r.get(0)?,
+                folder_id: r.get(1)?,
+                folder_path: r.get(2)?,
+                rel_path: r.get(3)?,
+                kind: r.get(4)?,
+                size_bytes: r.get(5)?,
+                state: r.get(6)?,
+                reason: r.get(7)?,
+                indexed_at: r.get(8)?,
+            })
+        },
+    )?;
+    Ok((rows.collect::<Result<_, _>>()?, total))
+}
+
+fn delete_index(conn: &mut Connection) -> Result<(), StoreError> {
+    with_secure_delete(conn, |conn| {
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM library_chunks", [])?;
+        tx.execute(
+            "INSERT INTO library_chunks_fts(library_chunks_fts) VALUES('delete-all')",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE library_docs SET state = 'pending', reason = NULL, tries = 0, indexed_at = NULL \
+             WHERE NOT (state = 'skipped' AND reason = 'online_only')",
+            [],
+        )?;
+        tx.execute("UPDATE libraries SET model_id = NULL, dims = NULL", [])?;
+        tx.commit()?;
+        checkpoint_wal_truncate(conn)?;
+        Ok(())
+    })
+}
+
+fn optimize_text_index(conn: &mut Connection) -> Result<(), StoreError> {
+    with_secure_delete(conn, |conn| {
+        conn.execute(
+            "INSERT INTO library_chunks_fts(library_chunks_fts) VALUES('optimize')",
+            [],
+        )?;
+        checkpoint_wal_truncate(conn)?;
+        Ok(())
+    })
+}
+
+impl Store {
+    /// Creates a new local library and returns its id.
+    pub async fn create_library(&self, name: String) -> Result<i64, StoreError> {
+        self.call(move |c| create_library(c, &name)).await
+    }
+
+    /// Lists all local libraries in id order.
+    pub async fn list_libraries(&self) -> Result<Vec<Library>, StoreError> {
+        self.call(|c| list_libraries(c)).await
+    }
+
+    /// Returns one library by id, or `None`.
+    pub async fn get_library(&self, id: i64) -> Result<Option<Library>, StoreError> {
+        self.call(move |c| get_library(c, id)).await
+    }
+
+    /// Deletes a library (refusing [`DEFAULT_LIBRARY_ID`]) with secure delete, FTS5 optimize,
+    /// and WAL truncation.
+    pub async fn delete_library(&self, id: i64) -> Result<(), StoreError> {
+        self.call(move |c| delete_library(c, id)).await?;
+        self.compact_after_delete().await;
+        Ok(())
+    }
+
+    /// Records which embedding model and vector dimensions produced `library_id`'s vectors.
+    pub async fn set_library_model(
+        &self,
+        library_id: i64,
+        model_id: Option<String>,
+        dims: Option<u32>,
+    ) -> Result<(), StoreError> {
+        self.call(move |c| set_library_model(c, library_id, model_id, dims))
+            .await
+    }
+
+    /// Adds a canonical folder path to `library_id` (idempotent).
+    pub async fn add_library_folder(
+        &self,
+        library_id: i64,
+        path: String,
+    ) -> Result<LibraryFolder, StoreError> {
+        self.call(move |c| add_library_folder(c, library_id, path))
+            .await
+    }
+
+    /// Lists folders belonging to `library_id`.
+    pub async fn list_library_folders(
+        &self,
+        library_id: i64,
+    ) -> Result<Vec<LibraryFolder>, StoreError> {
+        self.call(move |c| list_library_folders(c, library_id))
+            .await
+    }
+
+    /// Lists every folder across all libraries (the background scanner's roots).
+    pub async fn all_library_folders(&self) -> Result<Vec<LibraryFolder>, StoreError> {
+        self.call(|c| all_library_folders(c)).await
+    }
+
+    /// Removes one folder and all its indexed passages using secure delete, FTS5 optimize,
+    /// and WAL truncation.
+    pub async fn remove_library_folder(&self, folder_id: i64) -> Result<bool, StoreError> {
+        let removed = self
+            .call(move |c| remove_library_folder(c, folder_id))
+            .await?;
+        if removed {
+            self.compact_after_delete().await;
+        }
+        Ok(removed)
+    }
+
+    /// Records the last scan time (Unix ms) on a library folder.
+    pub async fn mark_folder_scanned(&self, folder_id: i64, at_ms: i64) -> Result<(), StoreError> {
+        self.call(move |c| mark_folder_scanned(c, folder_id, at_ms))
+            .await
+    }
+
+    /// Inserts or updates a scanned file in `library_docs`, returning `(doc_id, needs_reading)`.
+    pub async fn upsert_library_doc(
+        &self,
+        folder_id: i64,
+        rel_path: String,
+        kind: LibraryDocKind,
+        size_bytes: u64,
+        mtime_ms: i64,
+        online_only: bool,
+    ) -> Result<(i64, bool), StoreError> {
+        self.call(move |c| {
+            upsert_doc(
+                c,
+                folder_id,
+                rel_path,
+                kind,
+                size_bytes,
+                mtime_ms,
+                online_only,
+            )
+        })
+        .await
+    }
+
+    /// Updates a document's state and optional reason.
+    pub async fn mark_library_doc(
+        &self,
+        doc_id: i64,
+        state: LibraryDocState,
+        reason: Option<LibrarySkipReason>,
+    ) -> Result<(), StoreError> {
+        self.call(move |c| mark_doc(c, doc_id, state, reason)).await
+    }
+
+    /// Increments a document's retry count and returns the new value.
+    pub async fn bump_library_doc_tries(&self, doc_id: i64) -> Result<u32, StoreError> {
+        self.call(move |c| bump_tries(c, doc_id)).await
+    }
+
+    /// Returns up to `limit` pending documents across all libraries, oldest first.
+    pub async fn pending_library_docs(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<PendingLibraryDoc>, StoreError> {
+        self.call(move |c| pending_docs(c, limit)).await
+    }
+
+    /// Deletes documents under `under` directories inside `folder_id` that were not in `seen`.
+    pub async fn delete_missing_library_docs(
+        &self,
+        folder_id: i64,
+        under: Vec<String>,
+        seen: Vec<String>,
+    ) -> Result<usize, StoreError> {
+        self.call(move |c| delete_missing_docs(c, folder_id, &under, &seen))
+            .await
+    }
+
+    /// Returns the disk location of `doc_id`, or `None` if removed.
+    pub async fn library_doc_location(
+        &self,
+        doc_id: i64,
+    ) -> Result<Option<DocLocation>, StoreError> {
+        self.call(move |c| doc_location(c, doc_id)).await
+    }
+
+    /// Atomically replaces a document's indexed passages and marks it ready.
+    pub async fn replace_library_chunks(
+        &self,
+        doc_id: i64,
+        chunks: Vec<NewLibraryChunk>,
+        size_bytes: u64,
+        mtime_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.call(move |c| replace_chunks(c, doc_id, chunks, size_bytes, mtime_ms))
+            .await
+    }
+
+    /// Removes all passages for one library (e.g. after switching embedding model) and queues
+    /// its local files for re-reading.
+    pub async fn clear_library_passages(&self, library_id: i64) -> Result<(), StoreError> {
+        self.call(move |c| clear_library_passages(c, library_id))
+            .await
+    }
+
+    /// Loads `(chunk_id, vector_bytes)` for every passage in `library_id`.
+    pub async fn library_chunk_vectors(
+        &self,
+        library_id: i64,
+    ) -> Result<Vec<(i64, Vec<u8>)>, StoreError> {
+        self.call(move |c| chunk_vectors(c, library_id)).await
+    }
+
+    /// Runs full-text search across passages in `library_id`.
+    pub async fn library_fts_hits(
+        &self,
+        library_id: i64,
+        terms: String,
+        limit: u32,
+    ) -> Result<Vec<LibraryFtsHit>, StoreError> {
+        self.call(move |c| fts_hits(c, library_id, &terms, limit))
+            .await
+    }
+
+    /// Fetches one passage with its file and folder context.
+    pub async fn get_library_chunk(
+        &self,
+        chunk_id: i64,
+    ) -> Result<Option<LibraryChunkDetail>, StoreError> {
+        self.call(move |c| get_chunk(c, chunk_id)).await
+    }
+
+    /// Fetches `chunk_id` and its neighbouring passages in the same document, capped at
+    /// `max_chars`.
+    pub async fn library_chunk_neighbours(
+        &self,
+        chunk_id: i64,
+        before: u32,
+        after: u32,
+        max_chars: usize,
+    ) -> Result<Vec<LibraryChunkDetail>, StoreError> {
+        self.call(move |c| chunk_neighbours(c, chunk_id, before, after, max_chars))
+            .await
+    }
+
+    /// Returns per-folder document counts and total passage count for `library_id`.
+    pub async fn library_counts(&self, library_id: i64) -> Result<LibraryCounts, StoreError> {
+        self.call(move |c| library_counts(c, library_id)).await
+    }
+
+    /// Lists indexed/scanned files in `library_id` (capped at [`MAX_LIBRARY_FILES_PAGE`]).
+    pub async fn list_library_files(
+        &self,
+        library_id: i64,
+        filter: LibraryFileFilter,
+        offset: u32,
+        limit: u32,
+    ) -> Result<(Vec<LibraryFileRow>, u64), StoreError> {
+        self.call(move |c| list_library_files(c, library_id, filter, offset, limit))
+            .await
+    }
+
+    /// Deletes every indexed passage across all libraries (keeping folders, resetting files
+    /// to pending, clearing `model_id`), wipes the FTS5 index with `delete-all`, checkpoints
+    /// the WAL, and compacts freed pages.
+    pub async fn delete_library_index(&self) -> Result<(), StoreError> {
+        self.call(delete_index).await?;
+        self.compact_after_delete().await;
+        Ok(())
+    }
+
+    /// Optimizes the library FTS5 index and truncates the WAL after deletions or rescans.
+    pub async fn optimize_library_text_index(&self) -> Result<(), StoreError> {
+        self.call(optimize_text_index).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn library_store_writes_no_log_lines() {
+        let src = include_str!("library.rs");
+        let code = src.split("#[cfg(test)]").next().expect("test split");
+        for forbidden in ["tracing::", "log::", "println!", "eprintln!", "dbg!"] {
+            assert!(
+                !code.contains(forbidden),
+                "library.rs must not contain {forbidden}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn default_library_cannot_be_deleted() {
+        let store = Store::open_in_memory().expect("open");
+        let libs = store.list_libraries().await.expect("list");
+        assert_eq!(libs.len(), 1);
+        assert_eq!(libs[0].id, DEFAULT_LIBRARY_ID);
+        assert_eq!(libs[0].name, "Your library");
+        assert!(matches!(
+            store.delete_library(DEFAULT_LIBRARY_ID).await,
+            Err(StoreError::InvalidInput(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn upsert_replace_search_and_secure_delete_index() {
+        let dir = TempDir::new().expect("dir");
+        let db_path = dir.path().join("app.db");
+        let store = Store::open(&db_path).await.expect("open");
+
+        let folder = store
+            .add_library_folder(DEFAULT_LIBRARY_ID, "/tmp/docs".into())
+            .await
+            .expect("folder");
+        let (doc_id, needs) = store
+            .upsert_library_doc(
+                folder.id,
+                "notes/secret.md".into(),
+                LibraryDocKind::Md,
+                128,
+                1000,
+                false,
+            )
+            .await
+            .expect("upsert");
+        assert!(needs);
+        // Same size + mtime while pending still needs reading.
+        let (_, needs_again) = store
+            .upsert_library_doc(
+                folder.id,
+                "notes/secret.md".into(),
+                LibraryDocKind::Md,
+                128,
+                1000,
+                false,
+            )
+            .await
+            .expect("upsert2");
+        assert!(needs_again);
+
+        let marker = "CANARY_LIBRARY_SECRET_987654321";
+        store
+            .replace_library_chunks(
+                doc_id,
+                vec![
+                    NewLibraryChunk {
+                        ordinal: 0,
+                        page: Some(1),
+                        text: format!("Opening paragraph with {marker} inside."),
+                        vector: vec![1, 2, 3, 4, 0, 0, 128, 63],
+                    },
+                    NewLibraryChunk {
+                        ordinal: 1,
+                        page: Some(2),
+                        text: "Second passage on page two.".into(),
+                        vector: vec![5, 6, 7, 8, 0, 0, 128, 63],
+                    },
+                ],
+                128,
+                1000,
+            )
+            .await
+            .expect("replace");
+
+        let hits = store
+            .library_fts_hits(DEFAULT_LIBRARY_ID, marker.into(), 10)
+            .await
+            .expect("fts");
+        assert_eq!(hits.len(), 1);
+        let detail = store
+            .get_library_chunk(hits[0].chunk_id)
+            .await
+            .expect("chunk")
+            .expect("exists");
+        assert_eq!(detail.page, Some(1));
+        let neighbours = store
+            .library_chunk_neighbours(detail.id, 0, 1, 10_000)
+            .await
+            .expect("neighbours");
+        assert_eq!(neighbours.len(), 2);
+
+        // Delete the index and verify canary bytes are gone from app.db and WAL.
+        store.delete_library_index().await.expect("delete index");
+        assert!(
+            store
+                .library_fts_hits(DEFAULT_LIBRARY_ID, marker.into(), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop(store);
+
+        let raw = std::fs::read(&db_path).expect("read db");
+        assert!(
+            !raw.windows(marker.len()).any(|w| w == marker.as_bytes()),
+            "deleted passage marker leaked in app.db bytes"
+        );
+        let wal = db_path.with_file_name("app.db-wal");
+        if wal.exists() {
+            let wal_bytes = std::fs::read(&wal).expect("read wal");
+            assert!(
+                !wal_bytes
+                    .windows(marker.len())
+                    .any(|w| w == marker.as_bytes()),
+                "deleted passage marker leaked in app.db-wal bytes"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn online_only_files_are_skipped_until_local() {
+        let store = Store::open_in_memory().expect("open");
+        let folder = store
+            .add_library_folder(DEFAULT_LIBRARY_ID, "/tmp/cloud".into())
+            .await
+            .expect("folder");
+        let (doc_id, needs) = store
+            .upsert_library_doc(
+                folder.id,
+                "report.pdf".into(),
+                LibraryDocKind::Pdf,
+                2048,
+                500,
+                true,
+            )
+            .await
+            .expect("online only");
+        assert!(!needs);
+        let (rows, total) = store
+            .list_library_files(DEFAULT_LIBRARY_ID, LibraryFileFilter::default(), 0, 50)
+            .await
+            .expect("list");
+        assert_eq!(total, 1);
+        assert_eq!(rows[0].state, LibraryDocState::Skipped);
+        assert_eq!(rows[0].reason, Some(LibrarySkipReason::OnlineOnly));
+
+        let (doc_id2, needs2) = store
+            .upsert_library_doc(
+                folder.id,
+                "report.pdf".into(),
+                LibraryDocKind::Pdf,
+                2048,
+                500,
+                false,
+            )
+            .await
+            .expect("now local");
+        assert_eq!(doc_id, doc_id2);
+        assert!(needs2);
+    }
+
+    #[tokio::test]
+    async fn delete_missing_only_touches_listed_subtrees() {
+        let store = Store::open_in_memory().expect("open");
+        let folder = store
+            .add_library_folder(DEFAULT_LIBRARY_ID, "/tmp/docs".into())
+            .await
+            .expect("folder");
+        store
+            .upsert_library_doc(
+                folder.id,
+                "a/keep.md".into(),
+                LibraryDocKind::Md,
+                1,
+                1,
+                false,
+            )
+            .await
+            .unwrap();
+        store
+            .upsert_library_doc(
+                folder.id,
+                "a/gone.md".into(),
+                LibraryDocKind::Md,
+                1,
+                1,
+                false,
+            )
+            .await
+            .unwrap();
+        store
+            .upsert_library_doc(
+                folder.id,
+                "b/unlisted.md".into(),
+                LibraryDocKind::Md,
+                1,
+                1,
+                false,
+            )
+            .await
+            .unwrap();
+
+        let deleted = store
+            .delete_missing_library_docs(folder.id, vec!["a".into()], vec!["a/keep.md".into()])
+            .await
+            .expect("delete missing");
+        assert_eq!(deleted, 1);
+        let (rows, total) = store
+            .list_library_files(DEFAULT_LIBRARY_ID, LibraryFileFilter::default(), 0, 50)
+            .await
+            .unwrap();
+        assert_eq!(total, 2);
+        let paths: Vec<&str> = rows.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(paths, vec!["a/keep.md", "b/unlisted.md"]);
+    }
+}

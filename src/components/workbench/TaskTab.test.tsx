@@ -260,7 +260,7 @@ describe("TaskTab", () => {
     await show(task({ status: "paused" }));
     const resume = screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement;
     expect(resume.disabled).toBe(true);
-    expect(resume.title).toBe("Wait until the current reply ends.");
+    expect(resume.getAttribute("data-tip")).toBe("Wait until the current reply ends.");
     cleanup();
     resetTasks();
     await show(task());

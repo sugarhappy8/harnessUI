@@ -13,6 +13,10 @@ export interface ChatSummary {
   title: string;
   updatedAt: number;
   snippet: string | null;
+  /** [0.6.5 B13] Unix ms when the chat was pinned; null/absent when not pinned. */
+  pinnedAt?: number | null;
+  /** [0.6.5 C3] The project this chat belongs to; null/absent for standalone chats. */
+  projectId?: number | null;
 }
 
 /** [0.6.0 C18] Per-chat thinking menu value sent to `set_chat_thinking_level`. */
@@ -43,6 +47,8 @@ export interface Chat {
   browserKeepSignins?: boolean;
   /** [0.6.0 CN1.8b] Paired computer mark when this chat's model runs on another of the owner's computers. */
   computer?: ChatComputerMark | null;
+  /** [0.6.5 C3] The project this chat belongs to; null/absent for standalone chats. */
+  projectId?: number | null;
 }
 
 export type Role = "system" | "user" | "assistant" | "tool";
@@ -223,6 +229,15 @@ export interface EarlierSummary {
 
 export type RuntimeState = "stopped" | "starting" | "ready" | "stopping" | "failed";
 
+/** [0.6.5 D3.2] Why a local chat model was unloaded. */
+export type UnloadReason = { kind: "user" } | { kind: "idle"; minutes: number };
+
+/** [0.6.5 D6.2] Incremental tail of messages after `afterId` on the current branch. */
+export interface MessagesAfter {
+  messages: MessageDto[];
+  parentSiblingIds: number[];
+}
+
 export interface RuntimeStatus {
   state: RuntimeState;
   backend: string | null;
@@ -269,6 +284,8 @@ export interface RuntimeStatus {
   waitingForStudio?: boolean;
   /** 0.0.5: the model the user unloaded ("Unloaded to free memory · Load"); null after any load. */
   unloadedPath: string | null;
+  /** [0.6.5 D3.2] Why `unloadedPath` was unloaded (`user` or `idle`). */
+  unloadReason?: UnloadReason | null;
   /** 0.0.6 item 6: where the loaded model went (the ready line's memory report); null until ready. */
   placement: Placement | null;
 }
@@ -425,6 +442,8 @@ export interface LocalModelSettings {
   /** 0.5.0 D1: Faster replies for the models that follow these defaults. Off, and no row on
    *  the defaults screen: the choice is made per model (Settings for this model). */
   fasterReplies: boolean;
+  /** [0.6.5 D3.2] Unload local chat model after this many quiet minutes (0 = Never). */
+  unloadAfterMinutes?: number;
   /** Response only: show the one-time upgrade note with this size (D2). Never stored. */
   upgradeNote?: number;
 }
@@ -789,6 +808,8 @@ export interface PackProgress {
 
 // ---- Tools, approvals, audit (M3) ------------------------------------------
 
+export type ApprovalDecision = "allowOnce" | "allowForChat" | "allowInternetOnce" | "deny";
+
 export interface ApprovalRequest {
   /** Random id created in Rust; the decision is sent back with it. */
   id: string;
@@ -799,7 +820,13 @@ export interface ApprovalRequest {
   summary: string;
   preview: string;
   card: "onceOnly" | "grantable";
-  reason: "normal" | "alwaysAsk" | "recoveredFromText" | "untrustedContentThenOutbound" | "stillAsksInAllowAll";
+  reason:
+    | "normal"
+    | "alwaysAsk"
+    | "recoveredFromText"
+    | "untrustedContentThenOutbound"
+    | "stillAsksInAllowAll"
+    | "needsInternet";
   /** Why the action asks whatever the chat's approval mode; null when Allow all would let it through. */
   keepAsking?: KeepAsking | null;
 }
@@ -818,6 +845,10 @@ export interface ApprovedFolder {
   id: number;
   path: string;
   chatId: number | null;
+  /** [0.6.5 C3] Set when this folder is approved for a project. */
+  projectId?: number | null;
+  /** [0.6.5 C3] Project name for Settings → Permissions display. */
+  projectName?: string | null;
 }
 
 export interface AuditRow {
@@ -835,6 +866,8 @@ export interface AuditRow {
   result_status: string | null;
   result_summary: string | null;
   duration_ms: number | null;
+  /** [0.6.5 E2.2] True when the row's arguments, preview, note and summary were removed on chat delete. */
+  redacted?: boolean;
 }
 
 export interface AuditFilter {
@@ -1129,6 +1162,9 @@ export interface InEffectTemp {
   from: "profile" | "model";
 }
 
+/** [0.6.5 C23] Model chat format override: Automatic (the file's own template) or a checked built-in name. */
+export type ChatFormat = "automatic" | { builtin: string };
+
 /** One model's overrides; every field "default" means "Same as default (…)". */
 export interface ModelLoadSettings {
   context: ContextChoice;
@@ -1143,6 +1179,8 @@ export interface ModelLoadSettings {
   fine?: FineControl;
   /** 0.6.0 C17: "How it answers" (temperature and Avoid repeating); absent means unset. */
   sampling?: SamplingChoice;
+  /** 0.6.5 C23: Model chat format override; absent means "automatic". */
+  chatFormat?: ChatFormat;
 }
 
 /** Why the loaded context is the size it is (the ready line's reason). */
@@ -1166,6 +1204,8 @@ export interface ResolvedLoad {
   /** 0.5.0 D1: what Faster replies comes to. `ngram` guesses from text already in the chat;
    *  `mtp` (a model's own guessing head, with or without a separate file) is for a later step. */
   speculation: Speculation;
+  /** 0.6.5 C23: checked built-in chat template name to pass via --chat-template, or null for automatic. */
+  chatTemplate?: string | null;
 }
 
 /** How the engine guesses ahead (src-tauri: `runtime::Speculation`, tagged by `kind`). */
@@ -1242,6 +1282,8 @@ export interface ModelLoadInfo {
   speedupUnreadable?: boolean;
   /** 0.6.0 D5.2a: Measured reply and prompt speeds per engine. */
   measuredSpeed?: MeasuredSpeed | null;
+  /** 0.6.5 C23: Checked built-in chat format names offered in More options. */
+  chatFormats?: string[];
 }
 
 /** What is using the local model now (D3). */
@@ -1727,7 +1769,24 @@ export interface NetworkContactDto {
   count: number;
 }
 
-// ---- Connect Part 1: My computers (0.6.0 CN1.9) -----------------------------
+// ---- Connect Parts 1 & 2: My computers (0.6.0 CN1.9, 0.6.5 CN2.1–CN2.2) ----
+
+export type ConnectRelayKind = "off" | "n0" | "own";
+export type ConnectRelayRegion = "use1" | "usw1" | "euc1" | "aps1";
+export type ConnectRelayState = "off" | "connecting" | "ready" | "failed";
+export type ConnectRelayFailure =
+  | "relay_unreachable"
+  | "relay_refused"
+  | "relay_certificate"
+  | "relay_bad_address";
+
+export interface ConnectRelayDto {
+  kind: ConnectRelayKind;
+  region?: ConnectRelayRegion | null;
+  url?: string | null;
+  state: ConnectRelayState;
+  failure?: ConnectRelayFailure | null;
+}
 
 export type ConnectRoute = "lan" | "direct" | "relay";
 
@@ -1760,7 +1819,8 @@ export type ConnectPairReason =
   | "unreachable"
   | "newerCode"
   | "tooManyComputers"
-  | "keychain";
+  | "keychain"
+  | "relay_needed";
 
 export interface QrMatrixDto {
   size: number;
@@ -1769,6 +1829,7 @@ export interface QrMatrixDto {
 
 export interface PairWindowDto {
   qr: QrMatrixDto;
+  text: string;
   code: string;
   expiresAt: number;
 }
@@ -1800,6 +1861,7 @@ export interface DeviceDto {
   pairedAt: string;
   canUseMine: boolean;
   iUseTheirs: boolean;
+  relay?: string | null;
   link: DeviceLinkDto;
 }
 
@@ -1815,10 +1877,13 @@ export interface ConnectStatus {
   keepAwake: boolean;
   state: ConnectStateKind;
   blockedReason?: ConnectBlockedReason | null;
+  relay: ConnectRelayDto;
+  thisId?: string | null;
   devices: DeviceDto[];
   window?: PairWindowDto | null;
   usingNow: UsingNowDto[];
   firstNoticeSeen?: boolean;
+  relayNoticeSeen?: boolean;
 }
 
 export interface NearbyPairComputerDto {
@@ -1831,6 +1896,7 @@ export interface PairResultDto {
   name?: string | null;
   check?: string | null;
   reason?: ConnectPairReason | null;
+  relay?: string | null;
 }
 
 export interface PairRequestEvent {
@@ -1853,4 +1919,253 @@ export interface ConnectOptionsPatch {
   autoStopMinutes?: number;
   keepAwake?: boolean;
 }
+
+export interface ConnectRelayArgs {
+  kind: ConnectRelayKind;
+  region?: ConnectRelayRegion;
+  url?: string;
+}
+
+// ---- Start notices (0.6.5 A1.7) ----------------------------------------------
+
+export interface CrashMarker {
+  at: number;
+  version: string;
+}
+
+export interface Shortlist {
+  names: string[];
+  more: number;
+}
+
+export interface ServiceLine {
+  name: string;
+  address: string;
+}
+
+export type RestoreFailedWhy = "keychain" | "incomplete" | "unreadable" | "partial";
+
+export type StartNotice =
+  | { kind: "fromCopy"; copyDate: string; damagedName: string }
+  | { kind: "fresh"; damagedName: string }
+  | {
+      kind: "fromBackup";
+      backupDate: string;
+      newServices: ServiceLine[];
+      newServicesMore: number;
+      serversOff: Shortlist;
+      serversKeys: Shortlist;
+      keysCleared: Shortlist;
+      foldersDropped: number;
+      pathsCleared: number;
+      keptExisting: number;
+      notPlaced: number;
+    }
+  | { kind: "restoreFailed"; why: RestoreFailedWhy };
+
+export interface StartNoticesDto {
+  crashed: CrashMarker | null;
+  notices: StartNotice[];
+  dbProblem: boolean;
+}
+
+// ---- Full backup & restore (0.6.5 C2 step 2) ---------------------------------
+
+export interface BackupInfo {
+  createdAt: string;
+  appVersion: string;
+  chats: number;
+  voices: number;
+  bytes: number;
+  includesGallery: boolean;
+  tooNew: boolean;
+}
+
+export interface BackupInspectResult {
+  token: string;
+  info: BackupInfo;
+}
+
+export interface BackupOverview {
+  galleryBytes: number | null;
+  galleryFiles: number;
+}
+
+export interface BackupResult {
+  path: string;
+  bytes: number;
+  files: number;
+  missing: number;
+}
+
+export interface BackupProgress {
+  done: number;
+  total: number;
+}
+
+// ---- Saved prompts & MCP prompts/resources (0.6.5 C5) ------------------------
+
+export interface SavedPrompt {
+  id: string;
+  name: string;
+  text: string;
+  modelRef?: string | null;
+  systemPrompt?: string | null;
+  tools?: string[] | null;
+  starterKey?: string | null;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description?: string | null;
+  required: boolean;
+}
+
+export interface McpPromptInfo {
+  server: string;
+  name: string;
+  title?: string | null;
+  description?: string | null;
+  arguments: McpPromptArgument[];
+}
+
+export interface McpPromptPreview {
+  previewId: string;
+  server: string;
+  name: string;
+  title?: string | null;
+  text: string;
+  truncated: boolean;
+}
+
+export interface McpResourceInfo {
+  server: string;
+  uri: string;
+  name: string;
+  title?: string | null;
+  description?: string | null;
+  mimeType?: string | null;
+}
+
+export interface McpResourcePreview {
+  previewId: string;
+  server: string;
+  uri: string;
+  name: string;
+  text: string;
+  truncated: boolean;
+}
+
+export interface McpSendItem {
+  previewId: string;
+}
+
+// ---- Projects (0.6.5 C3) -----------------------------------------------------
+
+export interface Project {
+  id: number;
+  name: string;
+  folder: string | null;
+  defaultModelRef: string | null;
+  folded: boolean;
+  chats: number;
+  /** [0.6.5 C3.9] Library id when the project has its own library (C1). */
+  libraryId?: number | null;
+}
+
+export interface ProjectPatch {
+  name?: string;
+  defaultModelRef?: string | null;
+  folded?: boolean;
+  ownLibrary?: boolean;
+}
+
+// ---- Ask my folder / Library (0.6.5 C1) --------------------------------------
+
+export type LibraryState = "idle" | "reading" | "waitingForReply" | "paused" | "needsModel";
+
+export type LibraryModel =
+  | { state: "notOffered" }
+  | { state: "offered"; name: string; size: number }
+  | { state: "downloading"; pct: number }
+  | { state: "ready"; name: string; size: number; dev: boolean };
+
+export interface FolderRow {
+  id: number;
+  name: string;
+  path: string;
+  ready: number;
+  skipped: number;
+  failed: number;
+  missing: boolean;
+}
+
+export interface LibraryStatus {
+  libraryId: number;
+  model: LibraryModel;
+  reranker: LibraryModel;
+  folders: FolderRow[];
+  state: LibraryState;
+  done: number;
+  total: number;
+  passages: number;
+  lastCheckedAt: number | null;
+}
+
+export interface LibraryFile {
+  docId: number;
+  folderName: string;
+  relPath: string;
+  kind: string;
+  state: "skipped" | "failed";
+  reason: string | null;
+}
+
+export interface AddFolderResult {
+  added: boolean;
+  refused: "broad" | "own" | "overlap" | null;
+}
+
+export interface LibraryChangedEvent {
+  state: LibraryState;
+  done: number;
+  total: number;
+}
+
+export interface CreatedLibrary {
+  id: number;
+}
+
+/** [0.6.5 E3.6] Global OS terminal confinement state. */
+export interface TerminalConfinementStatus {
+  available: boolean;
+  unconfined: boolean;
+}
+
+/** [0.6.5 E5.5] Whether artifact preview webviews are sealed off from the network. */
+export interface PreviewNetworkStatus {
+  sealed: boolean;
+}
+
+/** [0.6.5 E9.3] Per-convention hit flags for one click-test round. */
+export interface ClickTestHits {
+  pixels: boolean;
+  grid1000: boolean;
+  box1000: boolean;
+  box1000Yx: boolean;
+}
+
+/** [0.6.5 E9.3] Result of one synthetic click-test round. */
+export interface ClickTestRound {
+  answered: boolean;
+  hits: ClickTestHits;
+}
+
+/** [0.6.5 B17.1] Shared hardware line for Models → Browse, Studio and Voice Get models. */
+export type { HardwareLine } from "../components/studio/types";
+
+
+
+
+
 

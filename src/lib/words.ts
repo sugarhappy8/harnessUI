@@ -1339,21 +1339,40 @@ export const SIDEBAR_WORDS = {
   showOlder: "Show older chats",
 } as const;
 
-// 0.5.0 (E2.1), changed in 0.6.0 (E2.5): the delete question in the chat list.
+// 0.6.5 (E2.1, E2.5): the delete question in the chat list.
 export const DELETE_CHAT = {
   title: "Delete this chat?",
-  /** What goes and what stays: the messages go, and the audit log keeps the record of each tool
-   *  the chat used, with what each tool was given. */
-  body:
-    "Its messages are removed from this computer. The audit log in Settings keeps a record of every tool this chat used, including what each tool was given. This cannot be undone.",
+  /** What goes: messages, attached files and pictures. */
+  body: "Its messages, attached files and pictures are removed from this computer. This cannot be undone.",
+  /** What the audit log keeps after E2.2 removes the chat's details. */
+  audit:
+    "The audit log keeps only that a tool was used, its decision and when — never what the tool was given or returned.",
+  /** Shown only when upgrade copies exist on disk (`appInfo.upgradeCopies`). */
+  copies: "Copies made before an app update may still hold this chat until newer copies replace them.",
   cancel: "Cancel",
-  /** Stays "Delete" in 0.5.0: the chat tests find the button by that name. */
-  confirm: "Delete",
+  confirm: "Delete chat",
+  deleting: "Deleting…",
 } as const;
 
-/** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */
+// 0.6.5 (E2.5): Settings → Audit log redacted rows after a chat is deleted.
+export const AUDIT_REDACTED = {
+  label: "Removed when the chat was deleted",
+  tooltip:
+    "When a chat is deleted, its tool arguments, previews, notes and result summaries are removed from the audit log. Only the time, tool name and decision are kept.",
+} as const;
+
+/** [0.5.0 B20.5] The Studio tab while pictures or videos are being made. */
+export function studioWorkingTip(working: number): string {
+  return working === 1 ? "1 picture or video being made" : `${working} pictures or videos being made`;
+}
+
+export function studioTabTip(working: number, mac: boolean): string {
+  return working > 0 ? `${STUDIO_NAV.titleFor(mac)} · ${studioWorkingTip(working)}` : STUDIO_NAV.titleFor(mac);
+}
+
+/** The sidebar button's name, with how many runs are working ("Studio, 1 picture or video being made"). */
 export function studioButtonLabel(working: number): string {
-  return working > 0 ? `${STUDIO_NAV.name} (${working} working)` : STUDIO_NAV.name;
+  return working > 0 ? `${STUDIO_NAV.name}, ${studioWorkingTip(working)}` : STUDIO_NAV.name;
 }
 
 /** What an added picture is, as the note after a model switch names it: one, then several. */
@@ -1575,6 +1594,14 @@ export const LOCAL_FIT_WORDS: Record<LocalFit["word"], string> = {
   notHere: "May not fit",
 };
 
+/** [0.5.0 B20.2] A local model's fit in one word, beside its dot; the tip keeps the sentence. */
+export const LOCAL_FIT_SHORT: Record<LocalFit["word"], string> = {
+  fits: "Fits",
+  slow: "Slow",
+  afterUnload: "Tight",
+  notHere: "May not fit",
+};
+
 /** How long a local run takes (Task B3; `eta.ts` works out the figure): "about 4 min a picture",
  *  "(first guess)" until it was measured on this computer. */
 export const STUDIO_TIME = {
@@ -1635,7 +1662,8 @@ export const MODEL_SHEET = {
   local: "On this computer",
   cloud: "Cloud",
   recent: "Recent",
-  priceUnknown: "price unknown",
+  /** [0.5.0 B20.2] Only `priceLine` uses this for a cloud model whose price is fetched once picked. */
+  priceBeforeRun: "Price shown before you run",
   canEdit: "Can change a picture",
   transparent: "Transparent background",
   notes: "About this model",
@@ -2221,7 +2249,7 @@ export const TOOLS_REFUSED = {
   again: "Try tools again",
 } as const;
 
-/** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`
+/** [0.4.0 A2] The kinds of tool a card has an icon for. The first 15 are exactly the `group`
  *  values of src-tauri/src/tool_catalog.rs; a tool from an MCP server is "mcp". */
 export type ToolKind =
   | "files"
@@ -2236,6 +2264,7 @@ export type ToolKind =
   | "outputs"
   | "artifacts"
   | "search"
+  | "library"
   | "task"
   | "reverse"
   | "mcp"
@@ -2294,6 +2323,8 @@ export const TOOL_NAMES: Readonly<Record<string, { kind: ToolKind; name: string 
   list_artifacts: { kind: "artifacts", name: "List the artifacts" },
   web_search: { kind: "search", name: "Search the web" },
   read_source: { kind: "search", name: "Read a search result" },
+  search_library: { kind: "library", name: "Search your library" },
+  read_passage: { kind: "library", name: "Read more of a passage" },
   update_task: { kind: "task", name: "Update the task" },
   open_binary: { kind: "reverse", name: "Open a program file" },
   close_binary: { kind: "reverse", name: "Close the program file" },
@@ -2556,8 +2587,11 @@ export const STUDIO_VIEWER = {
   useAsReference: "Use as reference",
   showInFolder: "Show in folder",
   delete: "Delete",
-  reuseAll: "Reuse all",
-  reuseWithoutSeed: "Reuse without seed",
+  reuseAll: "Same settings and seed",
+  reuseWithoutSeed: "Same settings, new result",
+  reuseHint: "Fills in the prompt box only; nothing starts until you press Create.",
+  more: "More actions",
+  details: "Details",
   /** Reuse filled the draft; the viewer stays open. */
   reused: "Filled in the prompt and settings. Nothing was started.",
   /** Use as reference added the picture to the tab's added pictures. */
@@ -2580,7 +2614,7 @@ export const STUDIO_VIEWER_KEYS = {
   rows: [
     ["← →", "Previous or next result"],
     ["F", "Star or unstar"],
-    ["R", "Reuse all (Shift R: without the seed)"],
+    ["R", "Same settings and seed (Shift R: same settings, new result)"],
     ["A", "Animate a picture"],
     ["S", "Save as…"],
     ["C", "Copy a picture"],
@@ -2615,8 +2649,12 @@ export const TEXT_SIZE = {
   },
 } as const;
 
-/** [0.5.0 B13.1] Month headings for older chats in the sidebar list. */
+/** [0.5.0 B13.1, 0.6.5 B13.4] Group headings and pin labels in the sidebar chat list. */
 export const CHAT_GROUP_WORDS = {
+  pinned: "Pinned",
+  pin: (title: string) => `Pin ${title}`,
+  unpin: (title: string) => `Unpin ${title}`,
+  pinnedLabel: "Pinned",
   earlierThisMonth: "Earlier this month",
   month: (name: string, year?: number) => (year !== undefined ? `${name} ${year}` : name),
 } as const;
@@ -4080,11 +4118,11 @@ export const VOICE_SETTINGS = {
   speedHelp: "How fast replies play. The voice is made the same either way.",
   times: VOICE.player.times,
   engine: "Voice engine",
-  keepLoaded: "Keep the voice engine loaded",
-  keepLoadedHelp: "After Voice was last used. Loaded, it speaks sooner, and holds memory.",
+  keepLoaded: "Keep voice ready",
+  keepLoadedHelp: "For a while after you last used Voice: it speaks sooner, but holds memory.",
   /** "1 minute", "5 minutes", "1 hour"; 0 keeps it loaded until the app quits. */
   minutes: (n: number) => (n === 0 ? "Until the app quits" : n === 60 ? "1 hour" : n === 1 ? "1 minute" : `${n} minutes`),
-  runOn: "Run voice on",
+  runOn: "Where voice runs",
   runOnChoice: { auto: "Automatic", processor: "Processor only" },
   runOnHelp: {
     auto: "On the graphics card when it fits beside the chat model, else on the processor.",
@@ -4324,6 +4362,37 @@ export const UNDO = {
   othersOnly: (n: number) => (n === 1 ? "This reply moved or deleted 1 item" : `This reply moved or deleted ${n} items`),
   folderDeleted: "Folder moved to the Trash. Restore it from the Trash.",
   moved: "Moved. Move it back yourself.",
+  // [0.5.0 B8.1]
+  changed: (n: number) => (n === 1 ? "1 file changed" : `${n} files changed`),
+  undoneShort: "Undone",
+  redo: "Redo",
+  changedSinceUndo: "it changed after the undo",
+  redoReport: (r: UndoReport): string => {
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    const parts: string[] = [];
+    if (r.restored.length > 0) parts.push(`Put back ${files(r.restored.length)}.`);
+    if (r.removed.length > 0) parts.push(`Moved ${r.removed.length} to the Trash.`);
+    const left = r.skipped.filter((s) => s.why !== "alreadyUndone");
+    if (left.length > 0) {
+      const names = left.map((s) => s.path.split(/[/\\]/).pop() ?? s.path).join(", ");
+      const why = [
+        ...new Set(
+          left.map((s) => (s.why === "changedSince" ? UNDO.changedSinceUndo : UNDO.skipped[s.why])),
+        ),
+      ].join("; ");
+      parts.push(`Left ${names} alone: ${why}.`);
+    }
+    return parts.join(" ");
+  },
+  viewChanges: "View changes",
+  notText: "This file is not text, so its changes can't be shown.",
+  // [0.5.0 B8.4]
+  diffTitle: "Changes in this reply",
+  close: "Close",
+  diffChanged: "This file changed after the reply, so its changes can't be shown.",
+  diffNoCopy: "No copy of this file was kept, so its changes can't be shown.",
+  diffTooLarge: "This file is too large to show its changes.",
+  diffCut: "Only the start of the changes is shown.",
 } as const;
 
 /** [0.4.0 B1] The question before Regenerate or Edit and resend runs again over a reply that
@@ -4507,6 +4576,42 @@ export const EXPORT_WORDS = {
     untitled: "Chat",
     allFolder: "harnessUI chats",
   },
+  // [0.5.0 C2.6]
+  backup: "Back up my data…",
+  backupTitle: "Back up your data",
+  backupHint: "One file with your chats, the files attached to them and your voices.",
+  backupNote: "This file holds your chats and voices without a password. Keep it somewhere private.",
+  backupLeavesOut:
+    "Downloaded models, imported skills and saved keys (in your system's keychain) are not in the backup. You may need to add keys again after restoring.",
+  includeGallery: (size: string | null) =>
+    size ? `Include Studio pictures and videos (${size})` : "Include Studio pictures and videos",
+  save: "Save backup…",
+  backingUp: (pct: number) => `Backing up… ${pct}%`,
+  backedUp: (path: string, size: string) => `Saved backup (${size}) to ${path}.`,
+  missing: (n: number) =>
+    n === 1
+      ? "1 file was missing and is not in the backup."
+      : `${n} files were missing and are not in the backup.`,
+  restore: "Restore from a backup…",
+  restoreTitle: "Restore from a backup",
+  restoreSummary: (date: string, version: string, chats: number, voices: number) =>
+    `Backup from ${date} (version ${version}): ${chats === 1 ? "1 chat" : `${chats} chats`}, ${voices === 1 ? "1 voice" : `${voices} voices`}.`,
+  withGallery: "Studio pictures and videos are included.",
+  restoreAsk:
+    "Restore this backup? Your chats, voices and Studio history are replaced by the ones in the backup, and the app restarts. Instructions for every chat and most settings stay as they are. A copy of what you have now is kept next to it.",
+  restoreSafety:
+    "For safety, tool servers that differ from yours come back turned off and without saved keys, pages made in chats wait until you allow their scripts, and the model only gets folders already approved on this computer. Only restore a backup you made yourself.",
+  restoreButton: "Restore and restart",
+  restoreTooNew:
+    "This backup was made by a newer version of harnessUI. Update harnessUI first, then restore it.",
+  restoreBroken: "This file is not a valid harnessUI backup or it is damaged.",
+  restoreBusy: "Wait until the reply, Studio, Voice and downloads have finished, then restore.",
+  preparing: (pct: number) => `Getting the backup ready… ${pct}%`,
+  backupBusy: "A backup or restore is already running.",
+  restoreSpace: (size: string) =>
+    `There isn't enough free space to restore this backup. It needs ${size}.`,
+  chooseAgain: "Choose the backup again.",
+  voiceFolderMissing: "The Voice folder's drive isn't connected. Connect it, then restore.",
 } as const;
 
 /** [0.6.0 C17] "How it answers" in a local model's settings. */
@@ -4611,6 +4716,7 @@ export const NETWORK_CONTACTS = {
     ReverseEngineeringDownload: "Downloading reverse-engineering tools",
     AgentBrowserDownload: "Downloading the agent's browser",
     MyComputers: "My computers (paired on the same network)",
+    MyComputersRelay: "My computers relay (use from anywhere)",
   } as Record<string, string>,
   relative: (atMs: number, nowMs: number = Date.now()): string => {
     const diffSec = Math.max(0, Math.round((nowMs - atMs) / 1000));
@@ -4643,13 +4749,13 @@ export const BROWSER_CHATS = {
   cleared: "Saved sign-ins were cleared.",
 } as const;
 
-/** [0.6.0 CN1.15] Every word shown by Connect Part 1 (Settings → My computers, pairing dialogs,
+/** [0.6.0 CN1.15] Every word shown by Connect Part 1 & Part 2 (Settings → My computers, pairing dialogs,
  *  model menu, chat header chip, host using bar, status corner, and computer failure messages). */
 export const CONNECT = {
   tab: "My computers",
   title: "My computers",
   intro:
-    "Use a model loaded on one of your computers from another on the same WiFi. Your chats, files, tools and keys stay on the computer you sit at.",
+    "Use a model loaded on one of your computers from another on the same WiFi, or away from home when you switch on Use from anywhere. Your chats, files, tools and keys stay on the computer you sit at.",
   thisComputer: "This computer",
   nameLabel: "Name of this computer",
   nameEmpty: "Give this computer a name.",
@@ -4702,18 +4808,18 @@ export const CONNECT = {
   chooseJoin: "Scan or type the code from the other computer",
   chooseJoinHelp: "Use the other computer's models from here.",
   showSteps:
-    "On your other computer, open Settings → My computers → Pair with another computer, then scan this picture or type the six numbers.",
+    "On your other computer, open Settings → My computers → Pair with another computer, then scan this picture, type the six numbers, or paste the copied code.",
   worksOnceFor: (time: string) => `Works once, for ${time} more.`,
-  sameNetworkNote: "Both computers must be on the same network.",
+  sameNetworkNote: "Both computers must be on the same network unless Use from anywhere is switched on.",
   codeExpired: "This code expired.",
   showNewCode: "Show a new code",
   scanTab: "Scan the picture",
   typeTab: "Type the numbers",
   scanLine1: "Hold the other computer's code in front of the camera.",
   scanLine2: "The camera is used only while this tab is open, and nothing is saved.",
-  noCamera: "No camera was found on this computer. Type the six numbers instead.",
+  noCamera: "No camera was found on this computer. Type the six numbers or paste the code instead.",
   cameraDenied:
-    "Camera access was denied. Allow the camera in system settings, or type the six numbers instead.",
+    "Camera access was denied. Allow the camera in system settings, or type the six numbers or paste the code instead.",
   nearbyLabel: "Computers showing a code on this network",
   nearbyEmpty: "No computer is showing a code on this network yet.",
   nearbyRefresh: "Look again",
@@ -4797,6 +4903,423 @@ export const CONNECT = {
     "This network is marked Public in Windows, which hides this computer from your others. Set this network to Private in Windows Settings → Network & internet, or allow Public networks in Windows Firewall.",
   blockedFirewall:
     "No paired computer has been able to reach this one. Check that Windows Firewall allows harnessUI on Private networks and that neither computer is on a VPN.",
+
+  // [0.5.0 CN2.13] Words for using from anywhere (Connect Part 2 relay).
+  relaySwitch: "Use from anywhere",
+  relaySwitchHelp:
+    "Off by default. Reach your paired computers when they are not on the same WiFi by using one relay you choose.",
+  relayNoticeTitle: "What a relay can and cannot see",
+  relayNoticeBody:
+    "Your chats stay encrypted end to end between your computers; a relay cannot read or change them. It can see both computers' public internet addresses and when they talk.",
+  relayKindN0: "n0's free public relay",
+  relayKindOwn: "My own relay",
+  n0Who:
+    "n0's relay is run by n0, the company that makes iroh, the connection library harnessUI uses. It passes your computers' messages along without being able to read them. It sees both computers' internet addresses and when they talk.",
+  relayRegionLabel: "Region",
+  relayRegionPlaceholder: "Choose a region…",
+  relayRegionUse1: "North America, east",
+  relayRegionUsw1: "North America, west",
+  relayRegionEuc1: "Europe",
+  relayRegionAps1: "Asia and Pacific",
+  relayChooseRegionFirst: "Choose a region first.",
+  relayUrlLabel: "Relay address",
+  relayUrlPlaceholder: "https://relay.example.com",
+  relaySave: "Save relay",
+  relayStateConnecting: "Connecting to the relay…",
+  relayStateReady: "Ready from anywhere",
+  relayStateUnreachable: "Can't reach the relay. Your home network still works.",
+  relayStateRefused:
+    "Your relay refused this computer. Put this computer's id on the relay's list, then try again.",
+  relayStateCertificate:
+    "Your relay's certificate couldn't be checked. Check the relay's address.",
+  relayBadAddress:
+    "That isn't a relay address this app can use. It must start with https:// and name the server.",
+  thisComputerId: "This computer's id",
+  copy: "Copy",
+  copied: "Copied",
+  sameRelayOffer: (name: string) => `Use the same relay as ${name}?`,
+  useSameRelay: "Use the same relay",
+  copyCode: "Copy code",
+  pasteTab: "Paste the code instead",
+  pasteInputLabel: "Code from the other computer",
+  pasteInputPlaceholder: "HUI1-…",
+  pasteNotOurs: "That isn't a harnessUI pairing code.",
+  relayNeededPrompt:
+    "This code uses a relay this computer isn't set to use. Use the same relay?",
+  typedSameNetworkLine:
+    "Typing the numbers works only when both computers are on the same network. Away from home, scan the picture or paste the code.",
+  ownRelayReminder:
+    "Before pairing through your own relay, put this computer's id on your relay's list of allowed computers.",
+} as const;
+
+// 0.6.5 (A1.7): crash recovery and start-up notice bars in AppNotices.
+export const CRASH_NOTICE = {
+  title: "harnessUI quit unexpectedly last time.",
+  body: "Nothing you typed was sent anywhere. Details are in the log folder.",
+  openLogs: "Open logs folder",
+} as const;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export const START_NOTICE = {
+  dismiss: "Dismiss",
+  fromCopy: (date: string) =>
+    `The file that held your chats was damaged, so harnessUI started from the copy made on ${date}. The damaged file is kept in the app's data folder.`,
+  fresh:
+    "The file that held your chats was damaged, so harnessUI started fresh, with no chats or settings. The damaged file is kept in the app's data folder.",
+  setAside: "Files the chats no longer use were moved to set-aside folders, not deleted.",
+  dbProblem:
+    "harnessUI found damage in the file that holds your chats while copying it today. Your earlier copies were kept.",
+  restored: (date: string) =>
+    `Your data was restored from the backup made on ${date}. What you had before is kept in the app's data folder.`,
+  newServices: (list: string) =>
+    `Check these services before you use them. Their address is new on this computer: ${list}.`,
+  serversOff: (list: string) =>
+    `These tool servers came back turned off: ${list}. Turn them on in Settings if you trust them.`,
+  serversKeys: (list: string) =>
+    `These tool servers came back without their saved keys: ${list}. Add them again with their keys in Settings.`,
+  keysCleared: (list: string) =>
+    `Add the saved key again for ${list}: the address in the backup is different.`,
+  foldersDropped: (n: number) =>
+    `${plural(n, "approved folder", "approved folders")} from the backup ${n === 1 ? "was" : "were"} not kept. Approve ${n === 1 ? "it" : "them"} again if the model still needs ${n === 1 ? "it" : "them"}.`,
+  pathsCleared: (n: number) =>
+    `${plural(n, "Studio result or attached file", "Studio results or attached files")} ${n === 1 ? "is" : "are"} not on this computer and ${n === 1 ? "shows" : "show"} as missing.`,
+  keptExisting: (n: number) =>
+    `${plural(n, "file", "files")} ${n === 1 ? "was" : "were"} already here and ${n === 1 ? "was" : "were"} left as ${n === 1 ? "it is" : "they are"}.`,
+  notPlaced: (n: number) =>
+    `${plural(n, "file", "files")} could not be put back. They are in the app's data folder, in a folder named restore-leftover.`,
+  andMore: (n: number) => `and ${n} more`,
+  restoreFailed: "The restore could not finish, so nothing was changed.",
+  restoreFailedKeychain:
+    "harnessUI could not reach your system's keychain. Some saved keys may need to be added again.",
+  restorePartial:
+    "The restore was cut short. Your chats were restored, but some files may not have been put back. They are in the app's data folder, in a folder named restore-leftover.",
+} as const;
+
+// [0.6.5 C23] Choose a model's chat format by hand in More options.
+export const CHAT_FORMAT = {
+  label: "Chat format",
+  automatic: "Automatic",
+  hint: "Only needed if a model's own template is broken. Changing it may stop tools from working.",
+} as const;
+
+// [0.6.5 B14] Composer "+" menu, "/" list, and empty-chat links.
+export const COMPOSER_ACTION_WORDS = {
+  addLabel: "Add to this message",
+  addWord: "Add",
+  attach: "Attach files…",
+  attachHint: "Pictures, PDFs or text files",
+  folder: "Add a folder…",
+  folderHint: "Let this chat read and edit files in a folder",
+  skill: "Use a skill",
+  skillHint: "Insert a skill instruction",
+  skillsOff: "Skills are off in this chat.",
+  openTools: "Open Tools…",
+  noSkills: "No enabled skills.",
+  tools: "Tools…",
+  toolsHint: "Turn tools and folders on or off for this chat",
+  instructions: "Instructions for this chat…",
+  instructionsHint: "Set a system prompt for this chat",
+  whatCanItDo: "What can this chat do?",
+  shortcuts: "Keyboard shortcuts",
+  placeholderNoFolder: "Ask anything, type / for actions, or @ to mention a file",
+  slashLabel: "Actions and prompts",
+  groupActions: "Actions",
+  groupSkills: "Skills",
+  groupSavedPrompts: "Saved prompts",
+  groupMcpFrom: (server: string) => `From ${server}`,
+  noMatches: "Nothing matches.",
+  mcpResourcesGroup: "From MCP servers",
+  defaultMcpMessage: "Please use the attached prompt.",
+} as const;
+
+// [0.6.5 C5] Saved prompts and MCP prompts/resources.
+export const SAVED_PROMPT_WORDS = {
+  tab: "Saved prompts",
+  heading: "Saved prompts",
+  lead: "Reusable starting messages you pick from / in any chat. Unlike pinned instructions — which stay in the background of every reply — a saved prompt puts text in the message box for you to edit and send.",
+  add: "New prompt",
+  restoreStarters: "Put the starters back",
+  edit: "Edit",
+  duplicate: "Duplicate",
+  delete: "Delete",
+  deleteConfirm: (name: string) => `Delete "${name}"?`,
+  startsNewChat: "Starts a new chat",
+  startsNewChatWith: (model: string) => `Starts a new chat with ${model}`,
+  empty: "No saved prompts yet.",
+  nameLabel: "Name",
+  textLabel: "Prompt text",
+  textHint: "Use {blank} for a word to fill in each time (up to 5). Write {{ or }} for literal braces.",
+  personaHeading: "Start a new chat (optional)",
+  personaHint: "Leave these blank to insert into your current chat. Pick a model or write instructions to start a new chat instead.",
+  modelLabel: "Model",
+  modelNone: "Current chat's model",
+  instructionsLabel: "Instructions for the new chat",
+  toolsLabel: "Tools for the new chat",
+  toolsHint: "Optional. Does not change the tools other new chats start with.",
+  save: "Save",
+  cancel: "Cancel",
+  fillSubmit: "Insert",
+  fillStartChat: "Start chat",
+  mcpFromOutside: (server: string) => `From ${server}, outside text`,
+  mcpPreviewNote: "Exactly the text shown here will be attached as outside text.",
+  mcpTruncated: "This text was cut at 64 KB.",
+  mcpAttach: "Attach",
+  mcpArgsPreview: "Preview",
+  badBrace: "An opening brace { needs a matching } with 1 to 30 letters, digits or spaces. Write {{ for a literal brace.",
+  tooManyBlanks: "A saved prompt can have at most 5 blanks.",
+  modelGone: "That model is no longer available. Edit the saved prompt to pick another model.",
+  tooLongForModel: "That attached item is too long for this model's memory.",
+} as const;
+
+// [0.6.5 C3] Projects.
+export const PROJECT_WORDS = {
+  newProject: "New project",
+  projects: "Projects",
+  editProject: "Edit project…",
+  deleteProject: "Delete project…",
+  moveToProject: "Move to project…",
+  removeFromProject: "Remove from project",
+  newChatIn: (name: string) => `New chat in ${name}`,
+  showAll: (n: number) => `Show all (${n})`,
+  showLess: "Show less",
+  fromProject: "From the project",
+  projectHeading: (name: string) => `From the project "${name}"`,
+  projectTag: (name: string) => `Project: ${name}`,
+  scopeChat: "This chat",
+  scopeProject: "This project",
+  scopeEveryChat: "Every chat",
+  newChatsOnlyNote: "Changes to the default model or tools affect new chats in this project only.",
+  deleteConfirmTitle: (name: string) => `Delete "${name}"?`,
+  deleteConfirmBody: "Its chats stay in your chat list. Its project pins and folder approval are removed.",
+  moveFolderConfirmTitle: (name: string) => `Move chat to "${name}"?`,
+  moveFolderConfirmBody: (folder: string) =>
+    `This chat will receive the project's pinned instructions and access to ${folder}.`,
+  tooManyPins: "This chat would have more than 20 pinned instructions in that project. Remove some pins first.",
+  nameLabel: "Name",
+  folderLabel: "Folder",
+  chooseFolder: "Choose folder…",
+  removeFolder: "Remove folder",
+  noFolder: "None",
+  modelLabel: "Default model",
+  modelNone: "No default model",
+  toolsLabel: "Tools for new chats",
+  pinsLabel: "Pinned instructions",
+  libraryLabel: "Library",
+  libraryShared: "Use Your library (shared across chats)",
+  libraryOwn: "Own library for this project",
+  libraryOwnHint: "Chats in this project search only the folders added here. Switching back removes the project's index; your files are never touched.",
+  save: "Save",
+  create: "Create project",
+  cancel: "Cancel",
+} as const;
+
+// [0.5.0 C1] Settings → Library and Project library folder list.
+export const LIBRARY_WORDS = {
+  navName: "Library",
+  intro:
+    "Choose folders of your own documents. The model can then find the passages that answer your question by what they mean.",
+  privacy:
+    "Your files are read on this computer. A chat that uses a cloud model sends it the passages it finds.",
+  kinds: "Reads PDFs with text, Word files (.docx), Markdown and plain text.",
+  where:
+    "The index lives in the app's database on this computer and holds passages from your files. Deleting it never changes your files.",
+  addFolder: "Add a folder…",
+  remove: "Remove",
+  removeAsk: (name: string) =>
+    `Stop using ${name} in the library? Its passages leave the index; the files stay where they are.`,
+  ready: (n: number) => (n === 1 ? "1 file ready" : `${n} files ready`),
+  folderMissing: "Not found right now. Its passages are kept until it is back.",
+  noOffer: "Searching by meaning needs a library model, and none is offered yet.",
+  needsModel: "Searching by meaning needs the library model.",
+  getModel: (size: string) => `Get the library model (${size})`,
+  gettingModel: (pct: number) => `Getting the library model… ${pct}%`,
+  devModel: "Test library model (development build)",
+  reading: (done: number, total: number) => `Reading your files: ${done} of ${total}`,
+  waitingForReply: "Paused while a reply is being written",
+  paused: "Paused",
+  pause: "Pause",
+  resume: "Resume",
+  upToDate: (n: number, when: string) => `${n === 1 ? "1 file" : `${n} files`} ready · checked ${when}`,
+  rescan: "Check for changes now",
+  skipped: (n: number) => (n === 1 ? "1 file skipped" : `${n} files skipped`),
+  showWhich: "Show which",
+  hideSkipped: "Hide",
+  reason: {
+    scanned: "No text found: it may be a scan",
+    too_big: "Too large to read",
+    locked: "Protected by a password",
+    unreadable: "Could not be read",
+    full: "The library is full (100,000 passages)",
+    online_only: "Kept online only. It is read once it is downloaded to this computer.",
+    failed: "The library model could not read it; it is tried again at the next check",
+  },
+  deleteIndex: "Delete the index",
+  deleteIndexAsk:
+    "Delete the whole index? Your folders stay listed and are read again. Your files are not touched.",
+  refused: {
+    broad: "Choose a folder inside your home folder, not a whole drive or the home folder itself.",
+    own: "That folder holds the app's own files or saved keys. Choose another one.",
+    overlap: "That folder overlaps one already in the library.",
+  },
+  rerankOffer: (size: string) => `Rank the passages found with a second small model (${size})`,
+  rerankReady: "Passages found are ranked by the second model.",
+  removeModel: "Remove model",
+  confirm: "Confirm",
+  cancel: "Cancel",
+  emptyFolders: "No folders added yet.",
+} as const;
+
+// [0.5.0 C1] Chat-side library citations, Sources tab, Tools panel, and approval card.
+export const LIBRARY_SOURCE_WORDS = {
+  openFile: "Open file",
+  showInFolder: "Show in folder",
+  page: (n: number) => `p. ${n}`,
+  found: (n: number) =>
+    n === 0 ? "No passage in your library matches" : n === 1 ? "Found 1 passage" : `Found ${n} passages`,
+  cloudLine: "This chat uses a cloud model, so the passages found are sent to it.",
+  toolsNote: "Finds passages in the folders you chose in Settings → Library.",
+  folderLabel: "Folder",
+  pageLabel: "Page",
+  passageHeading: "Passage given to the model",
+} as const;
+
+// [0.5.0 D3.2] Idle unload of the local chat model.
+export const IDLE_UNLOAD_WORDS = {
+  label: "Unload when not in use",
+  help: "Hands the graphics card back to Studio, Voice and games when you have not chatted for a while. When you next send a message, the model loads before it answers, a wait of a few seconds. An open Talk or settings window for this model counts as use.",
+  never: "Never",
+  afterMinutes: (n: number) => `After ${n} minutes`,
+  headerIdle: (n: number) => `Unloaded: not used for ${n} minutes`,
+  headerIdleShort: (n: number) => `Unloaded · ${n} min`,
+  composerIdleHint: "Send loads the model again before it answers, which takes a few seconds.",
+} as const;
+
+// 0.5.0 (E3.6, E3.9): confined terminal commands
+export const CONFINE = {
+  switchLabel: "Run terminal commands unconfined",
+  switchHelp:
+    "When this is off, a command can change files only in this chat's folders and the temporary folders, and goes online only when you allow it for that command. When it is on, commands can change any of your files and use the internet. Turn it on only for a tool that does not work confined.",
+  readsNote: "Confined commands can still read your files.",
+  notOnThisSystem:
+    "On this system terminal commands are not confined: they can change any of your files and use the internet.",
+  badge: "Unconfined",
+  badgeTitle: "Terminal commands can change any of your files and go online without asking.",
+  cardNote: "This command wants to go online. The permission is for this one command.",
+  allowWithInternet: "Allow once with internet",
+  allowNoInternet: "Allow once (no internet)",
+} as const;
+
+// 0.5.0 (E5.5): the Run scripts note
+export const RUN_SCRIPTS = {
+  /** The proxy runs and this system's web views use it. */
+  sealed:
+    "The model wrote this page after reading files, web pages or tool results in this chat, so its scripts are off. Scripts in a preview stay inside the app: the window has no way to reach the internet, so they cannot send anything out. Run the scripts if you trust what the model read.",
+  /** macOS 13, or a run where the app could not open its local port. */
+  open:
+    "The model wrote this page after reading files, web pages or tool results in this chat, so its scripts are off. A script in a preview cannot load anything or read your files, but it can connect to a server, and the server's name can carry a little data out. Run the scripts if you trust what the model read.",
+} as const;
+
+// 0.5.0 (E9.5): Settings → Computer use → Test the clicks
+export const CLICK_TEST = {
+  button: "Test the clicks",
+  help: "Shows the model five pictures with a red ring and asks it to click the centre. Only the pictures go to the model: the mouse does not move and nothing is clicked.",
+  askRemote: (service: string) =>
+    `The five test pictures will be sent to ${service}. They show a red ring on a plain background, nothing from your screen.`,
+  send: "Send",
+  cancel: "Cancel",
+  round: (n: number) => `Round ${n} of 5`,
+  noAnswer: "The model did not answer with a click.",
+  result: (hits: number, grid: string) => `${hits} of 5 rings hit using ${grid}.`,
+  better: (grid: string) => `With ${grid} it would hit more.`,
+  use: (model: string) => `Use this grid for ${model}`,
+} as const;
+
+const COMPARE_NUMBER_WORDS: Record<number, string> = {
+  2: "two",
+  3: "three",
+  4: "four",
+  5: "five",
+  6: "six",
+  7: "seven",
+  8: "eight",
+  9: "nine",
+};
+
+/** [0.5.0 B20.4] Models → Compare: what it is for. */
+export const COMPARE_WORDS = {
+  purpose: (limit: number) =>
+    `Put up to ${COMPARE_NUMBER_WORDS[limit] ?? limit} models side by side to see which fits this computer best.`,
+} as const;
+
+/** [0.5.0 B7] Collapsed row for two or more consecutive tool calls. */
+export const TOOL_GROUP = {
+  used: (n: number) => `Used ${n} tools`,
+  using: (n: number) => `Using ${n} tools…`,
+  failed: (n: number) => `${n} failed`,
+  waiting: (n: number) => `${n} waiting for you`,
+  /** The row's accessible name: "Used 5 tools, 1 failed, 1 waiting for you". */
+  name: (head: string, parts: string[]) => [head, ...parts].join(", "),
+} as const;
+
+/** [0.5.0 B17] Chat's Browse: what to show, and the way to the other sections' Get models. */
+export const BROWSE_SHOW_WORDS = {
+  label: "Show",
+  chat: "Chat",
+  voice: "Voice",
+  pictures: "Pictures",
+  voiceCard: "Models that speak or listen are found and kept in Voice.",
+  voiceOpen: "Open Voice's Get models",
+  picturesCard: "Picture and video models are found and kept in Studio.",
+  picturesOpen: "Open Studio's Get models",
+  everyGguf: "Show every GGUF repository",
+  chatOnly: "Show chat models only",
+} as const;
+
+/** [0.5.0 B17] The strip's name for screen readers. */
+export const HARDWARE_STRIP_WORDS = { label: "This computer" } as const;
+
+/** [0.5.0 B16] Settings in plain words: one sentence under each page's title, and reworded controls. */
+export const SETTINGS_PLAIN_WORDS = {
+  advanced: "Advanced",
+  leads: {
+    general: "How the app looks, its limits for each reply, updates and your data.",
+    prompts: "Reusable prompts and personas you can start from the message box.",
+    runtime: "How models run on this computer: the engine, the graphics card and the first model.",
+    endpoints: "Model servers, on this computer or online, that chats can use.",
+    huggingface: "Your Hugging Face access, for gated models and quicker downloads.",
+    studio: "Where pictures and videos are made, what they may cost, and where they are kept.",
+    voice: "Voices, reading aloud, dictation and Talk.",
+    permissions: "What the model may do without asking, which folders it may use, and the stop key.",
+    browser: "The browser the model uses to read web pages.",
+    computer: "Whether the model may look at the screen and use the mouse and keyboard.",
+    git: "What the model's git commands may use.",
+    search: "The web search the model can use.",
+    library: "Folders the model can search to answer questions from your own files.",
+    mcp: "Extra tools from MCP servers you add.",
+    skills: "Instructions the model can load when a task calls for them.",
+    reverse: "Tools the model can use to look inside programs.",
+    otherApps: "Coding apps on this computer that can use a model from this app.",
+    myComputers: "Use a model on another computer you own, on your network or over a relay.",
+    audit: "A record of every tool the model used.",
+    network: "Every server this app has contacted, and why.",
+    diagnostics: "Checks and logs to look at, or send, when something goes wrong.",
+  },
+  sameCall: {
+    legend: "Stop a model that repeats itself",
+    label: "Stop after the same tool call this many times in a row",
+    help: "The model gets a warning first; any number from 2 to 100, normally 5.",
+  },
+  remoteCtx: {
+    label: "How much a server's model remembers, when the server doesn't say",
+    help: "Only for servers that don't say and weren't given a size with Edit; too high, and older messages can be lost.",
+    option: (tokens: string, isDefault: boolean) => (isDefault ? `${tokens} (default)` : tokens),
+  },
+  terminalEnv: {
+    title: "Terminal environment",
+    help: "Commands run without variables whose names look secret (*_TOKEN, *_KEY, *_SECRET, *PASSWORD*); list any they still need, knowing the model can see them.",
+    field: "Variables passed through",
+  },
 } as const;
 
 

@@ -1,10 +1,18 @@
 // [0.6.0 B15] Single list of Settings pages, their groups, display order, and search keywords.
-import { NETWORK_CONTACTS, SETTINGS_NAV_WORDS, STUDIO_NAV, VOICE_NAV } from "../../lib/words";
+import {
+  LIBRARY_WORDS,
+  NETWORK_CONTACTS,
+  SAVED_PROMPT_WORDS,
+  SETTINGS_NAV_WORDS,
+  STUDIO_NAV,
+  VOICE_NAV,
+} from "../../lib/words";
 
 export type SettingsGroup = "basics" | "models" | "agent" | "advanced";
 
 export type SettingsSection =
   | "general"
+  | "prompts"
   | "runtime"
   | "endpoints"
   | "huggingface"
@@ -15,6 +23,7 @@ export type SettingsSection =
   | "computer"
   | "git"
   | "search"
+  | "library"
   | "mcp"
   | "skills"
   | "reverse"
@@ -67,6 +76,12 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
       "chats",
       "data",
     ],
+  },
+  {
+    value: "prompts",
+    label: SAVED_PROMPT_WORDS.tab,
+    group: "basics",
+    keywords: ["saved prompts", "prompts", "templates", "blanks", "persona", "slash", "starters"],
   },
   {
     value: "runtime",
@@ -150,6 +165,12 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
     label: "Search",
     group: "agent",
     keywords: ["web", "search engine"],
+  },
+  {
+    value: "library",
+    label: LIBRARY_WORDS.navName,
+    group: "agent",
+    keywords: ["documents", "files", "folder", "pdf", "word", "notes", "index", "library"],
   },
   {
     value: "mcp",

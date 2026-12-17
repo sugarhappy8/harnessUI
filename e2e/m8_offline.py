@@ -60,6 +60,7 @@ RECORD_FOLDER = "fake-sd-record"
 # Every tab of the settings dialog, in the order src/components/settings/sections.ts shows them.
 SETTINGS_PAGES = [
     "General",
+    "Saved prompts",
     "Local models",
     "Endpoints",
     "Hugging Face",
@@ -70,6 +71,7 @@ SETTINGS_PAGES = [
     "Computer use",
     "Git",
     "Search",
+    "Library",
     "MCP servers",
     "Skills",
     "Reverse engineering",

@@ -1908,7 +1908,7 @@ impl<'a> Turn<'a> {
             }
             described = self.deps.tools.describe(&name, &args) => described,
         };
-        let action = match described {
+        let mut action = match described {
             mcp_host::Described::Action(action) => action,
             mcp_host::Described::Invalid(message) => {
                 let mut notes = vec![message];
@@ -1916,6 +1916,11 @@ impl<'a> Turn<'a> {
                 return Processed::synthetic(record, CallStatus::Error, notes, Flow::Continue);
             }
         };
+        // [0.6.5 E3.8b] No describer may grant itself internet access; only the user's
+        // AllowInternetOnce answer on a NeedsInternet card can set Risk::InternetAllowed.
+        if action.risk == policy::Risk::InternetAllowed {
+            action.risk = policy::Risk::NeedsInternet;
+        }
 
         // Policy.
         let decision = self
@@ -1971,6 +1976,10 @@ impl<'a> Turn<'a> {
                     Approval::AllowForChat if card == policy::CardKind::OnceOnly => {
                         Approval::AllowOnce
                     }
+                    // [0.6.5 E3.8b] AllowInternetOnce is only valid on a NeedsInternet card.
+                    Approval::AllowInternetOnce if reason != policy::AskReason::NeedsInternet => {
+                        Approval::AllowOnce
+                    }
                     other => other,
                 };
                 self.emit(TurnEvent::ApprovalResolved {
@@ -1979,6 +1988,10 @@ impl<'a> Turn<'a> {
                 });
                 match approval {
                     Approval::AllowOnce => CallDecision::AllowedOnce,
+                    Approval::AllowInternetOnce => {
+                        action.risk = policy::Risk::InternetAllowed;
+                        CallDecision::AllowedOnce
+                    }
                     Approval::AllowForChat => CallDecision::AllowedForChat,
                     Approval::Deny { note } => {
                         let note = note.filter(|n| !n.trim().is_empty());

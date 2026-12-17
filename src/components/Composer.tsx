@@ -5,19 +5,55 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import { ArrowUp, AtSign, FileText, Loader2, Paperclip, Square, X } from "lucide-react";
-import type { DocumentInput, ImageInput, MentionHit, MentionInput } from "../lib/types";
+import {
+  ArrowUp,
+  AtSign,
+  FileText,
+  FolderPlus,
+  Loader2,
+  Paperclip,
+  Plug,
+  Plus,
+  Sparkles,
+  Square,
+  Terminal,
+  Wrench,
+  X,
+} from "lucide-react";
+import type {
+  DocumentInput,
+  ImageInput,
+  McpPromptInfo,
+  McpResourceInfo,
+  McpSendItem,
+  MentionHit,
+  MentionInput,
+  SavedPrompt,
+  SkillDto,
+} from "../lib/types";
 import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeImages";
-import { resolveMentions, searchMentions } from "../lib/ipc";
-import { CHAT_WORDS, COMPOSER_WORDS, DICTATE } from "../lib/words";
+import * as ipc from "../lib/ipc";
+import { CHAT_WORDS, COMPOSER_ACTION_WORDS, COMPOSER_WORDS, DICTATE, SAVED_PROMPT_WORDS } from "../lib/words";
 import { useLoadEta } from "../lib/useLoadEta";
+import { toErrorInfo, useApp } from "../store/app";
 import { useDictate } from "../store/dictate";
+import { openToolsPanel } from "../store/header";
 import { useTalk } from "../store/talk";
-import { type Draft, editDraft, editDraftById, holdDraft, releaseDraft, useDraft } from "../store/drafts";
+import {
+  type AttachedMcpItem,
+  type Draft,
+  editDraft,
+  editDraftById,
+  holdDraft,
+  releaseDraft,
+  useDraft,
+} from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
+import { Tip } from "./ui/Tip";
 import { AUDIO_EXTENSIONS, AudioChip, isAudioFile, withAudios } from "./AudioChip";
 import {
   ATTACHMENT_CHIP,
@@ -30,8 +66,18 @@ import {
   CHIP_REMOVE,
   PICTURE_REMOVE,
 } from "./chatStyles";
+import {
+  type ComposerActionRow,
+  composerActions,
+  filterActions,
+  removeSlashQuery,
+  skillSentence,
+  slashQueryAt,
+} from "./composerActions";
 import { ComposerTip } from "./ComposerTip";
-import { messagePlaceholder, useWorkingFolderName } from "./FolderChip";
+import { type BlankField, FillBlanks } from "./FillBlanks";
+import { chooseFolder, messagePlaceholder, useWorkingFolderName } from "./FolderChip";
+import { type McpPreviewItem, McpPreviewPanel } from "./McpPreviewPanel";
 import { dropNoteText, useDroppedPrograms } from "./useDroppedPrograms";
 import {
   MentionPicker,
@@ -43,10 +89,23 @@ import {
   removeToken,
 } from "./MentionPicker";
 import { DictateLine, MicButton, placeSpoken, useDictateKeys } from "./MicButton";
+import { fillBlanks, parseBlanks } from "./settings/blanks";
+import { SlashMenu, slashOptionId } from "./SlashMenu";
 import { COMPOSER_CHIP } from "./studio/styles";
 import { TalkButton } from "./talk/TalkButton";
 import { TalkPanel, talkHint, type ChatFix } from "./talk/TalkPanel";
+import { MenuButton, MenuItem, MenuSub } from "./ui/MenuButton";
 import { FOCUS_RING } from "./ui/styles";
+
+/** Reads an optional IPC function without tripping Vitest's strict partial-mock proxy. */
+function ipcFn<K extends keyof typeof ipc>(name: K): (typeof ipc)[K] | null {
+  try {
+    const fn = ipc[name];
+    return typeof fn === "function" ? fn : null;
+  } catch {
+    return null;
+  }
+}
 
 /** [0.3.0 P1] The buttons in the notes after a drop (*Add a folder…*, *Open Tools panel*): words
  *  in the accent, with the keyboard's focus ring and the rounded shape of the card's other
@@ -59,6 +118,8 @@ const DROP_NOTE_DISMISS = `grid size-5 shrink-0 place-items-center rounded-md ho
 const MAX_MENTIONS = 8;
 /** Wait after a keystroke before searching. */
 const SEARCH_DELAY_MS = 80;
+/** Wait after a keystroke before asking MCP servers for resources. */
+const MCP_RESOURCE_DELAY_MS = 200;
 /** Wait before asking again while the folders are still being indexed. */
 const INDEXING_RETRY_MS = 400;
 
@@ -144,6 +205,7 @@ interface Sent {
   text: string;
   images: ImageInput[];
   documents: DocumentInput[];
+  mcpItems: AttachedMcpItem[];
 }
 
 /**
@@ -153,6 +215,7 @@ interface Sent {
  */
 function withoutSent(draft: Draft, sent: Sent): Draft {
   const text = draft.text.startsWith(sent.text) ? draft.text.slice(sent.text.length) : draft.text;
+  const sentMcp = new Set(sent.mcpItems.map((m) => m.previewId));
   return {
     ...draft,
     text,
@@ -161,9 +224,26 @@ function withoutSent(draft: Draft, sent: Sent): Draft {
     documents: draft.documents.filter((d) => !sent.documents.includes(d)),
     filesCut: false,
     chips: chipsInText(draft.chips, text),
+    mcpItems: draft.mcpItems.filter((m) => !sentMcp.has(m.previewId)),
     problem: null,
   };
 }
+
+/** Pending FillBlanks modal for either a saved prompt or an MCP prompt with arguments. */
+type PendingFill =
+  | {
+      kind: "saved";
+      prompt: SavedPrompt;
+      isPersona: boolean;
+      fields: BlankField[];
+      baseText: string;
+      insertAt: number;
+    }
+  | {
+      kind: "mcp";
+      prompt: McpPromptInfo;
+      fields: BlankField[];
+    };
 
 /** Whether `value` is a picture as the box takes one: one of its types, with its bytes. */
 function isPicture(value: unknown): value is ImageInput {
@@ -193,6 +273,11 @@ export function Composer(props: {
    *  another chat, or, when `disabledReason` takes its place, kept in the box with a note).
    *  `disabledReason` still blocks. */
   holdReason?: string | null;
+  /** [0.6.5 D3.2] Set after an idle unload: pressing Send loads the chat's model and holds the
+   *  message until the load finishes (using the same queue as `holdReason`). */
+  onWakeBeforeSend?: (() => void) | null;
+  /** [0.6.5 D3.2] Muted line shown under the box after an idle unload. */
+  idleUnloadHint?: string | null;
   /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
    *  null when it can. Shown under the attached pictures, and only Send is off: the text can
    *  still be changed and the pictures removed. `disabledReason` comes first: one reason shows
@@ -203,7 +288,13 @@ export function Composer(props: {
   chatId?: number | null;
   /** [0.3.0 F3] Sends the message and answers whether the app took it. The box keeps what
    *  was written until the answer is `true`; on `false` it all stays (the chat shows why). */
-  onSend: (text: string, images: ImageInput[], documents: DocumentInput[], mentions: MentionInput[]) => Promise<boolean>;
+  onSend: (
+    text: string,
+    images: ImageInput[],
+    documents: DocumentInput[],
+    mentions: MentionInput[],
+    mcpItems?: McpSendItem[],
+  ) => Promise<boolean>;
   onStop: () => void;
   /** [0.4.1 T5] What the talk panel offers for the chat model while Talk needs one, as the
    *  reason this box cannot send says (see `ChatFix`). */
@@ -212,12 +303,18 @@ export function Composer(props: {
   const chatId = props.chatId ?? null;
   // [0.0.6 item 7] The placeholder names the working folder when there is one.
   const workingFolderName = useWorkingFolderName(chatId);
+  const modelOptions = useApp((s) => s.modelOptions);
+  const modelLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of modelOptions) map.set(m.ref, m.friendlyName || m.label);
+    return map;
+  }, [modelOptions]);
   // [0.3.0 F3] The open chat's own draft. A change made here and now is this chat's (`setDraft`);
   // one that comes later (a file read, the app's answer to a send) names the draft it was made
   // for (`editDraftById`), since another chat may be open by then, or the first screen's draft
   // may have gone to the chat made for it.
   const draft = useDraft(chatId);
-  const { text, images, documents, chips, audios } = draft;
+  const { text, images, documents, chips, mcpItems, audios } = draft;
   const picturesOff = images.length > 0 && props.disabledReason === null ? (props.picturesReason ?? null) : null;
   const setDraft = useCallback((change: (draft: Draft) => Draft) => editDraft(chatId, change), [chatId]);
   const setText = useCallback<Dispatch<SetStateAction<string>>>(
@@ -251,12 +348,25 @@ export function Composer(props: {
   const dropped = useDroppedPrograms(chatId, ref, setText, talking);
   const fileInput = useRef<HTMLInputElement>(null);
   const micRef = useRef<HTMLButtonElement>(null);
-  const boxHasSomething = text !== "" || images.length + documents.length + audios.length > 0;
+  const boxHasSomething = text !== "" || images.length + documents.length + audios.length + mcpItems.length > 0;
   // Mentions: the picker while an `@` is typed.
   const [picking, setPicking] = useState<{ start: number; query: string } | null>(null);
   const [hits, setHits] = useState<MentionHit[]>([]);
+  const [mcpResources, setMcpResources] = useState<McpResourceInfo[]>([]);
   const [indexing, setIndexing] = useState(false);
   const [active, setActive] = useState(0);
+  // [0.6.5 B14/C5] The "+" menu and "/" list state.
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [slash, setSlash] = useState<{ start: number; query: string } | null>(null);
+  const [slashActive, setSlashActive] = useState(0);
+  const [skills, setSkills] = useState<SkillDto[]>([]);
+  const [skillsOn, setSkillsOn] = useState(true);
+  const [savedPrompts, setSavedPrompts] = useState<SavedPrompt[]>([]);
+  const [mcpPrompts, setMcpPrompts] = useState<McpPromptInfo[]>([]);
+  const [pendingFill, setPendingFill] = useState<PendingFill | null>(null);
+  const [fillBusy, setFillBusy] = useState(false);
+  const [fillError, setFillError] = useState<string | null>(null);
+  const [mcpPreview, setMcpPreview] = useState<McpPreviewItem | null>(null);
   // [0.3.0 F3] A message is on its way: its mentions are being checked, or the app has not
   // said yet whether it takes it. Nothing more is sent meanwhile.
   const [sending, setSending] = useState(false);
@@ -264,7 +374,7 @@ export function Composer(props: {
   // in its own chat's box. The hold ended in a refusal (the model failed to load): nothing is
   // sent, and the box says so. Otherwise the message goes (`fired`).
   if (queued && queued.chatId !== chatId) setQueued(null);
-  else if (queued && !queued.fired && !props.holdReason) {
+  else if (queued && !queued.fired && !props.holdReason && !props.onWakeBeforeSend) {
     if (props.disabledReason) {
       setQueued(null);
       setUnsent(true);
@@ -276,8 +386,12 @@ export function Composer(props: {
     setShownChat(chatId);
     setPicking(null);
     setHits([]);
+    setMcpResources([]);
     setIndexing(false);
     setActive(0);
+    setSlash(null);
+    setSlashActive(0);
+    setMcpPreview(null);
   }
   // The chat the box shows now, for what is decided after a wait (see `submit`).
   const shownNow = useRef(chatId);
@@ -285,6 +399,7 @@ export function Composer(props: {
     shownNow.current = chatId;
   }, [chatId]);
   const listId = useId();
+  const slashListId = useId();
   const reasonId = useId();
   // [0.4.1 T5] Talk: while it is on, the talk panel takes the box's place in its frame (the box
   // stays, hidden, with what was written in it). Talk needs the box's own reason it cannot send
@@ -303,6 +418,89 @@ export function Composer(props: {
     wasTalking.current = talking;
   }, [talking]);
   const pickerOpen = picking !== null;
+  const slashOpen = slash !== null;
+  const visibleMcpResources = pickerOpen ? mcpResources : [];
+  const totalMentions = hits.length + visibleMcpResources.length;
+
+  const allSlashRows = useMemo(
+    () =>
+      composerActions({
+        skills,
+        skillsOn,
+        savedPrompts,
+        mcpPrompts,
+        modelLabels,
+      }),
+    [skills, skillsOn, savedPrompts, mcpPrompts, modelLabels],
+  );
+  const filteredSlashRows = useMemo(
+    () => (slash ? filterActions(allSlashRows, slash.query) : []),
+    [allSlashRows, slash],
+  );
+  const clampedSlashActive = Math.min(slashActive, Math.max(0, filteredSlashRows.length - 1));
+  const clampedActive = Math.min(active, Math.max(0, totalMentions - 1));
+  const enabledSkills = useMemo(() => skills.filter((s) => s.enabled), [skills]);
+
+  // Loads skills and whether the `load_skill` tool is enabled for this chat (on menu or "/" open).
+  const loadSkillSources = useCallback(() => {
+    const listSkills = ipcFn("listSkills");
+    if (listSkills) {
+      listSkills()
+        .then((list) => setSkills(list.skills))
+        .catch(() => undefined);
+    }
+    const listChatTools = ipcFn("listChatTools");
+    const listPromptTools = ipcFn("listPromptTools");
+    if (chatId !== null && listChatTools) {
+      listChatTools(chatId)
+        .then((tools) => {
+          const loadSkill = tools.find((t) => t.exposed === "load_skill" || t.original === "load_skill");
+          setSkillsOn(loadSkill ? loadSkill.enabledInChat && loadSkill.available : true);
+        })
+        .catch(() => undefined);
+    } else if (listPromptTools) {
+      listPromptTools()
+        .then((tools) => {
+          const loadSkill = tools.find((t) => t.exposed === "load_skill" || t.original === "load_skill");
+          setSkillsOn(loadSkill ? loadSkill.enabledInChat && loadSkill.available : true);
+        })
+        .catch(() => undefined);
+    }
+  }, [chatId]);
+
+  // Loads saved prompts and (without blocking) MCP prompts whenever the "/" list opens.
+  const wasSlashOpen = useRef(false);
+  useEffect(() => {
+    if (!slashOpen) {
+      wasSlashOpen.current = false;
+      return;
+    }
+    if (wasSlashOpen.current) return;
+    wasSlashOpen.current = true;
+    loadSkillSources();
+    let alive = true;
+    const listSavedPrompts = ipcFn("listSavedPrompts");
+    if (listSavedPrompts) {
+      listSavedPrompts()
+        .then((list) => {
+          if (alive) setSavedPrompts(list);
+        })
+        .catch(() => undefined);
+    }
+    const listMcpPrompts = ipcFn("listMcpPrompts");
+    if (listMcpPrompts) {
+      listMcpPrompts()
+        .then((list) => {
+          if (alive) setMcpPrompts(list);
+        })
+        .catch(() => {
+          if (alive) setMcpPrompts([]);
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [slashOpen, loadSkillSources]);
 
   // Search as the query changes; ask again while the folders are still being indexed.
   useEffect(() => {
@@ -311,12 +509,12 @@ export function Composer(props: {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = (delay: number) => {
       timer = setTimeout(() => {
-        searchMentions(chatId, picking.query, 20)
+        ipc
+          .searchMentions(chatId, picking.query, 20)
           .then((found) => {
             if (!alive) return;
             setHits(found.hits);
             setIndexing(found.indexing);
-            setActive((a) => Math.min(a, Math.max(0, found.hits.length - 1)));
             if (found.indexing) ask(INDEXING_RETRY_MS);
           })
           .catch(() => {
@@ -331,12 +529,40 @@ export function Composer(props: {
     };
   }, [picking, chatId]);
 
-  /** Opens, updates or closes the picker for the text and caret now in the box. */
+  // [0.6.5 C5.3c] Fetch MCP resources under "@" after 200 ms debounce; drop stale answers.
+  useEffect(() => {
+    const listMcpResources = ipcFn("listMcpResources");
+    if (!picking || !listMcpResources) return;
+    let alive = true;
+    const query = picking.query;
+    const timer = setTimeout(() => {
+      listMcpResources(query)
+        .then((list) => {
+          if (alive) setMcpResources(list);
+        })
+        .catch(() => {
+          if (alive) setMcpResources([]);
+        });
+    }, MCP_RESOURCE_DELAY_MS);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [picking]);
+
+  /** Opens, updates or closes the "@" and "/" pickers for the text and caret now in the box. */
   function track(value: string, caret: number) {
-    const found = mentionQueryAt(value, caret);
+    const foundSlash = slashQueryAt(value, caret);
+    setSlash((old) =>
+      foundSlash && old && old.start === foundSlash.start && old.query === foundSlash.query ? old : foundSlash,
+    );
+    if (!foundSlash) setSlashActive(0);
+
+    const found = foundSlash ? null : mentionQueryAt(value, caret);
     setPicking((old) => (found && old && old.start === found.start && old.query === found.query ? old : found));
     if (!found) {
       setHits([]);
+      setMcpResources([]);
       setActive(0);
     }
   }
@@ -352,6 +578,7 @@ export function Composer(props: {
     });
     setPicking(null);
     setHits([]);
+    setMcpResources([]);
     setActive(0);
     requestAnimationFrame(() => {
       box.focus();
@@ -359,8 +586,214 @@ export function Composer(props: {
     });
   }
 
+  function chooseMcpResource(resource: McpResourceInfo) {
+    const box = ref.current;
+    if (picking && box) {
+      const caret = box.selectionStart;
+      const before = text.slice(0, picking.start);
+      const after = text.slice(caret);
+      const nextText = before + after;
+      setDraft((d) => ({ ...d, text: nextText, chips: chipsInText(d.chips, nextText) }));
+    }
+    setPicking(null);
+    setHits([]);
+    setMcpResources([]);
+    setActive(0);
+    const previewMcpResource = ipcFn("previewMcpResource");
+    if (!previewMcpResource) return;
+    previewMcpResource(resource.server, resource.uri)
+      .then((preview) => {
+        setMcpPreview({
+          previewId: preview.previewId,
+          server: preview.server,
+          kind: "resource",
+          name: preview.name || resource.name || resource.uri,
+          text: preview.text,
+          truncated: preview.truncated,
+        });
+      })
+      .catch((err) => {
+        setDraft((d) => ({ ...d, problem: messageOf(err) }));
+      });
+  }
+
   function removeChip(label: string) {
     setDraft((d) => ({ ...d, chips: d.chips.filter((c) => c.label !== label), text: removeToken(d.text, label) }));
+  }
+
+  function removeMcpItem(previewId: string) {
+    setDraft((d) => ({ ...d, mcpItems: d.mcpItems.filter((m) => m.previewId !== previewId) }));
+  }
+
+  function insertSkill(name: string) {
+    const prefix = skillSentence(name);
+    let caretTo = prefix.length;
+    setDraft((d) => {
+      const nextText = d.text.startsWith(prefix) ? d.text : prefix + d.text;
+      caretTo = prefix.length;
+      return { ...d, text: nextText };
+    });
+    requestAnimationFrame(() => {
+      const box = ref.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(caretTo, caretTo);
+    });
+  }
+
+  function triggerAddFolder() {
+    if (chatId !== null) {
+      chooseFolder(chatId);
+    } else {
+      const approveFolder = ipcFn("approveFolder");
+      if (approveFolder) {
+        void approveFolder(null).catch((e) => useApp.getState().showError(toErrorInfo(e)));
+      }
+    }
+  }
+
+  function triggerInstructions() {
+    window.dispatchEvent(new CustomEvent("app:open-chat-instructions", { detail: chatId }));
+  }
+
+  function applySavedPrompt(
+    prompt: SavedPrompt,
+    isPersona: boolean,
+    filledText: string,
+    baseText: string,
+    insertAt: number,
+  ) {
+    if (isPersona) {
+      const startChatWithPrompt = ipcFn("startChatWithPrompt");
+      if (!startChatWithPrompt) return;
+      void startChatWithPrompt(prompt.id)
+        .then(async (chat) => {
+          editDraft(chat.id, (d) => ({ ...d, text: filledText }));
+          const app = useApp.getState();
+          await app.refreshChats();
+          await app.openChat(chat.id);
+          requestAnimationFrame(() => ref.current?.focus());
+        })
+        .catch((err) => {
+          useApp.getState().showError(toErrorInfo(err));
+        });
+      return;
+    }
+    const nextText = baseText.slice(0, insertAt) + filledText + baseText.slice(insertAt);
+    const nextCaret = insertAt + filledText.length;
+    setDraft((d) => ({ ...d, text: nextText, chips: chipsInText(d.chips, nextText) }));
+    requestAnimationFrame(() => {
+      const box = ref.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
+  function requestMcpPromptPreview(prompt: McpPromptInfo, args: Record<string, string>) {
+    const previewMcpPrompt = ipcFn("previewMcpPrompt");
+    if (!previewMcpPrompt) return;
+    setFillBusy(true);
+    setFillError(null);
+    previewMcpPrompt(prompt.server, prompt.name, args)
+      .then((preview) => {
+        setPendingFill(null);
+        setMcpPreview({
+          previewId: preview.previewId,
+          server: preview.server,
+          kind: "prompt",
+          name: preview.name || prompt.title || prompt.name,
+          text: preview.text,
+          truncated: preview.truncated,
+        });
+      })
+      .catch((err) => {
+        if (pendingFill) {
+          setFillError(messageOf(err));
+        } else {
+          setDraft((d) => ({ ...d, problem: messageOf(err) }));
+        }
+      })
+      .finally(() => {
+        setFillBusy(false);
+      });
+  }
+
+  function chooseSlashRow(row: ComposerActionRow) {
+    const box = ref.current;
+    const caret = box?.selectionStart ?? text.length;
+    const removed = slash ? removeSlashQuery(text, slash.start, caret) : { text, caret };
+    setSlash(null);
+    setSlashActive(0);
+
+    // Always strip the typed `/query` before running the action.
+    if (slash) {
+      setDraft((d) => ({ ...d, text: removed.text, chips: chipsInText(d.chips, removed.text) }));
+    }
+
+    switch (row.action.kind) {
+      case "attach":
+        fileInput.current?.click();
+        return;
+      case "folder":
+        triggerAddFolder();
+        return;
+      case "tools":
+        openToolsPanel();
+        return;
+      case "instructions":
+        triggerInstructions();
+        return;
+      case "skill": {
+        const prefix = skillSentence(row.action.skill.name);
+        const nextText = removed.text.startsWith(prefix) ? removed.text : prefix + removed.text;
+        setDraft((d) => ({ ...d, text: nextText, chips: chipsInText(d.chips, nextText) }));
+        requestAnimationFrame(() => {
+          const b = ref.current;
+          if (!b) return;
+          b.focus();
+          b.setSelectionRange(prefix.length, prefix.length);
+        });
+        return;
+      }
+      case "prompt": {
+        const { prompt, isPersona } = row.action;
+        const parsed = parseBlanks(prompt.text);
+        if (parsed.ok && parsed.blanks.length > 0) {
+          setFillError(null);
+          setPendingFill({
+            kind: "saved",
+            prompt,
+            isPersona,
+            fields: parsed.blanks.map((name) => ({ name, required: true })),
+            baseText: removed.text,
+            insertAt: removed.caret,
+          });
+          return;
+        }
+        const filled = fillBlanks(prompt.text, {});
+        applySavedPrompt(prompt, isPersona, filled, removed.text, removed.caret);
+        return;
+      }
+      case "mcp": {
+        const { prompt } = row.action;
+        if (prompt.arguments.length > 0) {
+          setFillError(null);
+          setPendingFill({
+            kind: "mcp",
+            prompt,
+            fields: prompt.arguments.map((a) => ({
+              name: a.name,
+              description: a.description,
+              required: a.required,
+            })),
+          });
+          return;
+        }
+        requestMcpPromptPreview(prompt, {});
+        return;
+      }
+    }
   }
 
   /** Reads `files` (given now, or once they are known) and attaches them to the draft of the
@@ -413,6 +846,28 @@ export function Composer(props: {
         box.setSelectionRange(detail.length, detail.length);
       });
     }
+    // [0.6.5 B14.3] "What can this chat do?" focuses the box; when empty, writes "/" and opens the list.
+    function onOpenSlash() {
+      if (useTalk.getState().phase !== "off") return;
+      let openedEmpty = false;
+      setDraft((d) => {
+        if (d.text === "") {
+          openedEmpty = true;
+          return { ...d, text: "/" };
+        }
+        return d;
+      });
+      if (openedEmpty) {
+        setSlash({ start: 0, query: "" });
+        setSlashActive(0);
+      }
+      requestAnimationFrame(() => {
+        const box = ref.current;
+        if (!box) return;
+        box.focus();
+        if (openedEmpty) box.setSelectionRange(1, 1);
+      });
+    }
     // [0.1.0 B11] Studio's *Send to chat*: pictures to attach, taken as a drop is (up to the
     // limit, saying so when some are left out); sending checks them again.
     function onComposeImages(event: Event) {
@@ -424,10 +879,12 @@ export function Composer(props: {
     }
     window.addEventListener("app:focus-input", onFocus);
     window.addEventListener("app:compose", onCompose);
+    window.addEventListener("app:open-slash", onOpenSlash);
     window.addEventListener(COMPOSE_IMAGES_EVENT, onComposeImages);
     return () => {
       window.removeEventListener("app:focus-input", onFocus);
       window.removeEventListener("app:compose", onCompose);
+      window.removeEventListener("app:open-slash", onOpenSlash);
       window.removeEventListener(COMPOSE_IMAGES_EVENT, onComposeImages);
     };
   }, [setDraft, setText]);
@@ -436,26 +893,40 @@ export function Composer(props: {
     // Whatever stopped this message from going, the box is not left waiting for it.
     setQueued(null);
     const t = text.trim();
-    if ((!t && images.length === 0 && documents.length === 0) || props.busy || props.disabledReason || sending) return;
+    if (
+      (!t && images.length === 0 && documents.length === 0 && mcpItems.length === 0) ||
+      props.busy ||
+      props.disabledReason ||
+      sending
+    ) {
+      return;
+    }
     if (picturesOff !== null) return;
     if (props.holdReason) {
       setUnsent(false);
       setQueued({ chatId, fired: false });
       return;
     }
+    if (props.onWakeBeforeSend) {
+      setUnsent(false);
+      setQueued({ chatId, fired: false });
+      props.onWakeBeforeSend();
+      return;
+    }
     // Only chips whose `@name` is still in the text are sent.
     const mentions = chipsInText(chips, t).map((c) => c.input);
-    const sent: Sent = { text, images, documents };
+    const sent: Sent = { text, images, documents, mcpItems };
     // The draft the message is taken from: the app's answer may come after another chat was
     // opened, or after this chat (the first screen's) got its id.
     const id = draft.id;
     setSending(true);
     setPicking(null);
+    setSlash(null);
     try {
       if (mentions.length > 0 && chatId !== null) {
         // Checked first, so a mention that cannot be read says why here.
         try {
-          const checks = await resolveMentions(chatId, mentions);
+          const checks = await ipc.resolveMentions(chatId, mentions);
           const failed = checks.find((c) => c.error);
           if (failed?.error) {
             editDraftById(id, (d) => ({ ...d, problem: failed.error ?? null }));
@@ -469,9 +940,24 @@ export function Composer(props: {
         // chat, and this message is not that chat's. It stays in its own box, not sent.
         if (shownNow.current !== chatId) return;
       }
+      // [0.6.5 C5.3c] When only MCP items are attached with an empty box, send the default sentence.
+      const sendText =
+        !t && mcpItems.length > 0 && images.length === 0 && documents.length === 0
+          ? COMPOSER_ACTION_WORDS.defaultMcpMessage
+          : t;
       // [0.3.0 F3] The box is emptied only once the app has taken the message: one it refuses
       // (the chat shows why) stays as it was written, with everything attached.
-      if (!(await props.onSend(t, images, documents, mentions))) return;
+      const taken =
+        mcpItems.length > 0
+          ? await props.onSend(
+              sendText,
+              images,
+              documents,
+              mentions,
+              mcpItems.map((m) => ({ previewId: m.previewId })),
+            )
+          : await props.onSend(sendText, images, documents, mentions);
+      if (!taken) return;
       editDraftById(id, (d) => withoutSent(d, sent));
       // [0.4.0 B2] The line about words heard goes with the message they were sent in.
       if (useDictate.getState().notice?.where === "chat") useDictate.getState().dismissNotice();
@@ -493,10 +979,23 @@ export function Composer(props: {
   // [0.3.0 C3] Send's state: off while there is nothing to send or a reason holds it back, and
   // waiting (its spinner, `aria-busy`) while a message is on its way.
   const sendOff =
-    (!text.trim() && images.length === 0 && documents.length === 0) ||
+    (!text.trim() && images.length === 0 && documents.length === 0 && mcpItems.length === 0) ||
     props.disabledReason !== null ||
     picturesOff !== null ||
     sending;
+
+  const activeListboxId =
+    slashOpen && filteredSlashRows.length > 0
+      ? slashListId
+      : pickerOpen && totalMentions > 0
+        ? listId
+        : undefined;
+  const activeDescendantId =
+    slashOpen && filteredSlashRows.length > 0
+      ? slashOptionId(slashListId, clampedSlashActive)
+      : pickerOpen && totalMentions > 0
+        ? optionId(listId, clampedActive)
+        : undefined;
 
   return (
     <div
@@ -515,13 +1014,49 @@ export function Composer(props: {
       }}
     >
       <div className={`@container/box relative mx-auto w-full ${CHAT_COLUMN}`}>
-        {pickerOpen && (
+        {mcpPreview && (
+          <McpPreviewPanel
+            item={mcpPreview}
+            onCancel={() => setMcpPreview(null)}
+            onAttach={() => {
+              const item = mcpPreview;
+              setDraft((d) => ({
+                ...d,
+                mcpItems: d.mcpItems.some((m) => m.previewId === item.previewId)
+                  ? d.mcpItems
+                  : [
+                      ...d.mcpItems,
+                      {
+                        previewId: item.previewId,
+                        server: item.server,
+                        kind: item.kind,
+                        name: item.name,
+                      },
+                    ],
+              }));
+              setMcpPreview(null);
+              requestAnimationFrame(() => ref.current?.focus());
+            }}
+          />
+        )}
+        {slashOpen && (
+          <SlashMenu
+            id={slashListId}
+            rows={filteredSlashRows}
+            active={clampedSlashActive}
+            onChoose={chooseSlashRow}
+            onHover={setSlashActive}
+          />
+        )}
+        {!slashOpen && pickerOpen && (
           <MentionPicker
             id={listId}
             hits={hits}
-            active={active}
+            mcpResources={visibleMcpResources}
+            active={clampedActive}
             indexing={indexing}
             onChoose={choose}
+            onChooseResource={chooseMcpResource}
             onHover={setActive}
           />
         )}
@@ -617,13 +1152,13 @@ export function Composer(props: {
                 {CHAT_WORDS.wait.left(loadLeft)}
               </p>
             )}
-            {chips.length > 0 && (
+            {(chips.length > 0 || mcpItems.length > 0) && (
               <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
                 {chips.map((c) => (
                   <li
                     key={c.label}
                     className={`${ATTACHMENT_CHIP} font-mono`}
-                    title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`}
+                    title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`} // title: shows the whole cut-off name
                   >
                     <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
                     <span className="truncate">{c.label}</span>
@@ -631,6 +1166,29 @@ export function Composer(props: {
                       type="button"
                       aria-label={`Remove mention ${c.label}`}
                       onClick={() => removeChip(c.label)}
+                      className={CHIP_REMOVE}
+                    >
+                      <X size={11} aria-hidden />
+                    </button>
+                  </li>
+                ))}
+                {mcpItems.map((m) => (
+                  <li
+                    key={m.previewId}
+                    data-mcp-chip={m.previewId}
+                    className={ATTACHMENT_CHIP}
+                  >
+                    <Plug size={11} className="shrink-0 text-accent" aria-hidden />
+                    <Tip content={SAVED_PROMPT_WORDS.mcpFromOutside(m.server)}>
+                      <span tabIndex={0} className="truncate rounded-sm">
+                        {m.name}
+                      </span>
+                    </Tip>
+                    <span className="shrink-0 text-fg-muted">{m.server}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${m.name}`}
+                      onClick={() => removeMcpItem(m.previewId)}
                       className={CHIP_REMOVE}
                     >
                       <X size={11} aria-hidden />
@@ -649,9 +1207,9 @@ export function Composer(props: {
               role="combobox"
               aria-autocomplete="list"
               aria-haspopup="listbox"
-              aria-expanded={pickerOpen && hits.length > 0}
-              aria-controls={pickerOpen && hits.length > 0 ? listId : undefined}
-              aria-activedescendant={pickerOpen && hits.length > 0 ? optionId(listId, active) : undefined}
+              aria-expanded={activeListboxId !== undefined}
+              aria-controls={activeListboxId}
+              aria-activedescendant={activeDescendantId}
               readOnly={queued !== null}
               aria-readonly={queued !== null || undefined}
               onChange={(e) => {
@@ -664,7 +1222,10 @@ export function Composer(props: {
                 track(value, e.target.selectionStart);
               }}
               onSelect={(e) => track(e.currentTarget.value, e.currentTarget.selectionStart)}
-              onBlur={() => setPicking(null)}
+              onBlur={() => {
+                setPicking(null);
+                setSlash(null);
+              }}
               onPaste={(e) => {
                 const files = [...e.clipboardData.files];
                 if (files.length > 0) {
@@ -673,32 +1234,63 @@ export function Composer(props: {
                 }
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (slashOpen) {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setSlash(null);
+                    return;
+                  }
+                  if (filteredSlashRows.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashActive((a) => (a + 1) % filteredSlashRows.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashActive((a) => (a - 1 + filteredSlashRows.length) % filteredSlashRows.length);
+                      return;
+                    }
+                    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+                      e.preventDefault();
+                      const row = filteredSlashRows[clampedSlashActive] ?? filteredSlashRows[0];
+                      if (row) chooseSlashRow(row);
+                      return;
+                    }
+                  }
+                }
                 if (pickerOpen) {
                   if (e.key === "Escape") {
                     e.preventDefault();
                     setPicking(null);
                     return;
                   }
-                  if (hits.length > 0) {
+                  if (totalMentions > 0) {
                     if (e.key === "ArrowDown") {
                       e.preventDefault();
-                      setActive((a) => (a + 1) % hits.length);
+                      setActive((a) => (a + 1) % totalMentions);
                       return;
                     }
                     if (e.key === "ArrowUp") {
                       e.preventDefault();
-                      setActive((a) => (a - 1 + hits.length) % hits.length);
+                      setActive((a) => (a - 1 + totalMentions) % totalMentions);
                       return;
                     }
-                    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
                       e.preventDefault();
-                      const hit = hits[active] ?? hits[0];
-                      if (hit) choose(hit);
+                      if (clampedActive < hits.length) {
+                        const hit = hits[clampedActive] ?? hits[0];
+                        if (hit) choose(hit);
+                      } else {
+                        const res = visibleMcpResources[clampedActive - hits.length];
+                        if (res) chooseMcpResource(res);
+                      }
                       return;
                     }
                   }
                 }
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   void submit();
                 }
@@ -735,16 +1327,73 @@ export function Composer(props: {
               </div>
             )}
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                aria-label="Attach files"
-                title={DICTATE.file.attachTitle}
-                onClick={() => fileInput.current?.click()}
+              <MenuButton
+                label={COMPOSER_ACTION_WORDS.addLabel}
+                title={COMPOSER_ACTION_WORDS.addLabel}
+                side="top"
+                align="start"
+                open={plusOpen}
+                onOpenChange={(open) => {
+                  setPlusOpen(open);
+                  if (open) loadSkillSources();
+                }}
                 className={`${BOX_CHIP} text-fg-muted hover:text-fg`}
+                contentClassName="max-h-72 overflow-y-auto"
+                trigger={
+                  <>
+                    <Plus size={16} aria-hidden />
+                    <span className={BOX_CHIP_WORD}>{COMPOSER_ACTION_WORDS.addWord}</span>
+                  </>
+                }
               >
-                <Paperclip size={16} aria-hidden />
-                <span className={BOX_CHIP_WORD}>{COMPOSER_WORDS.attachWord}</span>
-              </button>
+                <MenuItem onSelect={() => fileInput.current?.click()}>
+                  <Paperclip size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                  <span>{COMPOSER_ACTION_WORDS.attach}</span>
+                </MenuItem>
+                <MenuItem onSelect={triggerAddFolder}>
+                  <FolderPlus size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                  <span>{COMPOSER_ACTION_WORDS.folder}</span>
+                </MenuItem>
+                <MenuSub
+                  contentClassName="max-h-64 overflow-y-auto"
+                  trigger={
+                    <>
+                      <Sparkles size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                      <span>{COMPOSER_ACTION_WORDS.skill}</span>
+                    </>
+                  }
+                >
+                  {!skillsOn ? (
+                    <>
+                      <MenuItem disabled onSelect={() => undefined}>
+                        <span className="text-xs text-fg-muted">{COMPOSER_ACTION_WORDS.skillsOff}</span>
+                      </MenuItem>
+                      <MenuItem onSelect={() => openToolsPanel()}>
+                        <Wrench size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                        <span>{COMPOSER_ACTION_WORDS.openTools}</span>
+                      </MenuItem>
+                    </>
+                  ) : enabledSkills.length === 0 ? (
+                    <MenuItem disabled onSelect={() => undefined}>
+                      <span className="text-xs text-fg-muted">{COMPOSER_ACTION_WORDS.noSkills}</span>
+                    </MenuItem>
+                  ) : (
+                    enabledSkills.map((skill) => (
+                      <MenuItem key={skill.name} onSelect={() => insertSkill(skill.name)}>
+                        <span className="truncate">{skill.name}</span>
+                      </MenuItem>
+                    ))
+                  )}
+                </MenuSub>
+                <MenuItem onSelect={() => openToolsPanel()}>
+                  <Wrench size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                  <span>{COMPOSER_ACTION_WORDS.tools}</span>
+                </MenuItem>
+                <MenuItem onSelect={triggerInstructions}>
+                  <Terminal size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                  <span>{COMPOSER_ACTION_WORDS.instructions}</span>
+                </MenuItem>
+              </MenuButton>
               <input
                 ref={fileInput}
                 type="file"
@@ -759,20 +1408,21 @@ export function Composer(props: {
               <MicButton ref={micRef} where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
               <TalkButton disabled={queued !== null || sending} />
               {props.busy ? (
-                <button
-                  type="button"
-                  // [WW2 R2-19] Stop and Send take each other's place: the message box keeps the
-                  // keyboard's place, not the page.
-                  onClick={() => {
-                    ref.current?.focus();
-                    props.onStop();
-                  }}
-                  className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
-                  aria-label="Stop"
-                  title="Stop"
-                >
-                  <Square size={13} fill="currentColor" aria-hidden />
-                </button>
+                <Tip content="Stop">
+                  <button
+                    type="button"
+                    // [WW2 R2-19] Stop and Send take each other's place: the message box keeps the
+                    // keyboard's place, not the page.
+                    onClick={() => {
+                      ref.current?.focus();
+                      props.onStop();
+                    }}
+                    className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
+                    aria-label="Stop"
+                  >
+                    <Square size={13} fill="currentColor" aria-hidden />
+                  </button>
+                </Tip>
               ) : queued !== null ? (
                 <>
                   <Loader2 size={16} className="ml-auto animate-spin text-fg-muted" aria-hidden />
@@ -788,31 +1438,37 @@ export function Composer(props: {
                   </button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    ref.current?.focus();
-                    void submit();
-                  }}
-                  disabled={sendOff}
-                  aria-busy={sending || undefined}
-                  // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
-                  // the page's focus outline.
-                  className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
-                  aria-label="Send"
-                  aria-describedby={picturesOff !== null ? reasonId : undefined}
-                  title={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}
-                >
-                  {sending ? (
-                    <Loader2 size={16} className="animate-spin" aria-hidden />
-                  ) : (
-                    <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
-                  )}
-                </button>
+                <Tip content={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ref.current?.focus();
+                      void submit();
+                    }}
+                    disabled={sendOff}
+                    aria-busy={sending || undefined}
+                    // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
+                    // the page's focus outline.
+                    className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
+                    aria-label="Send"
+                    aria-describedby={picturesOff !== null ? reasonId : undefined}
+                  >
+                    {sending ? (
+                      <Loader2 size={16} className="animate-spin" aria-hidden />
+                    ) : (
+                      <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
+                    )}
+                  </button>
+                </Tip>
               )}
             </div>
           </div>
         </div>
+        {!talking && props.idleUnloadHint && (
+          <p data-idle-unload-hint className="px-1.5 pt-1 text-xs text-fg-muted">
+            {props.idleUnloadHint}
+          </p>
+        )}
         {/* [0.5.0 B4.3] One line from 36rem of box width; under it, wrapped as in 0.3.0 P1. Where a
             reason blocks sending, a page under 28rem high leaves it out (0.5.0 E1.1). */}
         <p
@@ -820,12 +1476,18 @@ export function Composer(props: {
           className={`${BOX_HINT}${props.disabledReason ? " [@media(max-height:28rem)]:hidden" : ""}`}
         >
           {talking ? (
-            <span title={hint} className={BOX_HINT_START}>
+            <span
+              title={hint} // title: shows the whole cut-off name
+              className={BOX_HINT_START}
+            >
               {hint}
             </span>
           ) : (
             <>
-              <span title={COMPOSER_WORDS.sendHint} className={BOX_HINT_START}>
+              <span
+                title={COMPOSER_WORDS.sendHint} // title: shows the whole cut-off name
+                className={BOX_HINT_START}
+              >
                 {COMPOSER_WORDS.sendHint}
               </span>{" "}
               <span data-approval-hint className={BOX_HINT_END}>
@@ -836,6 +1498,49 @@ export function Composer(props: {
         </p>
         <ComposerTip target={micRef} box={ref} quiet={boxHasSomething} />
       </div>
+      {pendingFill && (
+        <FillBlanks
+          open
+          title={
+            pendingFill.kind === "saved"
+              ? pendingFill.prompt.name
+              : pendingFill.prompt.title?.trim() || pendingFill.prompt.name
+          }
+          subtitle={
+            pendingFill.kind === "mcp"
+              ? SAVED_PROMPT_WORDS.mcpFromOutside(pendingFill.prompt.server)
+              : pendingFill.isPersona
+                ? SAVED_PROMPT_WORDS.startsNewChat
+                : undefined
+          }
+          fields={pendingFill.fields}
+          submitLabel={
+            pendingFill.kind === "mcp"
+              ? SAVED_PROMPT_WORDS.mcpArgsPreview
+              : pendingFill.isPersona
+                ? SAVED_PROMPT_WORDS.fillStartChat
+                : SAVED_PROMPT_WORDS.fillSubmit
+          }
+          busy={fillBusy}
+          error={fillError}
+          onCancel={() => {
+            setPendingFill(null);
+            setFillError(null);
+            requestAnimationFrame(() => ref.current?.focus());
+          }}
+          onSubmit={(values) => {
+            if (pendingFill.kind === "saved") {
+              const filled = fillBlanks(pendingFill.prompt.text, values);
+              const { prompt, isPersona, baseText, insertAt } = pendingFill;
+              setPendingFill(null);
+              setFillError(null);
+              applySavedPrompt(prompt, isPersona, filled, baseText, insertAt);
+            } else {
+              requestMcpPromptPreview(pendingFill.prompt, values);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -11,6 +11,14 @@
       },
       "returns": "ConnectStatus"
     },
+    "set_connect_relay": {
+      "args": {
+        "kind": "string",
+        "region?": "string",
+        "url?": "string"
+      },
+      "returns": "ConnectStatus"
+    },
     "connect_pair_open": { "args": {}, "returns": "PairWindowDto" },
     "connect_pair_cancel": { "args": {}, "returns": "void" },
     "connect_pair_answer": { "args": { "accept": "boolean" }, "returns": "void" },
@@ -40,6 +48,15 @@
     "connect:pair-result": "PairResultDto"
   },
   "enums": {
+    "ConnectRelayKind": ["off", "n0", "own"],
+    "ConnectRelayRegion": ["use1", "usw1", "euc1", "aps1"],
+    "ConnectRelayState": ["off", "connecting", "ready", "failed"],
+    "ConnectRelayFailure": [
+      "relay_unreachable",
+      "relay_refused",
+      "relay_certificate",
+      "relay_bad_address"
+    ],
     "ConnectRoute": ["lan", "direct", "relay"],
     "ConnectStateKind": ["off", "ready", "blocked"],
     "ConnectBlockedReason": ["localNetwork", "publicProfile", "firewall"],
@@ -66,13 +83,15 @@
       "unreachable",
       "newerCode",
       "tooManyComputers",
-      "keychain"
+      "keychain",
+      "relay_needed"
     ]
   },
   "limits": {
     "maxPairedDevices": 16,
     "maxDeviceNameChars": 40,
-    "maxQrTextChars": 300,
+    "maxQrTextChars": 311,
+    "relayUrlMax": 100,
     "scanMaxWidth": 640,
     "scanMaxHeight": 480,
     "scanMaxFps": 8,

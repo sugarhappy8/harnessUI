@@ -24,6 +24,7 @@ import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
 import { CutName, useCutNames } from "./studio/CutName";
 import { FOCUS_RING } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 /** [0.6.0 B11.2] Module-level fit cache so reopening the menu within 60 s reuses known fits. */
 const FIT_CACHE_MS = 60_000;
@@ -246,36 +247,37 @@ export function ModelPicker() {
         if (o) void refreshModelOptions();
       }}
     >
-      <DropdownMenu.Trigger asChild>
-        <button
-          ref={buttonRef}
-          type="button"
-          className={
-            // [0.0.6 header-layout] Gives way to the ready line beside it only down to 12
-            // characters of the name and the ellipsis (9.75rem with the padding, the dot, the gaps
-            // and the arrow: about 7rem for the name); the header moves its buttons to a second
-            // row before that. The name ends in an ellipsis on its one line; it breaks anywhere, so
-            // the header can count the name at that width and no more.
-            // [0.3.0 C4] Studio's model chip: a soft pill as high as the header's buttons. The dot
-            // took its room from the padding and the arrow (2.75rem around the name, as before),
-            // so the name keeps its 7rem. A name cut short starts beside the dot (`text-left`: a
-            // button centres its words, which left a gap of up to half a letter before the name).
-            // [0.3.0 C4 fix 1] A hairline in the border colour for its edge: its ground alone stood
-            // about 1.06 to 1 on Studio's grey; the surface with the soft shadow would have added
-            // nothing in the dark theme.
-            "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1 text-left text-sm font-medium " +
-            "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
-            (dot ? "pl-2 " : "pl-3 ") +
-            FOCUS_RING
-          }
-          aria-label="Model for this chat"
-          title={shownTitle}
-        >
-          {dot && <span data-model-dot aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />}
-          <CutName mark="chip" full={shownName} shown={chipCut} title={shownTitle} data-model-name />
-          <ChevronDown size={12} className="shrink-0 text-fg-muted" aria-hidden />
-        </button>
-      </DropdownMenu.Trigger>
+      <Tip content={shownTitle}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            ref={buttonRef}
+            type="button"
+            className={
+              // [0.0.6 header-layout] Gives way to the ready line beside it only down to 12
+              // characters of the name and the ellipsis (9.75rem with the padding, the dot, the gaps
+              // and the arrow: about 7rem for the name); the header moves its buttons to a second
+              // row before that. The name ends in an ellipsis on its one line; it breaks anywhere, so
+              // the header can count the name at that width and no more.
+              // [0.3.0 C4] Studio's model chip: a soft pill as high as the header's buttons. The dot
+              // took its room from the padding and the arrow (2.75rem around the name, as before),
+              // so the name keeps its 7rem. A name cut short starts beside the dot (`text-left`: a
+              // button centres its words, which left a gap of up to half a letter before the name).
+              // [0.3.0 C4 fix 1] A hairline in the border colour for its edge: its ground alone stood
+              // about 1.06 to 1 on Studio's grey; the surface with the soft shadow would have added
+              // nothing in the dark theme.
+              "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1 text-left text-sm font-medium " +
+              "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
+              (dot ? "pl-2 " : "pl-3 ") +
+              FOCUS_RING
+            }
+            aria-label="Model for this chat"
+          >
+            {dot && <span data-model-dot aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />}
+            <CutName mark="chip" full={shownName} shown={chipCut} title={shownTitle} data-model-name />
+            <ChevronDown size={12} className="shrink-0 text-fg-muted" aria-hidden />
+          </button>
+        </DropdownMenu.Trigger>
+      </Tip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           ref={setMenuRef}
@@ -305,6 +307,9 @@ export function ModelPicker() {
             );
             const hintPart = o.hint ? visiblePath(o.hint) : null;
             const hasSecondLine = headFacts.length > 0 || verdict !== null || hintPart !== null;
+            const itemTip = o.cantOpen
+              ? cantOpenReason(o.cantOpenWhy)
+              : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(path);
             return (
               <div key={o.ref} className="flex items-center gap-1">
                 <DropdownMenu.Item
@@ -313,62 +318,58 @@ export function ModelPicker() {
                   // that works and fail. The reason is the sentence its page, the chat header and
                   // its Installed row say, as a tooltip and as the row's description.
                   disabled={o.cantOpen}
-                  title={
-                    o.cantOpen
-                      ? cantOpenReason(o.cantOpenWhy)
-                      : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(path)
-                  }
                   aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
+                  title={itemTip} // title: shows the whole cut-off name
                   className="flex min-w-0 flex-1 cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
                 >
-                  <HardDrive size={14} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="flex min-w-0 items-baseline gap-1">
-                      <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1 pr-2" />
-                      {o.cantOpen && (
-                        <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
-                      )}
-                    </span>
-                    {hasSecondLine && (
-                      <span
-                        data-model-facts
-                        className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-xs text-fg-muted"
-                      >
-                        {headFacts.length > 0 && <span className="shrink-0">{MODEL_MENU.facts(headFacts)}</span>}
-                        {verdict !== null && (
-                          <>
-                            {headFacts.length > 0 && <span aria-hidden>·</span>}
-                            <span className="inline-flex shrink-0 items-center gap-1">
-                              <FitPip verdict={verdict} silent />
-                              <span>{FIT_WORDS[verdict]}</span>
-                            </span>
-                          </>
-                        )}
-                        {hintPart !== null && (
-                          <>
-                            {(headFacts.length > 0 || verdict !== null) && <span aria-hidden>·</span>}
-                            <span className="min-w-0 truncate">{hintPart}</span>
-                          </>
+                    <HardDrive size={14} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex min-w-0 items-baseline gap-1">
+                        <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1 pr-2" />
+                        {o.cantOpen && (
+                          <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
                         )}
                       </span>
-                    )}
-                    {!o.cantOpen &&
-                      (() => {
-                        const measured = measuredSpeedLine(o.measuredSpeed);
-                        if (!measured) return null;
-                        return (
-                          <span
-                            data-measured-speed
-                            className="mt-0.5 truncate text-xs text-fg-muted"
-                            title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text}
-                          >
-                            {measured.text}
-                            {measured.stale && <> · {MODEL_SPEED.stale}</>}
-                          </span>
-                        );
-                      })()}
-                  </span>
-                </DropdownMenu.Item>
+                      {hasSecondLine && (
+                        <span
+                          data-model-facts
+                          className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-xs text-fg-muted"
+                        >
+                          {headFacts.length > 0 && <span className="shrink-0">{MODEL_MENU.facts(headFacts)}</span>}
+                          {verdict !== null && (
+                            <>
+                              {headFacts.length > 0 && <span aria-hidden>·</span>}
+                              <span className="inline-flex shrink-0 items-center gap-1">
+                                <FitPip verdict={verdict} silent />
+                                <span>{FIT_WORDS[verdict]}</span>
+                              </span>
+                            </>
+                          )}
+                          {hintPart !== null && (
+                            <>
+                              {(headFacts.length > 0 || verdict !== null) && <span aria-hidden>·</span>}
+                              <span className="min-w-0 truncate">{hintPart}</span>
+                            </>
+                          )}
+                        </span>
+                      )}
+                      {!o.cantOpen &&
+                        (() => {
+                          const measured = measuredSpeedLine(o.measuredSpeed);
+                          if (!measured) return null;
+                          return (
+                            <span
+                              data-measured-speed
+                              className="mt-0.5 truncate text-xs text-fg-muted"
+                              title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text} // title: shows the whole cut-off name
+                            >
+                              {measured.text}
+                              {measured.stale && <> · {MODEL_SPEED.stale}</>}
+                            </span>
+                          );
+                        })()}
+                    </span>
+                  </DropdownMenu.Item>
                 {o.cantOpen && (
                   <span id={`${reasonId}-${i}`} className="sr-only">
                     {cantOpenReason(o.cantOpenWhy)}
@@ -384,17 +385,18 @@ export function ModelPicker() {
                     {CANT_OPEN.openVoice}
                   </DropdownMenu.Item>
                 )}
-                <DropdownMenu.Item
-                  onSelect={() => {
-                    openingSettings.current = true;
-                    openModelSettings(path);
-                  }}
-                  aria-label={`Settings for this model: ${entryWords(o)}`}
-                  title="Settings for this model"
-                  className="shrink-0 cursor-default rounded-lg p-1.5 text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
-                >
-                  <Settings2 size={14} aria-hidden />
-                </DropdownMenu.Item>
+                <Tip content="Settings for this model">
+                  <DropdownMenu.Item
+                    onSelect={() => {
+                      openingSettings.current = true;
+                      openModelSettings(path);
+                    }}
+                    aria-label={`Settings for this model: ${entryWords(o)}`}
+                    className="shrink-0 cursor-default rounded-lg p-1.5 text-fg-muted outline-none data-[highlighted]:bg-bg-muted data-[highlighted]:text-fg"
+                  >
+                    <Settings2 size={14} aria-hidden />
+                  </DropdownMenu.Item>
+                </Tip>
               </div>
             );
           })}
@@ -412,21 +414,22 @@ export function ModelPicker() {
             const hostName = o.computerName ?? device?.name ?? fullName;
             return (
               <div key={o.ref}>
-                <DropdownMenu.Item
-                  onSelect={() => void choose(o.ref)}
-                  disabled={disabled}
-                  title={o.disabledReason ?? fullName}
-                  aria-describedby={disabled ? `${reasonId}-computer-${i}` : undefined}
-                  className="flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
-                >
-                  <Monitor size={14} data-group-icon="computer" className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0" />
-                    {o.disabledReason && (
-                      <span className="mt-0.5 truncate text-xs text-fg-muted">{o.disabledReason}</span>
-                    )}
-                  </span>
-                </DropdownMenu.Item>
+                <Tip content={o.disabledReason ?? fullName}>
+                  <DropdownMenu.Item
+                    onSelect={() => void choose(o.ref)}
+                    disabled={disabled}
+                    aria-describedby={disabled ? `${reasonId}-computer-${i}` : undefined}
+                    className="flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
+                  >
+                    <Monitor size={14} data-group-icon="computer" className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0" />
+                      {o.disabledReason && (
+                        <span className="mt-0.5 truncate text-xs text-fg-muted">{o.disabledReason}</span>
+                      )}
+                    </span>
+                  </DropdownMenu.Item>
+                </Tip>
                 {o.disabledReason && (
                   <span id={`${reasonId}-computer-${i}`} className="sr-only">
                     {o.disabledReason}

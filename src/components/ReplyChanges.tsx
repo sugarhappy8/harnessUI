@@ -1,16 +1,30 @@
-import { useRef, useState, type ReactNode } from "react";
-import { AlertDialog } from "radix-ui";
-import { Undo2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertDialog, Dialog } from "radix-ui";
+import { FileText, Redo2, Undo2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { AGAIN, UNDO } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import type { ChangedFile, OtherChange, ReplyChanges } from "../lib/types";
 import { CARD_BUTTON } from "./studio/styles";
 
-// [0.4.0 B1] What a reply changed in files, under the reply: the row with "Undo file changes",
-// the list its question shows, and the question before Regenerate or Edit and resend runs over
-// a reply that changed files. Paths come from the app already made visible (`visible` in the
-// Rust DTO), so they are shown as they are.
+// [0.4.0 B1 / 0.5.0 B8] What a reply changed in files, under the reply: a compact card with
+// file names on one line, Undo on the right, 30-second Redo after Undo, and read-only View
+// changes diff dialog. Paths come from the app already made visible (`visible` in the Rust DTO).
+
+const REDO_WINDOW_MS = 30_000;
+
+/** Module-level map of `<chatId>:<firstMessageId>` -> epoch ms deadline so Redo stays offered
+ *  for 30 s even when Undo reloads the chat via `openChat`. Never persisted to disk. */
+const redoDeadlines = new Map<string, number>();
+
+/** Test-only helper to clear in-memory Redo deadlines between tests. */
+export function _resetRedoDeadlinesForTest() {
+  redoDeadlines.clear();
+}
+
+function redoKey(chatId: number, firstMessageId: number): string {
+  return `${chatId}:${firstMessageId}`;
+}
 
 function folderOf(f: ChangedFile): string {
   return f.name !== "" && f.path.endsWith(f.name) ? f.path.slice(0, f.path.length - f.name.length) : "";
@@ -20,6 +34,21 @@ function phrase(f: ChangedFile): string {
   if (f.change === "created") return UNDO.created;
   if (!f.copy) return UNDO.noCopy;
   return f.change === "edited" ? UNDO.edited : UNDO.deleted;
+}
+
+function diffErrorText(code: string, fallback: string): string {
+  switch (code) {
+    case "diff_not_text":
+      return UNDO.notText;
+    case "diff_changed_since":
+      return UNDO.diffChanged;
+    case "diff_no_copy":
+      return UNDO.diffNoCopy;
+    case "diff_too_large":
+      return UNDO.diffTooLarge;
+    default:
+      return fallback || UNDO.diffNoCopy;
+  }
 }
 
 /** The files, each with its name, its folder and (`withPhrase`) what undoing does to it. */
@@ -90,30 +119,158 @@ function ListDialog(props: {
   );
 }
 
-/** Under the last message of a reply that changed files: how many, and Undo file changes. */
+type DiffEntry =
+  | { kind: "loading" }
+  | { kind: "ok"; text: string }
+  | { kind: "error"; message: string };
+
+/** Read-only dialog showing unified diffs for each file changed in the reply (0.6.5 B8.4). */
+function DiffDialog(props: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  chatId: number;
+  firstMessageId: number;
+  files: ChangedFile[];
+}) {
+  const [diffs, setDiffs] = useState<Record<string, DiffEntry>>({});
+  const diffScope = `${props.chatId}:${props.firstMessageId}:`;
+
+  useEffect(() => {
+    if (!props.open) return;
+    let alive = true;
+
+    for (const f of props.files) {
+      const cacheKey = `${diffScope}${f.path}`;
+      ipc
+        .replyChangeDiff(props.chatId, props.firstMessageId, f.path)
+        .then((text) => {
+          if (alive) setDiffs((prev) => ({ ...prev, [cacheKey]: { kind: "ok", text } }));
+        })
+        .catch((err: unknown) => {
+          if (!alive) return;
+          const info = toErrorInfo(err);
+          setDiffs((prev) => ({
+            ...prev,
+            [cacheKey]: { kind: "error", message: diffErrorText(info.code, info.message) },
+          }));
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [props.open, props.chatId, props.firstMessageId, props.files, diffScope]);
+
+  return (
+    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay fixed inset-0" />
+        <Dialog.Content className="fixed top-1/2 left-1/2 flex max-h-[calc(100vh-2rem)] w-[42rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
+          <Dialog.Title className="shrink-0 text-base font-semibold">{UNDO.diffTitle}</Dialog.Title>
+          <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
+            {props.files.map((f) => {
+              const entry = diffs[`${diffScope}${f.path}`] ?? { kind: "loading" };
+              return (
+                <section key={f.path} className="space-y-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                    <span className="font-medium wrap-anywhere">{f.name}</span>
+                    {folderOf(f) && (
+                      <span className="text-fg-muted wrap-anywhere" dir="ltr">
+                        {folderOf(f)}
+                      </span>
+                    )}
+                  </div>
+                  {entry.kind === "loading" && <p className="text-xs text-fg-muted">…</p>}
+                  {entry.kind === "error" && (
+                    <p className="text-xs text-fg-muted">{entry.message}</p>
+                  )}
+                  {entry.kind === "ok" && (
+                    <pre
+                      className="max-h-60 overflow-auto rounded-lg border border-border/70 bg-bg-muted/60 p-2.5 font-mono text-xs whitespace-pre"
+                      dir="ltr"
+                    >
+                      {entry.text}
+                    </pre>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          <div className="mt-4 flex shrink-0 justify-end">
+            <button
+              type="button"
+              onClick={() => props.onOpenChange(false)}
+              className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted"
+            >
+              {UNDO.close}
+            </button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** Under the last message of a reply that changed files: card with file names, View changes,
+ *  Undo, and 30-second Redo after Undo (0.6.5 B8). */
 export function ReplyChangesRow(props: {
   chatId: number;
   firstMessageId: number;
   changes: ReplyChanges;
   /** The reply ran commands (which cannot be undone). */
   ranCommands: boolean;
-  /** A reply is being written: nothing is undone meanwhile. */
+  /** A reply is being written: nothing is undone or redone meanwhile. */
   busy: boolean;
 }) {
   const { changes } = props;
   const openChat = useApp((s) => s.openChat);
   const showError = useApp((s) => s.showError);
   const [asking, setAsking] = useState(false);
+  const [viewingDiff, setViewingDiff] = useState(false);
   const [working, setWorking] = useState(false);
   const [line, setLine] = useState<string | null>(null);
+  const key = redoKey(props.chatId, props.firstMessageId);
+
+  const [redoDeadline, setRedoDeadline] = useState<number | null>(() => {
+    const existing = redoDeadlines.get(key);
+    return existing && existing > Date.now() ? existing : null;
+  });
+
+  // Keep deadline aligned across key/state changes and hide Redo automatically once 30s elapses.
+  useEffect(() => {
+    const existing = redoDeadlines.get(key) ?? null;
+    const active = existing !== null && existing > Date.now() ? existing : null;
+    if (active === null) {
+      redoDeadlines.delete(key);
+    }
+    const syncTimer = window.setTimeout(() => {
+      setRedoDeadline(active);
+    }, 0);
+    if (active === null) {
+      return () => window.clearTimeout(syncTimer);
+    }
+    const remaining = Math.max(0, active - Date.now());
+    const expireTimer = window.setTimeout(() => {
+      redoDeadlines.delete(key);
+      setRedoDeadline(null);
+    }, remaining);
+    return () => {
+      window.clearTimeout(syncTimer);
+      window.clearTimeout(expireTimer);
+    };
+  }, [key, changes.undone, redoDeadline]);
+
   const pending = changes.files.filter((f) => !f.undone);
   const done = changes.undone || pending.length === 0;
+  const canRedo = done && redoDeadline !== null;
 
   const undo = () => {
     setWorking(true);
     ipc
       .undoReplyChanges(props.chatId, props.firstMessageId)
       .then(async (report) => {
+        const deadline = Date.now() + REDO_WINDOW_MS;
+        redoDeadlines.set(key, deadline);
+        setRedoDeadline(deadline);
         setLine(UNDO.report(report));
         await openChat(props.chatId);
       })
@@ -121,32 +278,91 @@ export function ReplyChangesRow(props: {
       .finally(() => setWorking(false));
   };
 
+  const redo = () => {
+    setWorking(true);
+    ipc
+      .redoReplyChanges(props.chatId, props.firstMessageId)
+      .then(async (report) => {
+        redoDeadlines.delete(key);
+        setRedoDeadline(null);
+        setLine(UNDO.redoReport(report));
+        await openChat(props.chatId);
+      })
+      .catch((err: unknown) => showError(toErrorInfo(err)))
+      .finally(() => setWorking(false));
+  };
+
+  // Replies that only moved items or removed folders keep the plain line (B8.1).
+  if (changes.files.length === 0) {
+    return (
+      <div data-reply-changes className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-fg-muted">
+        <span>{UNDO.othersOnly(changes.others.length)}</span>
+        <div className="basis-full">
+          <ChangesList files={[]} others={changes.others} />
+        </div>
+      </div>
+    );
+  }
+
+  const displayFiles = done ? changes.files : pending;
+  const namesLine = displayFiles.map((f) => f.name).join(", ");
+  const fullPathsTitle = displayFiles.map((f) => f.path).join("\n");
+
   return (
-    <div data-reply-changes className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-fg-muted">
-      {changes.files.length === 0 ? (
-        <>
-          <span>{UNDO.othersOnly(changes.others.length)}</span>
-          <div className="basis-full">
-            <ChangesList files={[]} others={changes.others} />
-          </div>
-        </>
-      ) : done ? (
-        <span>{UNDO.undone}</span>
-      ) : (
-        <>
-          <span>{UNDO.summary(pending.length)}</span>
+    <div data-reply-changes className="space-y-1">
+      <div
+        data-reply-changes-card
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-border/80 bg-surface-subtle/60 px-3 py-2 text-meta text-fg-muted"
+      >
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-fg">
+          <FileText size={14} className="shrink-0 text-fg-muted" aria-hidden />
+          {done ? UNDO.undoneShort : UNDO.changed(pending.length)}
+        </span>
+        <span
+          className="min-w-0 flex-1 truncate text-fg-muted"
+          title={fullPathsTitle} // title: shows the whole cut-off name
+          data-reply-changes-names
+        >
+          {namesLine}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           <button
             type="button"
-            disabled={props.busy || working}
-            onClick={() => setAsking(true)}
-            className={`${CARD_BUTTON} inline-flex items-center gap-1.5`}
+            onClick={() => setViewingDiff(true)}
+            className="text-xs text-fg-muted underline-offset-2 hover:text-fg hover:underline"
           >
-            <Undo2 size={13} aria-hidden />
-            {UNDO.button}
+            {UNDO.viewChanges}
           </button>
-        </>
+          {done ? (
+            canRedo && (
+              <button
+                type="button"
+                disabled={props.busy || working}
+                onClick={redo}
+                className={`${CARD_BUTTON} inline-flex items-center gap-1.5`}
+              >
+                <Redo2 size={13} aria-hidden />
+                {UNDO.redo}
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              disabled={props.busy || working}
+              onClick={() => setAsking(true)}
+              className={`${CARD_BUTTON} inline-flex items-center gap-1.5`}
+            >
+              <Undo2 size={13} aria-hidden />
+              {UNDO.button}
+            </button>
+          )}
+        </div>
+      </div>
+      {line && (
+        <div role="status" className="text-meta text-fg-muted">
+          {line}
+        </div>
       )}
-      {line && <span role="status">{line}</span>}
       <ListDialog
         open={asking}
         onOpenChange={setAsking}
@@ -159,6 +375,13 @@ export function ReplyChangesRow(props: {
         <ChangesList files={pending} others={changes.others} withPhrase />
         {props.ranCommands && <p className="text-fg-muted">{UNDO.commands}</p>}
       </ListDialog>
+      <DiffDialog
+        open={viewingDiff}
+        onOpenChange={setViewingDiff}
+        chatId={props.chatId}
+        firstMessageId={props.firstMessageId}
+        files={changes.files}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { CHAT_WORDS } from "../lib/words";
 import { CITATION_ELEMENT, remarkCitations } from "./sources/citations";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 // How an answer's blocks look since 0.3.0 Task C2, on the section's grey page: headings on the
 // app's type scale; a table and a code block each in a frame of its own (`surface` inside, a
@@ -148,23 +149,29 @@ function Citation(props: { n: number; children?: ReactNode }) {
   const source = citations?.sources.get(props.n);
   if (!citations || !source) {
     return (
-      <span className="underline decoration-dotted decoration-fg-muted underline-offset-2" title="No such source" data-citation-missing={props.n}>
-        {props.children}
-      </span>
+      <Tip content="No such source">
+        <span
+          className="underline decoration-dotted decoration-fg-muted underline-offset-2"
+          data-citation-missing={props.n}
+        >
+          {props.children}
+        </span>
+      </Tip>
     );
   }
   const label = source.title ? `${source.title} — ${source.site}` : source.site;
   return (
-    <button
-      type="button"
-      data-citation={props.n}
-      title={label}
-      aria-label={`Source ${props.n}: ${label}`}
-      onClick={() => citations.onOpen(props.n)}
-      className="mx-0.5 inline-flex h-[1.35em] min-w-[1.35em] items-center justify-center rounded-md border border-border bg-bg-muted px-1 align-baseline text-[0.72em] leading-none font-medium text-accent tabular-nums hover:border-accent"
-    >
-      {props.n}
-    </button>
+    <Tip content={label}>
+      <button
+        type="button"
+        data-citation={props.n}
+        aria-label={`Source ${props.n}: ${label}`}
+        onClick={() => citations.onOpen(props.n)}
+        className="mx-0.5 inline-flex h-[1.35em] min-w-[1.35em] items-center justify-center rounded-md border border-border bg-bg-muted px-1 align-baseline text-[0.72em] leading-none font-medium text-accent tabular-nums hover:border-accent"
+      >
+        {props.n}
+      </button>
+    </Tip>
   );
 }
 

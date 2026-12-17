@@ -87,6 +87,36 @@ impl StoreError {
                     || e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
         )
     }
+
+    /// True when SQLite reported that the database file is corrupt or not a database.
+    pub(crate) fn sqlite_err_is_damaged(err: &rusqlite::Error) -> bool {
+        matches!(
+            err,
+            rusqlite::Error::SqliteFailure(e, _)
+                if matches!(
+                    e.code,
+                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+                )
+        )
+    }
+
+    /// True when opening or migrating the database failed because the file is damaged
+    /// (corrupt pages or not a SQLite database). False for newer-version, lock, I/O,
+    /// foreign-key, or constraint errors.
+    pub fn is_damaged(&self) -> bool {
+        match self {
+            Self::Sqlite(err) => Self::sqlite_err_is_damaged(err),
+            Self::Migration(m) => match m.as_ref() {
+                crate::schema::MigrationError::Sqlite(err)
+                | crate::schema::MigrationError::Step { source: err, .. } => {
+                    Self::sqlite_err_is_damaged(err)
+                }
+                crate::schema::MigrationError::TooNew { .. }
+                | crate::schema::MigrationError::ForeignKeys { .. } => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 /// A string stored in an enum column did not match any known variant.
@@ -102,5 +132,51 @@ pub struct ParseEnumError {
 impl From<ParseEnumError> for StoreError {
     fn from(value: ParseEnumError) -> Self {
         Self::Corrupt(value.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::MigrationError;
+
+    fn sqlite_err(code: rusqlite::ErrorCode) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code,
+                extended_code: 0,
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn is_damaged_only_for_corruption() {
+        assert!(StoreError::Sqlite(sqlite_err(rusqlite::ErrorCode::DatabaseCorrupt)).is_damaged());
+        assert!(StoreError::Sqlite(sqlite_err(rusqlite::ErrorCode::NotADatabase)).is_damaged());
+        assert!(
+            StoreError::Migration(Box::new(MigrationError::Step {
+                step: 3,
+                source: sqlite_err(rusqlite::ErrorCode::DatabaseCorrupt),
+            }))
+            .is_damaged()
+        );
+        assert!(
+            !StoreError::Migration(Box::new(MigrationError::TooNew {
+                found: 99,
+                known: 11
+            }))
+            .is_damaged()
+        );
+        assert!(
+            !StoreError::Migration(Box::new(MigrationError::Step {
+                step: 3,
+                source: sqlite_err(rusqlite::ErrorCode::ConstraintViolation),
+            }))
+            .is_damaged()
+        );
+        assert!(!StoreError::Sqlite(sqlite_err(rusqlite::ErrorCode::DiskFull)).is_damaged());
+        assert!(!StoreError::Sqlite(sqlite_err(rusqlite::ErrorCode::DatabaseBusy)).is_damaged());
+        assert!(!StoreError::Io(std::io::Error::other("io")).is_damaged());
     }
 }

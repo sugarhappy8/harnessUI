@@ -114,6 +114,7 @@ fn resolved(ctx: u32, gpu: GpuUse, fine: FineLaunch) -> ResolvedLoad {
         mmproj: None,
         fine,
         speculation: Default::default(),
+        chat_template: None,
     }
 }
 

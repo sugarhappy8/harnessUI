@@ -21,6 +21,7 @@ import {
   gpuLabel,
   GPU_USE_WORDS,
   HELP,
+  IDLE_UNLOAD_WORDS,
   isAppleComputer,
   THINKING_WORDS,
   tokensWithWords,
@@ -30,6 +31,7 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { BackendDownloads } from "../BackendDownloads";
 import { Field, type Option } from "../ModelSettings";
+import { SelectField } from "../ui/SelectField";
 
 /** Fixed sizes offered for "How much it can remember" (besides Automatic). */
 const SIZES = [2048, 4096, 8192, 16_384, 32_768, 65_536];
@@ -250,24 +252,14 @@ export function LocalModels() {
               >
                 <p className="text-fg-muted">{ENGINE_SPEED.help}</p>
                 {installed.length > 1 && (
-                  <div className="space-y-1">
-                    <label htmlFor="engine-speed-model" className="block font-medium text-fg">
-                      {ENGINE_SPEED.pickModel}
-                    </label>
-                    <select
-                      id="engine-speed-model"
-                      value={pickedPath}
-                      disabled={measuring}
-                      onChange={(e) => setPickedPath(e.target.value)}
-                      className="w-full rounded-md border border-border bg-bg px-2 py-1 text-xs disabled:opacity-60"
-                    >
-                      {installed.map((m) => (
-                        <option key={m.path} value={m.path}>
-                          {m.fileName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <SelectField
+                    id="engine-speed-model"
+                    label={ENGINE_SPEED.pickModel}
+                    value={pickedPath}
+                    disabled={measuring}
+                    options={installed.map((m) => ({ value: m.path, label: m.fileName }))}
+                    onChange={setPickedPath}
+                  />
                 )}
                 {installed.length === 0 ? (
                   <p className="text-fg-muted">{ENGINE_SPEED.noModel}</p>
@@ -415,6 +407,20 @@ export function LocalModels() {
               options={onOff}
               onChange={(v) => void save({ keepInMemory: v === "on" })}
               help={<p>{HELP.keepInMemory}</p>}
+            />
+            <Field
+              id="defaults-idle-unload"
+              label={IDLE_UNLOAD_WORDS.label}
+              value={String(settings.unloadAfterMinutes ?? 0)}
+              options={[
+                { value: "0", label: IDLE_UNLOAD_WORDS.never },
+                { value: "5", label: IDLE_UNLOAD_WORDS.afterMinutes(5) },
+                { value: "15", label: IDLE_UNLOAD_WORDS.afterMinutes(15) },
+                { value: "30", label: IDLE_UNLOAD_WORDS.afterMinutes(30) },
+                { value: "60", label: IDLE_UNLOAD_WORDS.afterMinutes(60) },
+              ]}
+              onChange={(v) => void save({ unloadAfterMinutes: Number(v) })}
+              help={<p>{IDLE_UNLOAD_WORDS.help}</p>}
             />
             <details className="rounded-md border border-border px-3 py-2">
               <summary className="cursor-pointer text-sm font-medium">More options</summary>

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ShieldAlert, ShieldQuestion } from "lucide-react";
-import type { ApprovalRequest, KeepAsking } from "../lib/types";
+import type { ApprovalDecision, ApprovalRequest, KeepAsking } from "../lib/types";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
 import { useInputDelay } from "../lib/useInputDelay";
-import { APPROVAL_CHOICES, CHAT_WORDS } from "../lib/words";
+import { APPROVAL_CHOICES, CHAT_WORDS, CONFINE, LIBRARY_SOURCE_WORDS } from "../lib/words";
 import { BOX, GHOST_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -23,6 +23,7 @@ const REASON_TEXT: Record<ApprovalRequest["reason"], string | null> = {
     "This chat has read content from files, pages or tools in this turn, and this action sends data out. Make sure it is what you asked for.",
   // Completed below with the kind of action it is.
   stillAsksInAllowAll: "Allow all is on in this chat, but this kind of action always asks.",
+  needsInternet: CONFINE.cardNote,
 };
 
 /** Why an action asks although the chat is in Allow all, by its kind. */
@@ -67,7 +68,8 @@ function reasonText(request: ApprovalRequest, allowAll: boolean): string | null 
  */
 export function ApprovalCard(props: {
   request: ApprovalRequest;
-  onDecide: (decision: "allowOnce" | "allowForChat" | "deny", note: string | null) => void;
+  onDecide: (decision: ApprovalDecision, note: string | null) => void;
+  cloudHost?: string | null;
 }) {
   const { request } = props;
   const { armed, armedRef } = useInputDelay(CARD_INPUT_DELAY_MS);
@@ -82,14 +84,15 @@ export function ApprovalCard(props: {
     if (showNote) noteRef.current?.focus();
   }, [showNote]);
   /** Gives the answer, then the message box takes the keyboard's place: the card goes away. */
-  const answer = (d: "allowOnce" | "allowForChat" | "deny", note: string | null) => {
+  const answer = (d: ApprovalDecision, note: string | null) => {
     props.onDecide(d, note);
     window.dispatchEvent(new Event("app:focus-input"));
   };
 
   const reason = reasonText(request, allowAll);
-  const always = request.card === "onceOnly";
-  const decide = (d: "allowOnce" | "allowForChat" | "deny") => {
+  const needsInternet = request.reason === "needsInternet";
+  const always = request.card === "onceOnly" || needsInternet;
+  const decide = (d: ApprovalDecision) => {
     if (!armedRef.current) return;
     answer(d, d === "deny" && note.trim() ? note.trim() : null);
   };
@@ -129,6 +132,9 @@ export function ApprovalCard(props: {
             {request.reason === "recoveredFromText" && " · recovered from text"}
           </p>
           {reason && <p className="mt-1.5">{reason}</p>}
+          {request.server === "library" && props.cloudHost && (
+            <p className="mt-1.5 text-warning">{LIBRARY_SOURCE_WORDS.cloudLine}</p>
+          )}
         </div>
       </div>
       {/* [WW2 R2-21] It scrolls when long: the keyboard can reach it and scroll it. */}
@@ -160,8 +166,18 @@ export function ApprovalCard(props: {
           aria-disabled={!armed}
           className={PRIMARY_ANSWER}
         >
-          Allow once
+          {needsInternet ? CONFINE.allowNoInternet : "Allow once"}
         </button>
+        {needsInternet && (
+          <button
+            type="button"
+            onClick={() => decide("allowInternetOnce")}
+            aria-disabled={!armed}
+            className={ANSWER}
+          >
+            {CONFINE.allowWithInternet}
+          </button>
+        )}
         {/* [0.4.0 A2] Each answer that lasts for the chat says what it covers under its button (not
             inside it: the button's name stays its label). */}
         {!always && (

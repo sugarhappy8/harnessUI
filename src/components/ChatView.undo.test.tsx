@@ -165,7 +165,7 @@ const regenerateButton = () => screen.getByRole("button", { name: "Regenerate" }
 describe("Regenerate over a reply that changed files", () => {
   it("shows Undo file changes under the reply", () => {
     show(chat([message(1, "user", "Tidy up"), message(2, "assistant", "Done.", changed())]));
-    expect(screen.getByText("This reply changed 1 file")).toBeTruthy();
+    expect(screen.getByText(UNDO.changed(1))).toBeTruthy();
     expect(screen.getByRole("button", { name: UNDO.button })).toBeTruthy();
   });
 

@@ -313,7 +313,7 @@ describe("what a file's row promises before the click", () => {
     const button = within(row).getByRole("button", { name: "Download" });
     expect(button.className).not.toContain("bg-accent");
     expect(button.getAttribute("aria-describedby")).toBe(label.id);
-    expect(label.getAttribute("title")).toBe(
+    expect(label.getAttribute("data-tip")).toBe(
       "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
     );
     // No box: nothing says the model cannot open.
@@ -582,7 +582,7 @@ describe("the page of a model this version can't open yet", () => {
 
   it("offers no image file, since nothing is downloaded", async () => {
     await open(CANT_OPEN_VIEW);
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText(/image file/i)).toBeNull();
   });
 
@@ -746,7 +746,7 @@ describe("the page of a picture or video model", () => {
       expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
     }
     expect(screen.queryByText(/Fits|Too large|Can't open yet/)).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
     // "Worked out once this version can open the model" would promise what is not true.
     expect(screen.queryByText(/Memory/)).toBeNull();
   });
@@ -778,7 +778,7 @@ describe("the page of a speech or sound model", () => {
       expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
     }
     expect(screen.queryByText(/Fits|Too large|Can't open yet|Memory/)).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 });
 
@@ -809,7 +809,7 @@ describe("the page of a file in an early layout", () => {
       expect(within(row).queryByRole("button", { name: "Download" })).toBeNull();
     }
     expect(screen.queryByText(/Fits|Too large|Memory/)).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 });
 
@@ -817,7 +817,7 @@ describe("the page of a model this version can open", () => {
   it("is as it was: image file offered, fit shown, Download on", async () => {
     await open({ ...VIEW, variants: VIEW.variants.map((v) => ({ ...v, fit: yellow })) });
     expect(screen.queryByRole("status", { name: "This version can't open this model yet" })).toBeNull();
-    expect(screen.getByRole("checkbox")).toBeTruthy();
+    expect(screen.getByRole("switch")).toBeTruthy();
     expect(screen.getByText(/Memory estimates assume the model remembers 8,192 tokens/)).toBeTruthy();
     expect(screen.getAllByText("Fits with limits.", { exact: false }).length).toBeGreaterThan(0);
     for (const b of screen.getAllByRole("button", { name: "Download" })) expect((b as HTMLButtonElement).disabled).toBe(false);

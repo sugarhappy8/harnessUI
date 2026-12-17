@@ -12,6 +12,17 @@ use std::path::{Component, Path, PathBuf};
 
 /// The start of every workspace's folder name.
 pub const PREFIX: &str = "harness-run-";
+/// [0.6.5 E3.3] The start of every benchmark run's temporary folder name.
+pub const TMP_PREFIX: &str = "harness-tmp-";
+/// [0.6.5 E3.3] Fixed private parent folder under the system temporary folder holding
+/// verification folders (`harness-verify-*`). Joined to `forbidden_folders` so confined
+/// chat commands and file tools can never inspect or modify running benchmark checks.
+pub const PRIVATE_PARENT: &str = "harnessui-private";
+
+/// [0.6.5 E3.3] Path of the private parent folder under the system temporary folder.
+pub fn private_parent_dir() -> PathBuf {
+    std::env::temp_dir().join(PRIVATE_PARENT)
+}
 
 /// A run's folder. Removed on drop.
 #[derive(Debug)]
@@ -25,6 +36,12 @@ impl Workspace {
         Self::create_in(&std::env::temp_dir(), PREFIX)
     }
 
+    /// [0.6.5 E3.3] Makes a per-run temporary folder (`harness-tmp-<random>`) under the
+    /// system temporary folder, removed on drop.
+    pub fn create_temp() -> io::Result<Self> {
+        Self::create_in(&std::env::temp_dir(), TMP_PREFIX)
+    }
+
     /// Makes a new, empty folder named `<prefix><random>` in `parent`.
     fn create_in(parent: &Path, prefix: &str) -> io::Result<Self> {
         std::fs::create_dir_all(parent)?;
@@ -35,10 +52,10 @@ impl Workspace {
         Ok(Self { path })
     }
 
-    /// A second folder next to the workspaces, for what the run's model must not see
+    /// A second folder under [`private_parent_dir`], for what the run's model must not see
     /// (verification files). Removed on drop like a workspace.
     pub fn create_private() -> io::Result<Self> {
-        Self::create_in(&std::env::temp_dir(), "harness-verify-")
+        Self::create_in(&private_parent_dir(), "harness-verify-")
     }
 
     /// The folder's real path.
@@ -189,23 +206,27 @@ fn make_writable(dir: &Path) {
 pub const LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Removes the folders of earlier runs that ended with the app (a crash, a forced quit):
-/// only real folders, not links, directly in the system's temporary folder, named exactly
-/// `harness-run-<32 hex digits>` or `harness-verify-<32 hex digits>`, and older than
+/// only real folders, not links, directly in the system's temporary folder or in
+/// [`private_parent_dir`], named exactly `harness-run-<32 hex digits>`,
+/// `harness-tmp-<32 hex digits>` or `harness-verify-<32 hex digits>`, and older than
 /// [`LEFTOVER_AGE`] (so a run in progress elsewhere, such as a test, is never touched).
 /// Returns how many were removed.
 pub fn remove_leftovers() -> usize {
     remove_leftovers_in(&std::env::temp_dir(), LEFTOVER_AGE)
+        + remove_leftovers_in(&private_parent_dir(), LEFTOVER_AGE)
 }
 
 fn ours(name: &str) -> bool {
-    [PREFIX, "harness-verify-"].iter().any(|prefix| {
-        name.strip_prefix(prefix).is_some_and(|rest| {
-            rest.len() == 32
-                && rest
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    [PREFIX, TMP_PREFIX, "harness-verify-"]
+        .iter()
+        .any(|prefix| {
+            name.strip_prefix(prefix).is_some_and(|rest| {
+                rest.len() == 32
+                    && rest
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
         })
-    })
 }
 
 fn remove_leftovers_in(parent: &Path, age: std::time::Duration) -> usize {
@@ -414,5 +435,41 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), ws.path().join("link")).unwrap();
         drop(ws);
         assert_eq!(outside.read("keep.txt").as_deref(), Some("keep"));
+    }
+
+    #[test]
+    fn temporary_run_folders_are_swept_like_run_folders() {
+        let parent = Workspace::create_private().unwrap();
+        let hex = "0123456789abcdef0123456789abcdef";
+        let name = format!("{TMP_PREFIX}{hex}");
+        std::fs::create_dir(parent.path().join(&name)).unwrap();
+        assert_eq!(remove_leftovers_in(parent.path(), LEFTOVER_AGE), 0);
+        assert_eq!(
+            remove_leftovers_in(parent.path(), std::time::Duration::ZERO),
+            1
+        );
+        assert!(!parent.path().join(&name).exists());
+    }
+
+    #[test]
+    fn leftovers_in_the_private_folder_are_removed() {
+        let private = Workspace::create_private().unwrap();
+        assert!(
+            private.path().starts_with(
+                dunce::canonicalize(private_parent_dir()).unwrap_or_else(|_| private_parent_dir())
+            ),
+            "private workspace should sit under private_parent_dir: {:?}",
+            private.path()
+        );
+        let parent = Workspace::create().unwrap();
+        let hex = "abcdef0123456789abcdef0123456789";
+        let stale = parent.path().join(format!("harness-verify-{hex}"));
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::write(stale.join("check.py"), "x").unwrap();
+        assert_eq!(
+            remove_leftovers_in(parent.path(), std::time::Duration::ZERO),
+            1
+        );
+        assert!(!stale.exists());
     }
 }

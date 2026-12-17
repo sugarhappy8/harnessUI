@@ -2,6 +2,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Tooltip } from "radix-ui";
+import { RadioField } from "./RadioField";
 import { SelectField } from "./SelectField";
 import { SwitchField } from "./SwitchField";
 import { SliderField } from "./SliderField";
@@ -76,6 +77,22 @@ describe("shared controls", () => {
     expect(screen.getByText("Advanced")).toBeTruthy();
     fireEvent.click(screen.getByRole("option", { name: "Voice" }));
     expect(onChange).toHaveBeenCalledWith("voice");
+  });
+
+  it("caps SelectField popup height to the viewport and scrolls long option lists", () => {
+    render(
+      <SelectField
+        label="Long list"
+        value={"o1" as string}
+        options={Array.from({ length: 24 }, (_, i) => ({ value: `o${i + 1}`, label: `Option ${i + 1}` }))}
+        onChange={() => undefined}
+      />,
+    );
+    const box = screen.getByRole("combobox", { name: "Long list" });
+    fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    const listbox = screen.getByRole("listbox");
+    expect(listbox.className).toContain("max-h-[min(24rem,var(--radix-select-content-available-height))]");
+    expect(listbox.querySelector("[data-radix-select-viewport]")?.className).toContain("overflow-y-auto");
   });
 
   it("SwitchField has role switch with aria-checked, and toggles on click and Space", () => {
@@ -298,6 +315,57 @@ describe("shared controls", () => {
     // At rest, nothing forced colors would draw.
     const atRest = FOCUS_RING.split(" ").filter((c) => !c.includes(":"));
     for (const cls of atRest) expect(rule(`.${cls}`)).not.toContain("forced-colors");
+  });
+
+  it("RadioField shows each choice with its sentence and changes on click", () => {
+    const onChange = vi.fn();
+    render(
+      <RadioField
+        label="Where voice runs"
+        value="auto"
+        options={[
+          { value: "auto", label: "Automatic", description: "Uses the graphics card when it fits." },
+          { value: "processor", label: "Processor only", description: "Leaves the graphics card free." },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const group = screen.getByRole("radiogroup", { name: "Where voice runs" });
+    expect(within(group).getByText("Uses the graphics card when it fits.")).toBeTruthy();
+    expect(within(group).getByText("Leaves the graphics card free.")).toBeTruthy();
+    const auto = within(group).getByRole("radio", { name: /Automatic/ });
+    const cpu = within(group).getByRole("radio", { name: /Processor only/ });
+    expect(auto.getAttribute("aria-checked")).toBe("true");
+    expect(cpu.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(cpu);
+    expect(onChange).toHaveBeenCalledWith("processor");
+  });
+
+  it("RadioField moves with the arrow keys", async () => {
+    function Host() {
+      const [val, setVal] = useState<"a" | "b">("a");
+      return (
+        <RadioField
+          label="Choice"
+          value={val}
+          options={[
+            { value: "a", label: "First", description: "First choice." },
+            { value: "b", label: "Second", description: "Second choice." },
+          ]}
+          onChange={setVal}
+        />
+      );
+    }
+    render(<Host />);
+    const first = screen.getByRole("radio", { name: /First/ });
+    const second = screen.getByRole("radio", { name: /Second/ });
+    await act(async () => {
+      first.focus();
+      fireEvent.keyDown(first, { key: "ArrowDown" });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(second);
+    expect(second.getAttribute("aria-checked")).toBe("true");
   });
 });
 

@@ -71,8 +71,8 @@ impl Clock for FakeClock {
     }
 }
 
-/// Every pairing refusal defined in connect-p1.md 3.3.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Every pairing refusal defined in connect-p1.md 3.3 and connect-later.md 3.4 (CN2.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairRefusal {
     Expired,
     Wrong,
@@ -84,12 +84,14 @@ pub enum PairRefusal {
     NotGenuine,
     Unreachable,
     NewerCode,
+    /// The QR/pasted code carries a relay URL that differs from this computer's relay setting.
+    RelayNeeded(String),
 }
 
 impl PairRefusal {
     /// Wire reason sent in `PairRefused { reason }`.
     #[must_use]
-    pub const fn wire_reason(self) -> &'static str {
+    pub fn wire_reason(&self) -> &'static str {
         match self {
             Self::Expired => "expired",
             Self::Wrong => "wrong",
@@ -101,6 +103,7 @@ impl PairRefusal {
             Self::NotGenuine => "not_genuine",
             Self::Unreachable => "unreachable",
             Self::NewerCode => "newer_code",
+            Self::RelayNeeded(_) => "relay_needed",
         }
     }
 
@@ -121,9 +124,9 @@ impl PairRefusal {
         }
     }
 
-    /// CamelCase reason code sent to the webview in `PairResultDto.reason`.
+    /// Reason code sent to the webview in `PairResultDto.reason`.
     #[must_use]
-    pub const fn dto_reason(self) -> &'static str {
+    pub fn dto_reason(&self) -> &'static str {
         match self {
             Self::Expired => "expired",
             Self::Wrong => "wrong",
@@ -135,6 +138,7 @@ impl PairRefusal {
             Self::NotGenuine => "notGenuine",
             Self::Unreachable => "unreachable",
             Self::NewerCode => "newerCode",
+            Self::RelayNeeded(_) => "relay_needed",
         }
     }
 }
@@ -268,6 +272,20 @@ impl PairWindowManager {
         addrs: Vec<SocketAddr>,
         allow_loopback: bool,
     ) -> Result<OpenedPairWindow, PairRefusal> {
+        self.open_with_relay(host_id, host_name, port, addrs, allow_loopback, None)
+    }
+
+    /// Same as [`Self::open`], embedding the host's configured `relay` URL in the QR payload when
+    /// Use from anywhere is switched on (CN2.2).
+    pub fn open_with_relay(
+        &self,
+        host_id: DeviceId,
+        host_name: &str,
+        port: u16,
+        addrs: Vec<SocketAddr>,
+        allow_loopback: bool,
+        relay: Option<String>,
+    ) -> Result<OpenedPairWindow, PairRefusal> {
         let now = self.clock.now_unix_secs();
         let mut guard = self.state.lock().expect("window mutex poisoned");
         let hour_ago = now.saturating_sub(3600);
@@ -290,9 +308,15 @@ impl PairWindowManager {
         let expires_u32 = u32::try_from(expires_at).unwrap_or(u32::MAX);
 
         let payload = if allow_loopback {
-            QrPayload::new_with_loopback(host_id, secret, expires_u32, addrs.clone())
+            QrPayload::new_with_loopback_and_relay(
+                host_id,
+                secret,
+                expires_u32,
+                addrs.clone(),
+                relay,
+            )
         } else {
-            QrPayload::new(host_id, secret, expires_u32, addrs.clone())
+            QrPayload::new_with_relay(host_id, secret, expires_u32, addrs.clone(), relay)
         };
         let qr_text = payload.encode();
         let qr = encode_qr(&qr_text).map_err(|_| PairRefusal::Expired)?;
@@ -465,7 +489,27 @@ pub fn validate_qr_before_dial(
     now_unix_secs: u64,
     max_skew_secs: u64,
 ) -> Result<QrPayload, PairRefusal> {
-    let payload = match QrPayload::decode(text) {
+    validate_qr_before_dial_inner(text, now_unix_secs, max_skew_secs, false)
+}
+
+fn validate_qr_before_dial_inner(
+    text: &str,
+    now_unix_secs: u64,
+    max_skew_secs: u64,
+    allow_test_relay: bool,
+) -> Result<QrPayload, PairRefusal> {
+    #[cfg(test)]
+    let decoded = if allow_test_relay {
+        QrPayload::decode_allowing_test_relay(text)
+    } else {
+        QrPayload::decode(text)
+    };
+    #[cfg(not(test))]
+    let decoded = {
+        let _ = allow_test_relay;
+        QrPayload::decode(text)
+    };
+    let payload = match decoded {
         Ok(p) => p,
         Err(PayloadError::NewerVersion(_)) => return Err(PairRefusal::NewerCode),
         Err(_) => return Err(PairRefusal::Wrong),
@@ -515,7 +559,7 @@ pub async fn handle_host_pair_qr(
     let (window_id, secret) = match windows.check_qr_and_reserve(&candidate_secret) {
         Ok(pair) => pair,
         Err(refusal) => {
-            send_refusal(&conn, &mut send, refusal).await;
+            send_refusal(&conn, &mut send, &refusal).await;
             return Err(refusal);
         }
     };
@@ -561,7 +605,7 @@ pub async fn handle_host_pair_qr(
             })
         }
         Err(refusal) => {
-            send_refusal(&conn, &mut send, refusal).await;
+            send_refusal(&conn, &mut send, &refusal).await;
             Err(refusal)
         }
     }
@@ -602,7 +646,7 @@ pub async fn handle_host_pair_code(
     let (window_id, code) = match windows.peek_code_for_spake() {
         Ok(v) => v,
         Err(refusal) => {
-            send_refusal(&conn, &mut send, refusal).await;
+            send_refusal(&conn, &mut send, &refusal).await;
             return Err(refusal);
         }
     };
@@ -623,7 +667,7 @@ pub async fn handle_host_pair_code(
         Ok(k) => k,
         Err(_) => {
             let refusal = windows.record_wrong_try(window_id);
-            send_refusal(&conn, &mut send, refusal).await;
+            send_refusal(&conn, &mut send, &refusal).await;
             return Err(refusal);
         }
     };
@@ -655,12 +699,12 @@ pub async fn handle_host_pair_code(
         &guest_mac,
     ) {
         let refusal = windows.record_wrong_try(window_id);
-        send_refusal(&conn, &mut send, refusal).await;
+        send_refusal(&conn, &mut send, &refusal).await;
         return Err(refusal);
     }
 
     if let Err(refusal) = windows.reserve_after_spake(window_id) {
-        send_refusal(&conn, &mut send, refusal).await;
+        send_refusal(&conn, &mut send, &refusal).await;
         return Err(refusal);
     }
 
@@ -725,7 +769,7 @@ pub async fn handle_host_pair_code(
             })
         }
         Err(refusal) => {
-            send_refusal(&conn, &mut send, refusal).await;
+            send_refusal(&conn, &mut send, &refusal).await;
             Err(refusal)
         }
     }
@@ -734,7 +778,7 @@ pub async fn handle_host_pair_code(
 async fn send_refusal(
     conn: &Connection,
     send: &mut iroh::endpoint::SendStream,
-    refusal: PairRefusal,
+    refusal: &PairRefusal,
 ) {
     let _ = write_frame(
         send,
@@ -763,7 +807,7 @@ async fn await_host_decision(
 
 // ---- Guest-side protocol runners ------------------------------------------------------------
 
-/// Runs the guest side of QR pairing over an iroh `Endpoint`.
+/// Runs the guest side of QR pairing over an iroh `Endpoint` (relay off).
 #[allow(clippy::too_many_arguments)]
 pub async fn guest_pair_with_qr(
     endpoint: &Endpoint,
@@ -775,20 +819,124 @@ pub async fn guest_pair_with_qr(
     limits: PairLimits,
     on_check_code: impl FnOnce(CheckCode),
 ) -> Result<PairOutcome, PairRefusal> {
-    let payload = validate_qr_before_dial(
+    guest_pair_with_qr_with_relay(
+        endpoint,
+        guest_id,
+        guest_name,
+        app_version,
+        qr_text,
+        None,
+        clock,
+        limits,
+        on_check_code,
+    )
+    .await
+}
+
+/// Runs the guest side of QR or pasted-code pairing with an optional configured `our_relay`.
+///
+/// If the QR payload embeds a relay URL that does not match `our_relay`, returns
+/// `Err(PairRefusal::RelayNeeded(code_relay))` *without* dialling so the UI asks the user first
+/// (CN2.2).
+#[allow(clippy::too_many_arguments)]
+pub async fn guest_pair_with_qr_with_relay(
+    endpoint: &Endpoint,
+    guest_id: DeviceId,
+    guest_name: &str,
+    app_version: &str,
+    qr_text: &str,
+    our_relay: Option<&iroh::RelayUrl>,
+    clock: &dyn Clock,
+    limits: PairLimits,
+    on_check_code: impl FnOnce(CheckCode),
+) -> Result<PairOutcome, PairRefusal> {
+    guest_pair_with_qr_inner(
+        endpoint,
+        guest_id,
+        guest_name,
+        app_version,
+        qr_text,
+        our_relay,
+        clock,
+        limits,
+        false,
+        on_check_code,
+    )
+    .await
+}
+
+/// Test-only variant allowing loopback relay URLs from `iroh::test_utils::run_relay_server()`.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub async fn guest_pair_with_qr_test_relay(
+    endpoint: &Endpoint,
+    guest_id: DeviceId,
+    guest_name: &str,
+    app_version: &str,
+    qr_text: &str,
+    our_relay: Option<&iroh::RelayUrl>,
+    clock: &dyn Clock,
+    limits: PairLimits,
+    on_check_code: impl FnOnce(CheckCode),
+) -> Result<PairOutcome, PairRefusal> {
+    guest_pair_with_qr_inner(
+        endpoint,
+        guest_id,
+        guest_name,
+        app_version,
+        qr_text,
+        our_relay,
+        clock,
+        limits,
+        true,
+        on_check_code,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn guest_pair_with_qr_inner(
+    endpoint: &Endpoint,
+    guest_id: DeviceId,
+    guest_name: &str,
+    app_version: &str,
+    qr_text: &str,
+    our_relay: Option<&iroh::RelayUrl>,
+    clock: &dyn Clock,
+    limits: PairLimits,
+    allow_test_relay: bool,
+    on_check_code: impl FnOnce(CheckCode),
+) -> Result<PairOutcome, PairRefusal> {
+    let payload = validate_qr_before_dial_inner(
         qr_text,
         clock.now_unix_secs(),
         limits.qr_max_clock_skew_secs,
+        allow_test_relay,
     )?;
-    let addr = EndpointAddr {
-        id: payload.host_id.to_endpoint_id(),
-        addrs: payload
-            .addrs
-            .iter()
-            .copied()
-            .map(TransportAddr::Ip)
-            .collect(),
-    };
+
+    let mut addrs: std::collections::BTreeSet<TransportAddr> = payload
+        .addrs
+        .iter()
+        .copied()
+        .map(TransportAddr::Ip)
+        .collect();
+
+    if let Some(code_relay) = payload.relay.as_deref() {
+        let Some(allowed) =
+            our_relay.filter(|u| crate::relay::relay_urls_match(u.as_str(), code_relay))
+        else {
+            return Err(PairRefusal::RelayNeeded(code_relay.to_owned()));
+        };
+        addrs.insert(TransportAddr::Relay(allowed.clone()));
+    }
+
+    let addr = crate::relay::strip_foreign_relays(
+        EndpointAddr {
+            id: payload.host_id.to_endpoint_id(),
+            addrs,
+        },
+        our_relay,
+    );
     let conn = tokio::time::timeout(limits.dial_timeout, endpoint.connect(addr, ALPN_PAIR_QR))
         .await
         .map_err(|_| PairRefusal::Unreachable)?

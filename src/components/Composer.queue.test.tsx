@@ -45,7 +45,7 @@ describe("Send while the model loads", () => {
     expect(box().placeholder).toBe(LOADING);
     type("Hello");
     expect(send().disabled).toBe(false);
-    expect(send().title).toBe(COMPOSER_WORDS.queuedSendTitle);
+    expect(send().getAttribute("data-tip")).toBe(COMPOSER_WORDS.queuedSendTitle);
     fireEvent.click(send());
     expect(onSend).not.toHaveBeenCalled();
     expect(queuedLine()?.textContent).toBe(COMPOSER_WORDS.queued);
@@ -155,7 +155,7 @@ describe("Send while the model loads", () => {
   it("with no hold, Send behaves as before", async () => {
     render(ui());
     type("Hello");
-    expect(send().title).toBe("Send (Enter)");
+    expect(send().getAttribute("data-tip")).toBe("Send (Enter)");
     await act(async () => {
       fireEvent.click(send());
     });
