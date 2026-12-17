@@ -2244,6 +2244,36 @@ mod confinement_tests {
         })
     }
 
+    fn runnable_confined_server(
+        confinement: TerminalConfinement,
+        check: ConfinementCheck,
+        home: &std::path::Path,
+    ) -> TerminalServer {
+        let mut base: BTreeMap<String, String> = std::env::vars()
+            .filter(|(k, _)| {
+                [
+                    "PATH",
+                    "SYSTEMROOT",
+                    "WINDIR",
+                    "COMSPEC",
+                    "PATHEXT",
+                    "TEMP",
+                    "TMP",
+                    "USERPROFILE",
+                ]
+                .contains(&k.to_uppercase().as_str())
+            })
+            .collect();
+        base.insert("HOME".into(), home.display().to_string());
+        TerminalServer::new(TerminalConfig {
+            shell: TerminalShell::platform_default(),
+            base_env: base,
+            pass_through: vec![],
+            confinement,
+            confinement_check: check,
+        })
+    }
+
     fn chat_ctx(root: &std::path::Path) -> ChatContext {
         ChatContext {
             chat_id: 1,
@@ -2321,7 +2351,7 @@ mod confinement_tests {
     async fn systems_without_confinement_run_as_before() {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
-        let s = confined_server(
+        let s = runnable_confined_server(
             TerminalConfinement::Chat,
             ConfinementCheck::NotOnThisSystem,
             &root,
@@ -2353,7 +2383,7 @@ mod confinement_tests {
     async fn unconfined_switch_runs_the_command_as_before() {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
-        let s = confined_server(
+        let s = runnable_confined_server(
             TerminalConfinement::Off,
             ConfinementCheck::SelfTestFailed,
             &root,
@@ -2556,17 +2586,30 @@ mod confinement_tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_confined_command_cannot_write_outside_the_project() {
-        let dir = tempfile::tempdir().unwrap();
+        // Chat confinement intentionally allows writes to std::env::temp_dir() and /private/tmp,
+        // so place the scratch workspace under $HOME rather than $TMPDIR to test writing outside
+        // the approved project folder.
+        let real_home = std::env::var_os("HOME").map(PathBuf::from).expect("HOME");
+        let dir = tempfile::Builder::new()
+            .prefix("harnessui-confine-test-")
+            .tempdir_in(&real_home)
+            .unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
+        let fake_home = root.join("home");
         let project = root.join("proj");
         let outside = root.join("outside");
         let app_data = project.join("app-data");
         let skills = project.join("skills");
+        std::fs::create_dir_all(&fake_home).unwrap();
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(&app_data).unwrap();
         std::fs::create_dir_all(&skills).unwrap();
-        let s = confined_server(TerminalConfinement::Chat, ConfinementCheck::System, &root);
+        let s = confined_server(
+            TerminalConfinement::Chat,
+            ConfinementCheck::System,
+            &fake_home,
+        );
         let mut c = chat_ctx(&project);
         c.forbidden_folders = vec![app_data.display().to_string()];
         c.skill_roots = vec![skills.display().to_string()];

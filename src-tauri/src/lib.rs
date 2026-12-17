@@ -1245,6 +1245,10 @@ fn create_windows(
             builder = builder.proxy_url(webview_net::proxy_url_for(port));
         }
         let window = builder.build()?;
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        if let Some(port) = proxy_port {
+            webview_net::allow_linux_dev_loopback(&window, port);
+        }
         if config.label == MAIN_WINDOW {
             #[cfg(target_os = "macos")]
             webview_net::macos::seal_main_window(&window, webview_net, macos_proxy_ok);

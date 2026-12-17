@@ -168,6 +168,26 @@ pub fn proxy_url_for(port: u16) -> url::Url {
     url::Url::parse(&format!("http://127.0.0.1:{port}")).expect("loopback proxy url is valid")
 }
 
+/// [0.6.5 E5.3] Debug-only Linux fix: `wry` sets `WebKitNetworkProxySettings` with an empty
+/// `ignore_hosts` list, which causes WebKitGTK to route `devUrl` (`http://localhost:1420`)
+/// through our refusing proxy. In debug builds only, keep the custom refusing proxy for every
+/// external host while letting `localhost` and `127.0.0.1` reach the local Vite dev server.
+/// Release builds load from the in-process `tauri://` protocol and never call this.
+#[cfg(all(target_os = "linux", debug_assertions))]
+pub fn allow_linux_dev_loopback(window: &tauri::WebviewWindow, port: u16) {
+    use webkit2gtk::{NetworkProxyMode, NetworkProxySettings, WebViewExt, WebsiteDataManagerExt};
+    let proxy_uri = format!("http://127.0.0.1:{port}");
+    let _ = window.with_webview(move |wv| {
+        let view = wv.inner();
+        if let Some(mgr) = view.website_data_manager() {
+            let mut settings =
+                NetworkProxySettings::new(Some(proxy_uri.as_str()), &["localhost", "127.0.0.1"]);
+            mgr.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
+            view.reload_bypass_cache();
+        }
+    });
+}
+
 /// [0.6.5 E5.5] Returns whether artifact preview scripts are sealed from the network.
 #[tauri::command]
 pub fn preview_network_status(

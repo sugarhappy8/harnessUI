@@ -102,7 +102,7 @@ impl Queue {
         });
 
         let worker_queue = queue.clone();
-        tokio::spawn(async move {
+        let fut = async move {
             worker_loop(
                 worker_queue,
                 store,
@@ -113,7 +113,12 @@ impl Queue {
                 with_timers,
             )
             .await;
-        });
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(fut);
+        } else {
+            tauri::async_runtime::spawn(fut);
+        }
 
         queue
     }
@@ -890,5 +895,22 @@ mod tests {
         assert_eq!(lib.model_id.as_deref(), Some("m1"));
         let counts = store.library_counts(DEFAULT_LIBRARY_ID).await.unwrap();
         assert_eq!(counts.passages, 1);
+    }
+
+    #[test]
+    fn start_succeeds_outside_a_tokio_runtime() {
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        let store = store::Store::open_in_memory().unwrap();
+        let reader = Arc::new(FakeReader {
+            text: String::new(),
+        });
+        let embedder = Arc::new(HalvingEmbedder {
+            max_len: 1000,
+            calls: AtomicUsize::new(0),
+        });
+        let gens = Arc::new(Generations::new());
+        let busy = Arc::new(BusyCounter::default());
+        let queue = Queue::start(store, reader, embedder, gens, busy, Arc::new(|_| {}), false);
+        queue.shutdown();
     }
 }

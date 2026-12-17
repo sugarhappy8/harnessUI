@@ -77,15 +77,16 @@ pub fn check_folder_rules(
     if is_broad {
         return Err(FolderRefusal::Broad);
     }
+    let cand = dunce::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
     for f in forbidden {
         let fc = dunce::canonicalize(f).unwrap_or_else(|_| f.clone());
-        if crate::permissions::overlaps(candidate, &fc) {
+        if crate::permissions::overlaps(&cand, &fc) {
             return Err(FolderRefusal::Own);
         }
     }
     for ex in existing_in_library {
         let ec = dunce::canonicalize(ex).unwrap_or_else(|_| ex.clone());
-        if crate::permissions::overlaps(candidate, &ec) {
+        if crate::permissions::overlaps(&cand, &ec) {
             return Err(FolderRefusal::Overlap);
         }
     }

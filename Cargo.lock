@@ -281,6 +281,7 @@ dependencies = [
  "usage",
  "uuid",
  "voice",
+ "webkit2gtk",
  "windows 0.62.2",
  "zeroize",
  "zip",

@@ -119,3 +119,8 @@ workspace = true
 objc2 = { workspace = true }
 # [0.6.5 E5.4] Runtime lookup of macOS 14 Network.framework proxy helpers via dlsym(RTLD_DEFAULT).
 libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# [0.6.5 E5.3] Debug builds only: bypass localhost/127.0.0.1 on WebKitGTK's custom refusing proxy
+# so the local Vite devUrl (http://localhost:1420) still loads during Linux E2E runs.
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
