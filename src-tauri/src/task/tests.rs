@@ -1266,3 +1266,157 @@ async fn the_task_is_written_tracked_corrected_and_resumed() {
     );
     assert!(note::cost(&format!("[App note] {note}")) <= note::NOTE_TOKENS);
 }
+
+#[tokio::test]
+async fn the_note_is_stored_with_its_message() {
+    let (store, chat) = store_with_chat().await;
+    store
+        .change_task(ChatId(chat), |slot| *slot = Some(written_task()))
+        .await
+        .expect("seed");
+    let user_msg = store
+        .insert_message(store::NewMessage {
+            chat_id: ChatId(chat),
+            parent_id: None,
+            role: store::Role::User,
+            content: serde_json::json!([{ "type": "text", "text": "Continue" }]),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: None,
+            search_text: "Continue".into(),
+        })
+        .await
+        .expect("insert user msg");
+
+    let memory = cold();
+    let (written, _) = store_turn_note(&store, &memory, chat, user_msg, None).await;
+    let written = written.expect("note written");
+    let loaded = store
+        .get_message(user_msg)
+        .await
+        .expect("get")
+        .expect("exists");
+    assert_eq!(
+        stored_app_note(&loaded.content).as_deref(),
+        Some(written.as_str())
+    );
+    assert_eq!(
+        loaded.search_text, "Continue",
+        "search_text stays untouched"
+    );
+}
+
+#[tokio::test]
+async fn a_later_request_sends_the_stored_note_unchanged() {
+    let (store, chat) = store_with_chat().await;
+    store
+        .change_task(ChatId(chat), |slot| *slot = Some(written_task()))
+        .await
+        .expect("seed");
+    let u1 = store
+        .insert_message(store::NewMessage {
+            chat_id: ChatId(chat),
+            parent_id: None,
+            role: store::Role::User,
+            content: serde_json::json!([{ "type": "text", "text": "Turn 1" }]),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: None,
+            search_text: "Turn 1".into(),
+        })
+        .await
+        .expect("u1");
+
+    let memory = cold();
+    let (first_note, _) = store_turn_note(&store, &memory, chat, u1, None).await;
+    let first_note = first_note.expect("first note");
+
+    // Task changes later, and a second turn runs.
+    let a1 = store
+        .insert_message(store::NewMessage {
+            chat_id: ChatId(chat),
+            parent_id: Some(u1),
+            role: store::Role::Assistant,
+            content: serde_json::json!([{ "type": "text", "text": "Done step 1" }]),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: None,
+            search_text: "Done step 1".into(),
+        })
+        .await
+        .expect("a1");
+    let u2 = store
+        .insert_message(store::NewMessage {
+            chat_id: ChatId(chat),
+            parent_id: Some(a1),
+            role: store::Role::User,
+            content: serde_json::json!([{ "type": "text", "text": "Turn 2" }]),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: None,
+            search_text: "Turn 2".into(),
+        })
+        .await
+        .expect("u2");
+
+    // Second turn without user edit adds no note; message 1 still holds its original stored note.
+    let (second_note, _) = store_turn_note(&store, &memory, chat, u2, None).await;
+    assert_eq!(second_note, None);
+    let path = store.current_path(ChatId(chat)).await.expect("path");
+    assert_eq!(
+        stored_app_note(&path[0].content).as_deref(),
+        Some(first_note.as_str())
+    );
+    assert_eq!(stored_app_note(&path[2].content), None);
+}
+
+#[tokio::test]
+async fn a_message_never_gets_a_second_note() {
+    let (store, chat) = store_with_chat().await;
+    store
+        .change_task(ChatId(chat), |slot| *slot = Some(written_task()))
+        .await
+        .expect("seed");
+    let u1 = store
+        .insert_message(store::NewMessage {
+            chat_id: ChatId(chat),
+            parent_id: None,
+            role: store::Role::User,
+            content: serde_json::json!([{ "type": "text", "text": "First" }]),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: None,
+            search_text: "First".into(),
+        })
+        .await
+        .expect("u1");
+
+    let (first, _) = store_turn_note(&store, &cold(), chat, u1, None).await;
+    assert!(first.is_some());
+
+    // Retrying (e.g. regenerate or retry after crash) even with a cold memory or user edits
+    // never appends a second appNote part to the same message.
+    user_edit(
+        &store,
+        chat,
+        edits::UserEdit {
+            goal: Some("Changed goal".into()),
+            ..Default::default()
+        },
+        99,
+    )
+    .await
+    .expect("edit");
+    let (second, _) = store_turn_note(&store, &cold(), chat, u1, None).await;
+    assert_eq!(second, None);
+
+    let loaded = store.get_message(u1).await.expect("get").expect("exists");
+    let app_note_count = loaded
+        .content
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p.get("type").and_then(Value::as_str) == Some(APP_NOTE_PART_TYPE))
+        .count();
+    assert_eq!(app_note_count, 1);
+}

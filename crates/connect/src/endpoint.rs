@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::{
-    AfterHandshakeOutcome, BindOpts, Connection, EndpointHooks, IdleTimeout, QuicTransportConfig,
-    Side, VarInt, WeakConnectionHandle, presets,
+    AfterHandshakeOutcome, BeforeConnectOutcome, BindOpts, Connection, EndpointHooks, IdleTimeout,
+    QuicTransportConfig, Side, VarInt, WeakConnectionHandle, presets,
 };
-use iroh::{Endpoint, RelayMode};
+use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, TransportAddr};
 use thiserror::Error;
 
 use crate::discovery::BlindedLookup;
@@ -21,6 +21,7 @@ use crate::limits::{
     ALPN_LINK, ALPN_PAIR_CODE, ALPN_PAIR_QR, CLOSE_CODE_FORBIDDEN, LinkTimes, MAX_BI_STREAMS,
     UNKNOWN_PEER_REFUSALS_PER_SEC,
 };
+use crate::relay::relay_urls_match;
 
 #[derive(Debug, Error)]
 pub enum EndpointBuildError {
@@ -56,8 +57,10 @@ impl Default for UnknownRefusalWindow {
     }
 }
 
-/// After-handshake gatekeeper installed via `Endpoint::builder().hooks(...)`.
+/// After-handshake & before-connect gatekeeper installed via `Endpoint::builder().hooks(...)`.
 ///
+/// - Rejects any outgoing dial in `before_connect` that tries to route via a relay not matching
+///   the user's configured `allowed_relay` (CN2.1).
 /// - Admits `ALPN_LINK` only for devices currently in `allowed_peers` (`canUseMine = true`).
 /// - Admits `ALPN_PAIR_QR` and `ALPN_PAIR_CODE` only while a pairing window is open.
 /// - Tracks weak handles to active incoming link connections so removing a device or flipping
@@ -72,6 +75,7 @@ pub struct Gatekeeper {
 struct GatekeeperInner {
     allowed_peers: RwLock<HashSet<DeviceId>>,
     known_peers: RwLock<HashSet<DeviceId>>,
+    allowed_relay: RwLock<Option<RelayUrl>>,
     pairing_open: AtomicBool,
     active_links: Mutex<HashMap<DeviceId, Vec<WeakConnectionHandle>>>,
     unknown_refusals_total: AtomicU64,
@@ -92,12 +96,20 @@ impl Gatekeeper {
             inner: Arc::new(GatekeeperInner {
                 allowed_peers: RwLock::new(HashSet::new()),
                 known_peers: RwLock::new(HashSet::new()),
+                allowed_relay: RwLock::new(None),
                 pairing_open: AtomicBool::new(false),
                 active_links: Mutex::new(HashMap::new()),
                 unknown_refusals_total: AtomicU64::new(0),
                 unknown_dropped_silent: AtomicU64::new(0),
                 refusal_window: Mutex::new(UnknownRefusalWindow::default()),
             }),
+        }
+    }
+
+    /// Sets the sole relay URL this endpoint is permitted to dial through (`None` when relay is off).
+    pub fn set_allowed_relay(&self, relay: Option<RelayUrl>) {
+        if let Ok(mut guard) = self.inner.allowed_relay.write() {
+            *guard = relay;
         }
     }
 
@@ -253,6 +265,26 @@ impl Gatekeeper {
 }
 
 impl EndpointHooks for Gatekeeper {
+    async fn before_connect(
+        &self,
+        remote_addr: &EndpointAddr,
+        _alpn: &[u8],
+    ) -> BeforeConnectOutcome {
+        let allowed = self.inner.allowed_relay.read().ok().and_then(|g| g.clone());
+        for ta in &remote_addr.addrs {
+            if let TransportAddr::Relay(url) = ta {
+                let matches = allowed
+                    .as_ref()
+                    .is_some_and(|ok| relay_urls_match(url.as_str(), ok.as_str()));
+                if !matches {
+                    tracing::debug!("refused outgoing dial through unconfigured relay");
+                    return BeforeConnectOutcome::Reject;
+                }
+            }
+        }
+        BeforeConnectOutcome::Accept
+    }
+
     async fn after_handshake(&self, conn: &Connection) -> AfterHandshakeOutcome {
         // Outgoing connections already authenticate the expected EndpointId via TLS.
         if conn.side() == Side::Client {
@@ -315,10 +347,7 @@ impl EndpointHooks for Gatekeeper {
     }
 }
 
-/// Builds a Phase-1 Connect `iroh::Endpoint` using `presets::Minimal` (ring only),
-/// `RelayMode::Disabled`, no relay transports, no n0 DNS publishing, the three Connect ALPNs,
-/// QUIC limits (4 bi streams, 30 s idle, 10 s keep-alive), `MemoryLookup`, `BlindedLookup`,
-/// and `Gatekeeper`.
+/// Builds a Connect `iroh::Endpoint` with `RelayMode::Disabled` (Phase 1 / relay off).
 pub async fn build_endpoint(
     key: &DeviceKey,
     bind: BindMode,
@@ -327,9 +356,34 @@ pub async fn build_endpoint(
     gatekeeper: Gatekeeper,
     times: LinkTimes,
 ) -> Result<Endpoint, EndpointBuildError> {
-    build_endpoint_with_alpns(
+    build_endpoint_with_relay(
         key,
         bind,
+        RelayMode::Disabled,
+        memory_lookup,
+        blinded_lookup,
+        gatekeeper,
+        times,
+    )
+    .await
+}
+
+/// Builds a Connect `iroh::Endpoint` with the user's chosen `relay_mode` (`Disabled` or a single-
+/// entry `Custom` relay map), keeping `presets::Minimal` (ring TLS only, no pkarr, no n0 DNS
+/// publishing, no portmapper).
+pub async fn build_endpoint_with_relay(
+    key: &DeviceKey,
+    bind: BindMode,
+    relay_mode: RelayMode,
+    memory_lookup: MemoryLookup,
+    blinded_lookup: BlindedLookup,
+    gatekeeper: Gatekeeper,
+    times: LinkTimes,
+) -> Result<Endpoint, EndpointBuildError> {
+    build_endpoint_inner(
+        key,
+        bind,
+        relay_mode,
         vec![
             ALPN_LINK.to_vec(),
             ALPN_PAIR_QR.to_vec(),
@@ -339,6 +393,7 @@ pub async fn build_endpoint(
         blinded_lookup,
         gatekeeper,
         times,
+        false,
     )
     .await
 }
@@ -353,6 +408,64 @@ pub async fn build_endpoint_with_alpns(
     gatekeeper: Gatekeeper,
     times: LinkTimes,
 ) -> Result<Endpoint, EndpointBuildError> {
+    build_endpoint_inner(
+        key,
+        bind,
+        RelayMode::Disabled,
+        alpns,
+        memory_lookup,
+        blinded_lookup,
+        gatekeeper,
+        times,
+        false,
+    )
+    .await
+}
+
+/// Test-only helper that configures a local self-signed `iroh::test_utils::run_relay_server()`
+/// with `CaTlsConfig::insecure_skip_verify()` so tests run completely offline without contacting
+/// any external host. Never compiled outside `cfg(test)`.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub async fn build_endpoint_for_test_relay(
+    key: &DeviceKey,
+    bind: BindMode,
+    relay_mode: RelayMode,
+    memory_lookup: MemoryLookup,
+    blinded_lookup: BlindedLookup,
+    gatekeeper: Gatekeeper,
+    times: LinkTimes,
+) -> Result<Endpoint, EndpointBuildError> {
+    build_endpoint_inner(
+        key,
+        bind,
+        relay_mode,
+        vec![
+            ALPN_LINK.to_vec(),
+            ALPN_PAIR_QR.to_vec(),
+            ALPN_PAIR_CODE.to_vec(),
+        ],
+        memory_lookup,
+        blinded_lookup,
+        gatekeeper,
+        times,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn build_endpoint_inner(
+    key: &DeviceKey,
+    bind: BindMode,
+    relay_mode: RelayMode,
+    alpns: Vec<Vec<u8>>,
+    memory_lookup: MemoryLookup,
+    blinded_lookup: BlindedLookup,
+    gatekeeper: Gatekeeper,
+    times: LinkTimes,
+    insecure_test_relay_tls: bool,
+) -> Result<Endpoint, EndpointBuildError> {
     let idle = IdleTimeout::try_from(times.quic_idle_timeout)
         .map_err(|e| EndpointBuildError::Transport(e.to_string()))?;
     let transport = QuicTransportConfig::builder()
@@ -362,16 +475,27 @@ pub async fn build_endpoint_with_alpns(
         .keep_alive_interval(times.quic_keep_alive)
         .build();
 
+    let relay_disabled = matches!(relay_mode, RelayMode::Disabled);
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key.to_iroh_secret_key())
-        .relay_mode(RelayMode::Disabled)
-        .clear_relay_transports()
+        .relay_mode(relay_mode)
         .clear_ip_transports()
         .alpns(alpns)
         .transport_config(transport)
         .hooks(gatekeeper)
         .address_lookup(memory_lookup)
         .address_lookup(blinded_lookup);
+
+    if relay_disabled {
+        builder = builder.clear_relay_transports();
+    }
+
+    #[cfg(test)]
+    if insecure_test_relay_tls {
+        builder = builder.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
+    }
+    #[cfg(not(test))]
+    let _ = insecure_test_relay_tls;
 
     match bind {
         BindMode::Loopback(port) => {

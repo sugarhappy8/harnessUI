@@ -38,6 +38,7 @@ import type {
   MentionCheck,
   MentionInput,
   MentionSearch,
+  MessagesAfter,
   DownloadGroup,
   FirstRunInfo,
   HardwareInfo,
@@ -101,6 +102,9 @@ export const countChats = () => invoke<number>("count_chats");
 export const createChat = (modelRef: string | null, projectId?: number | null) =>
   invoke<Chat>("create_chat", projectId === undefined ? { modelRef } : { modelRef, projectId });
 export const getChat = (chatId: number) => invoke<ChatDetail>("get_chat", { chatId });
+/** [0.6.5 D6.2] Fetches only the messages saved after `afterId` on the chat's current branch. */
+export const getMessagesAfter = (chatId: number, afterId: number) =>
+  invoke<MessagesAfter>("get_messages_after", { chatId, afterId });
 export const renameChat = (chatId: number, title: string) =>
   invoke<void>("rename_chat", { chatId, title });
 export const setChatPinned = (chatId: number, pinned: boolean) =>
@@ -246,6 +250,8 @@ export const getLocalModelSettings = () =>
   invoke<LocalModelSettings>("get_local_model_settings");
 export const setLocalModelSettings = (settings: LocalModelSettings) =>
   invoke<void>("set_local_model_settings", { settings });
+/** [0.6.5 D3.2] Resets the idle-unload timer while Talk or Model settings is open. */
+export const keepChatModelAwake = () => invoke<void>("keep_chat_model_awake");
 /**
  * The backend check. `whenIdle` (D3) is the answer to the question, as for Reload: its timed
  * generation replaces the loaded model. Resolves to null when it waited for the model to be
@@ -666,6 +672,12 @@ export const setConnectOptions = (options: {
   autoStopMinutes?: number;
   keepAwake?: boolean;
 }) => invoke<import("./types").ConnectStatus>("set_connect_options", options);
+export const setConnectRelay = (args: import("./types").ConnectRelayArgs) =>
+  invoke<import("./types").ConnectStatus>("set_connect_relay", {
+    kind: args.kind,
+    ...(args.region !== undefined ? { region: args.region } : {}),
+    ...(args.url !== undefined ? { url: args.url } : {}),
+  });
 export const connectPairOpen = () => invoke<import("./types").PairWindowDto>("connect_pair_open");
 export const connectPairCancel = () => invoke<void>("connect_pair_cancel");
 export const connectPairAnswer = (accept: boolean) => invoke<void>("connect_pair_answer", { accept });

@@ -1,16 +1,38 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AlertTriangle, Monitor, Plus, Trash2 } from "lucide-react";
-import type { ConnectBlockedReason, DeviceDto, ErrorInfo } from "../../lib/types";
+import { AlertTriangle, Check, Copy, Globe, Monitor, Plus, Trash2 } from "lucide-react";
+import type {
+  ConnectBlockedReason,
+  ConnectRelayDto,
+  ConnectRelayRegion,
+  DeviceDto,
+  ErrorInfo,
+} from "../../lib/types";
 import { CONNECT, isAppleComputer } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useConnect } from "../../store/connect";
 import { ErrorBanner } from "../ErrorBanner";
 import { PairDialog } from "../connect/PairDialog";
+import {
+  RELAY_URL_MAX,
+  currentRelayUrl,
+  formatShortDeviceId,
+  relayArgsFromUrl,
+  relayUrlsMatch,
+  validateOwnRelayUrl,
+} from "../connect/relayHelpers";
 import { SECONDARY_BUTTON } from "../studio/styles";
 
 const MACOS_LOCAL_NETWORK_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+
+const N0_REGIONS: { value: ConnectRelayRegion; label: string }[] = [
+  { value: "use1", label: CONNECT.relayRegionUse1 },
+  { value: "usw1", label: CONNECT.relayRegionUsw1 },
+  { value: "euc1", label: CONNECT.relayRegionEuc1 },
+  { value: "aps1", label: CONNECT.relayRegionAps1 },
+];
 
 function connectionLine(dev: DeviceDto): string {
   const { state, route } = dev.link;
@@ -52,9 +74,28 @@ function blockedWords(reason: ConnectBlockedReason | null | undefined): string {
   }
 }
 
+function relayStateLine(relay: ConnectRelayDto | undefined): { text: string; tone: "ok" | "muted" | "warn" } | null {
+  if (!relay || relay.kind === "off") return null;
+  if (relay.state === "ready") return { text: CONNECT.relayStateReady, tone: "ok" };
+  if (relay.state === "connecting") return { text: CONNECT.relayStateConnecting, tone: "muted" };
+  if (relay.state === "failed") {
+    switch (relay.failure) {
+      case "relay_refused":
+        return { text: CONNECT.relayStateRefused, tone: "warn" };
+      case "relay_certificate":
+        return { text: CONNECT.relayStateCertificate, tone: "warn" };
+      case "relay_bad_address":
+        return { text: CONNECT.relayBadAddress, tone: "warn" };
+      default:
+        return { text: CONNECT.relayStateUnreachable, tone: "warn" };
+    }
+  }
+  return null;
+}
+
 /**
- * Settings → My computers (0.6.0 CN1.10, CN1.14).
- * Responsive down to 720×480: full-width fields, wrapping help lines, and stacked paired rows.
+ * Settings → My computers (0.6.0 CN1.10, CN1.14; 0.6.5 CN2.3).
+ * Responsive down to 720×480: full-width fields, wrapping help lines, middle-cut id, and stacked rows.
  */
 export function MyComputers() {
   const status = useConnect((s) => s.status);
@@ -62,6 +103,7 @@ export function MyComputers() {
   const setSharing = useConnect((s) => s.setSharing);
   const setName = useConnect((s) => s.setName);
   const setOptions = useConnect((s) => s.setOptions);
+  const setRelay = useConnect((s) => s.setRelay);
   const removeDevice = useConnect((s) => s.removeDevice);
   const setDeviceAllowed = useConnect((s) => s.setDeviceAllowed);
   const openPairDialog = useConnect((s) => s.openPairDialog);
@@ -73,12 +115,48 @@ export function MyComputers() {
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // CN2.3 Use from anywhere state
+  const [anywhereOpen, setAnywhereOpen] = useState(false);
+  const [showRelayNotice, setShowRelayNotice] = useState(false);
+  const [relayNoticeAcked, setRelayNoticeAcked] = useState(false);
+  const [pendingOfferUrl, setPendingOfferUrl] = useState<string | null>(null);
+  const [relayChoiceKind, setRelayChoiceKind] = useState<"n0" | "own">("n0");
+  const [n0RegionDraft, setN0RegionDraft] = useState<ConnectRelayRegion | "">("");
+  const [ownUrlDraft, setOwnUrlDraft] = useState("");
+  const [relayFieldError, setRelayFieldError] = useState<string | null>(null);
+  const [relayBusy, setRelayBusy] = useState(false);
+  const [idCopied, setIdCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     void refresh();
+    return () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    };
   }, [refresh]);
+
+  // Sync draft controls when status loads from backend.
+  const relayKindFromStatus = status?.relay?.kind ?? "off";
+  const relayRegionFromStatus = status?.relay?.region ?? null;
+  const relayUrlFromStatus = status?.relay?.url ?? null;
+  useEffect(() => {
+    if (relayKindFromStatus === "n0") {
+      setAnywhereOpen(true);
+      setRelayChoiceKind("n0");
+      setN0RegionDraft(relayRegionFromStatus ?? "");
+    } else if (relayKindFromStatus === "own") {
+      setAnywhereOpen(true);
+      setRelayChoiceKind("own");
+      setOwnUrlDraft(relayUrlFromStatus ?? "");
+    }
+  }, [relayKindFromStatus, relayRegionFromStatus, relayUrlFromStatus]);
 
   const currentName = nameDraft ?? status?.name ?? "";
   const isMac = isAppleComputer();
+  const relayNoticeAlreadySeen = Boolean(status?.relayNoticeSeen) || relayNoticeAcked;
+  const anywhereChecked = relayKindFromStatus !== "off" || anywhereOpen;
+  const activeRelayUrl = currentRelayUrl(status?.relay);
+  const relayLine = relayStateLine(status?.relay);
 
   async function saveName() {
     const trimmed = currentName.trim();
@@ -114,6 +192,118 @@ export function MyComputers() {
       setError(toErrorInfo(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function toggleAnywhere(next: boolean) {
+    setRelayFieldError(null);
+    setPendingOfferUrl(null);
+    if (next) {
+      if (!relayNoticeAlreadySeen) {
+        setShowRelayNotice(true);
+        return;
+      }
+      setAnywhereOpen(true);
+      return;
+    }
+    setShowRelayNotice(false);
+    setAnywhereOpen(false);
+    if (relayKindFromStatus !== "off") {
+      setRelayBusy(true);
+      setError(null);
+      try {
+        await setRelay({ kind: "off" });
+      } catch (err) {
+        setError(toErrorInfo(err));
+      } finally {
+        setRelayBusy(false);
+      }
+    }
+  }
+
+  async function continueAfterRelayNotice() {
+    setRelayNoticeAcked(true);
+    setShowRelayNotice(false);
+    const offered = pendingOfferUrl;
+    setPendingOfferUrl(null);
+    if (offered) {
+      await applyRelayFromUrl(offered);
+      return;
+    }
+    setAnywhereOpen(true);
+  }
+
+  async function saveRelayChoice() {
+    setRelayFieldError(null);
+    setError(null);
+    if (relayChoiceKind === "n0") {
+      if (!n0RegionDraft) {
+        setRelayFieldError(CONNECT.relayChooseRegionFirst);
+        return;
+      }
+      setRelayBusy(true);
+      try {
+        await setRelay({ kind: "n0", region: n0RegionDraft });
+      } catch (err) {
+        setError(toErrorInfo(err));
+      } finally {
+        setRelayBusy(false);
+      }
+      return;
+    }
+    const clean = validateOwnRelayUrl(ownUrlDraft);
+    if (!clean) {
+      setRelayFieldError(CONNECT.relayBadAddress);
+      return;
+    }
+    setRelayBusy(true);
+    try {
+      await setRelay({ kind: "own", url: clean });
+      setOwnUrlDraft(clean);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    } finally {
+      setRelayBusy(false);
+    }
+  }
+
+  async function applyRelayFromUrl(url: string) {
+    const args = relayArgsFromUrl(url);
+    if (!args) {
+      setRelayFieldError(CONNECT.relayBadAddress);
+      return;
+    }
+    setRelayBusy(true);
+    setError(null);
+    try {
+      await setRelay(args);
+      setAnywhereOpen(true);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    } finally {
+      setRelayBusy(false);
+    }
+  }
+
+  async function acceptPeerRelayOffer(url: string) {
+    if (!relayNoticeAlreadySeen) {
+      setPendingOfferUrl(url);
+      setShowRelayNotice(true);
+      return;
+    }
+    await applyRelayFromUrl(url);
+  }
+
+  async function copyThisId() {
+    const full = status?.thisId;
+    if (!full) return;
+    try {
+      await writeText(full);
+      setIdCopied(true);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setIdCopied(false), 2000);
+    } catch {
+      // Clipboard write unavailable in headless tests
     }
   }
 
@@ -278,6 +468,206 @@ export function MyComputers() {
           )}
         </div>
 
+        {/* Use from anywhere (CN2.3) */}
+        <div className="space-y-3 border-t border-border pt-3" data-connect-relay-section>
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <input
+              type="checkbox"
+              checked={anywhereChecked}
+              disabled={relayBusy}
+              onChange={(e) => void toggleAnywhere(e.target.checked)}
+              className="mt-0.5 size-4 shrink-0 rounded accent-accent"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Globe size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                {CONNECT.relaySwitch}
+              </span>
+              <span className="block text-xs leading-relaxed text-fg-muted">
+                {CONNECT.relaySwitchHelp}
+              </span>
+            </span>
+          </label>
+
+          {/* One-time relay privacy notice (remembered as connectRelayNoticeSeen) */}
+          {showRelayNotice && (
+            <div
+              role="region"
+              aria-label={CONNECT.relayNoticeTitle}
+              data-connect-relay-notice
+              className="space-y-2 rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs"
+            >
+              <p className="font-medium text-fg">{CONNECT.relayNoticeTitle}</p>
+              <p className="leading-relaxed text-fg-muted">{CONNECT.relayNoticeBody}</p>
+              <div className="flex flex-wrap gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void continueAfterRelayNotice()}
+                  className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+                >
+                  {CONNECT.noticeContinue}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRelayNotice(false);
+                    setPendingOfferUrl(null);
+                  }}
+                  className={SECONDARY_BUTTON}
+                >
+                  {CONNECT.cancel}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {anywhereChecked && !showRelayNotice && (
+            <div className="space-y-3 rounded-lg border border-border bg-bg-muted/30 p-3 text-xs">
+              <div className="flex flex-col gap-2" role="radiogroup" aria-label={CONNECT.relaySwitch}>
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input
+                    type="radio"
+                    name="connect-relay-kind"
+                    value="n0"
+                    checked={relayChoiceKind === "n0"}
+                    onChange={() => {
+                      setRelayChoiceKind("n0");
+                      setRelayFieldError(null);
+                    }}
+                    className="mt-0.5 size-3.5 shrink-0 accent-accent"
+                  />
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block font-medium text-fg">{CONNECT.relayKindN0}</span>
+                    <span className="block leading-relaxed text-fg-muted">{CONNECT.n0Who}</span>
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="radio"
+                    name="connect-relay-kind"
+                    value="own"
+                    checked={relayChoiceKind === "own"}
+                    onChange={() => {
+                      setRelayChoiceKind("own");
+                      setRelayFieldError(null);
+                    }}
+                    className="size-3.5 shrink-0 accent-accent"
+                  />
+                  <span className="font-medium text-fg">{CONNECT.relayKindOwn}</span>
+                </label>
+              </div>
+
+              {relayChoiceKind === "n0" ? (
+                <div className="space-y-1.5">
+                  <label htmlFor="connect-relay-region" className="block font-medium">
+                    {CONNECT.relayRegionLabel}
+                  </label>
+                  <select
+                    id="connect-relay-region"
+                    value={n0RegionDraft}
+                    onChange={(e) => {
+                      setN0RegionDraft(e.target.value as ConnectRelayRegion | "");
+                      setRelayFieldError(null);
+                    }}
+                    className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-xs"
+                  >
+                    <option value="">{CONNECT.relayRegionPlaceholder}</option>
+                    {N0_REGIONS.map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label htmlFor="connect-relay-url" className="block font-medium">
+                    {CONNECT.relayUrlLabel}
+                  </label>
+                  <input
+                    id="connect-relay-url"
+                    type="url"
+                    maxLength={RELAY_URL_MAX}
+                    value={ownUrlDraft}
+                    placeholder={CONNECT.relayUrlPlaceholder}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setOwnUrlDraft(next);
+                      if (!next.trim()) {
+                        setRelayFieldError(null);
+                      } else if (!validateOwnRelayUrl(next)) {
+                        setRelayFieldError(CONNECT.relayBadAddress);
+                      } else {
+                        setRelayFieldError(null);
+                      }
+                    }}
+                    className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 font-mono text-xs"
+                  />
+                </div>
+              )}
+
+              {relayFieldError && (
+                <p role="alert" className="text-xs text-danger">
+                  {relayFieldError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={relayBusy}
+                  onClick={() => void saveRelayChoice()}
+                  className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+                >
+                  {CONNECT.relaySave}
+                </button>
+              </div>
+
+              {relayLine && (
+                <p
+                  data-connect-relay-state={status?.relay.state}
+                  className={
+                    relayLine.tone === "ok"
+                      ? "font-medium text-success"
+                      : relayLine.tone === "warn"
+                        ? "font-medium text-warning"
+                        : "text-fg-muted"
+                  }
+                >
+                  {relayLine.text}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* This computer's id (with responsive middle-cut and full-64-char Copy) */}
+          {status?.thisId && (
+            <div className="space-y-1 pt-1 text-xs" data-connect-this-id>
+              <span className="block font-medium text-fg-muted">{CONNECT.thisComputerId}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="hidden min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-[11px] break-all sm:block">
+                  {status.thisId}
+                </code>
+                <code
+                  data-connect-this-id-short
+                  className="min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-[11px] sm:hidden"
+                >
+                  {formatShortDeviceId(status.thisId)}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyThisId()}
+                  className={SECONDARY_BUTTON}
+                >
+                  {idCopied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                  {idCopied ? CONNECT.copied : CONNECT.copy}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Three host options */}
         <div className="space-y-3 border-t border-border pt-3">
           <label className="flex cursor-pointer items-start gap-2.5 text-sm">
@@ -352,6 +742,8 @@ export function MyComputers() {
           <div className="space-y-2.5">
             {devices.map((dev) => {
               const askingRemove = confirmRemoveId === dev.id;
+              const offersDifferentRelay =
+                Boolean(dev.relay) && !relayUrlsMatch(dev.relay, activeRelayUrl);
               return (
                 <div
                   key={dev.id}
@@ -394,6 +786,24 @@ export function MyComputers() {
                       <span>{CONNECT.iUseTheirs}</span>
                     </label>
                   </div>
+
+                  {/* Different relay offer (never adopted silently — CN2.1, CN2.3) */}
+                  {offersDifferentRelay && dev.relay && (
+                    <div
+                      data-same-relay-offer={dev.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg-muted/40 px-3 py-2 text-xs"
+                    >
+                      <span className="text-fg-muted">{CONNECT.sameRelayOffer(dev.name)}</span>
+                      <button
+                        type="button"
+                        disabled={relayBusy}
+                        onClick={() => void acceptPeerRelayOffer(dev.relay!)}
+                        className={SECONDARY_BUTTON}
+                      >
+                        {CONNECT.useSameRelay}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Row 3: Remove on its own line (with inline confirmation naming the computer) */}
                   <div className="pt-0.5">

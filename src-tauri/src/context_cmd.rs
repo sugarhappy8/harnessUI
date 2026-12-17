@@ -200,7 +200,9 @@ pub async fn inspect_context(
     let assembled = crate::turns::assemble(&app, &req, Assembly::Preview).await?;
     let task_status = crate::task::note_status_for_turn(&state, chat_id).await;
     let mut input = assembled.input;
-    let task_note = input.app_notes.first().cloned();
+    let task_note = assembled
+        .stored_task_note
+        .or_else(|| input.app_notes.first().cloned());
     let placeholder = !input.history.last().is_some_and(|m| m.role == Role::User);
     if placeholder {
         input.history.push(HistoryMessage::user(NEXT_MESSAGE));

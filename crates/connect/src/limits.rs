@@ -73,8 +73,12 @@ pub const MAX_DEVICE_NAME_CHARS: usize = 40;
 pub const MAX_SAVED_ADDRS: usize = 8;
 /// Maximum LAN addresses embedded in a QR payload or mDNS record.
 pub const MAX_QR_ADDRS: usize = 4;
-/// Maximum QR text length accepted by `connect_pair_with_qr`.
-pub const MAX_QR_TEXT_CHARS: usize = 300;
+/// Maximum byte length of a custom relay URL embedded in settings or QR payloads.
+pub const RELAY_URL_MAX: usize = 100;
+/// Maximum QR text length accepted by `connect_pair_with_qr` (QR version 10 level M alphanumeric).
+pub const QR_TEXT_MAX: usize = 311;
+/// Backwards-compatible alias for [`QR_TEXT_MAX`].
+pub const MAX_QR_TEXT_CHARS: usize = QR_TEXT_MAX;
 
 /// How long the guest loopback tunnel waits to open a stream on a link.
 pub const TUNNEL_OPEN_STREAM_TIMEOUT_SECS: u64 = 5;

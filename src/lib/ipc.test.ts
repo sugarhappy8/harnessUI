@@ -337,7 +337,7 @@ describe("speed-up file and engine speed commands (0.6.0 D1.4b, D1.4c, D5.3a)", 
 describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
   afterEach(() => core.invoke.mockReset());
 
-  it("wires all 17 connect IPC commands with their exact names and payloads", async () => {
+  it("wires all 18 connect IPC commands with their exact names and payloads", async () => {
     const mod = await import("./ipc");
     core.invoke.mockResolvedValue({});
 
@@ -355,6 +355,12 @@ describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
       allowRemoteLoad: true,
       autoStopMinutes: 60,
       keepAwake: false,
+    });
+
+    await mod.setConnectRelay({ kind: "n0", region: "euc1" });
+    expect(core.invoke).toHaveBeenLastCalledWith("set_connect_relay", {
+      kind: "n0",
+      region: "euc1",
     });
 
     await mod.connectPairOpen();
@@ -666,6 +672,22 @@ describe("Wave 4 commands (0.6.5 C1 Ask my folder)", () => {
     expect(events.listen).toHaveBeenLastCalledWith("library-changed", expect.any(Function));
   });
 });
+
+describe("idle unload and incremental long chats (0.6.5 D3.2, D6.2)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("calls keep_chat_model_awake and get_messages_after with camelCase args", async () => {
+    const { keepChatModelAwake, getMessagesAfter } = await import("./ipc");
+    core.invoke.mockResolvedValueOnce(undefined);
+    await expect(keepChatModelAwake()).resolves.toBeUndefined();
+    expect(core.invoke).toHaveBeenLastCalledWith("keep_chat_model_awake");
+
+    core.invoke.mockResolvedValueOnce({ messages: [], parentSiblingIds: [1] });
+    await expect(getMessagesAfter(7, 42)).resolves.toEqual({ messages: [], parentSiblingIds: [1] });
+    expect(core.invoke).toHaveBeenLastCalledWith("get_messages_after", { chatId: 7, afterId: 42 });
+  });
+});
+
 
 
 

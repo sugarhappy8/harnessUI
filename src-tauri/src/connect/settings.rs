@@ -18,6 +18,7 @@ pub const SETTINGS_KEY: &str = "connectSettings";
 pub const DEVICES_KEY: &str = "connectDevices";
 pub const PENDING_KEY: &str = "connectPending";
 pub const FIRST_NOTICE_KEY: &str = "connectFirstNoticeSeen";
+pub const RELAY_NOTICE_KEY: &str = "connectRelayNoticeSeen";
 
 /// Keychain entry holding this computer's Ed25519 device secret key (44-char base64).
 pub const DEVICE_KEY_SECRET: &str = "connect.device-key";
@@ -116,6 +117,19 @@ pub async fn first_notice_seen(store: &store::Store) -> bool {
 
 pub async fn mark_first_notice_seen(store: &store::Store) {
     let _ = store.set_setting(FIRST_NOTICE_KEY, &true).await;
+}
+
+pub async fn relay_notice_seen(store: &store::Store) -> bool {
+    store
+        .get_setting::<bool>(RELAY_NOTICE_KEY)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+pub async fn mark_relay_notice_seen(store: &store::Store) {
+    let _ = store.set_setting(RELAY_NOTICE_KEY, &true).await;
 }
 
 /// Reads this computer's device key from the OS keychain, or generates and saves one on first

@@ -246,6 +246,22 @@ pub enum RuntimeStateDto {
     Failed,
 }
 
+/// [0.6.5 D3.2] Why a local model was unloaded.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum UnloadReasonDto {
+    User,
+    Idle { minutes: u32 },
+}
+
+/// [0.6.5 D6.2] Incremental messages appended after `after_id` on the current branch.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagesAfterDto {
+    pub messages: Vec<MessageDto>,
+    pub parent_sibling_ids: Vec<store::MessageId>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeStatusDto {
@@ -301,6 +317,9 @@ pub struct RuntimeStatusDto {
     /// Load". Cleared by the next load and by any other unload (removing the model or its
     /// backend). `None` until WP1b sets it.
     pub unloaded_path: Option<String>,
+    /// [0.6.5 D3.2] Why the model in `unloaded_path` was unloaded (`User` or `Idle { minutes }`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unload_reason: Option<UnloadReasonDto>,
     /// 0.0.6 item 6 (WP10d): where the loaded model went, from the ready line's memory
     /// report (`offload::placement_from_report`). `None` until the report arrives (about
     /// when the model is ready); cleared by each load and each retry.
@@ -335,6 +354,7 @@ impl Default for RuntimeStatusDto {
             reload_waiting: false,
             waiting_for_studio: false,
             unloaded_path: None,
+            unload_reason: None,
             placement: None,
         }
     }
@@ -399,6 +419,10 @@ pub struct LocalModelSettings {
     /// for it: it is a per-model setting.
     #[serde(default)]
     pub faster_replies: bool,
+    /// [0.6.5 D3.2] Unload the local chat model after this many quiet minutes (`0` = Never;
+    /// allowed: 0, 5, 15, 30, 60).
+    #[serde(default)]
+    pub unload_after_minutes: u32,
     /// 0.0.5, response only: the size the upgrade rule kept (D2), on the one read that
     /// should show the one-time note under Defaults for all models ("Every model now uses
     /// the size you chose before (N tokens, about M words)…"). Never stored:
@@ -420,6 +444,7 @@ impl Default for LocalModelSettings {
             keep_in_memory: false,
             thinking_limit: ThinkingLimit::NoLimit,
             faster_replies: false,
+            unload_after_minutes: 0,
             upgrade_note: None,
         }
     }
@@ -1912,7 +1937,8 @@ mod tests {
                 "saveMemory": true,
                 "keepInMemory": true,
                 "thinkingLimit": "short",
-                "fasterReplies": false
+                "fasterReplies": false,
+                "unloadAfterMinutes": 0
             })
         );
         let old: LocalModelSettings004 = serde_json::from_value(v).unwrap();

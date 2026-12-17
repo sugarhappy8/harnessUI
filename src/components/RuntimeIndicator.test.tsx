@@ -1589,4 +1589,32 @@ describe("RuntimeIndicator: compact status chip (0.5.0 B1.1)", () => {
     const voice = screen.getByRole("button", { name: "Open Voice" });
     expect(voice.className.split(" ")).toContain("underline");
   });
+
+  it("D3.2: shows idle unload minutes (full and short) with Load, and keeps manual unload wording", async () => {
+    const idleRt = status({
+      state: "stopped",
+      modelPath: null,
+      modelName: null,
+      unloadedPath: "/models/a.gguf",
+      unloadReason: { kind: "idle", minutes: 15 },
+    });
+    useApp.setState({ runtime: idleRt, detail: chat("local:/models/a.gguf"), modelOptions: [] });
+    render(<RuntimeIndicator />);
+    expect(screen.getByText("Unloaded: not used for 15 minutes")).toBeTruthy();
+    expect(screen.getByText("Unloaded · 15 min")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
+    cleanup();
+
+    const userRt = status({
+      state: "stopped",
+      modelPath: null,
+      modelName: null,
+      unloadedPath: "/models/a.gguf",
+      unloadReason: { kind: "user" },
+    });
+    useApp.setState({ runtime: userRt, detail: chat("local:/models/a.gguf"), modelOptions: [] });
+    render(<RuntimeIndicator />);
+    expect(screen.getByText("Unloaded to free memory")).toBeTruthy();
+    expect(screen.queryByText(/not used for/)).toBeNull();
+  });
 });

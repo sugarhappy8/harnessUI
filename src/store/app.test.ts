@@ -21,6 +21,7 @@ const detail: ChatDetail = {
 
 vi.mock("../lib/ipc", () => ({
   getChat: vi.fn(async () => detail),
+  getMessagesAfter: vi.fn(async () => ({ messages: [], parentSiblingIds: [] })),
   listChats: vi.fn(async () => []),
   countChats: vi.fn(async () => 734),
   sendMessage: vi.fn((_opts: unknown, onEvent: (e: TurnStreamEvent) => void) => {
@@ -36,7 +37,7 @@ vi.mock("../lib/ipc", () => ({
 }));
 
 const ipc = await import("../lib/ipc");
-const { useApp } = await import("./app");
+const { setStreamFrameSchedulerForTest, useApp } = await import("./app");
 
 async function flush() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -500,5 +501,140 @@ describe("how many chats the list holds", () => {
     expect(ipc.setChatPinned).toHaveBeenCalledWith(4, true);
     expect(ipc.listChats).toHaveBeenCalled();
     expect(useApp.getState().chats[0]?.pinnedAt).toBe(100);
+  });
+});
+
+describe("long chats incremental updates and RAF stream batching (0.6.5 D6.2)", () => {
+  const msg = (id: number, parentId: number | null, role: "user" | "assistant", text: string) => ({
+    id,
+    parentId,
+    role,
+    text,
+    reasoning: null,
+    status: "complete" as const,
+    modelRef: role === "assistant" ? "local:/m.gguf" : null,
+    promptTokens: null,
+    completionTokens: null,
+    tokensPerSecond: null,
+    error: null,
+    createdAt: id,
+    siblingIds: [id],
+    imageIds: [],
+    documents: [],
+    toolCalls: [],
+    toolResult: null,
+  });
+
+  beforeEach(() => {
+    setStreamFrameSchedulerForTest(null);
+    vi.mocked(ipc.getChat).mockClear();
+    vi.mocked(ipc.getMessagesAfter).mockClear();
+  });
+
+  it("appends saved messages via getMessagesAfter without calling getChat", async () => {
+    const initial: ChatDetail = {
+      ...detail,
+      chat: { ...detail.chat, leafMessageId: 10 },
+      messages: [msg(10, null, "user", "hi")],
+    };
+    useApp.setState({ activeChatId: 1, detail: initial, generation: null, turnNotes: null, error: null, approvals: [] });
+    vi.mocked(ipc.getMessagesAfter).mockResolvedValueOnce({
+      messages: [msg(11, 10, "assistant", "step 1")],
+      parentSiblingIds: [10],
+    });
+    void useApp.getState().send("hi", null);
+    await flush();
+    vi.mocked(ipc.getChat).mockClear();
+
+    emit({ type: "messageSaved", messageId: 11, role: "assistant" });
+    await flush();
+
+    expect(ipc.getMessagesAfter).toHaveBeenCalledWith(1, 10);
+    expect(ipc.getChat).not.toHaveBeenCalled();
+    expect(useApp.getState().detail?.messages.map((m) => m.id)).toEqual([10, 11]);
+    expect(useApp.getState().detail?.chat.leafMessageId).toBe(11);
+    finishSend();
+    await flush();
+  });
+
+  it("falls back to full getChat when getMessagesAfter reports pathChanged", async () => {
+    const initial: ChatDetail = {
+      ...detail,
+      chat: { ...detail.chat, leafMessageId: 10 },
+      messages: [msg(10, null, "user", "hi")],
+    };
+    const reloaded: ChatDetail = {
+      ...detail,
+      chat: { ...detail.chat, leafMessageId: 22 },
+      messages: [msg(20, null, "user", "branch"), msg(22, 20, "assistant", "reloaded")],
+    };
+    useApp.setState({ activeChatId: 1, detail: initial, generation: null, turnNotes: null, error: null, approvals: [] });
+    vi.mocked(ipc.getMessagesAfter).mockRejectedValueOnce({ code: "pathChanged", message: "branch changed" });
+    vi.mocked(ipc.getChat).mockResolvedValueOnce(reloaded);
+    void useApp.getState().send("hi", null);
+    await flush();
+    vi.mocked(ipc.getChat).mockClear();
+
+    emit({ type: "messageSaved", messageId: 22, role: "assistant" });
+    await flush();
+
+    expect(ipc.getMessagesAfter).toHaveBeenCalledWith(1, 10);
+    expect(ipc.getChat).toHaveBeenCalledWith(1);
+    expect(useApp.getState().detail?.messages.map((m) => m.id)).toEqual([20, 22]);
+    finishSend();
+    await flush();
+  });
+
+  it("batches streamed content and reasoning once per animation frame in order and flushes before messageSaved", async () => {
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    setStreamFrameSchedulerForTest({
+      request: (cb) => {
+        const id = nextId++;
+        frames.set(id, cb);
+        return id;
+      },
+      cancel: (id) => {
+        frames.delete(id);
+      },
+    });
+    try {
+      const initial: ChatDetail = {
+        ...detail,
+        chat: { ...detail.chat, leafMessageId: 10 },
+        messages: [msg(10, null, "user", "hi")],
+      };
+      useApp.setState({ activeChatId: 1, detail: initial, generation: null, turnNotes: null, error: null, approvals: [] });
+      void useApp.getState().send("hi", null);
+      await flush();
+
+      emit({ type: "reasoning", text: "One " });
+      emit({ type: "reasoning", text: "two." });
+      emit({ type: "content", text: "Hello" });
+      emit({ type: "content", text: " world" });
+      // Nothing applied yet until the frame fires, and only one frame was scheduled.
+      expect(frames.size).toBe(1);
+      expect(useApp.getState().generation?.text).toBe("");
+      expect(useApp.getState().generation?.reasoning).toBe("");
+
+      for (const [id, cb] of [...frames.entries()]) {
+        frames.delete(id);
+        cb(16);
+      }
+      expect(useApp.getState().generation?.reasoning).toBe("One two.");
+      expect(useApp.getState().generation?.text).toBe("Hello world");
+
+      // Further deltas buffered right before messageSaved are flushed cleanly without leaking after save.
+      emit({ type: "content", text: "!" });
+      expect(frames.size).toBe(1);
+      emit({ type: "messageSaved", messageId: 11, role: "assistant" });
+      expect(frames.size).toBe(0);
+      expect(useApp.getState().generation?.text).toBe("");
+      expect(useApp.getState().generation?.reasoning).toBe("");
+      finishSend();
+      await flush();
+    } finally {
+      setStreamFrameSchedulerForTest(null);
+    }
   });
 });

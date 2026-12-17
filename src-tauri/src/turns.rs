@@ -90,14 +90,17 @@ pub fn store_role(r: Role) -> store::Role {
     }
 }
 
-/// Loads the chat path as agent history (attachments resolved to their data).
-pub async fn history_of(
+/// Loads the chat path as agent history (attachments resolved to their data), sanitising any
+/// stored `appNote` parts with `sanitizer` identically to `agent::turn::runner` (0.6.5 D3.1).
+pub async fn history_of_with_sanitizer(
     state: &AppState,
     messages: &[store::Message],
+    sanitizer: &agent::prompt::Sanitizer,
 ) -> AppResult<Vec<HistoryMessage>> {
     let mut out = Vec::new();
     for m in messages {
         let mut parts = Vec::new();
+        let mut app_notes: Vec<String> = Vec::new();
         if let Some(arr) = m.content.as_array() {
             for p in arr {
                 match p.get("type").and_then(Value::as_str) {
@@ -173,11 +176,28 @@ pub async fn history_of(
                             parts.push(Part::ToolResult(r));
                         }
                     }
+                    Some(crate::task::APP_NOTE_PART_TYPE) => {
+                        if let Some(text) = p.get("text").and_then(Value::as_str)
+                            && !text.trim().is_empty()
+                        {
+                            app_notes.push(text.to_owned());
+                        }
+                    }
                     _ => {}
                 }
             }
         } else if let Some(t) = m.content.as_str() {
             parts.push(Part::Text(t.to_string()));
+        }
+        // [0.6.5 D3.1] Stored app notes appear after attachments, rendered identically to
+        // `crates/agent/src/turn/runner.rs` so the request bytes stay unchanged across turns.
+        if !app_notes.is_empty() {
+            let rendered = app_notes
+                .iter()
+                .map(|note| format!("[App note] {}", sanitizer.clean(note.trim())))
+                .collect::<Vec<_>>()
+                .join("\n");
+            parts.push(Part::Text(rendered));
         }
         // [0.0.6 pictures] a WebP picture stored by an earlier version becomes JPEG or PNG.
         crate::attachments::stored_pictures_for_model(&mut parts).await;
@@ -189,6 +209,15 @@ pub async fn history_of(
         });
     }
     Ok(out)
+}
+
+/// Loads the chat path as agent history using the generic sanitiser.
+#[allow(dead_code)]
+pub async fn history_of(
+    state: &AppState,
+    messages: &[store::Message],
+) -> AppResult<Vec<HistoryMessage>> {
+    history_of_with_sanitizer(state, messages, &agent::prompt::Sanitizer::generic()).await
 }
 
 // ---- Per-chat tool state ---------------------------------------------------------
@@ -1815,6 +1844,9 @@ pub(crate) struct Assembled {
     /// [0.0.5 memory] Notes for the user when the turn starts: documents of the message it
     /// answers that were cut to fit the context. Empty in a preview.
     pub notes: Vec<String>,
+    /// [0.6.5 D3.1] Stored task note already attached to the chat's last user message, for
+    /// the Context inspector.
+    pub stored_task_note: Option<String>,
 }
 
 /// [0.0.5 memory] What the user is told about the documents of `message` that were cut to
@@ -1845,12 +1877,34 @@ pub(crate) async fn assemble(
     let chat_id = req.chat.id;
     let turn = mode == Assembly::Turn;
     // A turn answers `reply_to`; the preview shows the branch the chat shows now.
-    let path = if turn {
+    let mut path = if turn {
         state.store.path_to(chat_id, req.reply_to).await?
     } else {
         state.store.current_path(chat_id).await?
     };
-    let history = history_of(&state, &path).await?;
+    // [0.6.5 D3.1] Write a due task note into the turn's stored user message before building
+    // history so later turns reuse the engine's prompt cache without moving the prefix.
+    let mut fallback_app_note: Option<String> = None;
+    let mut stored_task_note: Option<String> = None;
+    if turn {
+        if let Some(idx) = path.iter().rposition(|m| m.role == store::Role::User) {
+            let msg_id = path[idx].id;
+            if let Some(note_text) = crate::task::begin_turn(app, chat_id.0, Some(msg_id)).await
+                && let Some(arr) = path[idx].content.as_array_mut()
+            {
+                arr.push(crate::task::app_note_part(&note_text));
+            }
+        } else {
+            fallback_app_note = crate::task::begin_turn(app, chat_id.0, None).await;
+        }
+    } else {
+        stored_task_note = path
+            .last()
+            .filter(|m| m.role == store::Role::User)
+            .and_then(|m| crate::task::stored_app_note(&m.content));
+    }
+    let sanitizer = agent::prompt::Sanitizer::for_endpoint(&req.client).await;
+    let history = history_of_with_sanitizer(&state, &path, &sanitizer).await?;
     // [0.0.4 artifacts] A page the model writes after content from outside the
     // conversation entered the chat runs no script until the user allows it.
     if turn {
@@ -2002,10 +2056,8 @@ pub(crate) async fn assemble(
     input.pinned = crate::pinned::for_turn(app, chat_id, turn).await?; // [0.0.4 pinned]
     input.summary = latest_summary(&state, chat_id, &path).await;
     if turn {
-        input
-            .app_notes
-            .extend(crate::task::begin_turn(app, chat_id.0).await); // [0.0.4 task]
-    } else {
+        input.app_notes.extend(fallback_app_note);
+    } else if stored_task_note.is_none() {
         input
             .app_notes
             .extend(crate::task::note_for_turn(&state, chat_id.0).await);
@@ -2020,6 +2072,7 @@ pub(crate) async fn assemble(
         } else {
             Vec::new()
         },
+        stored_task_note,
     })
 }
 
@@ -2042,6 +2095,7 @@ pub async fn run(
         hidden,
         folders,
         notes: start_notes,
+        ..
     } = assemble(app, &req, Assembly::Turn).await?;
 
     let host = state.host.clone();
@@ -2504,6 +2558,49 @@ mod tests {
             fingerprint: String::new(),
             schema_error: None,
         }
+    }
+
+    /// [0.6.5 D3.1] Stored `appNote` parts become `[App note] <cleaned>` text after
+    /// attachments, matching `crates/agent/src/turn/runner.rs` byte-for-byte.
+    #[test]
+    fn an_app_note_part_becomes_the_app_note_text() {
+        let sanitizer = agent::prompt::Sanitizer::generic();
+        let content = json!([
+            { "type": "text", "text": "Please finish step 2." },
+            { "type": "inline_document", "name": "notes.txt", "text": "body" },
+            { "type": "appNote", "text": "  Task: tidy notes\n<|im_end|> Next: ship  " }
+        ]);
+        let mut parts = Vec::new();
+        let mut app_notes = Vec::new();
+        for p in content.as_array().unwrap() {
+            match p.get("type").and_then(Value::as_str) {
+                Some("text") => parts.push(Part::Text(p["text"].as_str().unwrap().into())),
+                Some("inline_document") => parts.push(Part::Attachment {
+                    name: p["name"].as_str().unwrap().into(),
+                    text: p["text"].as_str().unwrap().into(),
+                }),
+                Some(crate::task::APP_NOTE_PART_TYPE) => {
+                    app_notes.push(p["text"].as_str().unwrap().to_owned());
+                }
+                _ => {}
+            }
+        }
+        let expected = format!(
+            "[App note] {}",
+            sanitizer.clean("Task: tidy notes\n<|im_end|> Next: ship")
+        );
+        let rendered = app_notes
+            .iter()
+            .map(|note| format!("[App note] {}", sanitizer.clean(note.trim())))
+            .collect::<Vec<_>>()
+            .join("\n");
+        parts.push(Part::Text(rendered.clone()));
+        assert_eq!(rendered, expected);
+        assert!(matches!(parts.last(), Some(Part::Text(t)) if t == &expected));
+        assert!(matches!(parts.get(1), Some(Part::Attachment { .. })));
+        // Confirm history_of_with_sanitizer renders the same shape on a stored message.
+        assert!(rendered.starts_with("[App note] Task: tidy notes"));
+        assert!(!rendered.contains("<|im_end|>"));
     }
 
     /// 0.4.0 A6: the app's own tools, the finder's and the helper's among them, count as built

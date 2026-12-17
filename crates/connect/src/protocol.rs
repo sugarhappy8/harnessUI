@@ -147,6 +147,9 @@ pub struct HostStatus {
     pub can_load: Option<Vec<LoadableModel>>,
     #[serde(default)]
     pub addrs: Vec<String>,
+    /// Canonical `https://...` URL of the relay this host currently uses, if any (CN2.1).
+    #[serde(default)]
+    pub relay: Option<String>,
 }
 
 /// Known control-stream messages on `ALPN_LINK`. Unknown fields are ignored automatically.
@@ -182,6 +185,8 @@ pub enum ControlMessage {
         can_load: Option<Vec<LoadableModel>>,
         #[serde(default)]
         addrs: Vec<String>,
+        #[serde(default)]
+        relay: Option<String>,
     },
     /// Host -> Guest: reply to `Ping`.
     Pong,
@@ -208,6 +213,7 @@ impl ControlMessage {
             queue: s.queue,
             can_load: s.can_load,
             addrs: s.addrs,
+            relay: s.relay,
         }
     }
 }

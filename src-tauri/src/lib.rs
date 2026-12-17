@@ -32,6 +32,8 @@ mod gpu;
 mod gpu_lease;
 mod hotkey;
 mod hub;
+// 0.6.5 D3.2: idle-unload timer for the local chat model.
+mod idle;
 // 0.4.0 A6: end one running command without stopping the turn.
 mod kill;
 mod library;
@@ -546,6 +548,7 @@ pub fn run() {
             connect::commands::set_connect_sharing,
             connect::commands::set_connect_name,
             connect::commands::set_connect_options,
+            connect::commands::set_connect_relay,
             connect::commands::connect_pair_open,
             connect::commands::connect_pair_cancel,
             connect::commands::connect_pair_answer,
@@ -602,6 +605,9 @@ pub fn run() {
             library::open::library_show_in_folder,
             library::open::library_model_download,
             library::open::library_model_remove,
+            // 0.6.5 Wave 5: idle model unload (D3.2) and incremental long chats (D6.2).
+            models_cmd::keep_chat_model_awake,
+            chat::get_messages_after,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -670,6 +676,23 @@ pub fn run() {
                 runtime_manager::layout(&handle),
             ));
             let model_busy: Arc<state::BusyCounter> = Default::default();
+            // 0.6.5 D3.2: seed idle-unload minutes from saved LocalModelSettings and tick once
+            // a minute so an unused local chat model frees the graphics card.
+            {
+                let saved_local =
+                    tauri::async_runtime::block_on(load_settings::read_defaults(&store)).settings;
+                runtime.set_idle_minutes(saved_local.unload_after_minutes);
+                let rt = runtime.clone();
+                let busy = model_busy.clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut ticker = tokio::time::interval(Duration::from_secs(60));
+                    ticker.tick().await;
+                    loop {
+                        ticker.tick().await;
+                        rt.tick_idle(&busy).await;
+                    }
+                });
+            }
             // 0.1.0: one graphics-card tenant at a time, the chat model or a local Studio
             // job; a chat load waits while a job holds the card.
             let lease = gpu_lease::GpuLease::new(Arc::new(gpu_lease::RuntimeChat {

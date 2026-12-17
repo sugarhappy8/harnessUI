@@ -9,6 +9,7 @@ import {
   CHAT_WORDS,
   COMPOSER_WORDS,
   EXPORT_WORDS,
+  IDLE_UNLOAD_WORDS,
   PROJECT_WORDS,
   THINKING_HEADER,
   retryCanWork,
@@ -300,6 +301,7 @@ export function ChatView(
     stoppedTurns,
     continueTurn,
     dismissStoppedTurn,
+    pickModel,
   } = useApp();
   // A change of what is loaded that waits, and the model a switch loads while its call runs.
   const waiting = useWaiting((s) => s.change);
@@ -499,6 +501,14 @@ export function ChatView(
   // [0.5.0 B3.1] Shared show predicate: while ModelGate shows above the box, the header goes quiet,
   // the box asks to load a model, and Load it takes the single main button slot (B3.4).
   const gate = detail !== null && gateShows(modelRef, runtime, cantOpen, switching);
+  // [0.6.5 D3.2b] After an idle unload, the composer stays open; Send reloads the model first.
+  const idleUnloaded =
+    localPath !== null &&
+    runtime?.state === "stopped" &&
+    runtime.unloadedPath !== null &&
+    runtime.unloadReason?.kind === "idle" &&
+    !cantOpen &&
+    !switching;
   let disabledReason: string | null = null;
   // [0.4.0 A3] A model that is loading holds Send back instead of refusing it: the message
   // waits in the box and goes out when the model is ready (Composer).
@@ -526,6 +536,8 @@ export function ChatView(
   } else if (gate) {
     disabledReason = CHAT_WORDS.loadToContinue;
     talkChatFix = otherModel || runtime?.unloadedPath ? "load" : "chooseOrLoad";
+  } else if (idleUnloaded) {
+    talkChatFix = "load";
   } else if (modelRef.startsWith("local:") && runtime?.state === "starting") holdReason = STILL_LOADING;
   // [WW2, R2-17] The chat's own model failed to load: the step that can fix it, the failure's
   // own, else what the header offers (RuntimeIndicator: no Try again when it cannot work).
@@ -1238,6 +1250,8 @@ export function ChatView(
         disabledReason={disabledReason}
         holdReason={holdReason}
         talkChatFix={talkChatFix}
+        idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
+        onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
         picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
         chatId={detail?.chat.id ?? null}
         onSend={(t, images, documents, mentions, mcpItems) =>

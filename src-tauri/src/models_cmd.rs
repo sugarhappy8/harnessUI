@@ -613,6 +613,15 @@ pub async fn get_local_model_settings(state: State<'_, AppState>) -> AppResult<L
     Ok(load::settings_page_defaults(&state.store).await)
 }
 
+/// Validates `LocalModelSettings::unload_after_minutes` before saving (0.6.5 D3.2).
+pub(crate) fn check_unload_after_minutes(minutes: u32) -> AppResult<()> {
+    if crate::idle::is_valid_idle_minutes(minutes) {
+        Ok(())
+    } else {
+        Err(AppError::bad_request(crate::idle::INVALID_IDLE_MINUTES_MSG))
+    }
+}
+
 #[tauri::command]
 pub async fn set_local_model_settings(
     state: State<'_, AppState>,
@@ -622,11 +631,26 @@ pub async fn set_local_model_settings(
     // A response-only field (the one-time upgrade note); never stored.
     settings.upgrade_note = None;
     check_ctx(settings.ctx)?;
+    check_unload_after_minutes(settings.unload_after_minutes)?;
     state
         .store
         .set_setting(settings::LOCAL_MODEL, &settings)
         .await?;
+    state
+        .runtime
+        .set_idle_minutes(settings.unload_after_minutes);
     refresh_settings_changed(&state).await;
+    Ok(())
+}
+
+/// [0.6.5 D3.2] Resets the idle-unload countdown while Talk or Model settings is open.
+#[tauri::command]
+pub async fn keep_chat_model_awake(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    state.runtime.keep_awake();
     Ok(())
 }
 
@@ -1775,5 +1799,37 @@ mod tests {
         ] {
             assert!(!passed.iter().any(|p| p == refused), "{refused} passed on");
         }
+    }
+
+    #[test]
+    fn unload_after_minutes_refuses_disallowed_values() {
+        for ok in [0, 5, 15, 30, 60] {
+            assert!(super::check_unload_after_minutes(ok).is_ok(), "{ok}");
+        }
+        for bad in [1, 3, 10, 45, 120] {
+            let err = super::check_unload_after_minutes(bad).unwrap_err();
+            assert_eq!(err.code, "bad_request");
+            assert_eq!(err.message, crate::idle::INVALID_IDLE_MINUTES_MSG);
+        }
+    }
+
+    #[test]
+    fn keep_chat_model_awake_is_main_window_only() {
+        assert!(
+            include_str!("../capabilities/main.json").contains("\"allow-keep-chat-model-awake\"")
+        );
+        assert!(
+            include_str!("../commands.list")
+                .lines()
+                .any(|l| l.trim() == "keep_chat_model_awake")
+        );
+        assert!(include_str!("lib.rs").contains("models_cmd::keep_chat_model_awake,"));
+        let body = include_str!("models_cmd.rs")
+            .split_once("pub async fn keep_chat_model_awake(")
+            .unwrap()
+            .1;
+        let body = body.split_once('{').unwrap().1;
+        let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
+        assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
     }
 }

@@ -4695,6 +4695,7 @@ export const NETWORK_CONTACTS = {
     ReverseEngineeringDownload: "Downloading reverse-engineering tools",
     AgentBrowserDownload: "Downloading the agent's browser",
     MyComputers: "My computers (paired on the same network)",
+    MyComputersRelay: "My computers relay (use from anywhere)",
   } as Record<string, string>,
   relative: (atMs: number, nowMs: number = Date.now()): string => {
     const diffSec = Math.max(0, Math.round((nowMs - atMs) / 1000));
@@ -4727,13 +4728,13 @@ export const BROWSER_CHATS = {
   cleared: "Saved sign-ins were cleared.",
 } as const;
 
-/** [0.6.0 CN1.15] Every word shown by Connect Part 1 (Settings → My computers, pairing dialogs,
+/** [0.6.0 CN1.15] Every word shown by Connect Part 1 & Part 2 (Settings → My computers, pairing dialogs,
  *  model menu, chat header chip, host using bar, status corner, and computer failure messages). */
 export const CONNECT = {
   tab: "My computers",
   title: "My computers",
   intro:
-    "Use a model loaded on one of your computers from another on the same WiFi. Your chats, files, tools and keys stay on the computer you sit at.",
+    "Use a model loaded on one of your computers from another on the same WiFi, or away from home when you switch on Use from anywhere. Your chats, files, tools and keys stay on the computer you sit at.",
   thisComputer: "This computer",
   nameLabel: "Name of this computer",
   nameEmpty: "Give this computer a name.",
@@ -4786,18 +4787,18 @@ export const CONNECT = {
   chooseJoin: "Scan or type the code from the other computer",
   chooseJoinHelp: "Use the other computer's models from here.",
   showSteps:
-    "On your other computer, open Settings → My computers → Pair with another computer, then scan this picture or type the six numbers.",
+    "On your other computer, open Settings → My computers → Pair with another computer, then scan this picture, type the six numbers, or paste the copied code.",
   worksOnceFor: (time: string) => `Works once, for ${time} more.`,
-  sameNetworkNote: "Both computers must be on the same network.",
+  sameNetworkNote: "Both computers must be on the same network unless Use from anywhere is switched on.",
   codeExpired: "This code expired.",
   showNewCode: "Show a new code",
   scanTab: "Scan the picture",
   typeTab: "Type the numbers",
   scanLine1: "Hold the other computer's code in front of the camera.",
   scanLine2: "The camera is used only while this tab is open, and nothing is saved.",
-  noCamera: "No camera was found on this computer. Type the six numbers instead.",
+  noCamera: "No camera was found on this computer. Type the six numbers or paste the code instead.",
   cameraDenied:
-    "Camera access was denied. Allow the camera in system settings, or type the six numbers instead.",
+    "Camera access was denied. Allow the camera in system settings, or type the six numbers or paste the code instead.",
   nearbyLabel: "Computers showing a code on this network",
   nearbyEmpty: "No computer is showing a code on this network yet.",
   nearbyRefresh: "Look again",
@@ -4881,6 +4882,53 @@ export const CONNECT = {
     "This network is marked Public in Windows, which hides this computer from your others. Set this network to Private in Windows Settings → Network & internet, or allow Public networks in Windows Firewall.",
   blockedFirewall:
     "No paired computer has been able to reach this one. Check that Windows Firewall allows harnessUI on Private networks and that neither computer is on a VPN.",
+
+  // [0.5.0 CN2.13] Words for using from anywhere (Connect Part 2 relay).
+  relaySwitch: "Use from anywhere",
+  relaySwitchHelp:
+    "Off by default. Reach your paired computers when they are not on the same WiFi by using one relay you choose.",
+  relayNoticeTitle: "What a relay can and cannot see",
+  relayNoticeBody:
+    "Your chats stay encrypted end to end between your computers; a relay cannot read or change them. It can see both computers' public internet addresses and when they talk.",
+  relayKindN0: "n0's free public relay",
+  relayKindOwn: "My own relay",
+  n0Who:
+    "n0's relay is run by n0, the company that makes iroh, the connection library harnessUI uses. It passes your computers' messages along without being able to read them. It sees both computers' internet addresses and when they talk.",
+  relayRegionLabel: "Region",
+  relayRegionPlaceholder: "Choose a region…",
+  relayRegionUse1: "North America, east",
+  relayRegionUsw1: "North America, west",
+  relayRegionEuc1: "Europe",
+  relayRegionAps1: "Asia and Pacific",
+  relayChooseRegionFirst: "Choose a region first.",
+  relayUrlLabel: "Relay address",
+  relayUrlPlaceholder: "https://relay.example.com",
+  relaySave: "Save relay",
+  relayStateConnecting: "Connecting to the relay…",
+  relayStateReady: "Ready from anywhere",
+  relayStateUnreachable: "Can't reach the relay. Your home network still works.",
+  relayStateRefused:
+    "Your relay refused this computer. Put this computer's id on the relay's list, then try again.",
+  relayStateCertificate:
+    "Your relay's certificate couldn't be checked. Check the relay's address.",
+  relayBadAddress:
+    "That isn't a relay address this app can use. It must start with https:// and name the server.",
+  thisComputerId: "This computer's id",
+  copy: "Copy",
+  copied: "Copied",
+  sameRelayOffer: (name: string) => `Use the same relay as ${name}?`,
+  useSameRelay: "Use the same relay",
+  copyCode: "Copy code",
+  pasteTab: "Paste the code instead",
+  pasteInputLabel: "Code from the other computer",
+  pasteInputPlaceholder: "HUI1-…",
+  pasteNotOurs: "That isn't a harnessUI pairing code.",
+  relayNeededPrompt:
+    "This code uses a relay this computer isn't set to use. Use the same relay?",
+  typedSameNetworkLine:
+    "Typing the numbers works only when both computers are on the same network. Away from home, scan the picture or paste the code.",
+  ownRelayReminder:
+    "Before pairing through your own relay, put this computer's id on your relay's list of allowed computers.",
 } as const;
 
 // 0.6.5 (A1.7): crash recovery and start-up notice bars in AppNotices.
@@ -5114,3 +5162,15 @@ export const LIBRARY_SOURCE_WORDS = {
   pageLabel: "Page",
   passageHeading: "Passage given to the model",
 } as const;
+
+// [0.5.0 D3.2] Idle unload of the local chat model.
+export const IDLE_UNLOAD_WORDS = {
+  label: "Unload when not in use",
+  help: "Hands the graphics card back to Studio, Voice and games when you have not chatted for a while. When you next send a message, the model loads before it answers, a wait of a few seconds. An open Talk or settings window for this model counts as use.",
+  never: "Never",
+  afterMinutes: (n: number) => `After ${n} minutes`,
+  headerIdle: (n: number) => `Unloaded: not used for ${n} minutes`,
+  headerIdleShort: (n: number) => `Unloaded · ${n} min`,
+  composerIdleHint: "Send loads the model again before it answers, which takes a few seconds.",
+} as const;
+

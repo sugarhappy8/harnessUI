@@ -33,7 +33,9 @@ const SKIP_DIR_NAMES: &[&str] = &[
 ];
 
 // Windows file attribute bits for cloud placeholders (OneDrive / Files On-Demand).
+#[allow(dead_code)]
 const WIN_ATTR_HIDDEN: u32 = 0x0000_0002;
+#[allow(dead_code)]
 const WIN_ATTR_SYSTEM: u32 = 0x0000_0004;
 const WIN_ATTR_OFFLINE: u32 = 0x0000_1000;
 const WIN_ATTR_RECALL_ON_OPEN: u32 = 0x0004_0000;
@@ -94,6 +96,7 @@ pub fn is_online_only_bits(win_attrs: u32, mac_flags: u32) -> bool {
 }
 
 /// Pure function tested on every OS: whether Windows attributes mark a hidden or system entry.
+#[allow(dead_code)]
 pub fn is_windows_hidden_or_system(win_attrs: u32) -> bool {
     (win_attrs & (WIN_ATTR_HIDDEN | WIN_ATTR_SYSTEM)) != 0
 }

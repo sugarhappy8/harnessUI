@@ -305,6 +305,7 @@ connect_status
 set_connect_sharing
 set_connect_name
 set_connect_options
+set_connect_relay
 connect_pair_open
 connect_pair_cancel
 connect_pair_answer
@@ -358,3 +359,5 @@ library_open_file
 library_show_in_folder
 library_model_download
 library_model_remove
+keep_chat_model_awake
+get_messages_after

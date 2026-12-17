@@ -8,14 +8,15 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::identity::DeviceId;
-use crate::limits::{MAX_QR_ADDRS, MAX_QR_TEXT_CHARS};
+use crate::limits::{MAX_QR_ADDRS, QR_TEXT_MAX, RELAY_URL_MAX};
+use crate::relay::validate_advertised_relay_url;
 use crate::route::is_lan_advertisable;
 
 /// Version 1 QR text prefix.
 pub const QR_PREFIX_V1: &str = "HUI1-";
 /// Payload binary format version.
 pub const QR_VERSION: u8 = 1;
-/// Relay flag bit (bit 0); must be 0 in Phase 1 (OD-11b).
+/// Relay flag bit (bit 0); set when a relay URL follows the address list (CN2.2).
 pub const FLAG_RELAY: u8 = 0x01;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub enum PayloadError {
     TooManyAddresses(usize),
     #[error("invalid address family ({0})")]
     InvalidFamily(u8),
+    #[error("invalid relay address in pairing code")]
+    InvalidRelayUrl,
     #[error("pairing code is truncated")]
     Truncated,
     #[error("pairing code has unexpected trailing bytes")]
@@ -49,6 +52,7 @@ pub struct QrPayload {
     pub secret: Zeroizing<[u8; 16]>,
     pub expires_at: u32,
     pub addrs: Vec<SocketAddr>,
+    pub relay: Option<String>,
 }
 
 impl fmt::Debug for QrPayload {
@@ -58,6 +62,7 @@ impl fmt::Debug for QrPayload {
             .field("secret", &"<redacted>")
             .field("expires_at", &self.expires_at)
             .field("addrs", &self.addrs)
+            .field("relay", &self.relay)
             .finish()
     }
 }
@@ -72,7 +77,19 @@ impl QrPayload {
         expires_at: u32,
         candidates: Vec<SocketAddr>,
     ) -> Self {
-        Self::build(host_id, secret, expires_at, candidates, false)
+        Self::build(host_id, secret, expires_at, candidates, None, false)
+    }
+
+    /// Same as [`Self::new`] with an optional validated relay URL (`CN2.2`).
+    #[must_use]
+    pub fn new_with_relay(
+        host_id: DeviceId,
+        secret: [u8; 16],
+        expires_at: u32,
+        candidates: Vec<SocketAddr>,
+        relay: Option<String>,
+    ) -> Self {
+        Self::build(host_id, secret, expires_at, candidates, relay, false)
     }
 
     /// Same as [`Self::new`], optionally allowing loopback addresses (`127.0.0.1` / `::1`) for
@@ -84,7 +101,19 @@ impl QrPayload {
         expires_at: u32,
         candidates: Vec<SocketAddr>,
     ) -> Self {
-        Self::build(host_id, secret, expires_at, candidates, true)
+        Self::build(host_id, secret, expires_at, candidates, None, true)
+    }
+
+    /// Same as [`Self::new_with_loopback`] with an optional relay URL (used in test-relay suites).
+    #[must_use]
+    pub fn new_with_loopback_and_relay(
+        host_id: DeviceId,
+        secret: [u8; 16],
+        expires_at: u32,
+        candidates: Vec<SocketAddr>,
+        relay: Option<String>,
+    ) -> Self {
+        Self::build(host_id, secret, expires_at, candidates, relay, true)
     }
 
     fn build(
@@ -92,6 +121,7 @@ impl QrPayload {
         secret: [u8; 16],
         expires_at: u32,
         candidates: Vec<SocketAddr>,
+        relay: Option<String>,
         allow_loopback: bool,
     ) -> Self {
         let allowed = |addr: &SocketAddr| {
@@ -112,23 +142,49 @@ impl QrPayload {
         }
         v4.extend(v6);
         v4.truncate(MAX_QR_ADDRS);
-        Self {
+
+        // Keep only relay URLs fitting the 100-byte limit; trim addresses (v6 dropped first)
+        // so the encoded `HUI1-...` text stays within QR_TEXT_MAX (311 chars, QR v10 level M).
+        let clean_relay = relay.filter(|u| !u.is_empty() && u.len() <= RELAY_URL_MAX);
+        let mut payload = Self {
             host_id,
             secret: Zeroizing::new(secret),
             expires_at,
             addrs: v4,
+            relay: clean_relay,
+        };
+        while payload.encoded_len() > QR_TEXT_MAX && !payload.addrs.is_empty() {
+            payload.addrs.pop();
         }
+        payload
     }
 
-    /// Encodes as `HUI1-<RFC 4648 uppercase base32 without padding>` (alphanumeric QR mode).
-    #[must_use]
-    pub fn encode(&self) -> String {
-        let mut bytes = Vec::with_capacity(55 + self.addrs.len() * 19);
+    fn encoded_len(&self) -> usize {
+        self.encode_bytes().len().div_ceil(5) * 8
+            - match self.encode_bytes().len() % 5 {
+                0 => 0,
+                1 => 6,
+                2 => 4,
+                3 => 3,
+                4 => 1,
+                _ => 0,
+            }
+            + QR_PREFIX_V1.len()
+    }
+
+    fn encode_bytes(&self) -> Vec<u8> {
+        let relay_bytes = self
+            .relay
+            .as_deref()
+            .filter(|u| !u.is_empty() && u.len() <= RELAY_URL_MAX)
+            .map(str::as_bytes);
+        let mut bytes =
+            Vec::with_capacity(55 + self.addrs.len() * 19 + relay_bytes.map_or(0, |r| 1 + r.len()));
         bytes.push(QR_VERSION);
         bytes.extend_from_slice(self.host_id.as_bytes());
         bytes.extend_from_slice(&*self.secret);
         bytes.extend_from_slice(&self.expires_at.to_be_bytes());
-        bytes.push(0); // flags: bit 0 (relay) and all reserved bits are 0
+        bytes.push(if relay_bytes.is_some() { FLAG_RELAY } else { 0 });
         let count = self.addrs.len().min(MAX_QR_ADDRS);
         bytes.push(count as u8);
         for addr in self.addrs.iter().take(count) {
@@ -144,13 +200,34 @@ impl QrPayload {
             }
             bytes.extend_from_slice(&addr.port().to_be_bytes());
         }
+        if let Some(rb) = relay_bytes {
+            bytes.push(rb.len() as u8);
+            bytes.extend_from_slice(rb);
+        }
+        bytes
+    }
+
+    /// Encodes as `HUI1-<RFC 4648 uppercase base32 without padding>` (alphanumeric QR mode).
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let bytes = self.encode_bytes();
         format!("{QR_PREFIX_V1}{}", BASE32_NOPAD.encode(&bytes))
     }
 
     /// Decodes a QR string, distinguishing a newer `HUI<n>-` version from unrelated text.
     pub fn decode(text: &str) -> Result<Self, PayloadError> {
+        Self::decode_inner(text, false)
+    }
+
+    /// Test-only decoder allowing loopback IP relay URLs from `iroh::test_utils::run_relay_server()`.
+    #[cfg(test)]
+    pub fn decode_allowing_test_relay(text: &str) -> Result<Self, PayloadError> {
+        Self::decode_inner(text, true)
+    }
+
+    fn decode_inner(text: &str, allow_test_relay: bool) -> Result<Self, PayloadError> {
         let text = text.trim();
-        if text.len() > MAX_QR_TEXT_CHARS {
+        if text.len() > QR_TEXT_MAX {
             return Err(PayloadError::TooLong);
         }
         if let Some(rest) = text.strip_prefix("HUI") {
@@ -168,12 +245,13 @@ impl QrPayload {
                 &BASE32_NOPAD
                     .decode(body.as_bytes())
                     .map_err(|_| PayloadError::BadEncoding)?,
+                allow_test_relay,
             );
         }
         Err(PayloadError::WrongPrefix)
     }
 
-    fn decode_bytes(bytes: &[u8]) -> Result<Self, PayloadError> {
+    fn decode_bytes(bytes: &[u8], allow_test_relay: bool) -> Result<Self, PayloadError> {
         // Minimum header: 1 (ver) + 32 (id) + 16 (secret) + 4 (expiry) + 1 (flags) + 1 (count) = 55
         if bytes.len() < 55 {
             return Err(PayloadError::Truncated);
@@ -195,7 +273,7 @@ impl QrPayload {
 
         let expires_at = u32::from_be_bytes([bytes[49], bytes[50], bytes[51], bytes[52]]);
         let flags = bytes[53];
-        if flags != 0 {
+        if (flags & !FLAG_RELAY) != 0 {
             return Err(PayloadError::UnsupportedFlags(flags));
         }
         let addr_count = usize::from(bytes[54]);
@@ -241,6 +319,39 @@ impl QrPayload {
             addrs.push(SocketAddr::new(ip, port));
         }
 
+        let relay = if (flags & FLAG_RELAY) != 0 {
+            if cursor >= bytes.len() {
+                return Err(PayloadError::Truncated);
+            }
+            let len = usize::from(bytes[cursor]);
+            cursor += 1;
+            if len == 0 || len > RELAY_URL_MAX {
+                return Err(PayloadError::InvalidRelayUrl);
+            }
+            if cursor + len > bytes.len() {
+                return Err(PayloadError::Truncated);
+            }
+            let raw = std::str::from_utf8(&bytes[cursor..cursor + len])
+                .map_err(|_| PayloadError::InvalidRelayUrl)?;
+            cursor += len;
+            let clean = if allow_test_relay {
+                #[cfg(test)]
+                {
+                    crate::relay::validate_test_relay_url(raw)
+                        .map_err(|_| PayloadError::InvalidRelayUrl)?
+                }
+                #[cfg(not(test))]
+                {
+                    validate_advertised_relay_url(raw).map_err(|_| PayloadError::InvalidRelayUrl)?
+                }
+            } else {
+                validate_advertised_relay_url(raw).map_err(|_| PayloadError::InvalidRelayUrl)?
+            };
+            Some(clean)
+        } else {
+            None
+        };
+
         if cursor != bytes.len() {
             return Err(PayloadError::TrailingBytes);
         }
@@ -250,6 +361,7 @@ impl QrPayload {
             secret: Zeroizing::new(secret),
             expires_at,
             addrs,
+            relay,
         })
     }
 }
@@ -277,7 +389,7 @@ mod tests {
         ];
         let full = QrPayload::new(host_id, secret, 1_800_000_300, four_v6.clone());
         let full_text = full.encode();
-        // Longest case fits comfortably under 220 alphanumeric chars (QR v10 level M).
+        // Longest case fits comfortably under 225 alphanumeric chars (QR v10 level M).
         assert!(
             full_text.len() <= 225,
             "expected <= 225 chars, got {}",
@@ -286,6 +398,81 @@ mod tests {
         let decoded = QrPayload::decode(&full_text).unwrap();
         assert_eq!(decoded.addrs, four_v6);
         assert_eq!(decoded, full);
+    }
+
+    #[test]
+    fn qr_payload_with_a_relay_url_round_trips() {
+        let host_id = DeviceKey::generate().device_id();
+        let secret = [0x42; 16];
+        let relay = "https://use1-1.relay.n0.iroh.link".to_owned();
+        let payload = QrPayload::new_with_relay(
+            host_id,
+            secret,
+            1_800_000_300,
+            vec!["192.168.1.42:50000".parse().unwrap()],
+            Some(relay.clone()),
+        );
+        let text = payload.encode();
+        assert!(text.len() <= QR_TEXT_MAX, "got {} chars", text.len());
+        let decoded = QrPayload::decode(&text).unwrap();
+        assert_eq!(decoded.relay.as_deref(), Some(relay.as_str()));
+        assert_eq!(decoded.addrs, payload.addrs);
+        assert_eq!(decoded, payload);
+    }
+
+    #[test]
+    fn the_qr_text_with_a_relay_url_fits_version_10() {
+        let host_id = DeviceKey::generate().device_id();
+        // Maximum-length 100-byte own-relay URL + 4 wide IPv6 addresses: addresses are trimmed
+        // so the QR text always stays <= 311 chars (QR version 10 level M alphanumeric).
+        let long_relay = format!("https://{}.example.com", "r".repeat(80));
+        assert_eq!(long_relay.len(), RELAY_URL_MAX);
+        let addrs: Vec<SocketAddr> = vec![
+            "192.168.1.10:50000".parse().unwrap(),
+            "[fd00::1]:50001".parse().unwrap(),
+            "[fd00::2]:50002".parse().unwrap(),
+            "[fe80::3]:50003".parse().unwrap(),
+        ];
+        let payload = QrPayload::new_with_relay(
+            host_id,
+            [9u8; 16],
+            1_800_000_300,
+            addrs,
+            Some(long_relay.clone()),
+        );
+        let text = payload.encode();
+        assert!(
+            text.len() <= QR_TEXT_MAX,
+            "QR text must fit version 10 (<= {QR_TEXT_MAX}), got {}",
+            text.len()
+        );
+        let decoded = QrPayload::decode(&text).unwrap();
+        assert_eq!(decoded.relay.as_deref(), Some(long_relay.as_str()));
+        // QR matrix encodes cleanly within version 10 (57x57 modules).
+        let qr = crate::qr::encode_qr(&text).unwrap();
+        assert!(
+            qr.size <= 57,
+            "expected QR <= version 10 (57), got {}",
+            qr.size
+        );
+    }
+
+    #[test]
+    fn the_code_never_holds_a_public_address() {
+        let host_id = DeviceKey::generate().device_id();
+        let candidates: Vec<SocketAddr> = vec![
+            "8.8.8.8:50000".parse().unwrap(),
+            "[2606:4700:4700::1111]:50001".parse().unwrap(),
+            "192.168.1.10:50002".parse().unwrap(),
+        ];
+        let payload = QrPayload::new_with_relay(
+            host_id,
+            [7u8; 16],
+            1_800_000_000,
+            candidates,
+            Some("https://euc1-1.relay.n0.iroh.link".into()),
+        );
+        assert_eq!(payload.addrs, vec!["192.168.1.10:50002".parse().unwrap()]);
     }
 
     #[test]
@@ -330,23 +517,46 @@ mod tests {
     }
 
     #[test]
-    fn a_qr_from_a_newer_app_says_so() {
+    fn unknown_flag_bits_are_refused_and_a_relay_needs_an_https_address() {
         assert_eq!(
             QrPayload::decode("HUI2-ABCDEF"),
             Err(PayloadError::NewerVersion(2))
         );
-        // Relay flag set -> refused.
         let host_id = DeviceKey::generate().device_id();
-        let mut raw = vec![QR_VERSION];
-        raw.extend_from_slice(host_id.as_bytes());
-        raw.extend_from_slice(&[2u8; 16]);
-        raw.extend_from_slice(&1_800_000_000u32.to_be_bytes());
-        raw.push(FLAG_RELAY);
-        raw.push(0);
-        let text = format!("{QR_PREFIX_V1}{}", BASE32_NOPAD.encode(&raw));
+        // Unknown flag bit 1 -> refused.
+        for bit in 1u8..8 {
+            let mut raw = vec![QR_VERSION];
+            raw.extend_from_slice(host_id.as_bytes());
+            raw.extend_from_slice(&[2u8; 16]);
+            raw.extend_from_slice(&1_800_000_000u32.to_be_bytes());
+            raw.push(1u8 << bit);
+            raw.push(0);
+            let text = format!("{QR_PREFIX_V1}{}", BASE32_NOPAD.encode(&raw));
+            assert_eq!(
+                QrPayload::decode(&text),
+                Err(PayloadError::UnsupportedFlags(1u8 << bit))
+            );
+        }
+
+        // FLAG_RELAY with missing relay bytes -> truncated.
+        let mut trunc = vec![QR_VERSION];
+        trunc.extend_from_slice(host_id.as_bytes());
+        trunc.extend_from_slice(&[2u8; 16]);
+        trunc.extend_from_slice(&1_800_000_000u32.to_be_bytes());
+        trunc.push(FLAG_RELAY);
+        trunc.push(0);
+        let trunc_text = format!("{QR_PREFIX_V1}{}", BASE32_NOPAD.encode(&trunc));
+        assert_eq!(QrPayload::decode(&trunc_text), Err(PayloadError::Truncated));
+
+        // FLAG_RELAY with http:// URL -> InvalidRelayUrl.
+        let mut bad = trunc.clone();
+        let http = b"http://relay.example.com";
+        bad.push(http.len() as u8);
+        bad.extend_from_slice(http);
+        let bad_text = format!("{QR_PREFIX_V1}{}", BASE32_NOPAD.encode(&bad));
         assert_eq!(
-            QrPayload::decode(&text),
-            Err(PayloadError::UnsupportedFlags(FLAG_RELAY))
+            QrPayload::decode(&bad_text),
+            Err(PayloadError::InvalidRelayUrl)
         );
     }
 

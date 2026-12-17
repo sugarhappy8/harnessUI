@@ -28,7 +28,7 @@ import {
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
-import { answerApproval, chatFor, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
+import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import {
   type ChecksMode,
@@ -147,10 +147,48 @@ const artifacts = new URLSearchParams(location.search).get("artifacts") === "1";
 const loadedFlag = new URLSearchParams(location.search).get("loaded");
 /** `?load=progress` (0.6.0 B6.2): starts unloaded and holds any load at 45% with a stage. */
 const loadFlag = new URLSearchParams(location.search).get("load");
-let previewRuntime =
+/** `?unloaded=idle` / `?unloaded=user` (0.6.5 D3.2): starts with the chat model unloaded either
+ *  by the idle timer (15 minutes) or by the user. */
+const unloadedFlag = new URLSearchParams(location.search).get("unloaded");
+let previewRuntime: (typeof RUNTIME & { unloadReason?: { kind: "user" } | { kind: "idle"; minutes: number } | null }) | null =
   loadFlag === "progress"
     ? { ...RUNTIME, state: "stopped" as const, modelPath: null, modelName: null, progress: null, loadStage: null }
-    : null;
+    : unloadedFlag === "idle"
+      ? {
+          ...RUNTIME,
+          state: "stopped" as const,
+          modelPath: null,
+          modelName: null,
+          unloadedPath: RUNTIME.modelPath,
+          unloadReason: { kind: "idle", minutes: 15 },
+          progress: null,
+          loadStage: null,
+        }
+      : unloadedFlag === "user"
+        ? {
+            ...RUNTIME,
+            state: "stopped" as const,
+            modelPath: null,
+            modelName: null,
+            unloadedPath: RUNTIME.modelPath,
+            unloadReason: { kind: "user" },
+            progress: null,
+            loadStage: null,
+          }
+        : null;
+const previewCounters = { getChat: 0, getMessagesAfter: 0, keepAwake: 0 };
+let previewLocalModelSettings = {
+  ctx: 8192,
+  backend: null as string | null,
+  device: null as string | null,
+  contextAuto: true,
+  gpu: "all" as const,
+  saveMemory: false,
+  keepInMemory: false,
+  thinkingLimit: "noLimit" as const,
+  fasterReplies: false,
+  unloadAfterMinutes: 0,
+};
 const speedupFlag = new URLSearchParams(location.search).get("speedup");
 const speedtestFlag = new URLSearchParams(location.search).get("speedtest");
 let cancelPreviewSpeedtest: (() => void) | null = null;
@@ -248,8 +286,9 @@ const state = {
   createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
 
-// ---- Connect Part 1 (0.6.0 CN1) ----------------------------------------------------------------
+// ---- Connect Parts 1 & 2 (0.6.0 CN1, 0.6.5 CN2) ------------------------------------------------
 const connectFlag = new URLSearchParams(location.search).get("connect");
+const relayFlag = new URLSearchParams(location.search).get("relay");
 let pairRequestEmitted = false;
 
 function previewQrMatrix(): { size: number; cells: string } {
@@ -283,9 +322,17 @@ function previewQrMatrix(): { size: number; cells: string } {
 
 const PREVIEW_HOST_ID = "a1".repeat(32);
 const PREVIEW_GUEST_ID = "b2".repeat(32);
+const PREVIEW_THIS_ID = "c3".repeat(32);
+const PREVIEW_QR_TEXT = "HUI1-AEBAGBAFAYDQQCIKBMGA2DQPCAIREEYUCULBOGAZDINRYHI6D2";
 
 const connectState = {
-  sharing: connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window" || connectFlag === "blocked",
+  sharing:
+    connectFlag === "sharing" ||
+    connectFlag === "busy" ||
+    connectFlag === "window" ||
+    connectFlag === "blocked" ||
+    relayFlag === "n0" ||
+    relayFlag === "refused",
   name: "Workstation",
   allowRemoteLoad: connectFlag === "paired" || connectFlag === "sharing",
   autoStopMinutes: 1440,
@@ -293,10 +340,49 @@ const connectState = {
   state:
     connectFlag === "blocked"
       ? ("blocked" as const)
-      : connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window"
+      : connectFlag === "sharing" ||
+          connectFlag === "busy" ||
+          connectFlag === "window" ||
+          relayFlag === "n0" ||
+          relayFlag === "refused"
         ? ("ready" as const)
         : ("off" as const),
   blockedReason: connectFlag === "blocked" ? ("localNetwork" as const) : undefined,
+  relay:
+    relayFlag === "n0"
+      ? {
+          kind: "n0" as const,
+          region: "euc1" as const,
+          url: null as string | null,
+          state: "ready" as const,
+          failure: null as
+            | "relay_unreachable"
+            | "relay_refused"
+            | "relay_certificate"
+            | "relay_bad_address"
+            | null,
+        }
+      : relayFlag === "refused"
+        ? {
+            kind: "own" as const,
+            region: null as "use1" | "usw1" | "euc1" | "aps1" | null,
+            url: "https://relay.example.com" as string | null,
+            state: "failed" as const,
+            failure: "relay_refused" as const,
+          }
+        : {
+            kind: "off" as "off" | "n0" | "own",
+            region: null as "use1" | "usw1" | "euc1" | "aps1" | null,
+            url: null as string | null,
+            state: "off" as "off" | "connecting" | "ready" | "failed",
+            failure: null as
+              | "relay_unreachable"
+              | "relay_refused"
+              | "relay_certificate"
+              | "relay_bad_address"
+              | null,
+          },
+  thisId: PREVIEW_THIS_ID as string | null,
   devices:
     connectFlag === "paired" || connectFlag === "unreachable"
       ? [
@@ -306,12 +392,13 @@ const connectState = {
             pairedAt: "2026-12-14T18:30:00Z",
             canUseMine: false,
             iUseTheirs: true,
+            relay: relayFlag === "n0" ? "https://euc1-1.relay.n0.iroh.link" : null,
             link:
               connectFlag === "unreachable"
                 ? { state: "unreachable" as const, loading: false, busyHere: false, queue: 0 }
                 : {
                     state: "connected" as const,
-                    route: "lan" as const,
+                    route: (relayFlag === "n0" ? "relay" : "lan") as "lan" | "direct" | "relay",
                     model: { name: "Qwen3-32B-Q4_K_M", ctx: 32768 },
                     loading: false,
                     busyHere: false,
@@ -331,6 +418,7 @@ const connectState = {
               pairedAt: "2026-12-15T09:15:00Z",
               canUseMine: true,
               iUseTheirs: false,
+              relay: null as string | null,
               link: {
                 state: "connected" as const,
                 route: "lan" as const,
@@ -345,12 +433,14 @@ const connectState = {
     connectFlag === "window"
       ? {
           qr: previewQrMatrix(),
+          text: PREVIEW_QR_TEXT,
           code: "482 193",
           expiresAt: Math.floor(Date.now() / 1000) + 300,
         }
       : undefined,
   usingNow: connectFlag === "busy" ? [{ name: "MacBook Air" }] : [],
-  firstNoticeSeen: connectFlag !== null,
+  firstNoticeSeen: connectFlag !== null || relayFlag !== null,
+  relayNoticeSeen: relayFlag === "n0" || relayFlag === "refused",
 };
 
 function connectStatusSnapshot() {
@@ -362,10 +452,13 @@ function connectStatusSnapshot() {
     keepAwake: connectState.keepAwake,
     state: connectState.blockedReason ? "blocked" : connectState.sharing ? "ready" : "off",
     ...(connectState.blockedReason ? { blockedReason: connectState.blockedReason } : {}),
+    relay: { ...connectState.relay },
+    thisId: connectState.thisId,
     devices: connectState.devices,
     ...(connectState.window ? { window: connectState.window } : {}),
     usingNow: connectState.usingNow,
     firstNoticeSeen: connectState.firstNoticeSeen,
+    relayNoticeSeen: connectState.relayNoticeSeen,
   };
 }
 
@@ -1717,6 +1810,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     }
     case "get_chat": {
+      previewCounters.getChat += 1;
       const id = Number(a.chatId ?? a.id);
       const created = state.createdChats.find((c) => c.id === id);
       const detail = created
@@ -1756,6 +1850,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           ...(computer ? { computer } : {}),
         },
       };
+    }
+    case "get_messages_after": {
+      previewCounters.getMessagesAfter += 1;
+      return messagesAfter(Number(a.chatId), Number(a.afterId));
     }
     case "set_chat_thinking":
       state.thinking[Number(a.chatId)] = Boolean(a.on);
@@ -1872,6 +1970,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "runtime_status":
       return previewRuntime ?? (loadedFlag === "long" ? LOADED_LONG : RUNTIME);
+    case "keep_chat_model_awake":
+      previewCounters.keepAwake += 1;
+      return null;
     case "load_local_model":
       if (loadFlag === "progress") {
         const path = String(a.path ?? "");
@@ -1885,6 +1986,32 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           loadStage: { kind: "readingModel" as const },
         };
         void emit("runtime-status", previewRuntime);
+      } else if (unloadedFlag === "idle" || unloadedFlag === "user") {
+        const path = String(a.path ?? RUNTIME.modelPath);
+        const opt = MODEL_OPTIONS.find((o) => o.ref === `local:${path}`);
+        const name = opt?.label ?? path.split("/").pop() ?? path;
+        previewRuntime = {
+          ...RUNTIME,
+          state: "starting" as const,
+          modelPath: path,
+          modelName: name,
+          unloadedPath: null,
+          unloadReason: null,
+          progress: 0.5,
+          loadStage: { kind: "readingModel" as const },
+        };
+        void emit("runtime-status", previewRuntime);
+        window.setTimeout(() => {
+          previewRuntime = {
+            ...RUNTIME,
+            state: "ready" as const,
+            modelPath: path,
+            modelName: name,
+            unloadedPath: null,
+            unloadReason: null,
+          };
+          void emit("runtime-status", previewRuntime);
+        }, 180);
       }
       return null;
     case "list_model_options": {
@@ -2068,19 +2195,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // every model as a fresh install has them (Automatic context, all of the graphics card, nothing
     // saved), and the tested-settings box for the loaded model, not checked yet.
     case "get_local_model_settings":
-      return {
-        ctx: 8192,
-        backend: null,
-        device: null,
-        contextAuto: true,
-        gpu: "all",
-        saveMemory: false,
-        keepInMemory: false,
-        thinkingLimit: "noLimit",
-        fasterReplies: false,
-      };
+      return { ...previewLocalModelSettings };
     case "set_local_model_settings":
-      return a.settings ?? null;
+      if (a.settings && typeof a.settings === "object") {
+        previewLocalModelSettings = { ...previewLocalModelSettings, ...(a.settings as Partial<typeof previewLocalModelSettings>) };
+      }
+      return { ...previewLocalModelSettings };
     case "get_model_profile":
       return { available: true, reason: null, label: "Qwen3-8B-Q4_K_M.gguf", key: "modelProfile:0123456789abcdef", profile: null };
     case "start_capability_check":
@@ -2543,6 +2663,33 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       void emit("connect:status", snap);
       return snap;
     }
+    case "set_connect_relay": {
+      const kind = String(a.kind ?? "off") as "off" | "n0" | "own";
+      if (kind === "off") {
+        connectState.relay = { kind: "off", region: null, url: null, state: "off", failure: null };
+      } else if (kind === "n0") {
+        connectState.relayNoticeSeen = true;
+        connectState.relay = {
+          kind: "n0",
+          region: (a.region ?? "euc1") as "use1" | "usw1" | "euc1" | "aps1",
+          url: null,
+          state: "ready",
+          failure: null,
+        };
+      } else {
+        connectState.relayNoticeSeen = true;
+        connectState.relay = {
+          kind: "own",
+          region: null,
+          url: String(a.url ?? "https://relay.example.com"),
+          state: "ready",
+          failure: null,
+        };
+      }
+      const snap = connectStatusSnapshot();
+      void emit("connect:status", snap);
+      return snap;
+    }
     case "connect_stop_now": {
       connectState.sharing = false;
       connectState.usingNow = [];
@@ -2554,6 +2701,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       connectState.firstNoticeSeen = true;
       connectState.window = {
         qr: previewQrMatrix(),
+        text: PREVIEW_QR_TEXT,
         code: "482 193",
         expiresAt: Math.floor(Date.now() / 1000) + 300,
       };
@@ -2888,6 +3036,7 @@ export function installMocks() {
   (window as unknown as { __preview: unknown }).__preview = {
     unhandled,
     state,
+    counters: previewCounters,
     /** Voice's records (the mock's own; `?voice=none` and `?voice=model` choose the state). */
     voice,
     finishVoiceDownload,

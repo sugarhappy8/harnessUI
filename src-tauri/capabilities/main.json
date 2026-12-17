@@ -336,6 +336,7 @@
     "allow-set-connect-sharing",
     "allow-set-connect-name",
     "allow-set-connect-options",
+    "allow-set-connect-relay",
     "allow-connect-pair-open",
     "allow-connect-pair-cancel",
     "allow-connect-pair-answer",
@@ -388,6 +389,8 @@
     "allow-library-open-file",
     "allow-library-show-in-folder",
     "allow-library-model-download",
-    "allow-library-model-remove"
+    "allow-library-model-remove",
+    "allow-keep-chat-model-awake",
+    "allow-get-messages-after"
   ]
 }

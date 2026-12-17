@@ -112,6 +112,8 @@ reasons! {
     AgentBrowserDownload => "Agent browser download",
     /// Pairing and chatting with the owner's own paired computers on the same local network.
     MyComputers => "My computers",
+    /// Relaying encrypted QUIC packets between paired computers away from home when Use from anywhere is switched on.
+    MyComputersRelay => "My computers relay",
 }
 
 // ===== Where an address leads =====

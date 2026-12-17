@@ -13,6 +13,7 @@ const ipcMock = vi.hoisted(() => ({
   listChats: vi.fn(async () => []),
   sendMessage: vi.fn(),
   stopGeneration: vi.fn(async () => undefined),
+  keepChatModelAwake: vi.fn(async () => undefined),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("../components/voice/api");
@@ -1437,5 +1438,17 @@ describe("D7.3 live words in Talk", () => {
     asked[0]!.answer("Fallback transcript works");
     await flush();
     expect(send).toHaveBeenCalledWith("Fallback transcript works");
+  });
+
+  it("D3.2: keeps the local chat model awake while Talk is open and stops when Talk ends", async () => {
+    ipcMock.keepChatModelAwake.mockClear();
+    await talk();
+    expect(ipcMock.keepChatModelAwake).toHaveBeenCalledTimes(1);
+    fake().emit({ type: "start" });
+    vi.advanceTimersByTime(60_000);
+    expect(ipcMock.keepChatModelAwake).toHaveBeenCalledTimes(2);
+    useTalk.getState().end();
+    vi.advanceTimersByTime(120_000);
+    expect(ipcMock.keepChatModelAwake).toHaveBeenCalledTimes(2);
   });
 });

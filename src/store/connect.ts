@@ -2,6 +2,7 @@ import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
 import type {
+  ConnectRelayArgs,
   ConnectStatus,
   LoadOnResult,
   PairRequestEvent,
@@ -28,6 +29,7 @@ interface ConnectStoreState {
     autoStopMinutes?: number;
     keepAwake?: boolean;
   }) => Promise<ConnectStatus>;
+  setRelay: (args: ConnectRelayArgs) => Promise<ConnectStatus>;
   stopNow: () => Promise<ConnectStatus>;
   removeDevice: (id: string) => Promise<ConnectStatus>;
   setDeviceAllowed: (args: {
@@ -81,6 +83,12 @@ export const useConnect = create<ConnectStoreState>((set) => ({
 
   setOptions: async (opts) => {
     const status = await ipc.setConnectOptions(opts);
+    set({ status });
+    return status;
+  },
+
+  setRelay: async (args) => {
+    const status = await ipc.setConnectRelay(args);
     set({ status });
     return status;
   },

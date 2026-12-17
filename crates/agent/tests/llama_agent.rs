@@ -503,3 +503,121 @@ async fn real_llama_server_agent_turn() {
     );
     drop(guard);
 }
+
+/// [0.6.5 D3.1] Contract test against a real llama-server: storing the task note on the first
+/// user message keeps the prompt prefix stable so the second turn's `timings.cache_n` reuses
+/// more than the first user message's tokens. Skipped when `LLAMA_SERVER_BIN` or `TEST_GGUF`
+/// is unset.
+#[tokio::test]
+async fn a_stored_task_note_keeps_the_cache() {
+    let (Ok(bin), Ok(model)) = (
+        std::env::var("LLAMA_SERVER_BIN"),
+        std::env::var("TEST_GGUF"),
+    ) else {
+        eprintln!("skipped: set LLAMA_SERVER_BIN and TEST_GGUF to run llama-server contract tests");
+        return;
+    };
+    let port = free_port();
+    let key = "test-key";
+    let guard = start_server(Path::new(&bin), Path::new(&model), port, key);
+    let client = OpenAiClient::new(
+        ClientConfig::new(
+            format!("http://127.0.0.1:{port}/v1"),
+            agent::ProviderKind::LlamaCpp,
+        )
+        .with_api_key(key.to_owned()),
+    )
+    .expect("client");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if client.props().await.is_ok() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "llama-server did not become ready:\n{}",
+            guard.log_tail()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    let first_user = format!(
+        "Please remember this task plan in detail: {}",
+        "step verify cache reuse across turns. ".repeat(16)
+    );
+    let stored_note = "[App note] Task: keep prompt cache warm across follow-up turns.";
+    let mut req1 = agent::ChatRequest::new(
+        "x".into(),
+        vec![
+            agent::ChatMessage::system("You are a helpful assistant."),
+            agent::ChatMessage::user(format!("{first_user}\n\n{stored_note}")),
+        ],
+    );
+    req1.stream = true;
+    req1.max_tokens = Some(12);
+    req1.extra.insert("cache_prompt".into(), json!(true));
+    req1.extra.insert("seed".into(), json!(1));
+
+    use futures_util::StreamExt;
+    let mut reply1 = String::new();
+    let mut prompt1_tokens = 0u64;
+    let stream1 = client
+        .stream_chat(&req1, CancellationToken::new())
+        .await
+        .expect("stream1");
+    futures_util::pin_mut!(stream1);
+    while let Some(ev) = stream1.next().await {
+        match ev {
+            Ok(agent::StreamEvent::ContentDelta(t)) => reply1.push_str(&t),
+            Ok(agent::StreamEvent::Timings(t)) => {
+                if let Some(n) = t.prompt_n {
+                    prompt1_tokens = n;
+                }
+            }
+            Ok(agent::StreamEvent::Done) => break,
+            _ => {}
+        }
+    }
+
+    let mut req2 = agent::ChatRequest::new(
+        "x".into(),
+        vec![
+            agent::ChatMessage::system("You are a helpful assistant."),
+            agent::ChatMessage::user(format!("{first_user}\n\n{stored_note}")),
+            agent::ChatMessage::assistant(if reply1.is_empty() {
+                "Understood.".into()
+            } else {
+                reply1
+            }),
+            agent::ChatMessage::user("Say ok."),
+        ],
+    );
+    req2.stream = true;
+    req2.max_tokens = Some(8);
+    req2.extra.insert("cache_prompt".into(), json!(true));
+    req2.extra.insert("seed".into(), json!(1));
+
+    let mut cache2_n = 0u64;
+    let stream2 = client
+        .stream_chat(&req2, CancellationToken::new())
+        .await
+        .expect("stream2");
+    futures_util::pin_mut!(stream2);
+    while let Some(ev) = stream2.next().await {
+        match ev {
+            Ok(agent::StreamEvent::Timings(t)) => {
+                if let Some(n) = t.cache_n {
+                    cache2_n = n;
+                }
+            }
+            Ok(agent::StreamEvent::Done) => break,
+            _ => {}
+        }
+    }
+    assert!(
+        cache2_n >= prompt1_tokens && prompt1_tokens > 20,
+        "expected turn 2 cache_n ({cache2_n}) >= turn 1 prompt_n ({prompt1_tokens})"
+    );
+    drop(guard);
+}

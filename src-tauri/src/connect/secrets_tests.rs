@@ -246,6 +246,7 @@ async fn secrets_never_appear_in_logs_or_audit() {
         can_use_mine: true,
         i_use_theirs: false,
         last_addrs: vec![],
+        relay: None,
         tunnel_port: None,
         provider_id: None,
     }]);

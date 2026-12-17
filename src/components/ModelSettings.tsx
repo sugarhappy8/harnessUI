@@ -253,6 +253,23 @@ export function ModelSettings(props: {
     };
   }, [path]);
 
+  // [0.6.5 D3.2] An open Model settings dialog for a local model counts as use so idle unload
+  // does not stop the model underneath the user.
+  useEffect(() => {
+    if (!isLocal) return;
+    const ping = () => {
+      try {
+        const fn = ipc.keepChatModelAwake;
+        if (typeof fn === "function") void fn().catch(() => undefined);
+      } catch {
+        // Partial ipc mock in unrelated tests.
+      }
+    };
+    ping();
+    const timer = setInterval(ping, 60_000);
+    return () => clearInterval(timer);
+  }, [isLocal, path]);
+
   const name = info?.fileName ?? path.split(/[\\/]/).pop() ?? path;
   const loaded = !!info && (info.loaded || (runtime?.state === "ready" && runtime.modelPath === path));
   // A model this version cannot open gets no memory verdict and nothing to load with (the

@@ -197,4 +197,14 @@ describe("Settings → Local models: defaults for all models", () => {
     });
     expect(ipcMock.setLocalModelSettings).toHaveBeenCalledWith(defaults({ backend: "rocm" }));
   });
+
+  it("D3.2: renders Unload when not in use and saves the chosen idle minutes", async () => {
+    await show(defaults({ unloadAfterMinutes: 0 }));
+    const select = screen.getByLabelText("Unload when not in use") as HTMLSelectElement;
+    expect(select.value).toBe("0");
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "15" } });
+    });
+    expect(ipcMock.setLocalModelSettings).toHaveBeenCalledWith(defaults({ unloadAfterMinutes: 15 }));
+  });
 });

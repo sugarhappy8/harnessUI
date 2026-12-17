@@ -286,8 +286,11 @@ pub(crate) fn chat_dto(c: &store::Chat) -> ChatDto {
     }
 }
 
-async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageDto> {
-    let siblings = state.store.siblings(m.id).await?;
+/// Converts a stored message into its wire DTO using pre-fetched sibling ids (0.6.5 D6.2).
+pub(crate) fn message_dto_with(
+    m: &store::Message,
+    sibling_ids: Vec<store::MessageId>,
+) -> MessageDto {
     // The agent loop stores a placeholder answer when a turn is stopped, so the history
     // stays valid for the next request; the chat shows it as a "Stopped" label.
     let mut text = text_of(&m.content);
@@ -296,7 +299,7 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
         text.clear();
         status = store::MessageStatus::Stopped.as_str().to_string();
     }
-    Ok(MessageDto {
+    MessageDto {
         id: m.id,
         parent_id: m.parent_id,
         role: m.role.as_str().to_string(),
@@ -319,7 +322,7 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
                 details: e.details,
             }),
         created_at: m.created_at,
-        sibling_ids: siblings,
+        sibling_ids,
         image_ids: crate::attachments::image_ids(&m.content),
         documents: crate::attachments::document_refs(&m.content)
             .into_iter()
@@ -330,6 +333,92 @@ async fn message_dto(state: &AppState, m: &store::Message) -> AppResult<MessageD
         mentions: crate::mentions::mention_refs(&m.content),
         carried_from: carried_from_of(&m.content),
         changes: None,
+    }
+}
+
+/// Builds the full list of message DTOs for a chat's current path in one bulk sibling query
+/// and O(n) checkpoint attachment (0.6.5 D6.2).
+async fn path_message_dtos(
+    store: &store::Store,
+    checkpoints: &std::sync::Arc<tools::Checkpoints>,
+    chat_id: store::ChatId,
+    path: &[store::Message],
+) -> AppResult<Vec<MessageDto>> {
+    let siblings_map = store
+        .siblings_on_path(chat_id, path.last().map(|m| m.id))
+        .await?;
+    let mut messages: Vec<MessageDto> = path
+        .iter()
+        .map(|m| {
+            let sibs = siblings_map
+                .get(&m.id)
+                .cloned()
+                .unwrap_or_else(|| vec![m.id]);
+            message_dto_with(m, sibs)
+        })
+        .collect();
+    if !messages.is_empty() {
+        let index_by_id: std::collections::HashMap<i64, usize> = messages
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.0, i))
+            .collect();
+        let cp = checkpoints.clone();
+        let replies = tokio::task::spawn_blocking(move || cp.replies(chat_id.0))
+            .await
+            .unwrap_or_default();
+        for r in replies {
+            if let Some(&idx) = index_by_id.get(&r.first_message_id) {
+                messages[idx].changes = Some(r.into());
+            }
+        }
+    }
+    Ok(messages)
+}
+
+/// [0.6.5 D6.2] Reads only the messages strictly after `after_id` on `chat_id`'s current path.
+/// Returns error code `pathChanged` when `after_id` is no longer on the current branch.
+async fn messages_after_from_store(
+    store: &store::Store,
+    checkpoints: &std::sync::Arc<tools::Checkpoints>,
+    chat_id: store::ChatId,
+    after_id: store::MessageId,
+) -> AppResult<crate::dto::MessagesAfterDto> {
+    let Some(mut after) = store.messages_after_on_path(chat_id, after_id).await? else {
+        return Err(AppError::new(
+            "pathChanged",
+            "This chat switched to another branch.",
+            "Reload the chat.",
+            String::new(),
+        ));
+    };
+    let mut messages: Vec<MessageDto> = after
+        .messages
+        .iter()
+        .map(|m| {
+            let sibs = after.siblings.remove(&m.id).unwrap_or_else(|| vec![m.id]);
+            message_dto_with(m, sibs)
+        })
+        .collect();
+    if !messages.is_empty() {
+        let index_by_id: std::collections::HashMap<i64, usize> = messages
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.0, i))
+            .collect();
+        let cp = checkpoints.clone();
+        let replies = tokio::task::spawn_blocking(move || cp.replies(chat_id.0))
+            .await
+            .unwrap_or_default();
+        for r in replies {
+            if let Some(&idx) = index_by_id.get(&r.first_message_id) {
+                messages[idx].changes = Some(r.into());
+            }
+        }
+    }
+    Ok(crate::dto::MessagesAfterDto {
+        messages,
+        parent_sibling_ids: after.parent_sibling_ids,
     })
 }
 
@@ -504,22 +593,7 @@ pub async fn get_chat(
         .await?
         .ok_or_else(|| AppError::not_found("chat"))?;
     let path = state.store.current_path(chat_id).await?;
-    let mut messages = Vec::with_capacity(path.len());
-    for m in &path {
-        messages.push(message_dto(&state, m).await?);
-    }
-    // [0.4.0 B1] What each reply on the shown branch did to files, on its first message.
-    {
-        let cp = state.checkpoints.clone();
-        let replies = tokio::task::spawn_blocking(move || cp.replies(chat_id.0))
-            .await
-            .unwrap_or_default();
-        for r in replies {
-            if let Some(m) = messages.iter_mut().find(|m| m.id.0 == r.first_message_id) {
-                m.changes = Some(r.into());
-            }
-        }
-    }
+    let messages = path_message_dtos(&state.store, &state.checkpoints, chat_id, &path).await?;
     let mut dto = chat_dto(&chat);
     // [0.0.4 profile] Thinking as the next turn has it: the user's choice, else the
     // model's tested settings, else on.
@@ -547,6 +621,19 @@ pub async fn get_chat(
         messages,
         summary: earlier_summary(&state.store, chat_id, &path).await, // [0.0.5 memory]
     })
+}
+
+/// [0.6.5 D6.2] Fetches only the messages saved after `after_id` on `chat_id`'s current branch.
+/// Returns error code `pathChanged` when `after_id` is no longer on the shown branch.
+#[tauri::command]
+pub async fn get_messages_after(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    chat_id: store::ChatId,
+    after_id: store::MessageId,
+) -> AppResult<crate::dto::MessagesAfterDto> {
+    crate::commands::only_main_window(window.label())?;
+    messages_after_from_store(&state.store, &state.checkpoints, chat_id, after_id).await
 }
 
 /// [0.0.5 memory] The summary the model is sent instead of the earlier messages of `path`
@@ -1840,5 +1927,270 @@ mod tests {
         assert!(ipc.contains("invoke<number | null>(\"running_turn\")"));
         assert!(ipc.contains("invoke<void>(\"stop_generation\", { chatId: chatId ?? null })"));
         assert!(ipc.contains("copyAttachments?: CopyAttachments;"));
+    }
+
+    /// [0.6.5 D3.1] Stored `appNote` parts never appear on screen (`text_of`, `message_dto_with`),
+    /// in search (`list_chats` query), in Markdown/HTML exports, or in edit-and-resend copied parts.
+    #[tokio::test]
+    async fn app_notes_never_reach_the_screen_search_export_or_edit() {
+        let store = store::Store::open_in_memory().expect("store");
+        let chat_id = store
+            .create_chat(store::NewChat {
+                title: "Task chat".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat");
+        let secret = "UNIQUE_APP_NOTE_SENTINEL_9421";
+        let msg_id = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: None,
+                role: store::Role::User,
+                content: text_content("Visible question"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: None,
+                search_text: "Visible question".into(),
+            })
+            .await
+            .expect("msg");
+        store
+            .append_part(msg_id, crate::task::app_note_part(secret))
+            .await
+            .expect("append appNote");
+
+        let stored = store.get_message(msg_id).await.unwrap().unwrap();
+        // 1. Plain text and MessageDto (screen + edit box source).
+        assert_eq!(text_of(&stored.content), "Visible question");
+        let dto = message_dto_with(&stored, vec![msg_id]);
+        assert_eq!(dto.text, "Visible question");
+        assert!(!serde_json::to_string(&dto).unwrap().contains(secret));
+
+        // 2. Search never matches appNote text.
+        let hits = store
+            .list_chats(store::ListChats {
+                query: Some(secret.into()),
+                limit: 20,
+                offset: 0,
+                include_archived: false,
+            })
+            .await
+            .expect("search");
+        assert!(hits.is_empty(), "search must not match stored appNote");
+
+        // 3. Edit-and-resend copies only image/document attachments, never appNote.
+        let copied = copied_parts(
+            &store,
+            chat_id,
+            &CopyAttachments {
+                message_id: msg_id,
+                attachment_ids: vec![],
+            },
+        )
+        .await
+        .expect("copied_parts");
+        assert!(copied.is_empty());
+
+        // 4. Markdown and HTML export never contain appNote text.
+        let chat_row = store.get_chat(chat_id).await.unwrap().unwrap();
+        let path = store.current_path(chat_id).await.unwrap();
+        let parts = crate::chat_export::ExportParts {
+            attachments: Default::default(),
+            artifacts: Vec::new(),
+            sources: Vec::new(),
+            files_folder: None,
+            app_folders: Vec::new(),
+            tz: jiff::tz::TimeZone::UTC,
+        };
+        let opts = crate::chat_export::ExportOptions {
+            attachments: true,
+            reasoning: true,
+            tools: true,
+        };
+        let words = crate::chat_export::ExportWords {
+            you: "You".into(),
+            assistant: "Assistant".into(),
+            thinking: "Thinking".into(),
+            tool: "Tool".into(),
+            sources: "Sources".into(),
+            artifacts: "Artifacts".into(),
+            model: "Model".into(),
+            started: "Started".into(),
+            attached: "Attached".into(),
+            not_kept: "Not kept".into(),
+            picture_too_big: "Too big".into(),
+            app_folder: "App folder".into(),
+            untitled: "Untitled".into(),
+            all_folder: "All".into(),
+            tool_names: Default::default(),
+        };
+        let md = crate::chat_export::to_markdown(&chat_row, &path, &parts, &opts, &words);
+        let html = crate::chat_export::to_html(&chat_row, &path, &parts, &opts, &words);
+        assert!(md.contains("Visible question") && !md.contains(secret));
+        assert!(html.contains("Visible question") && !html.contains(secret));
+    }
+
+    /// [0.6.5 D6.2] Bulk `path_message_dtos` produces the exact same `MessageDto`s (including
+    /// sibling lists and checkpoint attachment) as per-message `siblings` lookups.
+    #[tokio::test]
+    async fn get_chat_gives_the_same_messages_as_before() {
+        let store = store::Store::open_in_memory().expect("store");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let checkpoints = std::sync::Arc::new(tools::Checkpoints::new(dir.path().to_path_buf()));
+        let chat_id = store
+            .create_chat(store::NewChat {
+                title: "Branches".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let u1 = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: None,
+                role: store::Role::User,
+                content: text_content("hello"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: None,
+                search_text: "hello".into(),
+            })
+            .await
+            .unwrap();
+        let _u1_alt = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: None,
+                role: store::Role::User,
+                content: text_content("hello alt"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: None,
+                search_text: "hello alt".into(),
+            })
+            .await
+            .unwrap();
+        let a1 = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: Some(u1),
+                role: store::Role::Assistant,
+                content: text_content("reply 1"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: Some("local:/m.gguf".into()),
+                search_text: "reply 1".into(),
+            })
+            .await
+            .unwrap();
+        let a2 = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: Some(u1),
+                role: store::Role::Assistant,
+                content: text_content("reply 2"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: Some("local:/m.gguf".into()),
+                search_text: "reply 2".into(),
+            })
+            .await
+            .unwrap();
+        store.set_leaf(chat_id, a2).await.unwrap();
+
+        let path = store.current_path(chat_id).await.unwrap();
+        let bulk = path_message_dtos(&store, &checkpoints, chat_id, &path)
+            .await
+            .unwrap();
+        let mut per_msg = Vec::new();
+        for m in &path {
+            let sibs = store.siblings(m.id).await.unwrap();
+            per_msg.push(message_dto_with(m, sibs));
+        }
+        assert_eq!(bulk.len(), per_msg.len());
+        assert_eq!(
+            serde_json::to_value(&bulk).unwrap(),
+            serde_json::to_value(&per_msg).unwrap()
+        );
+        assert_eq!(bulk[1].sibling_ids, vec![a1, a2]);
+    }
+
+    /// [0.6.5 D6.2] `get_messages_after` returns new messages on the current path and returns
+    /// error code `pathChanged` when `after_id` is no longer on the active branch.
+    #[tokio::test]
+    async fn messages_after_says_path_changed_when_the_id_is_not_on_the_path() {
+        let store = store::Store::open_in_memory().expect("store");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let checkpoints = std::sync::Arc::new(tools::Checkpoints::new(dir.path().to_path_buf()));
+        let chat_id = store
+            .create_chat(store::NewChat {
+                title: "Incremental".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let u1 = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: None,
+                role: store::Role::User,
+                content: text_content("u1"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: None,
+                search_text: "u1".into(),
+            })
+            .await
+            .unwrap();
+        let a1 = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: Some(u1),
+                role: store::Role::Assistant,
+                content: text_content("a1"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: None,
+                search_text: "a1".into(),
+            })
+            .await
+            .unwrap();
+        let a2 = store
+            .insert_message(store::NewMessage {
+                chat_id,
+                parent_id: Some(u1),
+                role: store::Role::Assistant,
+                content: text_content("a2"),
+                reasoning: None,
+                status: store::MessageStatus::Complete,
+                model_ref: None,
+                search_text: "a2".into(),
+            })
+            .await
+            .unwrap();
+        store.set_leaf(chat_id, a2).await.unwrap();
+
+        let tail = messages_after_from_store(&store, &checkpoints, chat_id, u1)
+            .await
+            .expect("on path");
+        assert_eq!(tail.messages.len(), 1);
+        assert_eq!(tail.messages[0].id, a2);
+        assert_eq!(tail.messages[0].sibling_ids, vec![a1, a2]);
+        assert_eq!(tail.parent_sibling_ids, vec![u1]);
+
+        let err = messages_after_from_store(&store, &checkpoints, chat_id, a1)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "pathChanged");
+
+        // Command is main-window only, listed, permitted, and registered.
+        assert!(include_str!("../capabilities/main.json").contains("\"allow-get-messages-after\""));
+        assert!(
+            include_str!("../commands.list")
+                .lines()
+                .any(|l| l.trim() == "get_messages_after")
+        );
+        assert!(include_str!("lib.rs").contains("chat::get_messages_after,"));
     }
 }

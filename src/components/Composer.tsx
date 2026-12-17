@@ -272,6 +272,11 @@ export function Composer(props: {
    *  another chat, or, when `disabledReason` takes its place, kept in the box with a note).
    *  `disabledReason` still blocks. */
   holdReason?: string | null;
+  /** [0.6.5 D3.2] Set after an idle unload: pressing Send loads the chat's model and holds the
+   *  message until the load finishes (using the same queue as `holdReason`). */
+  onWakeBeforeSend?: (() => void) | null;
+  /** [0.6.5 D3.2] Muted line shown under the box after an idle unload. */
+  idleUnloadHint?: string | null;
   /** [0.3.0 F3] Why a message with a picture cannot be sent (the chat's model reads none);
    *  null when it can. Shown under the attached pictures, and only Send is off: the text can
    *  still be changed and the pictures removed. `disabledReason` comes first: one reason shows
@@ -368,7 +373,7 @@ export function Composer(props: {
   // in its own chat's box. The hold ended in a refusal (the model failed to load): nothing is
   // sent, and the box says so. Otherwise the message goes (`fired`).
   if (queued && queued.chatId !== chatId) setQueued(null);
-  else if (queued && !queued.fired && !props.holdReason) {
+  else if (queued && !queued.fired && !props.holdReason && !props.onWakeBeforeSend) {
     if (props.disabledReason) {
       setQueued(null);
       setUnsent(true);
@@ -911,6 +916,12 @@ export function Composer(props: {
     if (props.holdReason) {
       setUnsent(false);
       setQueued({ chatId, fired: false });
+      return;
+    }
+    if (props.onWakeBeforeSend) {
+      setUnsent(false);
+      setQueued({ chatId, fired: false });
+      props.onWakeBeforeSend();
       return;
     }
     // Only chips whose `@name` is still in the text are sent.
@@ -1459,6 +1470,11 @@ export function Composer(props: {
             </div>
           </div>
         </div>
+        {!talking && props.idleUnloadHint && (
+          <p data-idle-unload-hint className="px-1.5 pt-1 text-xs text-fg-muted">
+            {props.idleUnloadHint}
+          </p>
+        )}
         {/* [0.5.0 B4.3] One line from 36rem of box width; under it, wrapped as in 0.3.0 P1. Where a
             reason blocks sending, a page under 28rem high leaves it out (0.5.0 E1.1). */}
         <p

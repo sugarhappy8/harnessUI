@@ -10,6 +10,7 @@ import {
   cantOpenReason,
   CONNECT,
   HEADER,
+  IDLE_UNLOAD_WORDS,
   loadStageWords,
   readyLineParts,
   retryCanWork,
@@ -813,12 +814,24 @@ function Status(props: { quiet?: boolean } = {}) {
   // [0.3.0 F7] A chat on a file the app refuses to load (the list dims it) says why in place of
   // the state, and Choose another model in place of Load, which could only be refused again.
   const unloaded = runtime.unloadedPath !== null;
+  const idleMinutes =
+    unloaded && runtime.unloadReason?.kind === "idle" ? runtime.unloadReason.minutes : null;
   const stateWords = cantOpen
     ? cantOpenReason(cantOpen.cantOpenWhy)
-    : unloaded
-      ? "Unloaded to free memory"
-      : "Not loaded";
-  const words = <span className="truncate @max-xl:hidden">{stateWords}</span>;
+    : idleMinutes !== null
+      ? IDLE_UNLOAD_WORDS.headerIdle(idleMinutes)
+      : unloaded
+        ? "Unloaded to free memory"
+        : "Not loaded";
+  const words =
+    idleMinutes !== null && !cantOpen ? (
+      <>
+        <span className="truncate @max-xl:hidden">{stateWords}</span>
+        <span className="hidden truncate @max-xl:inline">{IDLE_UNLOAD_WORDS.headerIdleShort(idleMinutes)}</span>
+      </>
+    ) : (
+      <span className="truncate @max-xl:hidden">{stateWords}</span>
+    );
   const quiet = props.quiet === true && !cantOpen;
   const quietMoreButton = `flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
   const notLoaded = quiet ? (
@@ -884,7 +897,7 @@ function Status(props: { quiet?: boolean } = {}) {
       ) : (
         words
       )}
-      <span aria-hidden className="@max-xl:hidden">
+      <span aria-hidden className={idleMinutes !== null && !cantOpen ? undefined : "@max-xl:hidden"}>
         ·
       </span>
       {/* 0.3.0 Voice: a voice model is got in Voice; the way there comes first. */}

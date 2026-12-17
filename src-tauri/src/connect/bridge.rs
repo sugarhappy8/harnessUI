@@ -40,6 +40,7 @@ pub struct HostRuntimeSnapshot {
     pub loaded_ctx: u32,
     pub loading: bool,
     pub advertisable_addrs: Vec<String>,
+    pub relay: Option<String>,
     pub loadable_models: Vec<LocalChatModelCandidate>,
 }
 
@@ -237,6 +238,7 @@ impl HostBridge {
             queue,
             can_load,
             addrs: snap.advertisable_addrs.clone(),
+            relay: snap.relay.clone(),
         };
         let _ = self.status_tx.send(status.clone());
         status
@@ -527,6 +529,7 @@ mod tests {
             loaded_ctx: 32768,
             loading: false,
             advertisable_addrs: vec![],
+            relay: None,
             loadable_models: vec![LocalChatModelCandidate {
                 path: "/Users/owner/PrivateModels/Secret-Qwen3-32B-Q4.gguf".into(),
                 display_name: "Qwen3 32B".into(),
@@ -598,6 +601,7 @@ mod tests {
             can_use_mine: true,
             i_use_theirs: false,
             last_addrs: vec![],
+            relay: None,
             tunnel_port: None,
             provider_id: None,
         }]);

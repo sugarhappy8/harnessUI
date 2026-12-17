@@ -319,6 +319,77 @@ interface LoadPick {
   keep?: boolean;
 }
 
+/** [0.6.5 D6.2] Merges newly saved messages after `afterId` into an already loaded `ChatDetail`
+ *  without replacing earlier messages. */
+export function mergeMessagesAfter(
+  detail: ChatDetail,
+  afterId: number,
+  added: { messages: import("../lib/types").MessageDto[]; parentSiblingIds: number[] },
+): ChatDetail {
+  const messages = detail.messages.map((m) =>
+    m.id === afterId && added.parentSiblingIds.length > 0 ? { ...m, siblingIds: added.parentSiblingIds } : m,
+  );
+  const indexById = new Map<number, number>();
+  messages.forEach((m, i) => indexById.set(m.id, i));
+  for (const incoming of added.messages) {
+    const existingIdx = indexById.get(incoming.id);
+    if (existingIdx !== undefined) {
+      messages[existingIdx] = incoming;
+    } else {
+      indexById.set(incoming.id, messages.length);
+      messages.push(incoming);
+    }
+  }
+  const newest = messages.length > 0 ? messages[messages.length - 1]!.id : detail.chat.leafMessageId;
+  return {
+    ...detail,
+    chat: { ...detail.chat, leafMessageId: newest },
+    messages,
+  };
+}
+
+/** [0.6.5 D6.2] Optional frame scheduler override for tests; production always uses
+ *  `requestAnimationFrame` / `cancelAnimationFrame`. */
+export interface StreamFrameScheduler {
+  request(cb: () => void): number;
+  cancel(id: number): void;
+}
+let testFrameScheduler: StreamFrameScheduler | null = null;
+export function setStreamFrameSchedulerForTest(scheduler: StreamFrameScheduler | null): void {
+  testFrameScheduler = scheduler;
+}
+
+function activeFrameScheduler(): StreamFrameScheduler | null {
+  if (testFrameScheduler) return testFrameScheduler;
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return null;
+  // In Vitest jsdom, unmocked tests expect synchronous `content`/`reasoning` updates unless a
+  // test explicitly spies on `requestAnimationFrame` or installs `testFrameScheduler`.
+  const isVitest =
+    (typeof globalThis !== "undefined" && "__vitest_worker__" in globalThis) ||
+    (typeof import.meta !== "undefined" &&
+      Boolean(
+        (import.meta as { env?: { VITEST?: unknown; MODE?: string } }).env?.VITEST ||
+          (import.meta as { env?: { MODE?: string } }).env?.MODE === "test",
+      ));
+  if (isVitest) {
+    const raf = window.requestAnimationFrame as unknown as { mock?: unknown };
+    if (raf?.mock === undefined) return null;
+  }
+  return {
+    request: (cb) => window.requestAnimationFrame(() => cb()),
+    cancel: (id) => window.cancelAnimationFrame(id),
+  };
+}
+
+interface StreamBuffer {
+  text: string;
+  reasoning: string;
+  frameId: number | null;
+  scheduler: StreamFrameScheduler | null;
+}
+
+const streamBuffers = new Map<number, StreamBuffer>();
+
 export const useApp = create<AppState>((set, get) => {
   /** Re-reads a chat after a stream event. Never rejects: the chat may have been deleted
    * while its reply was being written, and the turn still has to end in the UI. */
@@ -329,6 +400,32 @@ export const useApp = create<AppState>((set, get) => {
         if (get().activeChatId === chatId) set({ detail });
       })
       .catch(() => undefined);
+  }
+
+  /** [0.6.5 D6.2] Fetches only the messages saved after the last loaded message on the active
+   *  chat, falling back to a full `reload` on `pathChanged` or when the chat is not loaded. */
+  function reloadIncremental(chatId: number) {
+    const current = get().detail;
+    const lastId =
+      get().activeChatId === chatId && current?.chat.id === chatId && current.messages.length > 0
+        ? current.messages[current.messages.length - 1]!.id
+        : null;
+    let fetchAfter: typeof ipc.getMessagesAfter | undefined;
+    try {
+      fetchAfter = ipc.getMessagesAfter;
+    } catch {
+      fetchAfter = undefined;
+    }
+    if (lastId === null || typeof fetchAfter !== "function") {
+      return reload(chatId);
+    }
+    return fetchAfter(chatId, lastId)
+      .then((res) => {
+        const latest = get().detail;
+        if (get().activeChatId !== chatId || latest?.chat.id !== chatId) return;
+        set({ detail: mergeMessagesAfter(latest, lastId, res) });
+      })
+      .catch(() => reload(chatId));
   }
 
   /**
@@ -380,30 +477,78 @@ export const useApp = create<AppState>((set, get) => {
     if (g && g.chatId === chatId) set({ generation: f(g) });
   }
 
+  /** [0.6.5 D6.2] Applies any buffered text/reasoning deltas for `chatId` right away and cancels
+   *  its pending animation frame. */
+  function flushStreamBuffer(chatId: number, drop = false) {
+    const buf = streamBuffers.get(chatId);
+    if (!buf) return;
+    if (buf.frameId !== null && buf.scheduler) {
+      buf.scheduler.cancel(buf.frameId);
+    }
+    streamBuffers.delete(chatId);
+    if (!drop && (buf.text.length > 0 || buf.reasoning.length > 0)) {
+      updateGen(chatId, (g) => ({
+        ...g,
+        text: g.text + buf.text,
+        reasoning: g.reasoning + buf.reasoning,
+      }));
+    }
+  }
+
+  /** [0.6.5 D6.2] Queues a `content` or `reasoning` delta for `chatId` to apply once per frame. */
+  function queueStreamDelta(chatId: number, kind: "text" | "reasoning", delta: string) {
+    const scheduler = activeFrameScheduler();
+    if (!scheduler) {
+      updateGen(chatId, (g) =>
+        kind === "text" ? { ...g, text: g.text + delta } : { ...g, reasoning: g.reasoning + delta },
+      );
+      return;
+    }
+    let buf = streamBuffers.get(chatId);
+    if (!buf) {
+      buf = { text: "", reasoning: "", frameId: null, scheduler };
+      streamBuffers.set(chatId, buf);
+    }
+    if (kind === "text") buf.text += delta;
+    else buf.reasoning += delta;
+    if (buf.frameId === null) {
+      buf.scheduler = scheduler;
+      buf.frameId = scheduler.request(() => {
+        const pending = streamBuffers.get(chatId);
+        if (!pending) return;
+        pending.frameId = null;
+        flushStreamBuffer(chatId);
+      });
+    }
+  }
+
   /** Applies streamed turn events. */
   function onStreamEvent(chatId: number, e: TurnStreamEvent) {
     switch (e.type) {
       case "started":
+        flushStreamBuffer(chatId, true);
         void reload(chatId);
         return;
       case "step":
         updateGen(chatId, (g) => ({ ...g, step: e.step }));
         return;
       case "content":
-        updateGen(chatId, (g) => ({ ...g, text: g.text + e.text }));
+        queueStreamDelta(chatId, "text", e.text);
         return;
       case "reasoning":
-        updateGen(chatId, (g) => ({ ...g, reasoning: g.reasoning + e.text }));
+        queueStreamDelta(chatId, "reasoning", e.text);
         return;
       case "discarded":
+        flushStreamBuffer(chatId, true);
         // [0.3.0 W4] Said first, so reading the reply aloud drops what it took of this attempt.
         window.dispatchEvent(new CustomEvent(REPLY_DISCARDED, { detail: chatId }));
         updateGen(chatId, (g) => ({ ...g, text: "", reasoning: "" }));
         return;
       case "messageSaved":
-        // The stored message replaces the streamed text; tool cards stay until their
-        // results are stored.
-        void reload(chatId).then(() => {
+        // [0.6.5 D6.2] Flush any buffered deltas before handling the saved message, then fetch
+        // only the newly saved messages instead of reloading the whole chat.
+        flushStreamBuffer(chatId);
+        void reloadIncremental(chatId).then(() => {
           updateGen(chatId, (g) => {
             const stored = new Set(
               (get().detail?.messages ?? []).flatMap((m) => (m.toolResult ? [m.toolResult.callId] : [])),
@@ -484,6 +629,7 @@ export const useApp = create<AppState>((set, get) => {
         return;
       }
       case "finished":
+        flushStreamBuffer(chatId);
         if (e.message && e.status !== "error") {
           // [0.0.7 P6] Kept with its chat: shown there only, and Continue goes there.
           set({

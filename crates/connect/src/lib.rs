@@ -15,6 +15,7 @@ pub mod pake;
 pub mod payload;
 pub mod protocol;
 pub mod qr;
+pub mod relay;
 pub mod route;
 pub mod sas;
 
@@ -22,6 +23,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use iroh::Watcher as _;
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
@@ -30,15 +32,16 @@ use tokio::sync::Mutex;
 
 use crate::code::PairCode;
 use crate::discovery::{AnnouncementRecord, Announcer, BlindedLookup, epoch_for};
-use crate::endpoint::{BindMode, EndpointBuildError, Gatekeeper, build_endpoint};
+use crate::endpoint::{BindMode, EndpointBuildError, Gatekeeper, build_endpoint_with_relay};
 use crate::identity::{DeviceId, DeviceKey, PairKey};
 use crate::limits::{ALPN_LINK, ALPN_PAIR_CODE, ALPN_PAIR_QR, LinkTimes, PairLimits};
 use crate::link::{HostLinkCallbacks, HostLinkHandler, LinkError, PeerSession};
 use crate::pairing::{
     Clock, HostPairDecider, OpenedPairWindow, PairOutcome, PairRefusal, PairWindowManager,
-    SystemClock, guest_pair_with_code, guest_pair_with_qr, handle_host_pair_code,
+    SystemClock, guest_pair_with_code, guest_pair_with_qr_with_relay, handle_host_pair_code,
     handle_host_pair_qr,
 };
+use crate::relay::{RelayChoice, RelayStateSnapshot, classify_home_relay_status, relay_urls_match};
 use crate::sas::CheckCode;
 
 /// Callback invoked on the host when an incoming pairing flow finishes (accepted or refused).
@@ -132,19 +135,21 @@ pub struct ConnectNode {
     blinded_instances: Mutex<Vec<String>>,
     clock: Arc<dyn Clock>,
     allow_loopback_announce: bool,
+    relay_choice: RelayChoice,
 }
 
 impl std::fmt::Debug for ConnectNode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConnectNode")
             .field("device_id", &self.device_id)
+            .field("relay_choice", &self.relay_choice)
             .finish_non_exhaustive()
     }
 }
 
 impl ConnectNode {
-    /// Starts a Connect node bound according to `bind`, accepting `ALPN_LINK`, `ALPN_PAIR_QR`,
-    /// and `ALPN_PAIR_CODE`.
+    /// Starts a Connect node with relay off (Part 1 default), accepting `ALPN_LINK`,
+    /// `ALPN_PAIR_QR`, and `ALPN_PAIR_CODE`.
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         key: &DeviceKey,
@@ -156,8 +161,41 @@ impl ConnectNode {
         pair_limits: PairLimits,
         link_times: LinkTimes,
     ) -> Result<Self, EndpointBuildError> {
+        Self::start_with_relay(
+            key,
+            bind,
+            RelayChoice::off(),
+            callbacks,
+            decider,
+            on_pair_outcome,
+            announcer,
+            pair_limits,
+            link_times,
+        )
+        .await
+    }
+
+    /// Starts a Connect node with the user's chosen `relay_choice` (`Off`, one `n0` region, or
+    /// `Own`), accepting `ALPN_LINK`, `ALPN_PAIR_QR`, and `ALPN_PAIR_CODE` (CN2.1).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_with_relay(
+        key: &DeviceKey,
+        bind: BindMode,
+        relay_choice: RelayChoice,
+        callbacks: Arc<dyn HostLinkCallbacks>,
+        decider: Arc<dyn HostPairDecider>,
+        on_pair_outcome: PairOutcomeHook,
+        announcer: Option<Arc<dyn Announcer>>,
+        pair_limits: PairLimits,
+        link_times: LinkTimes,
+    ) -> Result<Self, EndpointBuildError> {
+        let relay_choice = relay_choice.clamp();
+        let relay_mode = relay_choice
+            .to_relay_mode()
+            .map_err(|e| EndpointBuildError::Transport(e.to_string()))?;
         let device_id = key.device_id();
         let gatekeeper = Gatekeeper::new();
+        gatekeeper.set_allowed_relay(relay_choice.relay_url());
         let memory_lookup = MemoryLookup::new();
         let blinded_lookup = BlindedLookup::new();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -167,9 +205,10 @@ impl ConnectNode {
             announcer.clone(),
         ));
 
-        let endpoint = build_endpoint(
+        let endpoint = build_endpoint_with_relay(
             key,
             bind,
+            relay_mode,
             memory_lookup.clone(),
             blinded_lookup.clone(),
             gatekeeper.clone(),
@@ -177,6 +216,41 @@ impl ConnectNode {
         )
         .await?;
 
+        Ok(Self::from_parts(
+            device_id,
+            endpoint,
+            gatekeeper,
+            memory_lookup,
+            blinded_lookup,
+            windows,
+            announcer,
+            clock,
+            matches!(bind, BindMode::Loopback(_)),
+            relay_choice,
+            callbacks,
+            decider,
+            on_pair_outcome,
+            link_times,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn from_parts(
+        device_id: DeviceId,
+        endpoint: Endpoint,
+        gatekeeper: Gatekeeper,
+        memory_lookup: MemoryLookup,
+        blinded_lookup: BlindedLookup,
+        windows: Arc<PairWindowManager>,
+        announcer: Option<Arc<dyn Announcer>>,
+        clock: Arc<dyn Clock>,
+        allow_loopback_announce: bool,
+        relay_choice: RelayChoice,
+        callbacks: Arc<dyn HostLinkCallbacks>,
+        decider: Arc<dyn HostPairDecider>,
+        on_pair_outcome: PairOutcomeHook,
+        link_times: LinkTimes,
+    ) -> Self {
         let router = Router::builder(endpoint.clone())
             .accept(
                 ALPN_LINK,
@@ -206,7 +280,7 @@ impl ConnectNode {
             )
             .spawn();
 
-        Ok(Self {
+        Self {
             device_id,
             endpoint,
             router,
@@ -217,8 +291,9 @@ impl ConnectNode {
             announcer,
             blinded_instances: Mutex::new(Vec::new()),
             clock,
-            allow_loopback_announce: matches!(bind, BindMode::Loopback(_)),
-        })
+            allow_loopback_announce,
+            relay_choice,
+        }
     }
 
     #[must_use]
@@ -239,6 +314,38 @@ impl ConnectNode {
     #[must_use]
     pub fn blinded_lookup(&self) -> &BlindedLookup {
         &self.blinded_lookup
+    }
+
+    #[must_use]
+    pub fn relay_choice(&self) -> &RelayChoice {
+        &self.relay_choice
+    }
+
+    /// Reads the current home-relay state snapshot from `Endpoint::home_relay_status()`.
+    #[must_use]
+    pub fn home_relay_status(&self) -> RelayStateSnapshot {
+        let statuses = self.endpoint.home_relay_status().get();
+        classify_home_relay_status(&self.relay_choice, &statuses)
+    }
+
+    /// Spawns a background task watching `Endpoint::home_relay_status()` and invoking `on_change`
+    /// whenever the classified relay state or failure changes. Aborts cleanly when dropped/aborted.
+    pub fn spawn_home_relay_watcher(
+        &self,
+        on_change: Arc<dyn Fn(RelayStateSnapshot) + Send + Sync>,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut watcher = self.endpoint.home_relay_status();
+        let choice = self.relay_choice.clone();
+        tokio::spawn(async move {
+            let mut last = classify_home_relay_status(&choice, &watcher.get());
+            while watcher.updated().await.is_ok() {
+                let next = classify_home_relay_status(&choice, &watcher.get());
+                if next != last {
+                    last = next;
+                    on_change(next);
+                }
+            }
+        })
     }
 
     #[must_use]
@@ -304,18 +411,20 @@ impl ConnectNode {
     }
 
     /// Opens a 5-minute pairing window on the host and enables the pairing ALPNs in the gatekeeper.
+    /// Includes this node's configured relay URL in the QR payload when relay is enabled (CN2.2).
     pub fn open_pair_window(
         &self,
         host_name: &str,
         addrs: Vec<SocketAddr>,
     ) -> Result<OpenedPairWindow, PairRefusal> {
         let port = self.local_port();
-        let opened = self.windows.open(
+        let opened = self.windows.open_with_relay(
             self.device_id,
             host_name,
             port,
             addrs,
             self.allow_loopback_announce,
+            self.relay_choice.canonical_url(),
         )?;
         self.gatekeeper.set_pairing_open(true);
         Ok(opened)
@@ -327,7 +436,7 @@ impl ConnectNode {
         self.gatekeeper.set_pairing_open(false);
     }
 
-    /// Pairs as guest using a scanned QR string.
+    /// Pairs as guest using a scanned or pasted QR string.
     pub async fn pair_with_qr(
         &self,
         guest_name: &str,
@@ -335,12 +444,14 @@ impl ConnectNode {
         qr_text: &str,
         on_check_code: impl FnOnce(CheckCode),
     ) -> Result<PairOutcome, PairRefusal> {
-        guest_pair_with_qr(
+        let our_relay = self.relay_choice.relay_url();
+        guest_pair_with_qr_with_relay(
             &self.endpoint,
             self.device_id,
             guest_name,
             app_version,
             qr_text,
+            our_relay.as_ref(),
             self.clock.as_ref(),
             self.windows.limits(),
             on_check_code,
@@ -372,7 +483,7 @@ impl ConnectNode {
         .await
     }
 
-    /// Connects a guest `PeerSession` to a paired host.
+    /// Connects a guest `PeerSession` to a paired host, using this node's relay when enabled.
     pub async fn connect_peer(
         &self,
         host_id: DeviceId,
@@ -380,8 +491,39 @@ impl ConnectNode {
         app_version: &str,
         dial_timeout: Duration,
     ) -> Result<PeerSession, LinkError> {
+        self.connect_peer_with_relay(host_id, addrs, None, app_version, dial_timeout)
+            .await
+    }
+
+    /// Connects a guest `PeerSession` to a paired host, checking `peer_relay`:
+    /// - If this node's relay is enabled and `peer_relay` is either `None` (not yet known) or
+    ///   matches our relay, dials via both `addrs` and our relay.
+    /// - If `peer_relay` names a *different* relay than ours, dials direct paths only (never dials
+    ///   through a relay the user did not choose — CN2.1).
+    pub async fn connect_peer_with_relay(
+        &self,
+        host_id: DeviceId,
+        addrs: &[SocketAddr],
+        peer_relay: Option<&str>,
+        app_version: &str,
+        dial_timeout: Duration,
+    ) -> Result<PeerSession, LinkError> {
         self.remember_peer_addrs(host_id, addrs);
-        PeerSession::connect(&self.endpoint, host_id, addrs, app_version, dial_timeout).await
+        let our_relay = self.relay_choice.relay_url();
+        let use_relay = match (our_relay.as_ref(), peer_relay) {
+            (Some(ours), None) => Some(ours),
+            (Some(ours), Some(theirs)) if relay_urls_match(ours.as_str(), theirs) => Some(ours),
+            _ => None,
+        };
+        PeerSession::connect_with_relay(
+            &self.endpoint,
+            host_id,
+            addrs,
+            use_relay,
+            app_version,
+            dial_timeout,
+        )
+        .await
     }
 
     /// Withdraws all announcements, closes connections, and shuts down the router cleanly.
@@ -398,4 +540,93 @@ impl ConnectNode {
         let _ = self.router.shutdown().await;
         self.endpoint.close().await;
     }
+
+    /// Test-only helper starting a `ConnectNode` against a local self-signed
+    /// `iroh::test_utils::run_relay_server()`. Never compiled outside `cfg(test)`.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn start_for_test_relay(
+        key: &DeviceKey,
+        bind: BindMode,
+        relay_map: iroh::RelayMap,
+        relay_url: iroh::RelayUrl,
+        callbacks: Arc<dyn HostLinkCallbacks>,
+        decider: Arc<dyn HostPairDecider>,
+        on_pair_outcome: PairOutcomeHook,
+        pair_limits: PairLimits,
+        link_times: LinkTimes,
+    ) -> Result<Self, EndpointBuildError> {
+        let device_id = key.device_id();
+        let gatekeeper = Gatekeeper::new();
+        gatekeeper.set_allowed_relay(Some(relay_url.clone()));
+        let memory_lookup = MemoryLookup::new();
+        let blinded_lookup = BlindedLookup::new();
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let windows = Arc::new(PairWindowManager::new(
+            pair_limits,
+            Arc::clone(&clock),
+            None,
+        ));
+
+        let endpoint = crate::endpoint::build_endpoint_for_test_relay(
+            key,
+            bind,
+            iroh::RelayMode::Custom(relay_map),
+            memory_lookup.clone(),
+            blinded_lookup.clone(),
+            gatekeeper.clone(),
+            link_times,
+        )
+        .await?;
+
+        let relay_choice = RelayChoice {
+            kind: crate::relay::RelayKind::Own,
+            region: None,
+            url: Some(relay_url.to_string().trim_end_matches('/').to_owned()),
+        };
+
+        Ok(Self::from_parts(
+            device_id,
+            endpoint,
+            gatekeeper,
+            memory_lookup,
+            blinded_lookup,
+            windows,
+            None,
+            clock,
+            matches!(bind, BindMode::Loopback(_)),
+            relay_choice,
+            callbacks,
+            decider,
+            on_pair_outcome,
+            link_times,
+        ))
+    }
+
+    /// Test-only QR pairing allowing loopback test-relay URLs.
+    #[cfg(test)]
+    pub(crate) async fn pair_with_qr_test_relay(
+        &self,
+        guest_name: &str,
+        app_version: &str,
+        qr_text: &str,
+        on_check_code: impl FnOnce(CheckCode),
+    ) -> Result<PairOutcome, PairRefusal> {
+        let our_relay = self.relay_choice.relay_url();
+        crate::pairing::guest_pair_with_qr_test_relay(
+            &self.endpoint,
+            self.device_id,
+            guest_name,
+            app_version,
+            qr_text,
+            our_relay.as_ref(),
+            self.clock.as_ref(),
+            self.windows.limits(),
+            on_check_code,
+        )
+        .await
+    }
 }
+
+#[cfg(test)]
+mod relay_tests;

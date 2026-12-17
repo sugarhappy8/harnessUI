@@ -330,6 +330,7 @@ pub fn quantize_i8(vec: &[f32]) -> Vec<u8> {
 }
 
 /// Cosine similarity (dot product) between unit-norm `query` and a quantised 8-bit blob.
+#[allow(dead_code)]
 #[inline]
 pub fn dot_quantized(query: &[f32], blob: &[u8]) -> Option<f32> {
     if blob.len() != query.len() + 4 {
@@ -402,6 +403,7 @@ impl VectorSet {
         }
     }
 
+    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.chunk_ids.len()
     }

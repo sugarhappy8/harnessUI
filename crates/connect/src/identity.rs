@@ -313,6 +313,8 @@ pub struct StoredConnectSettings {
     pub keep_awake: bool,
     #[serde(default)]
     pub port: u16,
+    #[serde(default)]
+    pub relay: crate::relay::RelayChoice,
 }
 
 const fn default_auto_stop() -> u32 {
@@ -320,7 +322,7 @@ const fn default_auto_stop() -> u32 {
 }
 
 impl StoredConnectSettings {
-    /// Clamps malformed saved settings instead of failing startup (`CN1.2`).
+    /// Clamps malformed saved settings instead of failing startup (`CN1.2`, `CN2.1`).
     #[must_use]
     pub fn clamp(mut self, fallback_name: &str, fallback_port: u16) -> Self {
         self.name = sanitize_user_name(&self.name).unwrap_or_else(|| sanitize_name(fallback_name));
@@ -330,6 +332,7 @@ impl StoredConnectSettings {
         if self.port < 1024 {
             self.port = fallback_port;
         }
+        self.relay = self.relay.clamp();
         self
     }
 
@@ -349,6 +352,7 @@ impl StoredConnectSettings {
                 auto_stop_minutes: DEFAULT_AUTO_STOP_MINUTES,
                 keep_awake: false,
                 port: fallback_port,
+                relay: crate::relay::RelayChoice::off(),
             });
         raw.clamp(fallback_name, fallback_port)
     }
@@ -371,11 +375,14 @@ pub struct StoredDevice {
     pub tunnel_port: Option<u16>,
     #[serde(default)]
     pub provider_id: Option<i64>,
+    #[serde(default)]
+    pub relay: Option<String>,
 }
 
 impl StoredDevice {
     /// Clamps one device entry: validates the 64-hex id, cleans its name, deduplicates & caps
-    /// `last_addrs` to [`MAX_SAVED_ADDRS`] valid `ip:port` entries, and drops invalid tunnel ports.
+    /// `last_addrs` to [`MAX_SAVED_ADDRS`] valid `ip:port` entries, drops invalid tunnel ports,
+    /// and validates any remembered peer relay URL.
     #[must_use]
     pub fn clamp(mut self) -> Option<Self> {
         let id = DeviceId::from_hex(&self.id).ok()?;
@@ -402,6 +409,10 @@ impl StoredDevice {
         {
             self.tunnel_port = None;
         }
+        self.relay = self
+            .relay
+            .as_deref()
+            .and_then(|u| crate::relay::validate_advertised_relay_url(u).ok());
         Some(self)
     }
 
@@ -608,7 +619,9 @@ mod tests {
 
     #[test]
     fn pending_plan_handles_all_crash_points() {
-        let id = DeviceKey::generate().device_id().to_hex();
+        let dev_id = DeviceKey::generate().device_id();
+        let id = dev_id.to_hex();
+        assert_eq!(id, dev_id.to_endpoint_id().to_string());
         let dev = StoredDevice {
             id: id.clone(),
             name: "PC".into(),
@@ -618,6 +631,7 @@ mod tests {
             last_addrs: vec![],
             tunnel_port: Some(50001),
             provider_id: Some(42),
+            relay: None,
         };
         assert_eq!(
             plan_pending(

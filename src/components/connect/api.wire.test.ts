@@ -4,10 +4,10 @@ import ipcSource from "../../lib/ipc.ts?raw";
 import typesSource from "../../lib/types.ts?raw";
 import commandsList from "../../../src-tauri/commands.list?raw";
 
-describe("Connect Part 1 wire contract (webview half, CN1.9)", () => {
-  it("lists all 17 commands in src/lib/ipc.ts and src-tauri/commands.list", () => {
+describe("Connect Parts 1 & 2 wire contract (webview half, CN1.9 + CN2.1)", () => {
+  it("lists all 18 commands in src/lib/ipc.ts and src-tauri/commands.list", () => {
     const names = Object.keys(contract.commands);
-    expect(names).toHaveLength(17);
+    expect(names).toHaveLength(18);
     const listed = new Set(
       commandsList
         .split(/\r?\n/)

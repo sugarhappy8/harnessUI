@@ -1936,4 +1936,64 @@ mod tests {
         // Off-path message returns None.
         assert!(store.messages_after_on_path(c, a1).await.unwrap().is_none());
     }
+
+    /// [0.6.5 D6.1] Measures loading a 1,000-message chat with tool steps and 20 branches:
+    /// N per-message `siblings` queries vs one bulk `siblings_on_path` query and incremental
+    /// `messages_after_on_path`. Ignored by default so normal test runs stay fast.
+    #[tokio::test]
+    #[ignore = "D6.1 timing measurement; run with --ignored --nocapture"]
+    async fn long_chat_timing() {
+        let store = Store::open_in_memory().expect("open");
+        let c = chat(&store, "long-chat-1000").await;
+        let mut parent = None;
+        for i in 0..1000 {
+            let role = match i % 3 {
+                0 => Role::User,
+                1 => Role::Assistant,
+                _ => Role::Tool,
+            };
+            let id = store
+                .insert_message(msg(c, parent, role, &format!("message {i}")))
+                .await
+                .unwrap();
+            // Seed 20 branches along the thread.
+            if i > 0 && i % 50 == 0 {
+                let _alt = store
+                    .insert_message(msg(c, parent, role, &format!("branch alt {i}")))
+                    .await
+                    .unwrap();
+            }
+            parent = Some(id);
+        }
+        let leaf = parent.unwrap();
+        store.set_leaf(c, leaf).await.unwrap();
+
+        let t0 = std::time::Instant::now();
+        let path = store.current_path(c).await.unwrap();
+        for m in &path {
+            let _ = store.siblings(m.id).await.unwrap();
+        }
+        let per_msg_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        let t1 = std::time::Instant::now();
+        let path2 = store.current_path(c).await.unwrap();
+        let bulk = store.siblings_on_path(c, Some(leaf)).await.unwrap();
+        let bulk_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+        let prev_id = path2[path2.len() - 2].id;
+        let t2 = std::time::Instant::now();
+        let after = store
+            .messages_after_on_path(c, prev_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let after_ms = t2.elapsed().as_secs_f64() * 1000.0;
+
+        assert_eq!(path.len(), 1000);
+        assert_eq!(bulk.len(), 1000);
+        assert_eq!(after.messages.len(), 1);
+        eprintln!(
+            "D6.1 long_chat_timing (1000 msgs, 20 branches): N+1={per_msg_ms:.2}ms, bulk={bulk_ms:.2}ms, after={after_ms:.2}ms"
+        );
+    }
 }

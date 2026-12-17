@@ -907,6 +907,9 @@ pub fn defaults_from_stored(raw: Option<&serde_json::Value>) -> Defaults {
     };
     settings.mmproj = None;
     settings.upgrade_note = None;
+    if !crate::idle::is_valid_idle_minutes(settings.unload_after_minutes) {
+        settings.unload_after_minutes = 0;
+    }
     if !CTX_RANGE.contains(&settings.ctx) {
         settings.ctx = OLD_DEFAULT_CTX;
         settings.context_auto = true;

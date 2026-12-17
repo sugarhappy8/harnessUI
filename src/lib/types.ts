@@ -229,6 +229,15 @@ export interface EarlierSummary {
 
 export type RuntimeState = "stopped" | "starting" | "ready" | "stopping" | "failed";
 
+/** [0.6.5 D3.2] Why a local chat model was unloaded. */
+export type UnloadReason = { kind: "user" } | { kind: "idle"; minutes: number };
+
+/** [0.6.5 D6.2] Incremental tail of messages after `afterId` on the current branch. */
+export interface MessagesAfter {
+  messages: MessageDto[];
+  parentSiblingIds: number[];
+}
+
 export interface RuntimeStatus {
   state: RuntimeState;
   backend: string | null;
@@ -275,6 +284,8 @@ export interface RuntimeStatus {
   waitingForStudio?: boolean;
   /** 0.0.5: the model the user unloaded ("Unloaded to free memory · Load"); null after any load. */
   unloadedPath: string | null;
+  /** [0.6.5 D3.2] Why `unloadedPath` was unloaded (`user` or `idle`). */
+  unloadReason?: UnloadReason | null;
   /** 0.0.6 item 6: where the loaded model went (the ready line's memory report); null until ready. */
   placement: Placement | null;
 }
@@ -431,6 +442,8 @@ export interface LocalModelSettings {
   /** 0.5.0 D1: Faster replies for the models that follow these defaults. Off, and no row on
    *  the defaults screen: the choice is made per model (Settings for this model). */
   fasterReplies: boolean;
+  /** [0.6.5 D3.2] Unload local chat model after this many quiet minutes (0 = Never). */
+  unloadAfterMinutes?: number;
   /** Response only: show the one-time upgrade note with this size (D2). Never stored. */
   upgradeNote?: number;
 }
@@ -1748,7 +1761,24 @@ export interface NetworkContactDto {
   count: number;
 }
 
-// ---- Connect Part 1: My computers (0.6.0 CN1.9) -----------------------------
+// ---- Connect Parts 1 & 2: My computers (0.6.0 CN1.9, 0.6.5 CN2.1–CN2.2) ----
+
+export type ConnectRelayKind = "off" | "n0" | "own";
+export type ConnectRelayRegion = "use1" | "usw1" | "euc1" | "aps1";
+export type ConnectRelayState = "off" | "connecting" | "ready" | "failed";
+export type ConnectRelayFailure =
+  | "relay_unreachable"
+  | "relay_refused"
+  | "relay_certificate"
+  | "relay_bad_address";
+
+export interface ConnectRelayDto {
+  kind: ConnectRelayKind;
+  region?: ConnectRelayRegion | null;
+  url?: string | null;
+  state: ConnectRelayState;
+  failure?: ConnectRelayFailure | null;
+}
 
 export type ConnectRoute = "lan" | "direct" | "relay";
 
@@ -1781,7 +1811,8 @@ export type ConnectPairReason =
   | "unreachable"
   | "newerCode"
   | "tooManyComputers"
-  | "keychain";
+  | "keychain"
+  | "relay_needed";
 
 export interface QrMatrixDto {
   size: number;
@@ -1790,6 +1821,7 @@ export interface QrMatrixDto {
 
 export interface PairWindowDto {
   qr: QrMatrixDto;
+  text: string;
   code: string;
   expiresAt: number;
 }
@@ -1821,6 +1853,7 @@ export interface DeviceDto {
   pairedAt: string;
   canUseMine: boolean;
   iUseTheirs: boolean;
+  relay?: string | null;
   link: DeviceLinkDto;
 }
 
@@ -1836,10 +1869,13 @@ export interface ConnectStatus {
   keepAwake: boolean;
   state: ConnectStateKind;
   blockedReason?: ConnectBlockedReason | null;
+  relay: ConnectRelayDto;
+  thisId?: string | null;
   devices: DeviceDto[];
   window?: PairWindowDto | null;
   usingNow: UsingNowDto[];
   firstNoticeSeen?: boolean;
+  relayNoticeSeen?: boolean;
 }
 
 export interface NearbyPairComputerDto {
@@ -1852,6 +1888,7 @@ export interface PairResultDto {
   name?: string | null;
   check?: string | null;
   reason?: ConnectPairReason | null;
+  relay?: string | null;
 }
 
 export interface PairRequestEvent {
@@ -1873,6 +1910,12 @@ export interface ConnectOptionsPatch {
   allowRemoteLoad?: boolean;
   autoStopMinutes?: number;
   keepAwake?: boolean;
+}
+
+export interface ConnectRelayArgs {
+  kind: ConnectRelayKind;
+  region?: ConnectRelayRegion;
+  url?: string;
 }
 
 // ---- Start notices (0.6.5 A1.7) ----------------------------------------------

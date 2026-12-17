@@ -28,6 +28,15 @@ export function gateShows(
 ): boolean {
   if (!modelRef?.startsWith("local:") || !runtime || cantOpen || switching) return false;
   const path = modelRef.slice(6);
+  // [0.6.5 D3.2] After an idle unload the composer stays usable and Send loads the model first,
+  // while the header shows how many quiet minutes elapsed with its Load button.
+  if (
+    runtime.state === "stopped" &&
+    runtime.unloadedPath !== null &&
+    runtime.unloadReason?.kind === "idle"
+  ) {
+    return false;
+  }
   const nothingLoaded = runtime.state === "stopped";
   const otherModel =
     !nothingLoaded &&

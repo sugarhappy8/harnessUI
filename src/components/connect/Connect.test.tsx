@@ -31,6 +31,7 @@ function baseStatus(overrides: Partial<ConnectStatus> = {}): ConnectStatus {
     devices: [],
     usingNow: [],
     firstNoticeSeen: true,
+    relay: { kind: "off", state: "off" },
     ...overrides,
   };
 }

@@ -21,6 +21,7 @@ import {
   gpuLabel,
   GPU_USE_WORDS,
   HELP,
+  IDLE_UNLOAD_WORDS,
   isAppleComputer,
   THINKING_WORDS,
   tokensWithWords,
@@ -415,6 +416,20 @@ export function LocalModels() {
               options={onOff}
               onChange={(v) => void save({ keepInMemory: v === "on" })}
               help={<p>{HELP.keepInMemory}</p>}
+            />
+            <Field
+              id="defaults-idle-unload"
+              label={IDLE_UNLOAD_WORDS.label}
+              value={String(settings.unloadAfterMinutes ?? 0)}
+              options={[
+                { value: "0", label: IDLE_UNLOAD_WORDS.never },
+                { value: "5", label: IDLE_UNLOAD_WORDS.afterMinutes(5) },
+                { value: "15", label: IDLE_UNLOAD_WORDS.afterMinutes(15) },
+                { value: "30", label: IDLE_UNLOAD_WORDS.afterMinutes(30) },
+                { value: "60", label: IDLE_UNLOAD_WORDS.afterMinutes(60) },
+              ]}
+              onChange={(v) => void save({ unloadAfterMinutes: Number(v) })}
+              help={<p>{IDLE_UNLOAD_WORDS.help}</p>}
             />
             <details className="rounded-md border border-border px-3 py-2">
               <summary className="cursor-pointer text-sm font-medium">More options</summary>
