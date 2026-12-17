@@ -9,6 +9,7 @@ import { setThinkingLevel, thinkingLevelWord, type ThinkingMenuKey } from "./cha
 import { chooseFolder, useChatFolders, useWorkingFolderName } from "./FolderChip";
 import { UsageText } from "./UsageLine";
 import { HEADER_CONTROL } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 export type HeaderMoreItem = "tools" | "folder" | "thinking" | "systemPrompt" | "panel" | "usage";
 
@@ -68,17 +69,18 @@ export function HeaderMoreMenu(props: {
         }
       }}
     >
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          data-header-more
-          aria-label={HEADER.more}
-          title={HEADER.more}
-          className={`${HEADER_CONTROL} w-7 justify-center`}
-        >
-          <Ellipsis size={16} aria-hidden />
-        </button>
-      </DropdownMenu.Trigger>
+      <Tip content={HEADER.more}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            data-header-more
+            aria-label={HEADER.more}
+            className={`${HEADER_CONTROL} w-7 justify-center`}
+          >
+            <Ellipsis size={16} aria-hidden />
+          </button>
+        </DropdownMenu.Trigger>
+      </Tip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           align="end"

@@ -19,6 +19,7 @@ import {
   VOICE_NAV,
   backendWords,
   studioButtonLabel,
+  studioTabTip,
 } from "../lib/words";
 import { localModelName, runtimeModelText } from "../lib/modelName";
 import { BrandMark } from "./Brand";
@@ -28,6 +29,7 @@ import { ProjectList } from "./ProjectList";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 /** [0.3.0 C4] A button of the sidebar's top row (Models, Studio, Settings, and any section added
  *  beside them): Studio's small icon button. The section that is shown (`aria-current="page"`)
@@ -104,13 +106,11 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
       : runtime?.modelPath
         ? visiblePath(runtime.modelPath)
         : undefined;
-  return (
+  const tipText = loaded ? chipTitle : "Open the model manager";
+  const btn = (
     <button
       type="button"
       onClick={props.onOpenModels}
-      title={
-        loaded ? (runtime?.modelPath ? chipTitle : undefined) : "Open the model manager"
-      }
       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-bg-muted"
     >
       <span
@@ -150,6 +150,7 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
       </span>
     </button>
   );
+  return tipText ? <Tip content={tipText}>{btn}</Tip> : btn;
 }
 
 export function Sidebar(props: {
@@ -359,11 +360,7 @@ export function Sidebar(props: {
                   </span>
                 )}
                 {waiting.some((a) => a.chatId === c.id) ? (
-                  <span
-                    data-chat-mark="waiting"
-                    title="Waiting for your approval"
-                    className="shrink-0 text-warning"
-                  >
+                  <span data-chat-mark="waiting" className="shrink-0 text-warning">
                     <Hand size={12} aria-hidden />
                     <span className="sr-only">Waiting for your approval</span>
                   </span>
@@ -371,7 +368,6 @@ export function Sidebar(props: {
                   turnChat === c.id && (
                     <span
                       data-chat-mark="running"
-                      title="A reply is running"
                       className="pulse h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
                     >
                       <span className="sr-only">A reply is running</span>
@@ -380,7 +376,7 @@ export function Sidebar(props: {
                 )}
               </span>
               {searchProjectName && (
-                <span className="block truncate text-[0.6875rem] text-fg-muted">{searchProjectName}</span>
+                <span className="block truncate text-xs text-fg-muted">{searchProjectName}</span>
               )}
               {c.snippet && <span className="block truncate text-xs text-fg-muted">{c.snippet}</span>}
             </button>
@@ -442,24 +438,26 @@ export function Sidebar(props: {
           {APP_NAME}
         </span>
         <div className="flex gap-0.5">
-          <button
-            type="button"
-            className={SECTION_BUTTON}
-            aria-label="Models"
-            title={SIDEBAR_WORDS.models(isMac)}
-            onClick={props.onOpenModels}
-          >
-            <Boxes size={16} aria-hidden />
-          </button>
-          <button
-            type="button"
-            className={SECTION_BUTTON}
-            aria-label="Settings"
-            title={SIDEBAR_WORDS.settings(isMac)}
-            onClick={props.onOpenSettings}
-          >
-            <Settings size={16} aria-hidden />
-          </button>
+          <Tip content={SIDEBAR_WORDS.models(isMac)}>
+            <button
+              type="button"
+              className={SECTION_BUTTON}
+              aria-label="Models"
+              onClick={props.onOpenModels}
+            >
+              <Boxes size={16} aria-hidden />
+            </button>
+          </Tip>
+          <Tip content={SIDEBAR_WORDS.settings(isMac)}>
+            <button
+              type="button"
+              className={SECTION_BUTTON}
+              aria-label="Settings"
+              onClick={props.onOpenSettings}
+            >
+              <Settings size={16} aria-hidden />
+            </button>
+          </Tip>
         </div>
       </div>
       <div
@@ -468,77 +466,82 @@ export function Sidebar(props: {
         onKeyDown={moveAmongSections}
         className="mx-3 mb-2 flex gap-0.5 rounded-lg bg-bg-muted p-0.5"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={chatShown}
-          tabIndex={chatShown ? 0 : -1}
-          className={SECTION_TAB}
-          title={SECTION_TABS.chatTitle}
-          onClick={() => showChat()}
-        >
-          {SECTION_TABS.chat}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={studioShown}
-          tabIndex={studioShown ? 0 : -1}
-          className={SECTION_TAB}
-          aria-label={studioButtonLabel(working)}
-          title={STUDIO_NAV.titleFor(isMac)}
-          onClick={() => showStudio()}
-        >
-          {STUDIO_NAV.name}
-          {working > 0 && (
-            <span
-              aria-hidden
-              className="absolute -top-1 -right-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center text-xs leading-3.5 font-medium text-accent-fg"
-            >
-              {working}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={voiceShown}
-          tabIndex={voiceShown ? 0 : -1}
-          className={SECTION_TAB}
-          title={VOICE_NAV.titleFor(isMac)}
-          onClick={() => showVoice()}
-        >
-          {VOICE_NAV.name}
-        </button>
+        <Tip content={SECTION_TABS.chatTitle}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={chatShown}
+            tabIndex={chatShown ? 0 : -1}
+            className={SECTION_TAB}
+            onClick={() => showChat()}
+          >
+            {SECTION_TABS.chat}
+          </button>
+        </Tip>
+        <Tip content={studioTabTip(working, isMac)}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={studioShown}
+            tabIndex={studioShown ? 0 : -1}
+            className={SECTION_TAB}
+            aria-label={studioButtonLabel(working)}
+            onClick={() => showStudio()}
+          >
+            {STUDIO_NAV.name}
+            {working > 0 && (
+              <span
+                aria-hidden
+                className="ml-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/15 px-1 text-xs font-medium text-accent"
+              >
+                {working}
+              </span>
+            )}
+          </button>
+        </Tip>
+        <Tip content={VOICE_NAV.titleFor(isMac)}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={voiceShown}
+            tabIndex={voiceShown ? 0 : -1}
+            className={SECTION_TAB}
+            onClick={() => showVoice()}
+          >
+            {VOICE_NAV.name}
+          </button>
+        </Tip>
       </div>
       <div className="space-y-2 px-3">
         <div className="flex items-center gap-1.5">
-          <button
-            ref={newChatRef}
-            type="button"
-            onClick={() => {
-              showChat();
-              newChat().catch(fail);
-            }}
-            // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
-            // quiet button there.
-            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
-              studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
-            }`}
-            title={SIDEBAR_WORDS.newChat(isMac)}
-          >
-            <Plus size={16} aria-hidden />
-            New chat
-          </button>
-          <button
-            type="button"
-            aria-label={PROJECT_WORDS.newProject}
-            title={PROJECT_WORDS.newProject}
-            onClick={openNewProject}
-            className={`grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-surface text-fg-muted shadow-soft hover:border-border-strong hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
-          >
-            <FolderPlus size={15} aria-hidden />
-          </button>
+          <Tip content={SIDEBAR_WORDS.newChat(isMac)}>
+            <button
+              ref={newChatRef}
+              type="button"
+              onClick={() => {
+                showChat();
+                newChat().catch(fail);
+              }}
+              // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
+              // quiet button there.
+              className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
+                studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
+              }`}
+            >
+              <Plus size={16} aria-hidden />
+              New chat
+            </button>
+          </Tip>
+          <Tip content={PROJECT_WORDS.newProject}>
+            <button
+              type="button"
+              aria-label={PROJECT_WORDS.newProject}
+              onClick={openNewProject}
+              className={`grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-surface text-fg-muted shadow-soft hover:border-border-strong hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+            >
+              <FolderPlus size={15} aria-hidden />
+            </button>
+          </Tip>
         </div>
         <label className="flex items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-1.5 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
           <Search size={14} className="text-fg-muted" aria-hidden />

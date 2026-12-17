@@ -849,6 +849,9 @@ export const previewNetworkStatus = () =>
 export const testClicks = (modelRef: string, round: number, confirmedRemote: boolean) =>
   invoke<import("./types").ClickTestRound>("test_clicks", { modelRef, round, confirmedRemote });
 
+// 0.6.5 (B17.1): shared "This computer" hardware strip.
+export const thisComputer = () => invoke<import("./types").HardwareLine>("this_computer");
+
 
 
 

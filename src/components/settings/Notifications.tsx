@@ -4,6 +4,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { NOTIFY_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
+import { SwitchField } from "../ui/SwitchField";
 
 // [0.4.0] Settings → General: system notices when a picture, a video or a download is ready
 // or an approval waits, while the window is not in front. On unless saved as `false`
@@ -40,11 +41,12 @@ export function Notifications() {
   return (
     <section aria-label={NOTIFY_WORDS.heading}>
       <h3 className="mb-1 text-sm font-medium">{NOTIFY_WORDS.heading}</h3>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={on} onChange={(e) => void change(e.target.checked)} />
-        {NOTIFY_WORDS.label}
-      </label>
-      <p className="mt-1 text-xs text-fg-muted">{NOTIFY_WORDS.help}</p>
+      <SwitchField
+        label={NOTIFY_WORDS.label}
+        description={NOTIFY_WORDS.help}
+        checked={on}
+        onChange={(next) => void change(next)}
+      />
       {error && (
         <div className="mt-2">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />

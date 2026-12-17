@@ -33,6 +33,18 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 const { Endpoints } = await import("./Endpoints");
 const { switchChoice, hostOf, choiceFor, abilitiesOf } = await import("./endpointPresets");
+const { SETTINGS_PLAIN_WORDS, tokensWithWords } = await import("../../lib/words");
+
+// jsdom polyfills for Radix Select.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.setPointerCapture ??= () => {};
+Element.prototype.releasePointerCapture ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};
 
 function provider(over: Partial<Provider>): Provider {
   return {
@@ -58,10 +70,42 @@ function field(name: string): HTMLInputElement {
   return screen.getByLabelText(name) as HTMLInputElement;
 }
 
+const OPTION_LABEL: Record<string, Record<string, string | RegExp>> = {
+  "Company or server": {
+    anthropic: "Anthropic (Claude)",
+    openai: "OpenAI",
+    openrouter: "OpenRouter",
+    abliteration: "abliteration.ai",
+    ollama: "Ollama",
+    lmstudio: "LM Studio",
+    vllm: "vLLM",
+    generic: "Other server (OpenAI-compatible)",
+  },
+  "Context size": {
+    "": /^Automatic/,
+    "65536": /65,536 tokens/,
+    "200000": /200,000 tokens/,
+    "1000000": /1,000,000 tokens/,
+  },
+};
+
 async function choose(label: string, value: string) {
+  const combo = screen.getByRole("combobox", { name: label });
   await act(async () => {
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.pointerDown(combo, { button: 0, ctrlKey: false, pointerType: "mouse" });
   });
+  const optionName = OPTION_LABEL[label]?.[value] ?? value;
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: optionName }));
+  });
+}
+
+function openOptions(label: string): string[] {
+  const combo = screen.getByRole("combobox", { name: label });
+  fireEvent.pointerDown(combo, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const names = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  return names;
 }
 
 async function type(label: string, value: string) {
@@ -99,8 +143,8 @@ describe("Settings → Endpoints", () => {
     const rows = screen.getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     const mark = rows[0]!.querySelector("[data-cloud-mark]") as HTMLElement;
-    expect(mark.title).toBe("Chats with this endpoint's models go to api.anthropic.com.");
     expect(mark.textContent).toContain("Cloud");
+    expect(mark.textContent).toContain("Chats with this endpoint's models go to api.anthropic.com.");
     expect(rows[1]!.querySelector("[data-cloud-mark]")).toBeNull();
     expect(rows[0]!.textContent).toContain("API key saved");
   });
@@ -136,9 +180,17 @@ describe("Settings → Endpoints", () => {
       fireEvent.click(screen.getByRole("button", { name: /Add an endpoint/ }));
     });
     // The companies come first, Anthropic's own Messages API at the top.
-    const kinds = [...(screen.getByLabelText("Company or server") as HTMLSelectElement).options].map((o) => o.value);
-    expect(kinds).toEqual(["anthropic", "openai", "openrouter", "abliteration", "ollama", "lmstudio", "vllm", "generic"]);
-    expect((screen.getByLabelText("Company or server") as HTMLSelectElement).value).toBe("anthropic");
+    expect(openOptions("Company or server")).toEqual([
+      "Anthropic (Claude)",
+      "OpenAI",
+      "OpenRouter",
+      "abliteration.ai",
+      "Ollama",
+      "LM Studio",
+      "vLLM",
+      "Other server (OpenAI-compatible)",
+    ]);
+    expect(screen.getByRole("combobox", { name: "Company or server" }).textContent).toContain("Anthropic (Claude)");
     expect(field("Name").value).toBe("Anthropic");
     expect(field("Address").value).toBe("https://api.anthropic.com");
     expect(field("API key").required).toBe(true);
@@ -230,7 +282,7 @@ describe("Settings → Endpoints", () => {
     expect(openChat).toHaveBeenCalledWith(5);
     const row = screen.getByRole("listitem");
     expect(row.textContent).toContain("Connected · 2 model(s)");
-    expect(row.textContent).toContain(`at most ${(200000).toLocaleString()} tokens`);
+    expect(row.textContent).toContain(`at most ${tokensWithWords(200000)}`);
     // The key never shows anywhere on the page.
     expect(document.body.textContent).not.toContain("sk-ant-test");
     expect(screen.queryByRole("form")).toBeNull();
@@ -261,7 +313,7 @@ describe("Settings → Endpoints", () => {
     });
     expect(field("API key").required).toBe(false);
     expect(field("API key").placeholder).toBe("saved (leave empty to keep it)");
-    expect((screen.getByLabelText("Context size") as HTMLSelectElement).value).toBe("65536");
+    expect(screen.getByRole("combobox", { name: "Context size" }).textContent).toContain(tokensWithWords(65536));
     await choose("Context size", "");
     await submit();
     expect(ipcMock.saveProvider).toHaveBeenCalledWith({
@@ -324,7 +376,7 @@ describe("Settings → Endpoints", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit Anthropic" }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("checkbox", { name: "Remove the saved key" }));
+      fireEvent.click(screen.getByRole("switch", { name: "Remove the saved key" }));
     });
     // A company's endpoint then needs a new key.
     expect(field("API key").required).toBe(true);
@@ -341,7 +393,7 @@ describe("Settings → Endpoints", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit Box" }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("checkbox", { name: "Remove the saved key" }));
+      fireEvent.click(screen.getByRole("switch", { name: "Remove the saved key" }));
     });
     await submit();
     expect(ipcMock.saveProvider).toHaveBeenLastCalledWith(
@@ -355,7 +407,7 @@ describe("Settings → Endpoints", () => {
       fireEvent.click(screen.getByRole("button", { name: /Add an endpoint/ }));
     });
     const help = () => document.getElementById("p-ctx-help")!.textContent!;
-    expect(help()).toContain(`at most ${(200_000).toLocaleString()} tokens`);
+    expect(help()).toContain(`at most ${tokensWithWords(200_000)}`);
     expect(help()).toContain("100,000 for Claude Haiku 5.5");
     expect(help()).not.toContain("much more of your credit");
     await choose("Context size", "1000000");
@@ -364,8 +416,20 @@ describe("Settings → Endpoints", () => {
     expect(help()).not.toContain("much more of your credit");
     await choose("Company or server", "openrouter");
     await choose("Context size", "");
-    expect(help()).toContain(`at most ${(128_000).toLocaleString()} tokens`);
+    expect(help()).toContain(`at most ${tokensWithWords(128_000)}`);
     await choose("Company or server", "ollama");
-    expect(help()).toContain("the size chosen below for servers that report none");
+    expect(help()).toContain("the size chosen under Advanced for servers that report none");
+  });
+
+  it("puts the fallback size under Advanced and shows tokens with words", async () => {
+    await show();
+    const adv = document.querySelector<HTMLDetailsElement>("details[data-advanced]");
+    expect(adv).not.toBeNull();
+    expect(adv!.open).toBe(false);
+    adv!.open = true;
+    const combo = within(adv!).getByRole("combobox", { name: SETTINGS_PLAIN_WORDS.remoteCtx.label });
+    expect(combo.textContent).toContain("4,096 tokens, about 3,000 words (default)");
+    fireEvent.pointerDown(combo, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(screen.getByRole("option", { name: "8,192 tokens, about 6,000 words" })).toBeTruthy();
   });
 });

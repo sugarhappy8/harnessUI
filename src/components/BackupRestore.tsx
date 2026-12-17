@@ -6,6 +6,7 @@ import { EXPORT_WORDS } from "../lib/words";
 import type { BackupInfo, BackupOverview, BackupResult, ErrorInfo } from "../lib/types";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { SwitchField } from "./ui/SwitchField";
 import { SECONDARY_BUTTON } from "./studio/styles";
 
 // [0.5.0 C2.6] Back up my data… and Restore from a backup… inside Settings -> General ->
@@ -71,12 +72,19 @@ export function BackupRestore() {
   const [restoreError, setRestoreError] = useState<ErrorInfo | null>(null);
 
   // Reset gallery checkbox to OFF every time the backup dialog opens, and probe gallery size.
+  const [prevBackupOpen, setPrevBackupOpen] = useState(false);
+  if (backupOpen !== prevBackupOpen) {
+    setPrevBackupOpen(backupOpen);
+    if (backupOpen) {
+      setIncludeGallery(false);
+      setBackupResult(null);
+      setBackupError(null);
+      setBackupPct(0);
+    }
+  }
+
   useEffect(() => {
     if (!backupOpen) return;
-    setIncludeGallery(false);
-    setBackupResult(null);
-    setBackupError(null);
-    setBackupPct(0);
     let alive = true;
     ipc
       .backupOverview()
@@ -226,20 +234,14 @@ export function BackupRestore() {
                 {EXPORT_WORDS.backupNote}
               </p>
               {showGalleryOption && (
-                <label className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={includeGallery}
-                    disabled={backingUp}
-                    onChange={(e) => setIncludeGallery(e.target.checked)}
-                    className="h-4 w-4 rounded border-border"
-                  />
-                  <span>
-                    {EXPORT_WORDS.includeGallery(
-                      overview?.galleryBytes != null ? formatBytes(overview.galleryBytes) : null,
-                    )}
-                  </span>
-                </label>
+                <SwitchField
+                  label={EXPORT_WORDS.includeGallery(
+                    overview?.galleryBytes != null ? formatBytes(overview.galleryBytes) : null,
+                  )}
+                  checked={includeGallery}
+                  disabled={backingUp}
+                  onChange={setIncludeGallery}
+                />
               )}
               {backingUp && (
                 <p role="status" className="text-xs text-fg-muted tabular-nums">

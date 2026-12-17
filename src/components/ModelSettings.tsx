@@ -58,7 +58,9 @@ import { FINE_AUTO, FineControl, fineIsAuto, hasCustomPlacement } from "./FineCo
 import { visiblePath } from "./FolderChip";
 import { OffloadPicture } from "./OffloadPicture";
 import { CantOpenBox } from "./models/CantOpen";
+import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
+import { Tip } from "./ui/Tip";
 
 // ---- Shared controls (also used by Settings → Local models) ------------------------------
 
@@ -78,30 +80,28 @@ export function Field(props: {
   help?: ReactNode;
   disabled?: boolean;
 }) {
+  const EMPTY = "__empty__";
+  const mapped = props.options.map((o) => ({
+    value: o.value === "" ? EMPTY : o.value,
+    label: o.label,
+    disabled: o.disabled,
+  }));
   return (
     <div className="space-y-1">
-      <label htmlFor={props.id} className="block text-sm font-medium">
-        {props.label}
-      </label>
-      <select
+      <SelectField
         id={props.id}
-        value={props.value}
+        label={props.label}
+        value={props.value === "" ? EMPTY : props.value}
         disabled={props.disabled}
-        onChange={(e) => props.onChange(e.target.value)}
-        className="w-full rounded-md border border-border bg-bg px-2 py-1 text-sm disabled:opacity-60"
-      >
-        {props.options.map((o) => (
-          <option key={o.value} value={o.value} disabled={o.disabled}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        options={mapped}
+        onChange={(v) => props.onChange(v === EMPTY ? "" : v)}
+      />
       {props.help && <div className="space-y-1 text-xs text-fg-muted">{props.help}</div>}
     </div>
   );
 }
 
-// Choices as <select> values. Every value comes from a fixed list; nothing is free text.
+// Choices as SelectField values. Every value comes from a fixed list; nothing is free text.
 
 function contextValue(c: ContextChoice): string {
   return typeof c === "string" ? c : `fixed:${c.fixed}`;
@@ -515,7 +515,10 @@ export function ModelSettings(props: {
           <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-3">
             <div className="min-w-0">
               <Dialog.Title className="font-semibold">Settings for this model</Dialog.Title>
-              <Dialog.Description className="truncate text-xs text-fg-muted" title={visiblePath(path)}>
+              <Dialog.Description
+                className="truncate text-xs text-fg-muted"
+                title={visiblePath(path)} // title: shows the whole cut-off name
+              >
                 <bdi dir="ltr">{visiblePath(name)}</bdi>
               </Dialog.Description>
             </div>
@@ -584,21 +587,24 @@ export function ModelSettings(props: {
                   Save
                 </button>
                 {loaded ? (
-                  <button
-                    type="button"
-                    onClick={() => void onApply()}
-                    disabled={working !== null || !needsRestart}
-                    title={
+                  <Tip
+                    content={
                       needsRestart
                         ? undefined
                         : dirty
                           ? "This change needs no restart. Save keeps it."
                           : "The model already uses these settings."
                     }
-                    className="btn-primary rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-40"
                   >
-                    Apply and restart
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void onApply()}
+                      disabled={working !== null || !needsRestart}
+                      className="btn-primary rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-40"
+                    >
+                      Apply and restart
+                    </button>
+                  </Tip>
                 ) : (
                   <button
                     type="button"

@@ -154,7 +154,7 @@ export function MentionPicker(props: {
           <li
             role="presentation"
             aria-hidden
-            className="px-3 pt-1.5 pb-0.5 text-[0.6875rem] font-medium tracking-wide text-fg-muted uppercase"
+            className="px-3 pt-1.5 pb-0.5 text-xs font-medium tracking-wide text-fg-muted uppercase"
           >
             {COMPOSER_ACTION_WORDS.mcpResourcesGroup}
           </li>

@@ -7,6 +7,7 @@ import { Cloud } from "lucide-react";
 import { CloudMark } from "./CloudMark";
 import { PlaceMark } from "./PlaceMark";
 import { LocalMark } from "./studio/LocalMark";
+import { FOCUS_RING } from "./ui/styles";
 
 const CHIP =
   "flex shrink-0 items-center gap-1 rounded-full border border-border px-1.5 text-xs whitespace-nowrap text-fg-muted";
@@ -32,8 +33,8 @@ describe("the place mark", () => {
     const el = mark(<CloudMark host="api.anthropic.com" />);
     expect(el.tagName).toBe("SPAN");
     expect(el.getAttribute("data-cloud-mark")).toBe("true");
-    expect(el.title).toBe("Messages and files in this chat go to api.anthropic.com.");
-    expect(el.getAttribute("class")).toBe(CHIP);
+    expect(el.getAttribute("data-tip")).toBe("Messages and files in this chat go to api.anthropic.com.");
+    expect(el.getAttribute("class")).toBe(`${CHIP} ${FOCUS_RING}`);
     expect(el.childNodes).toHaveLength(3);
     expect(parts(el)).toEqual([
       "lucide lucide-cloud",
@@ -48,8 +49,8 @@ describe("the place mark", () => {
     const el = mark(<LocalMark />);
     expect(el.getAttribute("data-local-mark")).toBe("true");
     expect(el.getAttribute("data-cloud-mark")).toBeNull();
-    expect(el.title).toBe("Your prompt and pictures stay on this computer.");
-    expect(el.getAttribute("class")).toBe(CHIP);
+    expect(el.getAttribute("data-tip")).toBe("Your prompt and pictures stay on this computer.");
+    expect(el.getAttribute("class")).toBe(`${CHIP} ${FOCUS_RING}`);
     expect(parts(el)).toEqual([
       "lucide lucide-microchip",
       "On this computer",
@@ -60,7 +61,7 @@ describe("the place mark", () => {
   it("names its own place, and without a tooltip says nothing more", () => {
     const el = mark(<PlaceMark mark="cloud" icon={Cloud} label="Cloud" className="ml-auto" />);
     expect(el.getAttribute("data-cloud-mark")).toBe("true");
-    expect(el.hasAttribute("title")).toBe(false);
+    expect(el.hasAttribute("data-tip")).toBe(false);
     expect(el.getAttribute("class")).toBe(`${CHIP} ml-auto`);
     expect(el.childNodes).toHaveLength(2);
     expect(parts(el)).toEqual(["lucide lucide-cloud", "Cloud", null]);

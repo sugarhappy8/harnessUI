@@ -1,5 +1,5 @@
 // [0.6.5 C5.3b/C5.3c] Dialog to fill saved-prompt `{blank}` placeholders or MCP prompt arguments.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import { SAVED_PROMPT_WORDS } from "../lib/words";
@@ -31,14 +31,16 @@ export function FillBlanks(props: {
   onCancel: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
-
-  useEffect(() => {
+  const resetKey = props.open ? `${props.title}\0${props.fields.map((f) => f.name).join("\0")}` : "";
+  const [prevResetKey, setPrevResetKey] = useState("");
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
     if (props.open) {
       const init: Record<string, string> = {};
       for (const f of props.fields) init[f.name] = "";
       setValues(init);
     }
-  }, [props.open, props.title, props.fields]);
+  }
 
   const missingRequired = props.fields.some((f) => f.required && !(values[f.name] ?? "").trim());
 

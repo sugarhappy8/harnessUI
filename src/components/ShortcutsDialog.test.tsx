@@ -61,7 +61,7 @@ describe("ShortcutsDialog", () => {
     expect(rowsOf("In Studio's viewer")).toEqual([
       "← →Previous or next result",
       "FStar or unstar",
-      "RReuse all (Shift R: without the seed)",
+      "RSame settings and seed (Shift R: same settings, new result)",
       "AAnimate a picture",
       "SSave as…",
       "CCopy a picture",

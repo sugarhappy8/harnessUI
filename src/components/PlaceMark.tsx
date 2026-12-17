@@ -21,11 +21,10 @@ export function PlaceMark(props: {
 }) {
   const Icon = props.icon;
   const data = { [`data-${props.mark}-mark`]: true };
-  const tip = props.tip === true && props.title !== undefined;
+  const tip = props.title !== undefined;
   const chip = (
     <span
       {...data}
-      title={tip ? undefined : props.title}
       tabIndex={tip ? 0 : undefined}
       className={
         "flex shrink-0 items-center gap-1 rounded-full border border-border px-1.5 text-xs whitespace-nowrap text-fg-muted" +
@@ -38,5 +37,5 @@ export function PlaceMark(props: {
       {props.title && <span className="sr-only">{placeMarkSpoken(props.title)}</span>}
     </span>
   );
-  return tip && props.title ? <Tip content={props.title}>{chip}</Tip> : chip;
+  return props.title ? <Tip content={props.title}>{chip}</Tip> : chip;
 }

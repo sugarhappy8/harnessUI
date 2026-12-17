@@ -145,7 +145,7 @@ function ModelCard(props: { onOpenModels: () => void }) {
               key={o.ref}
               type="button"
               onClick={() => void pickModel(o.ref)}
-              title={visiblePath(o.label)}
+              title={visiblePath(o.label)} // title: shows the whole cut-off name
               className={`flex max-w-full items-center gap-1.5 ${SECONDARY_BUTTON}`}
             >
               {o.source === "local" ? <HardDrive size={14} aria-hidden /> : <Globe size={14} aria-hidden />}

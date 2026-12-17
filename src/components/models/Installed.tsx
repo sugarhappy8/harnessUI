@@ -24,6 +24,7 @@ import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { ModelSettings } from "../ModelSettings";
 import { FOCUS_RING } from "../ui/styles";
+import { Tip } from "../ui/Tip";
 import { Badge } from "./Badge";
 import { CantOpenLine } from "./CantOpen";
 import { tokenAction } from "./gated";
@@ -219,7 +220,10 @@ export function Installed(props: { onClose: () => void }) {
         </p>
       )}
       <div className="flex items-center justify-between text-xs text-fg-muted">
-        <span className="truncate" title={usage ? visiblePath(usage.modelsDir) : undefined}>
+        <span
+          className="truncate"
+          title={usage ? visiblePath(usage.modelsDir) : undefined} // title: shows the whole cut-off name
+        >
           {usage && (
             <>
               {formatBytes(usage.totalBytes)} in <bdi dir="ltr">{visiblePath(usage.modelsDir)}</bdi>
@@ -336,13 +340,12 @@ function Row(props: {
           })()}
         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
           {info && verdict && (
-            <span
-              className="flex items-center gap-1.5"
-              title={`With this model's settings: remembers ${tokensWithWords(info.resolved.ctx)}`}
-            >
-              <span className={`inline-block h-2 w-2 rounded-full ${DOT[verdict]}`} aria-hidden />
-              {FIT_WORDS[verdict]}
-            </span>
+            <Tip content={`With this model's settings: remembers ${tokensWithWords(info.resolved.ctx)}`}>
+              <span tabIndex={0} className="flex items-center gap-1.5 rounded-sm">
+                <span className={`inline-block h-2 w-2 rounded-full ${DOT[verdict]}`} aria-hidden />
+                {FIT_WORDS[verdict]}
+              </span>
+            </Tip>
           )}
           {compare.added ? (
             <button
@@ -354,16 +357,17 @@ function Row(props: {
               <Check size={12} aria-hidden /> Remove from comparison
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => void compare.add()}
-              disabled={compare.full}
-              title={compare.full ? "You can compare up to 4 models. Remove one first." : undefined}
-              aria-label={`Add to comparison: ${name}`}
-              className="flex items-center gap-1 underline hover:text-fg disabled:no-underline disabled:opacity-50"
-            >
-              <Plus size={12} aria-hidden /> Add to comparison
-            </button>
+            <Tip content={compare.full ? "You can compare up to 4 models. Remove one first." : undefined}>
+              <button
+                type="button"
+                onClick={() => void compare.add()}
+                disabled={compare.full}
+                aria-label={`Add to comparison: ${name}`}
+                className="flex items-center gap-1 underline hover:text-fg disabled:no-underline disabled:opacity-50"
+              >
+                <Plus size={12} aria-hidden /> Add to comparison
+              </button>
+            </Tip>
           )}
         </div>
         {/* [0.5.0 B18.1] The file's own facts, shut until asked for. */}
@@ -389,25 +393,27 @@ function Row(props: {
           </div>
         </details>
       </div>
-      <button
-        type="button"
-        onClick={props.onSettings}
-        aria-label={`Settings for this model: ${name}`}
-        title="Settings for this model"
-        className="text-fg-muted hover:text-fg"
-      >
-        <Settings2 size={15} aria-hidden />
-      </button>
-      <button
-        type="button"
-        onClick={props.onUse}
-        disabled={cantOpen}
-        title={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}
-        aria-describedby={cantOpen ? whyId : undefined}
-        className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
-      >
-        Use
-      </button>
+      <Tip content="Settings for this model">
+        <button
+          type="button"
+          onClick={props.onSettings}
+          aria-label={`Settings for this model: ${name}`}
+          className="text-fg-muted hover:text-fg"
+        >
+          <Settings2 size={15} aria-hidden />
+        </button>
+      </Tip>
+      <Tip content={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}>
+        <button
+          type="button"
+          onClick={props.onUse}
+          disabled={cantOpen}
+          aria-describedby={cantOpen ? whyId : undefined}
+          className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
+        >
+          Use
+        </button>
+      </Tip>
       <button
         type="button"
         aria-label={`Delete ${name}`}

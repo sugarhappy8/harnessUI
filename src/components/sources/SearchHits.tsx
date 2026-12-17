@@ -5,6 +5,7 @@ import { LIBRARY_SOURCE_WORDS } from "../../lib/words";
 import type { ToolCallView } from "../ToolCallCard";
 import { openSource } from "./useCitations";
 import { useSources } from "./state";
+import { Tip } from "../ui/Tip";
 
 /**
  * The numbers of the sources a `web_search` or `search_library` result lists. Only its first
@@ -40,23 +41,24 @@ function SearchHits(props: { numbers: number[] }) {
         const Icon = isLib ? FileText : BookOpen;
         return (
           <li key={n}>
-            <button
-              type="button"
-              disabled={chatId === null}
-              onClick={() => chatId !== null && openSource(chatId, n)}
-              title="Show this source"
-              className="flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-bg-muted"
-            >
-              <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-bg-muted px-1 font-medium text-accent tabular-nums">
-                {n}
-              </span>
-              <span className="min-w-0 flex-1 truncate">
-                {source ? source.title || source.site : `Source ${n}`}
-                {isLib && source?.page ? ` · ${LIBRARY_SOURCE_WORDS.page(source.page)}` : ""}
-              </span>
-              {source && <span className="shrink-0 text-fg-muted">{source.site}</span>}
-              <Icon size={12} className="shrink-0 text-fg-muted" aria-hidden />
-            </button>
+            <Tip content="Show this source">
+              <button
+                type="button"
+                disabled={chatId === null}
+                onClick={() => chatId !== null && openSource(chatId, n)}
+                className="flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-bg-muted"
+              >
+                <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-bg-muted px-1 font-medium text-accent tabular-nums">
+                  {n}
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {source ? source.title || source.site : `Source ${n}`}
+                  {isLib && source?.page ? ` · ${LIBRARY_SOURCE_WORDS.page(source.page)}` : ""}
+                </span>
+                {source && <span className="shrink-0 text-fg-muted">{source.site}</span>}
+                <Icon size={12} className="shrink-0 text-fg-muted" aria-hidden />
+              </button>
+            </Tip>
           </li>
         );
       })}

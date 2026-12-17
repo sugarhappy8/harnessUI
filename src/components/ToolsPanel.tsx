@@ -9,6 +9,10 @@ import { useHeader } from "../store/header";
 import { useChatMode } from "../lib/approvalMode";
 import { BROWSER_CHATS, HEADER, LIBRARY_SOURCE_WORDS, PROJECT_WORDS } from "../lib/words";
 import { visiblePath } from "./FolderChip";
+import { CheckboxField } from "./ui/CheckboxField";
+import { RadioField } from "./ui/RadioField";
+import { SwitchField } from "./ui/SwitchField";
+import { Tip } from "./ui/Tip";
 import { HEADER_CONTROL } from "./ui/styles";
 
 const SERVER_LABEL: Record<string, string> = {
@@ -387,30 +391,32 @@ export function ToolsPanel(props: {
       {props.compact ? (
         <Popover.Anchor className="pointer-events-none absolute inset-0" />
       ) : (
-        <Popover.Trigger asChild>
-          <button
-            type="button"
-            // [0.3.0 C4] The header's quiet ghost button, as wide and high as before.
-            className={`${HEADER_CONTROL} px-2`}
-            title="Tools for this chat"
-          >
-            <Wrench size={15} aria-hidden />{" "}
-            {props.unsupported ? (
-              // [0.0.6 header-layout r2] Shorter in the narrowest header (under @md, the smallest
-              // window), so the chat's buttons still fit on one row there; the panel says why.
-              <>
-                <span data-tools-label="full" className="@max-md:hidden">
-                  Tools (unavailable)
-                </span>
-                <span data-tools-label="short" className="hidden @max-md:inline">
-                  No tools
-                </span>
-              </>
-            ) : (
-              HEADER.tools(enabled.length)
-            )}
-          </button>
-        </Popover.Trigger>
+        <Tip content="Tools for this chat">
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              data-tools-button
+              // [0.3.0 C4] The header's quiet ghost button, as wide and high as before.
+              className={`${HEADER_CONTROL} px-2`}
+            >
+              <Wrench size={15} aria-hidden />{" "}
+              {props.unsupported ? (
+                // [0.0.6 header-layout r2] Shorter in the narrowest header (under @md, the smallest
+                // window), so the chat's buttons still fit on one row there; the panel says why.
+                <>
+                  <span data-tools-label="full" className="@max-md:hidden">
+                    Tools (unavailable)
+                  </span>
+                  <span data-tools-label="short" className="hidden @max-md:inline">
+                    No tools
+                  </span>
+                </>
+              ) : (
+                HEADER.tools(enabled.length)
+              )}
+            </button>
+          </Popover.Trigger>
+        </Tip>
       )}
       <Popover.Portal>
         <Popover.Content
@@ -431,10 +437,12 @@ export function ToolsPanel(props: {
           <div className="mb-2 flex items-baseline justify-between">
             <h2 className="font-medium">Tools for this chat</h2>
             {!props.unsupported && (
-              <span className="text-xs text-fg-muted" title="Context the tool descriptions take on every request">
-                ~{cost.toLocaleString()} tokens
-                {props.nCtx ? ` (${Math.round((cost / props.nCtx) * 100)}% of context)` : ""}
-              </span>
+              <Tip content="Context the tool descriptions take on every request">
+                <span data-tools-cost tabIndex={0} className="rounded-sm text-xs text-fg-muted">
+                  ~{cost.toLocaleString()} tokens
+                  {props.nCtx ? ` (${Math.round((cost / props.nCtx) * 100)}% of context)` : ""}
+                </span>
+              </Tip>
             )}
           </div>
           {props.unsupported && (
@@ -451,19 +459,13 @@ export function ToolsPanel(props: {
             </p>
           )}
           <div className="mb-3 rounded-lg bg-bg-subtle px-2.5 py-2">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={auto}
-                disabled={props.unsupported}
-                onChange={(e) => void chooseAutomatically(e.target.checked)}
-              />
-              <span className="font-medium">Choose tools for each task automatically</span>
-            </label>
-            <p className="mt-0.5 pl-6 text-xs text-fg-muted">
-              The model gets the tools that fit your message and can look up the others, so requests stay small.
-            </p>
+            <SwitchField
+              label={<span className="font-medium">Choose tools for each task automatically</span>}
+              description="The model gets the tools that fit your message and can look up the others, so requests stay small."
+              checked={auto}
+              disabled={props.unsupported}
+              onChange={(checked) => void chooseAutomatically(checked)}
+            />
           </div>
           {groups.map(([server, list]) => {
             const names = list.filter((t) => t.available && !t.schemaError).map((t) => t.exposed);
@@ -481,23 +483,26 @@ export function ToolsPanel(props: {
               server !== REVERSE ? names : note?.kind === "group" && note.setUp ? [] : list.map((t) => t.exposed);
             return (
               <section key={server} className="mb-3">
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={allOn}
-                    disabled={props.unsupported || switches.length === 0}
-                    onChange={(e) => toggle(switches, e.target.checked)}
-                  />
-                  {SERVER_LABEL[server] ?? server}
-                  {server === "terminal" && (
-                    <span className="text-xs font-normal text-fg-muted">— runs commands as you; not a sandbox</span>
-                  )}
-                  {server === "git" && gitFallback && (
-                    <span className="text-xs font-normal text-warning" title={gitFallback}>
-                      — built-in Git library (no hooks, https only)
+                <CheckboxField
+                  checked={allOn}
+                  disabled={props.unsupported || switches.length === 0}
+                  onChange={(checked) => toggle(switches, checked)}
+                  label={
+                    <span className="font-medium">
+                      {SERVER_LABEL[server] ?? server}
+                      {server === "terminal" && (
+                        <span className="text-xs font-normal text-fg-muted"> — runs commands as you; not a sandbox</span>
+                      )}
+                      {server === "git" && gitFallback && (
+                        <Tip content={gitFallback}>
+                          <span tabIndex={0} className="rounded-sm text-xs font-normal text-warning">
+                            {" "}— built-in Git library (no hooks, https only)
+                          </span>
+                        </Tip>
+                      )}
                     </span>
-                  )}
-                </label>
+                  }
+                />
                 {SERVER_NOTE[server] && (
                   <p className="mt-0.5 pl-6 text-xs text-fg-muted">
                     {server === REVERSE && mode === "fullAccess" ? REVERSE_NOTE_FULL_ACCESS : SERVER_NOTE[server]}
@@ -545,75 +550,69 @@ export function ToolsPanel(props: {
                 <ul className="mt-1 space-y-1 pl-6">
                   {list.map((t) => (
                     <li key={t.exposed}>
-                      <label className="flex items-start gap-2" title={t.description}>
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          checked={t.enabledInChat && t.available}
-                          disabled={props.unsupported || !t.available || t.schemaError !== null}
-                          onChange={(e) => toggle([t.exposed], e.target.checked)}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className={`font-mono text-xs${server === REVERSE && !t.available ? " text-fg-muted" : ""}`}>
-                            {t.exposed}
-                          </span>
-                          {usable(t) && !props.unsupported && (
-                            <span
-                              className={`ml-1.5 rounded px-1 text-xs ${t.shown ? "bg-bg-muted text-fg-muted" : "text-fg-muted"}`}
-                              title={(t.shown ? MARK.shown : MARK.onRequest).title}
-                            >
-                              {(t.shown ? MARK.shown : MARK.onRequest).text}
-                            </span>
-                          )}
-                          {!t.ready && t.available && <span className="ml-1 text-xs text-warning">not running</span>}
-                          {t.changed && (
-                            <span className="ml-1 text-xs text-warning">changed — review it in Settings → MCP servers</span>
-                          )}
-                          {!t.available && !t.changed && !t.builtin && (
-                            <span className="ml-1 text-xs text-fg-muted">off in Settings → MCP servers</span>
-                          )}
-                          {t.schemaError && !noBrowser && !saidByReverseNote(note, t) && (
-                            <span className="ml-1 text-xs text-danger">{t.schemaError}</span>
-                          )}
-                        </span>
+                      <div className="flex items-start gap-2">
+                        <div className="min-w-0 flex-1">
+                          <CheckboxField
+                            alignTop
+                            checked={t.enabledInChat && t.available}
+                            disabled={props.unsupported || !t.available || t.schemaError !== null}
+                            onChange={(checked) => toggle([t.exposed], checked)}
+                            label={
+                              <span className="block min-w-0">
+                                <span className={`font-mono text-xs${server === REVERSE && !t.available ? " text-fg-muted" : ""}`}>
+                                  {t.exposed}
+                                </span>
+                                {usable(t) && !props.unsupported && (
+                                  <Tip content={(t.shown ? MARK.shown : MARK.onRequest).title}>
+                                    <span
+                                      tabIndex={0}
+                                      className={`ml-1.5 rounded px-1 text-xs ${t.shown ? "bg-bg-muted text-fg-muted" : "text-fg-muted"}`}
+                                    >
+                                      {(t.shown ? MARK.shown : MARK.onRequest).text}
+                                    </span>
+                                  </Tip>
+                                )}
+                                {!t.ready && t.available && <span className="ml-1 text-xs text-warning">not running</span>}
+                                {t.changed && (
+                                  <span className="ml-1 text-xs text-warning">changed — review it in Settings → MCP servers</span>
+                                )}
+                                {!t.available && !t.changed && !t.builtin && (
+                                  <span className="ml-1 text-xs text-fg-muted">off in Settings → MCP servers</span>
+                                )}
+                                {t.schemaError && !noBrowser && !saidByReverseNote(note, t) && (
+                                  <span className="ml-1 text-xs text-danger">{t.schemaError}</span>
+                                )}
+                              </span>
+                            }
+                          />
+                        </div>
                         {!props.unsupported && <span className="text-xs text-fg-muted">~{t.tokenEstimate}</span>}
-                      </label>
+                      </div>
                     </li>
                   ))}
                 </ul>
                 {server === "browser" && (
                   <div className="mt-2 ml-6 rounded-md bg-bg-subtle px-2.5 py-2">
-                    <label className="flex items-start gap-2">
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        className="mt-0.5 shrink-0"
-                        checked={keepSignins}
-                        disabled={props.unsupported || noBrowser}
-                        onChange={(e) => void toggleKeepSignins(e.target.checked)}
-                      />
-                      <span className="min-w-0 font-medium">{BROWSER_CHATS.keepLabel}</span>
-                    </label>
-                    <p className="mt-0.5 pl-6 text-xs text-fg-muted">{BROWSER_CHATS.keepHelp}</p>
+                    <SwitchField
+                      label={<span className="font-medium">{BROWSER_CHATS.keepLabel}</span>}
+                      description={BROWSER_CHATS.keepHelp}
+                      checked={keepSignins}
+                      disabled={props.unsupported || noBrowser}
+                      onChange={(checked) => void toggleKeepSignins(checked)}
+                    />
                   </div>
                 )}
               </section>
             );
           })}
           <section className="mb-3" aria-label="Coding apps">
-            <div>
-              <label className="flex items-center gap-2 font-medium">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={codingOn}
-                  disabled={props.unsupported || finding}
-                  onChange={(e) => void switchCodingApps(e.target.checked)}
-                />
-                Coding apps (experimental)
-              </label>
-            </div>
-            <p className="mt-0.5 pl-6 text-xs text-fg-muted">{CODING_NOTE}</p>
+            <SwitchField
+              label={<span className="font-medium">Coding apps (experimental)</span>}
+              description={CODING_NOTE}
+              checked={codingOn}
+              disabled={props.unsupported || finding}
+              onChange={(checked) => void switchCodingApps(checked)}
+            />
             {finding && <p className="mt-0.5 pl-6 text-xs text-fg-muted">Looking for Claude Code and Codex…</p>}
             {!finding && coding?.message && (
               <p className="mt-1 flex items-start gap-1 pl-6 text-xs text-warning">
@@ -627,15 +626,16 @@ export function ToolsPanel(props: {
                   const t = codingTools.find((x) => x.original === a.tool);
                   return (
                     <li key={a.app}>
-                      <label className="flex items-start gap-2" title={t?.description}>
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          aria-label={`Let the model ask ${a.label} in this chat`}
-                          checked={!!t && t.enabledInChat && t.available}
-                          disabled={props.unsupported || !t || !t.available || t.schemaError !== null}
-                          onChange={(e) => t && toggle([t.exposed], e.target.checked)}
-                        />
+                      <div className="flex items-start gap-2">
+                        <div className="mt-0.5">
+                          <CheckboxField
+                            label={`Let the model ask ${a.label} in this chat`}
+                            hideLabel
+                            checked={!!t && t.enabledInChat && t.available}
+                            disabled={props.unsupported || !t || !t.available || t.schemaError !== null}
+                            onChange={(checked) => t && toggle([t.exposed], checked)}
+                          />
+                        </div>
                         <span className="min-w-0 flex-1">
                           <span>{a.label}</span>
                           {a.version && <span className="ml-1 text-xs text-fg-muted">{visiblePath(a.version)}</span>}
@@ -647,7 +647,7 @@ export function ToolsPanel(props: {
                           {a.problem && <span className="block text-xs text-warning">{a.problem}</span>}
                         </span>
                         {t && !props.unsupported && <span className="text-xs text-fg-muted">~{t.tokenEstimate}</span>}
-                      </label>
+                      </div>
                     </li>
                   );
                 })}
@@ -671,7 +671,10 @@ export function ToolsPanel(props: {
               <ul className="mt-1 space-y-1">
                 {loaded.map((name) => (
                   <li key={name} className="flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={name}>
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono text-xs"
+                      title={name} // title: shows the whole cut-off name
+                    >
                       {name}
                     </span>
                     <button
@@ -692,41 +695,50 @@ export function ToolsPanel(props: {
               Folders for this chat
             </h3>
             <p className="text-xs text-fg-muted">{mode === "fullAccess" ? FOLDERS_NOTE_FULL_ACCESS : FOLDERS_NOTE}</p>
-            <div role="radiogroup" aria-label="Working folder">
-              <ul className="mt-1 space-y-1">
-                {folders.map((f) => (
-                  <li key={f.id} className="flex items-center gap-2">
-                    <label className="flex min-w-0 flex-1 items-center gap-2" title={visiblePath(f.path)}>
-                      <input
-                        type="radio"
-                        name={`working-folder-${props.chatId}`}
-                        checked={f.id === workingId}
-                        onChange={() => void chooseWorkingFolder(f.path)}
-                      />
-                      <bdi dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs">
-                        {visiblePath(f.path)}
-                      </bdi>
-                      {f.projectId != null ? (
-                        <span className="shrink-0 text-xs text-fg-muted">{PROJECT_WORDS.fromProject}</span>
-                      ) : (
-                        f.chatId === null && <span className="shrink-0 text-xs text-fg-muted">all chats</span>
-                      )}
-                    </label>
-                    {f.chatId === props.chatId && f.projectId == null && (
-                      <button
-                        type="button"
-                        aria-label={`Remove ${visiblePath(f.path)} from this chat`}
-                        onClick={() => void removeFolder(f.id)}
-                        className="text-fg-muted hover:text-danger"
+            {folders.length > 0 ? (
+              <div className="mt-1">
+                <RadioField
+                  label="Working folder"
+                  hideLabel
+                  value={workingId === null ? "" : String(workingId)}
+                  options={folders.map((f) => ({
+                    value: String(f.id),
+                    label: (
+                      <span
+                        className="flex min-w-0 items-center gap-2 font-normal"
+                        title={visiblePath(f.path)} // title: shows the whole cut-off name
                       >
-                        <Trash2 size={13} aria-hidden />
-                      </button>
-                    )}
-                  </li>
-                ))}
-                {folders.length === 0 && <li className="text-xs text-fg-muted">No folders approved yet.</li>}
-              </ul>
-            </div>
+                        <bdi dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs">
+                          {visiblePath(f.path)}
+                        </bdi>
+                        {f.projectId != null ? (
+                          <span className="shrink-0 text-xs text-fg-muted">{PROJECT_WORDS.fromProject}</span>
+                        ) : (
+                          f.chatId === null && <span className="shrink-0 text-xs text-fg-muted">all chats</span>
+                        )}
+                      </span>
+                    ),
+                    trailing:
+                      f.chatId === props.chatId && f.projectId == null ? (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${visiblePath(f.path)} from this chat`}
+                          onClick={() => void removeFolder(f.id)}
+                          className="text-fg-muted hover:text-danger"
+                        >
+                          <Trash2 size={13} aria-hidden />
+                        </button>
+                      ) : undefined,
+                  }))}
+                  onChange={(idStr) => {
+                    const found = folders.find((f) => String(f.id) === idStr);
+                    if (found) void chooseWorkingFolder(found.path);
+                  }}
+                />
+              </div>
+            ) : (
+              <p className="mt-1 text-xs text-fg-muted">No folders approved yet.</p>
+            )}
             <button
               type="button"
               onClick={() => void approveFolder()}
@@ -817,27 +829,21 @@ export function ProjectToolsList(props: { projectId: number }) {
         const allOn = names.length > 0 && names.every((n) => list.find((t) => t.exposed === n)?.enabledInChat);
         return (
           <section key={server}>
-            <label className="flex items-center gap-2 font-medium">
-              <input
-                type="checkbox"
-                checked={allOn}
-                disabled={names.length === 0}
-                onChange={(e) => void toggle(names, e.target.checked)}
-              />
-              <span>{SERVER_LABEL[server] ?? server}</span>
-            </label>
+            <CheckboxField
+              label={<span className="font-medium">{SERVER_LABEL[server] ?? server}</span>}
+              checked={allOn}
+              disabled={names.length === 0}
+              onChange={(checked) => void toggle(names, checked)}
+            />
             <ul className="mt-1 space-y-1 pl-6">
               {list.map((t) => (
                 <li key={t.exposed}>
-                  <label className="flex items-center gap-2" title={t.description}>
-                    <input
-                      type="checkbox"
-                      checked={t.enabledInChat && t.available}
-                      disabled={!t.available || t.schemaError !== null}
-                      onChange={(e) => void toggle([t.exposed], e.target.checked)}
-                    />
-                    <span className="truncate font-mono text-xs">{t.exposed}</span>
-                  </label>
+                  <CheckboxField
+                    label={<span className="truncate font-mono text-xs">{t.exposed}</span>}
+                    checked={t.enabledInChat && t.available}
+                    disabled={!t.available || t.schemaError !== null}
+                    onChange={(checked) => void toggle([t.exposed], checked)}
+                  />
                 </li>
               ))}
             </ul>

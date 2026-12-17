@@ -33,6 +33,9 @@
 // message, as it does when it cannot take one (the box keeps it, the chat says why).
 // `?agent=run`: a reply first runs a command (with `hold=1` it keeps running). `?agent=ask`: a
 // reply first asks to write a file, with an approval card, and goes on when it is answered.
+// `?agent=many`: a reply runs three tools in a row (read, search, command); with `hold=1` the last
+// tool keeps running, and with `hold=tools` all three finish and the reply waits before its first
+// word.
 // `?changes=12` (0.5.0 E1.1): the reply of *Vulkan or ROCm on a 7600?* changed that many files (two
 // without it), so *Undo file changes* asks its question over a long list of them.
 import { emit } from "@tauri-apps/api/event";
@@ -349,7 +352,9 @@ export const REFUSED_MODELS: readonly string[] = TOOLS_REFUSED ? [REFUSED_MODEL]
 const made = new Map<number, ChatDetail>();
 
 const query = new URLSearchParams(location.search);
-const hold = query.get("hold") === "1";
+const holdParam = query.get("hold");
+const hold = holdParam === "1";
+const holdTools = holdParam === "tools";
 const gap = query.get("gap") === "1";
 const refuse = query.get("refuse") === "1";
 const agent = query.get("agent");
@@ -617,10 +622,40 @@ const CALLS: Record<string, Call> = {
   },
 };
 
+/** [0.6.5 B7.1] Three consecutive tools for `?agent=many` (read, search, command). */
+const MANY_CALLS: Call[] = [
+  {
+    callId: "call_many_read",
+    name: "read_file",
+    arguments: { path: "src/lib/layout.ts" },
+    lines: ["export function useWide(): boolean { return true; }"],
+    ask: null,
+  },
+  {
+    callId: "call_many_search",
+    name: "search_files",
+    arguments: { query: "useWide" },
+    lines: ["src/components/ChatView.tsx:54:import { useWide } from '../lib/useWide';"],
+    ask: null,
+  },
+  {
+    callId: "call_many_cmd",
+    name: "run_command",
+    arguments: { command: "npm test -- src/store" },
+    lines: TEST_LOG.split("\n"),
+    ask: null,
+  },
+];
+
 /** Runs `call` for chat `chatId` as the app's agent does: started, asked (when it asks),
- *  its output, finished. With `?hold=1` it never finishes. Answers its status: "ok" or
+ *  its output, finished. With `holdHere` it never finishes. Answers its status: "ok" or
  *  "denied". */
-async function runTool(chatId: number, call: Call, send: (e: TurnStreamEvent) => void): Promise<string> {
+async function runTool(
+  chatId: number,
+  call: Call,
+  send: (e: TurnStreamEvent) => void,
+  holdHere: boolean = hold,
+): Promise<string> {
   send({ type: "toolStarted", callId: call.callId, name: call.name, arguments: call.arguments, recovered: false });
   let decision = "allowOnce";
   if (call.ask) {
@@ -641,7 +676,7 @@ async function runTool(chatId: number, call: Call, send: (e: TurnStreamEvent) =>
     output += `${line}\n`;
     send({ type: "toolProgress", callId: call.callId, text: `${line}\n` });
   }
-  if (hold) await new Promise(() => undefined);
+  if (holdHere) await new Promise(() => undefined);
   const decided =
     decision === "allowInternetOnce"
       ? "Allowed once with internet"
@@ -726,6 +761,32 @@ export function writeReply(
       await writeText(send, store);
     })();
   }
+  // `?agent=many`: three tools in a row; `hold=1` holds on the last tool, `hold=tools` waits
+  // after all three finish before the reply's first word.
+  if (agent === "many") {
+    return (async () => {
+      for (let idx = 0; idx < MANY_CALLS.length; idx++) {
+        const c = MANY_CALLS[idx]!;
+        const status = await runTool(chatId, c, send, hold && idx === MANY_CALLS.length - 1);
+        const asked = store({
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: c.callId, name: c.name, arguments: c.arguments, recovered: false }],
+          tokensPerSecond: null,
+        });
+        send({ type: "messageSaved", messageId: asked, role: "assistant" });
+        const output = status === "ok" ? c.lines.join("\n") : "Denied.";
+        const result = store({
+          role: "tool",
+          text: "",
+          toolResult: { callId: c.callId, name: c.name, status, text: output, imageCount: 0 },
+        });
+        send({ type: "messageSaved", messageId: result, role: "tool" });
+      }
+      if (holdTools) await new Promise(() => undefined);
+      await writeText(send, store);
+    })();
+  }
   // `?agent=`: a tool first, stored as the reply's first step with its result.
   const call = agent ? CALLS[agent] : undefined;
   const first = call
@@ -746,7 +807,7 @@ export function writeReply(
         send({ type: "messageSaved", messageId: result, role: "tool" });
       })
     : Promise.resolve();
-  return first.then(() => writeText(send, store));
+  return first.then(() => (holdTools ? new Promise(() => undefined) : writeText(send, store)));
 }
 
 /** Writes `REPLY` in pieces through `send` and stores it with `store`; ends when it is stored. */

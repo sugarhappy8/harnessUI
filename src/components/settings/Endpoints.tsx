@@ -3,8 +3,13 @@ import { Cloud, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo, Provider, ProviderKind } from "../../lib/types";
+import { SETTINGS_PLAIN_WORDS, tokensWithWords } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
+import { SelectField } from "../ui/SelectField";
+import { SwitchField } from "../ui/SwitchField";
+import { Tip } from "../ui/Tip";
+import { AdvancedFold } from "./SettingsPage";
 import {
   COMPANY_CHOICES,
   CONTEXT_CHOICES,
@@ -170,11 +175,6 @@ export function Endpoints() {
   return (
     <div className="space-y-4">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <p className="text-sm text-fg-muted">
-        Use a cloud AI company with your API key, or connect a server on this computer or your
-        network: Ollama, LM Studio, vLLM or any OpenAI-compatible server. API keys are kept in
-        your system keychain and sent only to their endpoint.
-      </p>
       <ul className="space-y-2">
         {providers.map((p) => {
           const isComputer = p.computer === true || p.kind === "computer";
@@ -203,15 +203,17 @@ export function Endpoints() {
                 <p className="flex items-center gap-1.5 font-medium">
                   {p.name}
                   {p.cloud && (
-                    <span
-                      data-cloud-mark
-                      title={cloudTitle(p.baseUrl)}
-                      className="flex items-center gap-1 rounded-full border border-border px-1.5 text-xs font-normal text-fg-muted"
-                    >
-                      <Cloud size={12} aria-hidden />
-                      Cloud
-                      <span className="sr-only">: {cloudTitle(p.baseUrl)}</span>
-                    </span>
+                    <Tip content={cloudTitle(p.baseUrl)}>
+                      <span
+                        data-cloud-mark
+                        tabIndex={0}
+                        className="flex items-center gap-1 rounded-full border border-border px-1.5 text-xs font-normal text-fg-muted"
+                      >
+                        <Cloud size={12} aria-hidden />
+                        Cloud
+                        <span className="sr-only">: {cloudTitle(p.baseUrl)}</span>
+                      </span>
+                    </Tip>
                   )}
                   <span data-abilities className="text-xs font-normal text-fg-muted">
                     {abilitiesOf(p.kind)}
@@ -220,30 +222,33 @@ export function Endpoints() {
                 <p className="truncate text-xs text-fg-muted">
                   {p.baseUrl}
                   {p.hasApiKey ? " · API key saved" : ""}
-                  {p.contextLength != null ? ` · at most ${p.contextLength.toLocaleString()} tokens` : ""}
+                  {p.contextLength != null ? ` · at most ${tokensWithWords(p.contextLength)}` : ""}
                 </p>
                 {status[p.id] && <p className="text-xs">{status[p.id]}</p>}
               </div>
               <button type="button" className="text-xs underline" onClick={() => void test(p.id)}>
                 Test
               </button>
-              <button
-                type="button"
-                aria-label={`Edit ${p.name}`}
-                title="Edit"
-                onClick={() => setForm(editForm(p))}
-                className="text-fg-muted hover:text-fg"
-              >
-                <Pencil size={14} aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-label={`Remove ${p.name}`}
-                onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
-                className="text-fg-muted hover:text-danger"
-              >
-                <Trash2 size={14} aria-hidden />
-              </button>
+              <Tip content="Edit">
+                <button
+                  type="button"
+                  aria-label={`Edit ${p.name}`}
+                  onClick={() => setForm(editForm(p))}
+                  className="text-fg-muted hover:text-fg"
+                >
+                  <Pencil size={14} aria-hidden />
+                </button>
+              </Tip>
+              <Tip content={`Remove ${p.name}`}>
+                <button
+                  type="button"
+                  aria-label={`Remove ${p.name}`}
+                  onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
+                  className="text-fg-muted hover:text-danger"
+                >
+                  <Trash2 size={14} aria-hidden />
+                </button>
+              </Tip>
             </li>
           );
         })}
@@ -257,31 +262,21 @@ export function Endpoints() {
             void save();
           }}
         >
-          <label htmlFor="p-kind">Company or server</label>
-          <select
-            id="p-kind"
+          <span className="text-sm">Company or server</span>
+          <SelectField<ProviderKind>
+            label="Company or server"
+            hideLabel
             value={form.kind}
-            onChange={(e) => {
-              const kind = e.target.value as ProviderKind;
-              setForm({ ...form, kind, ...switchChoice(form, form.kind, kind) });
-            }}
-            className="rounded-md border border-border bg-bg px-2 py-1"
-          >
-            <optgroup label="AI companies (with your API key)">
-              {COMPANY_CHOICES.map((c) => (
-                <option key={c.kind} value={c.kind}>
-                  {c.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Servers">
-              {SERVER_CHOICES.map((c) => (
-                <option key={c.kind} value={c.kind}>
-                  {c.label}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+            options={[
+              ...COMPANY_CHOICES.map((c) => ({ value: c.kind, label: c.label })),
+              ...SERVER_CHOICES.map((c) => ({ value: c.kind, label: c.label })),
+            ]}
+            groups={[
+              { label: "AI companies (with your API key)", values: COMPANY_CHOICES.map((c) => c.kind) },
+              { label: "Servers", values: SERVER_CHOICES.map((c) => c.kind) },
+            ]}
+            onChange={(kind) => setForm({ ...form, kind, ...switchChoice(form, form.kind, kind) })}
+          />
           {company && (
             <p data-company-note className="col-span-2 text-xs text-fg-muted">
               Chats that use its models go to {company.name}: your messages, the files you attach
@@ -326,37 +321,35 @@ export function Endpoints() {
             </p>
           )}
           {form.keySaved && (
-            <label className="col-span-2 flex items-center gap-2 text-xs">
-              <input
-                type="checkbox"
+            <div className="col-span-2">
+              <SwitchField
+                label="Remove the saved key"
                 checked={form.removeKey}
-                onChange={(e) => setForm({ ...form, removeKey: e.target.checked })}
+                onChange={(removeKey) => setForm({ ...form, removeKey })}
               />
-              Remove the saved key
-            </label>
+            </div>
           )}
-          <label htmlFor="p-ctx">Context size</label>
-          <select
-            id="p-ctx"
-            aria-describedby="p-ctx-help"
-            value={form.contextLength ?? ""}
-            onChange={(e) => setForm({ ...form, contextLength: e.target.value === "" ? null : Number(e.target.value) })}
-            className="rounded-md border border-border bg-bg px-2 py-1"
-          >
-            <option value="">Automatic</option>
-            {contextOptions.map((n) => (
-              <option key={n} value={n}>
-                at most {n.toLocaleString()} tokens
-              </option>
-            ))}
-          </select>
+          <span className="text-sm">Context size</span>
+          <SelectField
+            label="Context size"
+            hideLabel
+            value={form.contextLength === null ? "__auto__" : String(form.contextLength)}
+            options={[
+              { value: "__auto__", label: "Automatic" },
+              ...contextOptions.map((n) => ({
+                value: String(n),
+                label: `at most ${tokensWithWords(n)}`,
+              })),
+            ]}
+            onChange={(v) => setForm({ ...form, contextLength: v === "__auto__" ? null : Number(v) })}
+          />
           <p id="p-ctx-help" className="col-span-2 text-xs text-fg-muted">
             How much of a chat the app sends with each message at most.{" "}
             {company && automatic !== null
-              ? `Automatic: what the server reports for each model, at most ${automatic.toLocaleString()} tokens${
+              ? `Automatic: what the server reports for each model, at most ${tokensWithWords(automatic)}${
                   company.contextNote ? ` (${company.contextNote})` : ""
                 }. A long chat sends up to this much with every message, and the company charges for each token.`
-              : "Automatic: what the server reports for each model, or else the size chosen below for servers that report none."}
+              : "Automatic: what the server reports for each model, or else the size chosen under Advanced for servers that report none."}
             {company && automatic !== null && form.contextLength !== null && form.contextLength > automatic
               ? " A larger size uses much more of your credit with every message of a long chat."
               : ""}
@@ -379,7 +372,12 @@ export function Endpoints() {
           <Plus size={14} aria-hidden /> Add an endpoint
         </button>
       )}
-      <RemoteContext onError={setError} />
+      <p className="text-xs text-fg-muted">
+        API keys are kept in your system keychain and sent only to their endpoint.
+      </p>
+      <AdvancedFold>
+        <RemoteContext onError={setError} />
+      </AdvancedFold>
     </div>
   );
 }
@@ -424,30 +422,19 @@ function RemoteContext(props: { onError: (e: ErrorInfo) => void }) {
     }
   }
   return (
-    <section className="space-y-1 border-t border-border pt-4 text-sm">
-      <label htmlFor="remote-ctx" className="block font-medium">
-        Context size when a server does not report one
-      </label>
+    <section className="space-y-2 text-sm">
+      <SelectField
+        label={SETTINGS_PLAIN_WORDS.remoteCtx.label}
+        value={String(ctx)}
+        options={options.map((n) => ({
+          value: String(n),
+          label: SETTINGS_PLAIN_WORDS.remoteCtx.option(tokensWithWords(n), n === REMOTE_CTX_DEFAULT),
+        }))}
+        onChange={(v) => void save(Number(v))}
+      />
       <p id="remote-ctx-help" className="text-xs text-fg-muted">
-        Most servers say how much context their model uses. For one that does not, the app plans
-        with this size. If it is larger than what the server really uses, older messages can be
-        dropped without warning. This size is not used for an AI company&apos;s endpoint, which
-        plans with what its server reports up to a size of its own, nor for an endpoint given a
-        size with Edit.
+        {SETTINGS_PLAIN_WORDS.remoteCtx.help}
       </p>
-      <select
-        id="remote-ctx"
-        aria-describedby="remote-ctx-help"
-        value={ctx}
-        onChange={(e) => void save(Number(e.target.value))}
-        className="rounded-md border border-border bg-bg px-2 py-1"
-      >
-        {options.map((n) => (
-          <option key={n} value={n}>
-            {n.toLocaleString()} tokens{n === REMOTE_CTX_DEFAULT ? " (default)" : ""}
-          </option>
-        ))}
-      </select>
     </section>
   );
 }

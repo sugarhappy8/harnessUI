@@ -23,6 +23,7 @@ import {
   leaveFreeWords,
   threadsOfWords,
 } from "../lib/words";
+import { SelectField } from "./ui/SelectField";
 
 /** Every Fine control setting at Automatic: what the app does without Fine control. */
 export const FINE_AUTO: FineSettings = {
@@ -65,23 +66,15 @@ function Setting(props: {
 }) {
   return (
     <div className="space-y-1">
-      <label htmlFor={props.id} className={`block text-sm font-medium ${props.disabled ? "text-fg-muted" : ""}`}>
-        {props.label}
-      </label>
-      <select
+      <SelectField
         id={props.id}
-        data-fine
+        label={props.label}
         value={props.value}
         disabled={props.disabled}
-        onChange={(e) => props.onChange(e.target.value)}
-        className="w-full rounded-md border border-border bg-bg px-2 py-1 text-sm disabled:opacity-60"
-      >
-        {props.options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        dataFine
+        options={props.options}
+        onChange={props.onChange}
+      />
       {props.slider}
       <div className="space-y-1 text-xs text-fg-muted">
         {props.note && <p className="text-fg">{props.note}</p>}

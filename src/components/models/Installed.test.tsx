@@ -530,7 +530,7 @@ describe("Models → Installed", () => {
     });
     const add = screen.getByRole("button", { name: "Add to comparison: big.gguf" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
-    expect(add.title).toBe("You can compare up to 4 models. Remove one first.");
+    expect(add.getAttribute("data-tip")).toBe("You can compare up to 4 models. Remove one first.");
     // Also as visible text, once for the list, not only as a tooltip.
     expect(screen.getAllByText("You can compare up to 4 models. Remove one first.")).toHaveLength(1);
   });
@@ -889,7 +889,7 @@ describe("Models → Installed: a model this version can't open yet", () => {
     const row = await rowOf(FUTURE);
     const use = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Use") as HTMLButtonElement;
     expect(use.disabled).toBe(true);
-    expect(use.getAttribute("title")).toBe("This version can't open this model yet");
+    expect(use.getAttribute("data-tip")).toBe("This version can't open this model yet");
     const why = row.querySelector(`[id="${use.getAttribute("aria-describedby")}"]`);
     expect(why?.textContent).toContain("Can't open yet: this version of harnessUI");
     // The model that can open keeps a plain Use.
@@ -963,7 +963,7 @@ describe("Models → Installed: a model this version can't open yet", () => {
       expect(row.textContent).not.toMatch(/Fits|Too large|image file/i);
       const use = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Use") as HTMLButtonElement;
       expect(use.disabled).toBe(true);
-      expect(use.getAttribute("title")).toBe(words.slice(0, words.indexOf(".")));
+      expect(use.getAttribute("data-tip")).toBe(words.slice(0, words.indexOf(".")));
       expect(row.querySelector(`[id="${use.getAttribute("aria-describedby")}"]`)?.textContent).toBe(words);
     });
   }

@@ -1361,9 +1361,18 @@ export const AUDIT_REDACTED = {
     "When a chat is deleted, its tool arguments, previews, notes and result summaries are removed from the audit log. Only the time, tool name and decision are kept.",
 } as const;
 
-/** The sidebar button's name, with how many runs are working ("Studio (2 working)"). */
+/** [0.5.0 B20.5] The Studio tab while pictures or videos are being made. */
+export function studioWorkingTip(working: number): string {
+  return working === 1 ? "1 picture or video being made" : `${working} pictures or videos being made`;
+}
+
+export function studioTabTip(working: number, mac: boolean): string {
+  return working > 0 ? `${STUDIO_NAV.titleFor(mac)} · ${studioWorkingTip(working)}` : STUDIO_NAV.titleFor(mac);
+}
+
+/** The sidebar button's name, with how many runs are working ("Studio, 1 picture or video being made"). */
 export function studioButtonLabel(working: number): string {
-  return working > 0 ? `${STUDIO_NAV.name} (${working} working)` : STUDIO_NAV.name;
+  return working > 0 ? `${STUDIO_NAV.name}, ${studioWorkingTip(working)}` : STUDIO_NAV.name;
 }
 
 /** What an added picture is, as the note after a model switch names it: one, then several. */
@@ -1585,6 +1594,14 @@ export const LOCAL_FIT_WORDS: Record<LocalFit["word"], string> = {
   notHere: "May not fit",
 };
 
+/** [0.5.0 B20.2] A local model's fit in one word, beside its dot; the tip keeps the sentence. */
+export const LOCAL_FIT_SHORT: Record<LocalFit["word"], string> = {
+  fits: "Fits",
+  slow: "Slow",
+  afterUnload: "Tight",
+  notHere: "May not fit",
+};
+
 /** How long a local run takes (Task B3; `eta.ts` works out the figure): "about 4 min a picture",
  *  "(first guess)" until it was measured on this computer. */
 export const STUDIO_TIME = {
@@ -1645,7 +1662,8 @@ export const MODEL_SHEET = {
   local: "On this computer",
   cloud: "Cloud",
   recent: "Recent",
-  priceUnknown: "price unknown",
+  /** [0.5.0 B20.2] Only `priceLine` uses this for a cloud model whose price is fetched once picked. */
+  priceBeforeRun: "Price shown before you run",
   canEdit: "Can change a picture",
   transparent: "Transparent background",
   notes: "About this model",
@@ -2569,8 +2587,11 @@ export const STUDIO_VIEWER = {
   useAsReference: "Use as reference",
   showInFolder: "Show in folder",
   delete: "Delete",
-  reuseAll: "Reuse all",
-  reuseWithoutSeed: "Reuse without seed",
+  reuseAll: "Same settings and seed",
+  reuseWithoutSeed: "Same settings, new result",
+  reuseHint: "Fills in the prompt box only; nothing starts until you press Create.",
+  more: "More actions",
+  details: "Details",
   /** Reuse filled the draft; the viewer stays open. */
   reused: "Filled in the prompt and settings. Nothing was started.",
   /** Use as reference added the picture to the tab's added pictures. */
@@ -2593,7 +2614,7 @@ export const STUDIO_VIEWER_KEYS = {
   rows: [
     ["← →", "Previous or next result"],
     ["F", "Star or unstar"],
-    ["R", "Reuse all (Shift R: without the seed)"],
+    ["R", "Same settings and seed (Shift R: same settings, new result)"],
     ["A", "Animate a picture"],
     ["S", "Save as…"],
     ["C", "Copy a picture"],
@@ -4097,11 +4118,11 @@ export const VOICE_SETTINGS = {
   speedHelp: "How fast replies play. The voice is made the same either way.",
   times: VOICE.player.times,
   engine: "Voice engine",
-  keepLoaded: "Keep the voice engine loaded",
-  keepLoadedHelp: "After Voice was last used. Loaded, it speaks sooner, and holds memory.",
+  keepLoaded: "Keep voice ready",
+  keepLoadedHelp: "For a while after you last used Voice: it speaks sooner, but holds memory.",
   /** "1 minute", "5 minutes", "1 hour"; 0 keeps it loaded until the app quits. */
   minutes: (n: number) => (n === 0 ? "Until the app quits" : n === 60 ? "1 hour" : n === 1 ? "1 minute" : `${n} minutes`),
-  runOn: "Run voice on",
+  runOn: "Where voice runs",
   runOnChoice: { auto: "Automatic", processor: "Processor only" },
   runOnHelp: {
     auto: "On the graphics card when it fits beside the chat model, else on the processor.",
@@ -5213,5 +5234,94 @@ export const CLICK_TEST = {
   better: (grid: string) => `With ${grid} it would hit more.`,
   use: (model: string) => `Use this grid for ${model}`,
 } as const;
+
+const COMPARE_NUMBER_WORDS: Record<number, string> = {
+  2: "two",
+  3: "three",
+  4: "four",
+  5: "five",
+  6: "six",
+  7: "seven",
+  8: "eight",
+  9: "nine",
+};
+
+/** [0.5.0 B20.4] Models → Compare: what it is for. */
+export const COMPARE_WORDS = {
+  purpose: (limit: number) =>
+    `Put up to ${COMPARE_NUMBER_WORDS[limit] ?? limit} models side by side to see which fits this computer best.`,
+} as const;
+
+/** [0.5.0 B7] Collapsed row for two or more consecutive tool calls. */
+export const TOOL_GROUP = {
+  used: (n: number) => `Used ${n} tools`,
+  using: (n: number) => `Using ${n} tools…`,
+  failed: (n: number) => `${n} failed`,
+  waiting: (n: number) => `${n} waiting for you`,
+  /** The row's accessible name: "Used 5 tools, 1 failed, 1 waiting for you". */
+  name: (head: string, parts: string[]) => [head, ...parts].join(", "),
+} as const;
+
+/** [0.5.0 B17] Chat's Browse: what to show, and the way to the other sections' Get models. */
+export const BROWSE_SHOW_WORDS = {
+  label: "Show",
+  chat: "Chat",
+  voice: "Voice",
+  pictures: "Pictures",
+  voiceCard: "Models that speak or listen are found and kept in Voice.",
+  voiceOpen: "Open Voice's Get models",
+  picturesCard: "Picture and video models are found and kept in Studio.",
+  picturesOpen: "Open Studio's Get models",
+  everyGguf: "Show every GGUF repository",
+  chatOnly: "Show chat models only",
+} as const;
+
+/** [0.5.0 B17] The strip's name for screen readers. */
+export const HARDWARE_STRIP_WORDS = { label: "This computer" } as const;
+
+/** [0.5.0 B16] Settings in plain words: one sentence under each page's title, and reworded controls. */
+export const SETTINGS_PLAIN_WORDS = {
+  advanced: "Advanced",
+  leads: {
+    general: "How the app looks, its limits for each reply, updates and your data.",
+    prompts: "Reusable prompts and personas you can start from the message box.",
+    runtime: "How models run on this computer: the engine, the graphics card and the first model.",
+    endpoints: "Model servers, on this computer or online, that chats can use.",
+    huggingface: "Your Hugging Face access, for gated models and quicker downloads.",
+    studio: "Where pictures and videos are made, what they may cost, and where they are kept.",
+    voice: "Voices, reading aloud, dictation and Talk.",
+    permissions: "What the model may do without asking, which folders it may use, and the stop key.",
+    browser: "The browser the model uses to read web pages.",
+    computer: "Whether the model may look at the screen and use the mouse and keyboard.",
+    git: "What the model's git commands may use.",
+    search: "The web search the model can use.",
+    library: "Folders the model can search to answer questions from your own files.",
+    mcp: "Extra tools from MCP servers you add.",
+    skills: "Instructions the model can load when a task calls for them.",
+    reverse: "Tools the model can use to look inside programs.",
+    otherApps: "Coding apps on this computer that can use a model from this app.",
+    myComputers: "Use a model on another computer you own, on your network or over a relay.",
+    audit: "A record of every tool the model used.",
+    network: "Every server this app has contacted, and why.",
+    diagnostics: "Checks and logs to look at, or send, when something goes wrong.",
+  },
+  sameCall: {
+    legend: "Stop a model that repeats itself",
+    label: "Stop after the same tool call this many times in a row",
+    help: "The model gets a warning first; any number from 2 to 100, normally 5.",
+  },
+  remoteCtx: {
+    label: "How much a server's model remembers, when the server doesn't say",
+    help: "Only for servers that don't say and weren't given a size with Edit; too high, and older messages can be lost.",
+    option: (tokens: string, isDefault: boolean) => (isDefault ? `${tokens} (default)` : tokens),
+  },
+  terminalEnv: {
+    title: "Terminal environment",
+    help: "Commands run without variables whose names look secret (*_TOKEN, *_KEY, *_SECRET, *PASSWORD*); list any they still need, knowing the model can see them.",
+    field: "Variables passed through",
+  },
+} as const;
+
+
 
 

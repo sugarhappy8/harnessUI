@@ -95,7 +95,7 @@ describe("PinnedList", () => {
     expect(items()).toEqual(["Use metric units."]);
     expect((box as HTMLTextAreaElement).value).toBe("");
 
-    fireEvent.click(screen.getByLabelText("Every chat"));
+    fireEvent.click(within(screen.getByRole("group", { name: "Pin for" })).getByRole("button", { name: "Every chat" }));
     fireEvent.change(box, { target: { value: "Answer in German." } });
     apiMock.addPin.mockResolvedValueOnce(list([EVERY, OWN]));
     await click(screen.getByRole("button", { name: "Pin it" }));
@@ -108,7 +108,7 @@ describe("PinnedList", () => {
     expect(screen.getByText('From the project "Atlas"')).toBeTruthy();
     const scope = within(item(1).getByRole("group", { name: "Applies to" }));
     expect(scope.getByRole("button", { name: "This project" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByLabelText("This project"));
+    fireEvent.click(within(screen.getByRole("group", { name: "Pin for" })).getByRole("button", { name: "This project" }));
     fireEvent.change(screen.getByLabelText("New pinned instruction"), { target: { value: "Keep tests green." } });
     apiMock.addPin.mockResolvedValueOnce(list([EVERY, PROJ, OWN]));
     await click(screen.getByRole("button", { name: "Pin it" }));

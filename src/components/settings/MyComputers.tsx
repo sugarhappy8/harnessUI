@@ -13,6 +13,10 @@ import { CONNECT, isAppleComputer } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useConnect } from "../../store/connect";
 import { ErrorBanner } from "../ErrorBanner";
+import { CheckboxField } from "../ui/CheckboxField";
+import { RadioField } from "../ui/RadioField";
+import { SelectField } from "../ui/SelectField";
+import { SwitchField } from "../ui/SwitchField";
 import { PairDialog } from "../connect/PairDialog";
 import {
   RELAY_URL_MAX,
@@ -139,7 +143,10 @@ export function MyComputers() {
   const relayKindFromStatus = status?.relay?.kind ?? "off";
   const relayRegionFromStatus = status?.relay?.region ?? null;
   const relayUrlFromStatus = status?.relay?.url ?? null;
-  useEffect(() => {
+  const relaySyncKey = `${relayKindFromStatus}:${relayRegionFromStatus ?? ""}:${relayUrlFromStatus ?? ""}`;
+  const [prevRelaySyncKey, setPrevRelaySyncKey] = useState(relaySyncKey);
+  if (relaySyncKey !== prevRelaySyncKey) {
+    setPrevRelaySyncKey(relaySyncKey);
     if (relayKindFromStatus === "n0") {
       setAnywhereOpen(true);
       setRelayChoiceKind("n0");
@@ -149,7 +156,7 @@ export function MyComputers() {
       setRelayChoiceKind("own");
       setOwnUrlDraft(relayUrlFromStatus ?? "");
     }
-  }, [relayKindFromStatus, relayRegionFromStatus, relayUrlFromStatus]);
+  }
 
   const currentName = nameDraft ?? status?.name ?? "";
   const isMac = isAppleComputer();
@@ -343,11 +350,6 @@ export function MyComputers() {
 
   return (
     <div className="space-y-6" data-settings-my-computers>
-      <div className="space-y-1">
-        <h3 className="text-sm font-semibold">{CONNECT.title}</h3>
-        <p className="text-xs leading-relaxed text-fg-muted">{CONNECT.intro}</p>
-      </div>
-
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
       {/* This computer */}
@@ -390,19 +392,13 @@ export function MyComputers() {
 
         {/* Sharing switch */}
         <div className="space-y-2">
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-            <input
-              type="checkbox"
-              checked={status?.sharing ?? false}
-              disabled={busy}
-              onChange={(e) => void toggleSharing(e.target.checked)}
-              className="mt-0.5 size-4 shrink-0 rounded accent-accent"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium">{CONNECT.sharingSwitch}</span>
-              <span className="block text-xs leading-relaxed text-fg-muted">{CONNECT.sharingHelp}</span>
-            </span>
-          </label>
+          <SwitchField
+            label={<span className="font-medium">{CONNECT.sharingSwitch}</span>}
+            description={CONNECT.sharingHelp}
+            checked={status?.sharing ?? false}
+            disabled={busy}
+            onChange={(checked) => void toggleSharing(checked)}
+          />
 
           {/* One-time OS firewall / Local Network notice before first switch-on */}
           {showSystemNotice && (
@@ -470,24 +466,18 @@ export function MyComputers() {
 
         {/* Use from anywhere (CN2.3) */}
         <div className="space-y-3 border-t border-border pt-3" data-connect-relay-section>
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-            <input
-              type="checkbox"
-              checked={anywhereChecked}
-              disabled={relayBusy}
-              onChange={(e) => void toggleAnywhere(e.target.checked)}
-              className="mt-0.5 size-4 shrink-0 rounded accent-accent"
-            />
-            <span className="min-w-0 flex-1">
+          <SwitchField
+            label={
               <span className="flex items-center gap-1.5 font-medium">
                 <Globe size={14} className="shrink-0 text-fg-muted" aria-hidden />
                 {CONNECT.relaySwitch}
               </span>
-              <span className="block text-xs leading-relaxed text-fg-muted">
-                {CONNECT.relaySwitchHelp}
-              </span>
-            </span>
-          </label>
+            }
+            description={CONNECT.relaySwitchHelp}
+            checked={anywhereChecked}
+            disabled={relayBusy}
+            onChange={(checked) => void toggleAnywhere(checked)}
+          />
 
           {/* One-time relay privacy notice (remembered as connectRelayNoticeSeen) */}
           {showRelayNotice && (
@@ -523,63 +513,32 @@ export function MyComputers() {
 
           {anywhereChecked && !showRelayNotice && (
             <div className="space-y-3 rounded-lg border border-border bg-bg-muted/30 p-3 text-xs">
-              <div className="flex flex-col gap-2" role="radiogroup" aria-label={CONNECT.relaySwitch}>
-                <label className="flex cursor-pointer items-start gap-2">
-                  <input
-                    type="radio"
-                    name="connect-relay-kind"
-                    value="n0"
-                    checked={relayChoiceKind === "n0"}
-                    onChange={() => {
-                      setRelayChoiceKind("n0");
-                      setRelayFieldError(null);
-                    }}
-                    className="mt-0.5 size-3.5 shrink-0 accent-accent"
-                  />
-                  <span className="min-w-0 flex-1 space-y-0.5">
-                    <span className="block font-medium text-fg">{CONNECT.relayKindN0}</span>
-                    <span className="block leading-relaxed text-fg-muted">{CONNECT.n0Who}</span>
-                  </span>
-                </label>
-
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="radio"
-                    name="connect-relay-kind"
-                    value="own"
-                    checked={relayChoiceKind === "own"}
-                    onChange={() => {
-                      setRelayChoiceKind("own");
-                      setRelayFieldError(null);
-                    }}
-                    className="size-3.5 shrink-0 accent-accent"
-                  />
-                  <span className="font-medium text-fg">{CONNECT.relayKindOwn}</span>
-                </label>
-              </div>
+              <RadioField
+                label={CONNECT.relaySwitch}
+                hideLabel
+                value={relayChoiceKind}
+                options={[
+                  { value: "n0", label: CONNECT.relayKindN0, description: CONNECT.n0Who },
+                  { value: "own", label: CONNECT.relayKindOwn },
+                ]}
+                onChange={(v) => {
+                  setRelayChoiceKind(v);
+                  setRelayFieldError(null);
+                }}
+              />
 
               {relayChoiceKind === "n0" ? (
-                <div className="space-y-1.5">
-                  <label htmlFor="connect-relay-region" className="block font-medium">
-                    {CONNECT.relayRegionLabel}
-                  </label>
-                  <select
-                    id="connect-relay-region"
-                    value={n0RegionDraft}
-                    onChange={(e) => {
-                      setN0RegionDraft(e.target.value as ConnectRelayRegion | "");
-                      setRelayFieldError(null);
-                    }}
-                    className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-xs"
-                  >
-                    <option value="">{CONNECT.relayRegionPlaceholder}</option>
-                    {N0_REGIONS.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SelectField
+                  id="connect-relay-region"
+                  label={CONNECT.relayRegionLabel}
+                  value={n0RegionDraft || null}
+                  placeholder={CONNECT.relayRegionPlaceholder}
+                  options={N0_REGIONS.map((r) => ({ value: r.value, label: r.label }))}
+                  onChange={(v) => {
+                    setN0RegionDraft(v);
+                    setRelayFieldError(null);
+                  }}
+                />
               ) : (
                 <div className="space-y-1.5">
                   <label htmlFor="connect-relay-url" className="block font-medium">
@@ -646,12 +605,12 @@ export function MyComputers() {
             <div className="space-y-1 pt-1 text-xs" data-connect-this-id>
               <span className="block font-medium text-fg-muted">{CONNECT.thisComputerId}</span>
               <div className="flex flex-wrap items-center gap-2">
-                <code className="hidden min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-[11px] break-all sm:block">
+                <code className="hidden min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-xs break-all sm:block">
                   {status.thisId}
                 </code>
                 <code
                   data-connect-this-id-short
-                  className="min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-[11px] sm:hidden"
+                  className="min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-xs sm:hidden"
                 >
                   {formatShortDeviceId(status.thisId)}
                 </code>
@@ -670,51 +629,31 @@ export function MyComputers() {
 
         {/* Three host options */}
         <div className="space-y-3 border-t border-border pt-3">
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-            <input
-              type="checkbox"
-              checked={status?.allowRemoteLoad ?? false}
-              onChange={(e) => void updateOptions({ allowRemoteLoad: e.target.checked })}
-              className="mt-0.5 size-4 shrink-0 rounded accent-accent"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-medium">{CONNECT.allowRemoteLoad}</span>
-              <span className="block text-xs leading-relaxed text-fg-muted">
-                {CONNECT.allowRemoteLoadHelp}
-              </span>
-            </span>
-          </label>
+          <SwitchField
+            label={CONNECT.allowRemoteLoad}
+            description={CONNECT.allowRemoteLoadHelp}
+            checked={status?.allowRemoteLoad ?? false}
+            onChange={(checked) => void updateOptions({ allowRemoteLoad: checked })}
+          />
 
-          <div className="space-y-1">
-            <label htmlFor="connect-auto-stop" className="block text-xs font-medium">
-              {CONNECT.autoStopLabel}
-            </label>
-            <select
-              id="connect-auto-stop"
-              value={status?.autoStopMinutes ?? 1440}
-              onChange={(e) => void updateOptions({ autoStopMinutes: Number(e.target.value) })}
-              className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 text-xs"
-            >
-              <option value={60}>{CONNECT.autoStopHour}</option>
-              <option value={1440}>{CONNECT.autoStopDay}</option>
-              <option value={0}>{CONNECT.autoStopNever}</option>
-            </select>
-          </div>
+          <SelectField
+            id="connect-auto-stop"
+            label={CONNECT.autoStopLabel}
+            value={String(status?.autoStopMinutes ?? 1440)}
+            options={[
+              { value: "60", label: CONNECT.autoStopHour },
+              { value: "1440", label: CONNECT.autoStopDay },
+              { value: "0", label: CONNECT.autoStopNever },
+            ]}
+            onChange={(v) => void updateOptions({ autoStopMinutes: Number(v) })}
+          />
 
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-            <input
-              type="checkbox"
-              checked={status?.keepAwake ?? false}
-              onChange={(e) => void updateOptions({ keepAwake: e.target.checked })}
-              className="mt-0.5 size-4 shrink-0 rounded accent-accent"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-medium">{CONNECT.keepAwake}</span>
-              <span className="block text-xs leading-relaxed text-fg-muted">
-                {CONNECT.keepAwakeHelp}
-              </span>
-            </span>
-          </label>
+          <SwitchField
+            label={CONNECT.keepAwake}
+            description={CONNECT.keepAwakeHelp}
+            checked={status?.keepAwake ?? false}
+            onChange={(checked) => void updateOptions({ keepAwake: checked })}
+          />
         </div>
       </section>
 
@@ -767,24 +706,16 @@ export function MyComputers() {
 
                   {/* Row 2: Two direction switches (stacked at narrow width) */}
                   <div className="flex flex-col gap-2 pt-0.5 sm:flex-row sm:flex-wrap sm:gap-5">
-                    <label className="flex cursor-pointer items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={dev.canUseMine}
-                        onChange={(e) => void updateDevice(dev.id, { canUseMine: e.target.checked })}
-                        className="size-3.5 shrink-0 rounded accent-accent"
-                      />
-                      <span>{CONNECT.canUseMine}</span>
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={dev.iUseTheirs}
-                        onChange={(e) => void updateDevice(dev.id, { iUseTheirs: e.target.checked })}
-                        className="size-3.5 shrink-0 rounded accent-accent"
-                      />
-                      <span>{CONNECT.iUseTheirs}</span>
-                    </label>
+                    <CheckboxField
+                      label={CONNECT.canUseMine}
+                      checked={dev.canUseMine}
+                      onChange={(checked) => void updateDevice(dev.id, { canUseMine: checked })}
+                    />
+                    <CheckboxField
+                      label={CONNECT.iUseTheirs}
+                      checked={dev.iUseTheirs}
+                      onChange={(checked) => void updateDevice(dev.id, { iUseTheirs: checked })}
+                    />
                   </div>
 
                   {/* Different relay offer (never adopted silently — CN2.1, CN2.3) */}

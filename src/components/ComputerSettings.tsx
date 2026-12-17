@@ -8,6 +8,8 @@ import { isMacNow } from "../lib/shortcut";
 import { CLICK_TEST } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { RadioField } from "./ui/RadioField";
+import { SelectField } from "./ui/SelectField";
 
 const CONVENTIONS: { value: Convention; label: string; models: string }[] = [
   { value: "pixels", label: "Pixels of the image the model saw", models: "Qwen2.5-VL family: UI-TARS-1.5, Fara-7B, Holo1.5" },
@@ -55,12 +57,18 @@ export function ComputerSettings() {
   const mac = isMacNow();
 
   useEffect(() => {
-    // Switching models cancels any active click test and clears stale results.
+    return () => {
+      cancelTestRef.current = true;
+    };
+  }, [model]);
+
+  function handleModelChange(next: string | null) {
     cancelTestRef.current = true;
     setAskingRemote(false);
     setTestingRound(null);
     setTestResult(null);
-  }, [model]);
+    setModel(next);
+  }
 
   useEffect(() => {
     // An answer for a model the user has since moved away from is dropped.
@@ -177,13 +185,6 @@ export function ComputerSettings() {
 
   return (
     <div className="space-y-4 text-sm">
-      <h2 className="text-lg font-medium">Computer use</h2>
-      <p className="text-fg-muted">
-        Lets a model that can see images take screenshots and use the mouse and keyboard. It is off until you switch on
-        Computer under Tools in a chat. Every kind of input to an app asks first; input to this app is always refused; a
-        red border and a Stop button stay on screen while it acts, and the stop hotkey releases every key and button at
-        once.
-      </p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       {!status.available && (
         <p className="flex items-start gap-1 text-warning">
@@ -229,53 +230,33 @@ export function ComputerSettings() {
           Models write screen positions in different ways. The app picks the way from the model&apos;s name, so there is
           nothing to set up. If clicks land in the wrong place, choose another convention here.
         </p>
-        <label className="block">
-          Model
-          <select
-            value={model ?? ""}
-            onChange={(e) => setModel(e.target.value || null)}
-            className="mt-1 block w-full rounded-md border border-border bg-bg px-2 py-1"
-          >
-            {modelOptions.map((o) => (
-              <option key={o.ref} value={o.ref}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {modelOptions.length > 0 && (
+          <SelectField
+            label="Model"
+            value={model ?? modelOptions[0]?.ref ?? null}
+            options={modelOptions.map((o) => ({ value: o.ref, label: o.label }))}
+            onChange={(v) => handleModelChange(v || null)}
+          />
+        )}
         {profile ? (
-          <div className="space-y-1" role="radiogroup" aria-label="Coordinate convention">
-            <label className="flex items-start gap-2">
-              <input
-                type="radio"
-                className="mt-1"
-                name="convention"
-                checked={profile.automatic}
-                onChange={() => void choose(null)}
-              />
-              <span>
-                Automatic: {afterColon(autoLabel)}
-                <span className="block text-xs text-fg-muted">
-                  {profile.autoGuess ? "Best guess for an unknown model." : "Picked from the model's name."}
-                </span>
-              </span>
-            </label>
-            {CONVENTIONS.map((c) => (
-              <label key={c.value} className="flex items-start gap-2">
-                <input
-                  type="radio"
-                  className="mt-1"
-                  name="convention"
-                  checked={!profile.automatic && profile.convention === c.value}
-                  onChange={() => void choose(c.value)}
-                />
-                <span>
-                  {c.label}
-                  <span className="block text-xs text-fg-muted">{c.models}</span>
-                </span>
-              </label>
-            ))}
-          </div>
+          <RadioField
+            label="Coordinate convention"
+            hideLabel
+            value={profile.automatic ? "__auto__" : profile.convention}
+            options={[
+              {
+                value: "__auto__",
+                label: `Automatic: ${afterColon(autoLabel)}`,
+                description: profile.autoGuess ? "Best guess for an unknown model." : "Picked from the model's name.",
+              },
+              ...CONVENTIONS.map((c) => ({
+                value: c.value,
+                label: c.label,
+                description: c.models,
+              })),
+            ]}
+            onChange={(v) => void choose(v === "__auto__" ? null : (v as Convention))}
+          />
         ) : (
           <p className="text-fg-muted">No model yet. Download or connect one first.</p>
         )}
@@ -351,7 +332,7 @@ export function ComputerSettings() {
                         className="rounded-md border border-border bg-surface px-2.5 py-1 hover:bg-bg-muted"
                         onClick={() => void choose(betterGrid.value)}
                       >
-                        {CLICK_TEST.use(modelDisplay)}
+                        {CLICK_TEST["use"](modelDisplay)}
                       </button>
                     </div>
                   )}

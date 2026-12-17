@@ -298,7 +298,7 @@ describe("ApprovalModeMenu", () => {
     expect(badge.className).toContain("text-danger");
     expect(badge.className).toContain("bg-danger/10");
     expect(badge.getAttribute("aria-label")).toBe("Unconfined");
-    expect(badge.getAttribute("title")).toContain("change any of your files");
+    expect(badge.getAttribute("data-tip")).toContain("change any of your files");
 
     await act(async () => {
       useTerminalConfinement.getState().apply({ available: true, unconfined: false });
@@ -316,7 +316,7 @@ describe("ApprovalModeMenu", () => {
     expect(badge).toBeTruthy();
     expect(badge.className).toContain("text-danger");
     expect(badge.getAttribute("aria-label")).toBe("Unconfined");
-    expect(badge.getAttribute("title")).toBeTruthy();
+    expect(badge.getAttribute("data-tip")).toBeTruthy();
     // Icon stays visible; word collapses at narrow width when compact.
     expect(badge.querySelector("svg")).toBeTruthy();
     expect(badge.querySelector("span")?.className ?? "").toContain("hidden");

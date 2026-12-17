@@ -125,7 +125,7 @@ describe("Models → Installed: the image file", () => {
     const onChanged = await show(model({ imageFileOffer: AVAILABLE }));
     expect(ipcMock.imageFileOffer).not.toHaveBeenCalled();
     const button = screen.getByRole("button", { name: "Download the image file (850 MB)" });
-    expect(button.getAttribute("title")).toBe("mmproj-Model-F16.gguf");
+    expect(button.getAttribute("data-tip")).toBe("mmproj-Model-F16.gguf");
     await act(async () => {
       fireEvent.click(button);
     });
@@ -406,7 +406,7 @@ describe("Models → Installed: the image file", () => {
     expect(document.body.textContent).not.toMatch(/mmproj|projector|CLIP/i);
     cleanup();
     await show(model({ imageFileOffer: { kind: "available", file: "mmproj‮fugg.exe", sizeBytes: 850 * MB } }));
-    expect(screen.getByRole("button", { name: "Download the image file (850 MB)" }).getAttribute("title")).toBe(
+    expect(screen.getByRole("button", { name: "Download the image file (850 MB)" }).getAttribute("data-tip")).toBe(
       "mmproj\\u{202E}fugg.exe",
     );
   });

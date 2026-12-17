@@ -34,6 +34,7 @@ import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ExportChatDialog } from "./ExportChatDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
+import { ToolGroup } from "./ToolGroup";
 import { ToolsPanel } from "./ToolsPanel";
 import { ApprovalModeMenu } from "./AllowAllButton";
 import { FolderChip, visiblePath } from "./FolderChip";
@@ -57,6 +58,7 @@ import { HeaderMoreMenu, MORE_MENU_ITEM, THINKING_MENU_OPTIONS } from "./HeaderM
 import { CHAT_COLUMN } from "./chatStyles";
 import { setThinkingLevel, thinkingLevelWord, thinkingMenuKey } from "./chatThinking";
 import { toolsJustRun, waitLine } from "../lib/waitWords";
+import { drawsMessage, stepPart, toolRuns } from "../lib/toolGroups";
 import { AgainDialog, ReplyChangesRow } from "./ReplyChanges";
 
 // The chat's page since 0.3.0 Task C2: the section's grey page (`studio-page` on the root, as
@@ -97,7 +99,11 @@ const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }
       {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
       <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
       {name !== null && (
-        <bdi dir="ltr" className="truncate text-meta" title={visiblePath(fileTitle ?? name)}>
+        <bdi
+          dir="ltr"
+          className="truncate text-meta"
+          title={visiblePath(fileTitle ?? name)} // title: shows the whole cut-off name
+        >
           {visiblePath(name)}
         </bdi>
       )}
@@ -187,35 +193,45 @@ export function contextMeterTitle(used: number, nCtx: number | null): string {
 /** How much of the context window the last request filled. */
 export function ContextMeter(props: { used: number; nCtx: number | null }) {
   if (!props.nCtx) {
+    const tip = contextMeterTitle(props.used, null);
     return (
-      <span
-        className="shrink-0 text-xs whitespace-nowrap text-fg-muted tabular-nums"
-        title={contextMeterTitle(props.used, null)}
-      >
-        {props.used.toLocaleString()} tokens
-      </span>
+      <Tip content={tip}>
+        <span
+          data-context-meter
+          tabIndex={0}
+          aria-label={tip}
+          className={`shrink-0 rounded-sm text-xs whitespace-nowrap text-fg-muted tabular-nums ${FOCUS_RING}`}
+        >
+          {props.used.toLocaleString()} tokens
+        </span>
+      </Tip>
     );
   }
   const pct = Math.min(100, Math.round((props.used / props.nCtx) * 100));
   const tone = pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent";
+  const tip = contextMeterTitle(props.used, props.nCtx);
   return (
-    <span
-      className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap text-fg-muted tabular-nums"
-      title={contextMeterTitle(props.used, props.nCtx)}
-    >
-      <span className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-        <span className={"block h-full rounded-full transition-[width] duration-500 " + tone} style={{ width: `${pct}%` }} />
+    <Tip content={tip}>
+      <span
+        data-context-meter
+        tabIndex={0}
+        aria-label={tip}
+        className={`flex shrink-0 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted tabular-nums ${FOCUS_RING}`}
+      >
+        <span className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+          <span className={"block h-full rounded-full transition-[width] duration-500 " + tone} style={{ width: `${pct}%` }} />
+        </span>
+        {/* [0.0.6 header-layout] By the header's width: every number from @6xl (a window from
+            about 1,430 pixels), the share in a middle header, the bar alone in the narrowest. The
+            tooltip always has them all, in tokens and words. */}
+        <span className="hidden @6xl:inline" data-meter="full">
+          {formatCount(props.used)} / {formatCount(props.nCtx)} tokens ({pct}%)
+        </span>
+        <span className="hidden @md:inline @6xl:hidden" data-meter="short">
+          {pct}%
+        </span>
       </span>
-      {/* [0.0.6 header-layout] By the header's width: every number from @6xl (a window from
-          about 1,430 pixels), the share in a middle header, the bar alone in the narrowest. The
-          tooltip always has them all, in tokens and words. */}
-      <span className="hidden @6xl:inline" data-meter="full">
-        {formatCount(props.used)} / {formatCount(props.nCtx)} tokens ({pct}%)
-      </span>
-      <span className="hidden @md:inline @6xl:hidden" data-meter="short">
-        {pct}%
-      </span>
-    </span>
+    </Tip>
   );
 }
 
@@ -722,17 +738,57 @@ export function ChatView(
   );
 
   const projectLink = activeProject && (
-    <button
-      type="button"
-      data-project-link={activeProject.id}
-      onClick={() => useProjects.getState().openEditDialog(activeProject.id)}
-      title={PROJECT_WORDS.editProject}
-      className={`${HEADER_CONTROL} max-w-[10rem] px-2 text-xs text-fg-muted hover:text-fg`}
-    >
-      <span className="truncate">{visiblePath(activeProject.name)}</span>
-      <span aria-hidden>›</span>
-    </button>
+    <Tip content={PROJECT_WORDS.editProject}>
+      <button
+        type="button"
+        data-project-link={activeProject.id}
+        onClick={() => useProjects.getState().openEditDialog(activeProject.id)}
+        className={`${HEADER_CONTROL} max-w-[10rem] px-2 text-xs text-fg-muted hover:text-fg`}
+      >
+        <span className="truncate">{visiblePath(activeProject.name)}</span>
+        <span aria-hidden>›</span>
+      </button>
+    </Tip>
   );
+
+  // [0.6.5 B7.1] Group 2+ consecutive tool calls with no drawn message between them under one row.
+  const waitingIds = new Set(chatApprovals.map((a) => a.callId));
+  const trailingLiveTools = live
+    ? live.tools.filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
+    : [];
+  const runs = toolRuns(
+    shown,
+    trailingLiveTools.map((t) => t.callId),
+  );
+  const allCalls = new Map<string, ToolCallView>();
+  for (const m of shown) {
+    for (const c of m.toolCalls) {
+      const r = results.get(c.id);
+      const liveTool = live?.tools.find((t) => t.callId === c.id);
+      allCalls.set(
+        c.id,
+        liveTool ?? {
+          callId: c.id,
+          name: c.name,
+          arguments: c.arguments,
+          recovered: c.recovered,
+          // [0.0.7 P6] Running only while its own turn runs, in this chat.
+          status: r?.status ?? (busyHere && m.id > lastUserId ? "running" : "cancelled"),
+          text: r?.text ?? "",
+        },
+      );
+    }
+  }
+  for (const t of trailingLiveTools) {
+    allCalls.set(t.callId, t);
+  }
+  const groupedLiveIds = new Set<string>();
+  for (const run of runs) {
+    if (run.firstMessageId !== null) {
+      for (const id of run.callIds) groupedLiveIds.add(id);
+    }
+  }
+  const liveOnlyRun = runs.find((r) => r.firstMessageId === null) ?? null;
 
   return (
     <main className="studio-page flex min-w-0 flex-1 flex-col">
@@ -894,7 +950,6 @@ export function ChatView(
                   <button
                     type="button"
                     aria-label={thinkingLabel}
-                    title={thinkingLabel}
                     className={THINKING_BUTTON}
                   >
                     <Brain size={15} aria-hidden />
@@ -997,13 +1052,7 @@ export function ChatView(
                   {CHAT_WORDS.carriedNote(m.carriedFrom)}
                 </p>
               )}
-              {m.carriedFrom == null &&
-                (m.text ||
-                  m.reasoning ||
-                  m.role === "user" ||
-                  m.error ||
-                  m.toolCalls.length === 0 ||
-                  m.siblingIds.length > 1) && (
+              {drawsMessage(m) && (
                 <MessageItem
                   message={m}
                   isLastAssistant={m.id === lastAssistantId}
@@ -1027,30 +1076,39 @@ export function ChatView(
                   }
                 />
               )}
-              {m.toolCalls.map((c) => {
-                const r = results.get(c.id);
-                const liveTool = live?.tools.find((t) => t.callId === c.id);
-                const waiting = chatApprovals.some((a) => a.callId === c.id);
-                const stored: ToolCallView = liveTool ?? {
-                  callId: c.id,
-                  name: c.name,
-                  arguments: c.arguments,
-                  recovered: c.recovered,
-                  // [0.0.7 P6] Running only while its own turn runs, in this chat.
-                  status: r?.status ?? (busyHere && m.id > lastUserId ? "running" : "cancelled"),
-                  text: r?.text ?? "",
-                };
-                // [0.6.0 B9.1] While an approval card is open for this call, hide the waiting tool
-                // card so the action shows once; once answered, its status moves on and it returns.
-                // Keep `run_subagent` visible in "waiting" status: the approval card is for one of
-                // the helper's inner actions, not `run_subagent` itself, and the card carries its
-                // live progress line.
-                if (waiting && stored.status === "running") {
-                  if (stored.name !== "run_subagent") return null;
-                  return <ToolCallCard key={c.id} call={{ ...stored, status: "waiting" }} />;
+              {(() => {
+                const part = stepPart(runs, m);
+                if (part.kind === "inRun") return null;
+                if (part.kind === "start") {
+                  const groupCalls = part.run.callIds
+                    .map((id) => allCalls.get(id))
+                    .filter((c): c is ToolCallView => c !== undefined);
+                  const groupRunning = groupCalls.some((c) => c.status === "running" || c.status === "waiting");
+                  return (
+                    <ToolGroup
+                      key={part.run.callIds[0]}
+                      calls={groupCalls}
+                      running={groupRunning}
+                      waitingIds={waitingIds}
+                    />
+                  );
                 }
-                return <ToolCallCard key={c.id} call={stored} />;
-              })}
+                return m.toolCalls.map((c) => {
+                  const stored = allCalls.get(c.id);
+                  if (!stored) return null;
+                  const waiting = waitingIds.has(c.id);
+                  // [0.6.0 B9.1] While an approval card is open for this call, hide the waiting tool
+                  // card so the action shows once; once answered, its status moves on and it returns.
+                  // Keep `run_subagent` visible in "waiting" status: the approval card is for one of
+                  // the helper's inner actions, not `run_subagent` itself, and the card carries its
+                  // live progress line.
+                  if (waiting && stored.status === "running") {
+                    if (stored.name !== "run_subagent") return null;
+                    return <ToolCallCard key={c.id} call={{ ...stored, status: "waiting" }} />;
+                  }
+                  return <ToolCallCard key={c.id} call={stored} />;
+                });
+              })()}
               {detail && !busyHere && m.role === "assistant" && shown[i + 1]?.role !== "assistant" && (
                 <ReplyChangesUnder chatId={detail.chat.id} steps={messages.slice(0, hidden + i + 1)} busy={busy} />
               )}
@@ -1062,14 +1120,31 @@ export function ChatView(
             // when the reply is stored.
             <div className={"enter-fade space-y-2 py-[3px]" + (liveContinues ? CONTINUES : "")}>
               {!liveContinues && <ReplyAuthor modelRef={null} />}
-              {live.tools
-                .filter((t) => !messages.some((m) => m.toolCalls.some((c) => c.id === t.callId)))
-                .map((t) => {
-                  // [0.6.0 B9.1] Same rule for live tool calls waiting on an open approval card.
-                  const waiting = t.status === "running" && chatApprovals.some((a) => a.callId === t.callId);
-                  if (waiting && t.name !== "run_subagent") return null;
-                  return <ToolCallCard key={t.callId} call={waiting ? { ...t, status: "waiting" } : t} />;
-                })}
+              {liveOnlyRun ? (
+                (() => {
+                  const groupCalls = liveOnlyRun.callIds
+                    .map((id) => allCalls.get(id))
+                    .filter((c): c is ToolCallView => c !== undefined);
+                  const groupRunning = groupCalls.some((c) => c.status === "running" || c.status === "waiting");
+                  return (
+                    <ToolGroup
+                      key={liveOnlyRun.callIds[0]}
+                      calls={groupCalls}
+                      running={groupRunning}
+                      waitingIds={waitingIds}
+                    />
+                  );
+                })()
+              ) : (
+                trailingLiveTools
+                  .filter((t) => !groupedLiveIds.has(t.callId))
+                  .map((t) => {
+                    // [0.6.0 B9.1] Same rule for live tool calls waiting on an open approval card.
+                    const waiting = t.status === "running" && waitingIds.has(t.callId);
+                    if (waiting && t.name !== "run_subagent") return null;
+                    return <ToolCallCard key={t.callId} call={waiting ? { ...t, status: "waiting" } : t} />;
+                  })
+              )}
               {live.reasoning && (
                 // The same look as a stored reply's thinking (MessageItem.tsx), open while written.
                 <details className="group/thinking rounded-xl border border-border bg-surface text-sm" open>
@@ -1151,15 +1226,16 @@ export function ChatView(
         </div>
       </div>
         {!pinned && isList && (
-          <button
-            type="button"
-            onClick={() => toBottom(true)}
-            aria-label="Jump to the latest message"
-            title="Jump to the latest message"
-            className={`enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg ${FOCUS_RING}`}
-          >
-            <ArrowDown size={16} aria-hidden />
-          </button>
+          <Tip content="Jump to the latest message">
+            <button
+              type="button"
+              onClick={() => toBottom(true)}
+              aria-label="Jump to the latest message"
+              className={`enter absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-surface p-2 text-fg-muted shadow-float hover:text-fg ${FOCUS_RING}`}
+            >
+              <ArrowDown size={16} aria-hidden />
+            </button>
+          </Tip>
         )}
       </div>
       {/* [WW2 R2-18] A reply that waits for an answer is said here, politely, without moving

@@ -7,6 +7,7 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { reloadModel, useWaiting } from "../../store/modelChange";
 import { ErrorBanner } from "../ErrorBanner";
 import { ModelSettings } from "../ModelSettings";
+import { SwitchField } from "../ui/SwitchField";
 
 // Settings → Other apps (0.0.5 item 3, direction A, experimental, off by default): Claude
 // Code, Codex or the Claude app on this computer may use the model loaded here, through the
@@ -518,25 +519,19 @@ export function OtherApps() {
 
   return (
     <div className="space-y-4 text-sm">
-      <h2 className="text-lg font-medium">Other apps</h2>
-      <p className="text-fg-muted">
-        Lets Claude Code, Codex or the Claude app on this computer use the model loaded here instead of an online
-        model. Only apps that have the key can use it.
-      </p>
       <p className="text-xs text-fg-muted">{CONNECT.otherAppsSeeMyComputers}</p>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={enabled}
-          checked={enabled}
-          disabled={status === null || working !== null}
-          onChange={(e) => void toggle(e.target.checked)}
-          className="h-4 w-4"
-        />
-        <span className={enabled ? "font-medium" : ""}>{SWITCH_LABEL}</span>
-        <span className="rounded-full border border-warning/50 px-2 py-0.5 text-xs text-warning">Experimental</span>
-      </label>
+      <SwitchField
+        label={
+          <span className="inline-flex items-center gap-2">
+            <span className={enabled ? "font-medium" : ""}>{SWITCH_LABEL}</span>
+            <span className="rounded-full border border-warning/50 px-2 py-0.5 text-xs text-warning">Experimental</span>
+          </span>
+        }
+        description="Lets Claude Code, Codex or the Claude app on this computer use the model loaded here instead of an online model. Only apps that have the key can use it."
+        checked={enabled}
+        disabled={status === null || working !== null}
+        onChange={(checked) => void toggle(checked)}
+      />
       {errorAt("read")}
       {errorAt("switch")}
       {shownLine !== null && (

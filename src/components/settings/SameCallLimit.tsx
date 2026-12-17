@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
+import { SETTINGS_PLAIN_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 
@@ -34,7 +35,7 @@ export function storedSameCallLimit(value: unknown): number {
   return Math.min(MAX_SAME_CALL_LIMIT, Math.max(MIN_SAME_CALL_LIMIT, value));
 }
 
-/** "Stop when the model makes the same call this many times in a row" (setting "sameCallLimit"). */
+/** "Stop after the same tool call this many times in a row" (setting "sameCallLimit"). */
 export function SameCallLimit() {
   const [saved, setSaved] = useState<number>(DEFAULT_SAME_CALL_LIMIT);
   const [text, setText] = useState<string>(String(DEFAULT_SAME_CALL_LIMIT));
@@ -76,9 +77,9 @@ export function SameCallLimit() {
 
   return (
     <fieldset>
-      <legend className="mb-1 text-sm font-medium">Same call in a row</legend>
+      <legend className="mb-1 text-sm font-medium">{SETTINGS_PLAIN_WORDS.sameCall.legend}</legend>
       <label className="flex items-center gap-2 text-sm">
-        <span>Stop when the model makes the same call this many times in a row</span>
+        <span>{SETTINGS_PLAIN_WORDS.sameCall.label}</span>
         <input
           type="number"
           inputMode="numeric"
@@ -94,10 +95,7 @@ export function SameCallLimit() {
           className="w-20 rounded-md border border-border bg-bg px-2 py-1 text-sm"
         />
       </label>
-      <p className="mt-1 text-xs text-fg-muted">
-        The model is warned two calls before the limit (one call before at 3, no warning at 2).
-        From 2 to 100; 5 unless you change it.
-      </p>
+      <p className="mt-1 text-xs text-fg-muted">{SETTINGS_PLAIN_WORDS.sameCall.help}</p>
       {error && (
         <div className="mt-2">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />

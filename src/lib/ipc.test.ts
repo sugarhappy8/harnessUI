@@ -735,3 +735,21 @@ describe("Wave 6 commands (0.6.5 E3, E5, E9)", () => {
     });
   });
 });
+
+describe("thisComputer command (0.6.5 B17.1)", () => {
+  afterEach(() => core.invoke.mockReset());
+
+  it("thisComputer invokes this_computer", async () => {
+    const { thisComputer } = await import("./ipc");
+    const hw = {
+      device: "AMD Radeon RX 7600",
+      graphicsBytes: 8e9,
+      sharedMemory: false,
+      ramBytes: 32e9,
+      freeDiskBytes: 500e9,
+    };
+    core.invoke.mockResolvedValueOnce(hw);
+    await expect(thisComputer()).resolves.toEqual(hw);
+    expect(core.invoke).toHaveBeenLastCalledWith("this_computer");
+  });
+});

@@ -9,8 +9,10 @@ import { processorNote, useVoice, voiceProblem, voiceToUse } from "../../store/v
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { ChipGroup } from "../ui/ChipGroup";
+import { RadioField } from "../ui/RadioField";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
+import { AdvancedFold } from "./SettingsPage";
 import { modelDoes } from "../voice/ModelSheet";
 import type { TalkPausePref, Voice, VoiceChoice, VoiceModel, VoicePrefs, VoicePrefsPatch } from "../voice/types";
 import { voiceWords } from "../voice/VoicePicker";
@@ -200,40 +202,32 @@ export function VoiceSettings() {
             <h3 id="voice-engine" className={HEADING}>
               {VOICE_SETTINGS.engine}
             </h3>
-            <KeepLoaded
-              value={prefs.keepLoadedMinutes}
-              error={refusal("keepLoaded")}
-              onChange={(v) => void change("keepLoaded", { keepLoadedMinutes: v })}
-            />
-            <fieldset>
-              <legend className="mb-1 font-medium">{VOICE_SETTINGS.runOn}</legend>
-              <div className="space-y-1.5">
-                {(["auto", "processor"] as const).map((runOn) => (
-                  <div key={runOn}>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="voice-run-on"
-                        checked={prefs.runOn === runOn}
-                        aria-describedby={`voice-run-on-${runOn}`}
-                        onChange={() => void change("runOn", { runOn })}
-                      />
-                      {VOICE_SETTINGS.runOnChoice[runOn]}
-                    </label>
-                    <p id={`voice-run-on-${runOn}`} className={`ml-5 ${HELP}`}>
-                      {VOICE_SETTINGS.runOnHelp[runOn]}
-                    </p>
-                  </div>
-                ))}
-              </div>
+            <div>
+              <RadioField<"auto" | "processor">
+                label={VOICE_SETTINGS.runOn}
+                value={prefs.runOn}
+                onChange={(runOn) => void change("runOn", { runOn })}
+                options={(["auto", "processor"] as const).map((runOn) => ({
+                  value: runOn,
+                  label: VOICE_SETTINGS.runOnChoice[runOn],
+                  description: VOICE_SETTINGS.runOnHelp[runOn],
+                }))}
+              />
               <Refusal error={refusal("runOn")} />
-            </fieldset>
+            </div>
             {note !== null && (
               <p role="status" data-processor-note className="flex items-start gap-1.5 text-meta">
                 <Cpu size={13} aria-hidden className="mt-0.5 shrink-0" />
                 <span className="min-w-0">{note}</span>
               </p>
             )}
+            <AdvancedFold>
+              <KeepLoaded
+                value={prefs.keepLoadedMinutes}
+                error={refusal("keepLoaded")}
+                onChange={(v) => void change("keepLoaded", { keepLoadedMinutes: v })}
+              />
+            </AdvancedFold>
           </section>
           <section aria-labelledby="voice-folder" className="space-y-2">
             <h3 id="voice-folder" className={HEADING}>
@@ -403,23 +397,26 @@ function Speed(props: { value: number; error: ErrorInfo | null; onChange: (v: nu
  *  way *Run voice on* is. Talk reads it each time it starts listening, so a change is used the next
  *  time, not by a Talk already listening. */
 function TalkPauseField(props: { value: TalkPausePref; error: ErrorInfo | null; onChange: (v: TalkPausePref) => void }) {
+  const labelId = useId();
   const hintId = useId();
   return (
-    <fieldset aria-describedby={hintId}>
-      <legend className="mb-1 font-medium">{VOICE_SETTINGS.talkPause}</legend>
-      <div className="flex flex-wrap gap-x-5 gap-y-1.5">
-        {TALK_PAUSES.map(({ value, label }) => (
-          <label key={value} className="flex items-center gap-2">
-            <input type="radio" name="voice-talk-pause" checked={props.value === value} onChange={() => props.onChange(value)} />
-            {label}
-          </label>
-        ))}
-      </div>
-      <p id={hintId} className={`mt-1 ${HELP}`}>
+    <div aria-describedby={hintId} className="space-y-1.5">
+      <p id={labelId} className="font-medium">
+        {VOICE_SETTINGS.talkPause}
+      </p>
+      <ChipGroup
+        label={VOICE_SETTINGS.talkPause}
+        labelledBy={labelId}
+        size="md"
+        value={props.value}
+        options={TALK_PAUSES}
+        onChange={props.onChange}
+      />
+      <p id={hintId} className={HELP}>
         {VOICE_SETTINGS.talkPauseHint}
       </p>
       <Refusal error={props.error} />
-    </fieldset>
+    </div>
   );
 }
 

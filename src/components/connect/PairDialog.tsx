@@ -289,10 +289,10 @@ export function PairDialog() {
     >
       <p className="leading-relaxed text-fg-muted">{CONNECT.ownRelayReminder}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <code className="hidden min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-[11px] break-all sm:block">
+        <code className="hidden min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-xs break-all sm:block">
           {status.thisId}
         </code>
-        <code className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-[11px] sm:hidden">
+        <code className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-xs sm:hidden">
           {formatShortDeviceId(status.thisId)}
         </code>
         <button
@@ -607,7 +607,7 @@ export function PairDialog() {
                         className="space-y-2 rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs"
                       >
                         <p className="font-medium text-fg">{CONNECT.relayNeededPrompt}</p>
-                        <p className="font-mono text-[11px] text-fg-muted break-all">
+                        <p className="font-mono text-xs text-fg-muted break-all">
                           {activeResult.relay}
                         </p>
                         {!status?.relayNoticeSeen && (

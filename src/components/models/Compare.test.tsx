@@ -584,8 +584,10 @@ describe("Compare: a repository's file", () => {
     });
     await show();
     expect(useCompare.getState().entries[0]).toEqual({ repo: "someone/alpha-GGUF", file: "alpha-Q4_K_M.gguf" });
+    const box = screen.getByRole("combobox", { name: "Compare at" });
+    fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText("Compare at"), { target: { value: "32768" } });
+      fireEvent.click(document.querySelector('[role="option"][data-value="32768"]')!);
     });
     await waitOut();
     expect(ipcMock.hubRepo).toHaveBeenLastCalledWith("someone/alpha-GGUF", 32768);
@@ -617,14 +619,21 @@ describe("Compare: a repository's file", () => {
 });
 
 describe("Compare: the comparison size", () => {
+  const pickCtx = (value: string) => {
+    const box = screen.getByRole("combobox", { name: "Compare at" });
+    fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(document.querySelector(`[role="option"][data-value="${value}"]`)!);
+  };
+
   it("shows the defaults' size once known, and offers fixed sizes with words", async () => {
     useCompare.setState({ entries: [{ catalogId: "one" }] });
     await show();
-    const select = screen.getByLabelText("Compare at") as HTMLSelectElement;
-    const labels = [...select.options].map((o) => o.textContent);
+    const select = screen.getByRole("combobox", { name: "Compare at" });
+    expect(select.getAttribute("data-value")).toBe("__default__");
+    fireEvent.pointerDown(select, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    const labels = screen.getAllByRole("option").map((o) => o.textContent);
     expect(labels[0]).toBe("Same as your default (8,192 tokens, about 6,000 words)");
     expect(labels).toContain("32,768 tokens, about 24,000 words");
-    expect(select.value).toBe("");
   });
 
   it("waits until the size stops changing before asking Hugging Face again", async () => {
@@ -632,11 +641,11 @@ describe("Compare: the comparison size", () => {
     await show();
     expect(ipcMock.hubRepo).toHaveBeenCalledTimes(4);
     const factCalls = ipcMock.compareFacts.mock.calls.length;
-    const select = screen.getByLabelText("Compare at") as HTMLSelectElement;
+    const select = screen.getByRole("combobox", { name: "Compare at" });
     // Stepping through every size, as the arrow keys on the list do.
     for (const n of COMPARE_SIZES) {
-      fireEvent.change(select, { target: { value: String(n) } });
-      expect(select.value).toBe(String(n));
+      pickCtx(String(n));
+      expect(select.getAttribute("data-value")).toBe(String(n));
     }
     expect(useCompare.getState().ctx).toBeNull();
     expect(ipcMock.hubRepo).toHaveBeenCalledTimes(4);
@@ -652,7 +661,7 @@ describe("Compare: the comparison size", () => {
   it("keeps a size chosen just before the tab closes", async () => {
     useCompare.setState({ entries: [{ catalogId: "one" }] });
     await show();
-    fireEvent.change(screen.getByLabelText("Compare at"), { target: { value: "16384" } });
+    pickCtx("16384");
     cleanup();
     expect(useCompare.getState().ctx).toBe(16384);
   });
@@ -968,7 +977,7 @@ describe("Compare: columns as the backend fills them", () => {
     const answer = cell("Will it fit on this computer?");
     expect(answer.textContent).toBe("Not checked yet");
     expect(answer.textContent).not.toMatch(/Fits/);
-    expect(within(answer).getByText("Not checked yet").getAttribute("title")).toBe(
+    expect(within(answer).getByText("Not checked yet").getAttribute("data-tip")).toBe(
       "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
     );
   });
@@ -1225,5 +1234,19 @@ describe("Compare: a model this version can't open yet", () => {
       "Q4_K_M: smaller file, good quality · 4.0 GB",
       "Q8_0: large file, almost the original quality · 8.0 GB",
     ]);
+  });
+
+  it("says what Compare is for", async () => {
+    const purpose = "Put up to four models side by side to see which fits this computer best.";
+    // Empty state
+    useCompare.setState({ entries: [] });
+    await show();
+    expect(screen.getByText(purpose)).toBeTruthy();
+    expect(screen.getByText(EMPTY_TEXT)).toBeTruthy();
+    cleanup();
+    // With models chosen
+    useCompare.setState({ entries: [OPENS] });
+    await show();
+    expect(screen.getByText(purpose)).toBeTruthy();
   });
 });

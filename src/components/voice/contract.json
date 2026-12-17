@@ -544,6 +544,7 @@
     "voice_no_model",
     "voice_cancelled",
     "voice_engine_failed",
+    "voice_folder_missing",
     "voice_not_cloning",
     "voice_needs_voice",
     "voice_audio_unreadable",

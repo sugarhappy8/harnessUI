@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { RadioGroup } from "radix-ui";
 import { FolderPlus, Trash2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ApprovedFolder, AuditRow, ErrorInfo, HotkeyStatus } from "../lib/types";
-import { AUDIT_REDACTED, CONFINE, PROJECT_WORDS } from "../lib/words";
+import { AUDIT_REDACTED, CONFINE, PROJECT_WORDS, SETTINGS_PLAIN_WORDS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { useTerminalConfinement } from "../store/terminalConfinement";
 import { useApprovalMode, type ApprovalModeName } from "../lib/approvalMode";
 import { APPROVAL_MODES, MODE_LOOK } from "./AllowAllButton";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
+import { AdvancedFold } from "./settings/SettingsPage";
+import { RadioField } from "./ui/RadioField";
+import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 
 /** Approved folders for every chat, and the stop hotkey. */
@@ -71,15 +73,14 @@ export function PermissionsSettings() {
       <DefaultApprovalMode onError={setError} />
       <section>
         <h3 className="mb-1 font-medium">Folders tools may use in every chat</h3>
-        <p className="mb-2 text-xs text-fg-muted">
-          File tools can only read and write inside approved folders. To approve a folder for one
-          chat only, open Tools in that chat and use Folders for this chat. The app&apos;s own data and
-          program folders are never reachable.
-        </p>
         <ul className="space-y-1">
           {folders.map((f) => (
             <li key={f.id} className="flex items-center gap-2 rounded-md border border-border px-3 py-1.5">
-              <bdi dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs" title={visiblePath(f.path)}>
+              <bdi
+                dir="ltr"
+                className="min-w-0 flex-1 truncate font-mono text-xs"
+                title={visiblePath(f.path)} // title: shows the whole cut-off name
+              >
                 {visiblePath(f.path)}
               </bdi>
               {f.projectId != null && (
@@ -102,12 +103,14 @@ export function PermissionsSettings() {
         <button type="button" onClick={() => void add()} className="mt-2 flex items-center gap-1 text-accent">
           <FolderPlus size={14} aria-hidden /> Approve a folder…
         </button>
+        <p className="mt-1.5 text-xs text-fg-muted">
+          File tools can only read and write inside approved folders. To approve a folder for one
+          chat only, open Tools in that chat and use Folders for this chat. The app&apos;s own data and
+          program folders are never reachable.
+        </p>
       </section>
       <section>
         <h3 className="mb-1 font-medium">Stop hotkey</h3>
-        <p className="mb-2 text-xs text-fg-muted">
-          Stops whatever the model is doing, even when this window is in the background.
-        </p>
         {hotkey && !hotkey.registered && (
           <p className="mb-2 rounded-md border border-warning/60 bg-warning/10 px-2 py-1 text-xs">
             The stop hotkey is not active: {hotkey.error ?? "it could not be registered"}. Choose a
@@ -129,12 +132,13 @@ export function PermissionsSettings() {
           </button>
         </div>
         <p className="mt-1 text-xs text-fg-muted">
-          Format: Control+Alt+Backspace. Avoid Ctrl+Alt with a letter, which some keyboards use to
-          type characters.
+          Stops whatever the model is doing, even when this window is in the background. Format: Control+Alt+Backspace.
         </p>
       </section>
       <TerminalConfinementSection onError={setError} />
-      <TerminalPassThrough onError={setError} />
+      <AdvancedFold>
+        <TerminalPassThrough onError={setError} />
+      </AdvancedFold>
     </div>
   );
 }
@@ -168,38 +172,23 @@ function DefaultApprovalMode(props: { onError: (e: ErrorInfo) => void }) {
     void save(next);
   }
   return (
-    <section>
-      <h3 className="mb-1 font-medium">Approvals</h3>
-      <p className="mb-2 text-xs text-fg-muted">
-        Choose how much the model may do without asking you: Ask first, Allow all or Full access. Every chat starts
-        in the mode you choose here, and changing it also changes chats you switched by hand. To change one chat
-        only, use the shield button in the chat&apos;s header.
-      </p>
-      {/* Controlled by the saved default. */}
-      <RadioGroup.Root
+    <section className="space-y-2">
+      <h3 className="font-medium">Approvals</h3>
+      <RadioField<ApprovalModeName>
+        label="Every chat starts in"
+        hideLabel
         value={mode}
-        onValueChange={(v) => choose(v as ApprovalModeName)}
-        aria-label="Every chat starts in"
-        className="space-y-1"
-      >
-        {APPROVAL_MODES.map((m) => (
-          <RadioGroup.Item
-            key={m.mode}
-            value={m.mode}
-            className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-bg-muted"
-          >
-            <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border-strong">
-              <RadioGroup.Indicator className="h-2 w-2 rounded-full bg-fg" />
-            </span>
-            <span>
-              <span className={mode === m.mode && m.mode !== "ask" ? "font-medium " + MODE_LOOK[m.mode].text : ""}>
-                {m.label}
-              </span>
-              <span className="block text-xs text-fg-muted">{m.description}</span>
-            </span>
-          </RadioGroup.Item>
-        ))}
-      </RadioGroup.Root>
+        onChange={choose}
+        options={APPROVAL_MODES.map((m) => ({
+          value: m.mode,
+          label: m.label,
+          description: m.description,
+          activeClassName: m.mode !== "ask" ? MODE_LOOK[m.mode].text : undefined,
+        }))}
+      />
+      <p className="text-xs text-fg-muted">
+        Every chat starts in the mode you choose here, and changing it also changes chats you switched by hand. To change one chat only, use the shield button in the chat&apos;s header.
+      </p>
     </section>
   );
 }
@@ -272,16 +261,11 @@ function TerminalPassThrough(props: { onError: (e: ErrorInfo) => void }) {
     }
   }
   return (
-    <section>
-      <h3 className="mb-1 font-medium">Terminal environment</h3>
-      <p className="mb-2 text-xs text-fg-muted">
-        Commands the terminal tool runs get your environment without variables whose names look secret (*_TOKEN,
-        *_KEY, *_SECRET, *PASSWORD*). List variables that commands need anyway, separated by spaces. Anything listed
-        here can end up in the model&apos;s context.
-      </p>
+    <section className="space-y-2">
+      <h3 className="font-medium">{SETTINGS_PLAIN_WORDS.terminalEnv.title}</h3>
       <div className="flex gap-2">
         <label className="sr-only" htmlFor="pass-through">
-          Variables passed through
+          {SETTINGS_PLAIN_WORDS.terminalEnv.field}
         </label>
         <input
           id="pass-through"
@@ -294,12 +278,13 @@ function TerminalPassThrough(props: { onError: (e: ErrorInfo) => void }) {
           {saved ? "Saved" : "Save"}
         </button>
       </div>
+      <p className="text-xs text-fg-muted">{SETTINGS_PLAIN_WORDS.terminalEnv.help}</p>
     </section>
   );
 }
 
 const DECISIONS = [
-  ["", "Any decision"],
+  ["__any__", "Any decision"],
   ["allow_once", "Allowed once"],
   ["allow_for_chat", "Allowed for the chat"],
   ["allowed_by_grant", "Allowed by an earlier grant"],
@@ -370,21 +355,13 @@ export function AuditLogView() {
           onChange={(e) => setTool(e.target.value)}
           className="rounded-md border border-border bg-bg px-2 py-1 text-xs"
         />
-        <label className="sr-only" htmlFor="audit-decision">
-          Decision
-        </label>
-        <select
-          id="audit-decision"
-          value={decision}
-          onChange={(e) => setDecision(e.target.value)}
-          className="rounded-md border border-border bg-bg px-2 py-1 text-xs"
-        >
-          {DECISIONS.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </select>
+        <SelectField
+          label="Decision"
+          hideLabel
+          value={decision === "" ? "__any__" : decision}
+          options={DECISIONS.map(([value, label]) => ({ value, label }))}
+          onChange={(v) => setDecision(v === "__any__" ? "" : v)}
+        />
         <div className="ml-auto flex gap-2 text-xs">
           <button type="button" className="underline" onClick={() => void exportAs("jsonl")}>
             Export JSON Lines
@@ -417,7 +394,7 @@ export function AuditLogView() {
                       ? "max-w-xs truncate px-2 py-1 italic text-fg-muted"
                       : "max-w-xs truncate px-2 py-1"
                   }
-                  title={r.redacted ? AUDIT_REDACTED.tooltip : r.preview}
+                  title={r.redacted ? AUDIT_REDACTED.tooltip : r.preview} // title: shows the whole cut-off name
                 >
                   {r.redacted ? AUDIT_REDACTED.label : r.preview}
                 </td>

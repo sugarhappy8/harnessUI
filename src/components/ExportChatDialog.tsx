@@ -12,6 +12,8 @@ import { toErrorInfo } from "../store/app";
 import { fileName } from "./artifacts/when";
 import { ErrorBanner } from "./ErrorBanner";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { CheckboxField } from "./ui/CheckboxField";
+import { RadioField } from "./ui/RadioField";
 import { FOCUS_RING } from "./ui/styles";
 
 type SingleFormat = "markdown" | "html" | "pdf";
@@ -143,63 +145,40 @@ export function ExportChatDialog(props: ExportChatDialogProps) {
           </div>
 
           <div className="space-y-4">
-            <fieldset disabled={busy || status !== null} className="space-y-2">
-              <legend className="mb-1.5 text-sm font-medium">{EXPORT_WORDS.format}</legend>
-              {formats.map((f) => (
-                <label
-                  key={f.value}
-                  className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-bg-subtle"
-                >
-                  <input
-                    type="radio"
-                    name="export-format"
-                    value={f.value}
-                    checked={format === f.value}
-                    onChange={() => setFormat(f.value)}
-                    className="mt-0.5 accent-[var(--accent)]"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{f.label}</span>
-                    <span className="block text-xs text-fg-muted">{f.hint}</span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+            <RadioField
+              label={EXPORT_WORDS.format}
+              card
+              disabled={busy || status !== null}
+              value={format}
+              options={formats.map((f) => ({ value: f.value, label: f.label, description: f.hint }))}
+              onChange={setFormat}
+            />
 
             <div className="space-y-2">
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  checked={attachments}
-                  disabled={busy || status !== null}
-                  onChange={(e) => setAttachments(e.target.checked)}
-                  className="mt-0.5 accent-[var(--accent)]"
-                />
-                <span>{EXPORT_WORDS.attachments}</span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  checked={reasoning}
-                  disabled={busy || status !== null}
-                  onChange={(e) => setReasoning(e.target.checked)}
-                  className="mt-0.5 accent-[var(--accent)]"
-                />
-                <span>{EXPORT_WORDS.reasoning}</span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  checked={tools}
-                  disabled={busy || status !== null}
-                  onChange={(e) => setTools(e.target.checked)}
-                  className="mt-0.5 accent-[var(--accent)]"
-                />
-                <span>
-                  <span className="block">{EXPORT_WORDS.tools}</span>
-                  <span className="block text-xs text-fg-muted">{EXPORT_WORDS.toolsHint}</span>
-                </span>
-              </label>
+              <CheckboxField
+                label={EXPORT_WORDS.attachments}
+                checked={attachments}
+                disabled={busy || status !== null}
+                onChange={setAttachments}
+              />
+              <CheckboxField
+                label={EXPORT_WORDS.reasoning}
+                checked={reasoning}
+                disabled={busy || status !== null}
+                onChange={setReasoning}
+              />
+              <CheckboxField
+                alignTop
+                label={
+                  <span>
+                    <span className="block">{EXPORT_WORDS.tools}</span>
+                    <span className="block text-xs text-fg-muted">{EXPORT_WORDS.toolsHint}</span>
+                  </span>
+                }
+                checked={tools}
+                disabled={busy || status !== null}
+                onChange={setTools}
+              />
             </div>
 
             {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}

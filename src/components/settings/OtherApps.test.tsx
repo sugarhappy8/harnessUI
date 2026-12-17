@@ -292,8 +292,12 @@ function firstCopy(inside?: HTMLElement): HTMLElement {
   return button;
 }
 
-function theSwitch(): HTMLInputElement {
-  return screen.getByRole("switch", { name: /Let other apps on this computer use the loaded model/ }) as HTMLInputElement;
+function theSwitch(): HTMLButtonElement {
+  return screen.getByRole("switch", { name: /Let other apps on this computer use the loaded model/ }) as HTMLButtonElement;
+}
+
+function isOn(el: HTMLElement): boolean {
+  return el.getAttribute("aria-checked") === "true";
 }
 
 beforeEach(() => {
@@ -336,7 +340,7 @@ afterEach(() => {
 describe("OtherApps: the switch", () => {
   it("is off by default, says it is experimental and what it does, and shows nothing else", async () => {
     await show();
-    expect(theSwitch().checked).toBe(false);
+    expect(isOn(theSwitch())).toBe(false);
     expect(screen.getByText("Experimental")).toBeTruthy();
     expect(screen.getByText(/Claude Code, Codex or the Claude app on this computer/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Show key" })).toBeNull();
@@ -350,14 +354,14 @@ describe("OtherApps: the switch", () => {
     await show();
     await click(theSwitch());
     expect(ipcMock.setShareEnabled).toHaveBeenCalledWith(true);
-    expect(theSwitch().checked).toBe(true);
+    expect(isOn(theSwitch())).toBe(true);
     expect(screen.getByText(/On at port 51234\./)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Show key" })).toBeTruthy();
     // The key is never read just because sharing is on.
     expect(ipcMock.revealShareKey).not.toHaveBeenCalled();
     await click(theSwitch());
     expect(ipcMock.setShareEnabled).toHaveBeenLastCalledWith(false);
-    expect(theSwitch().checked).toBe(false);
+    expect(isOn(theSwitch())).toBe(false);
     expect(screen.queryByText(/On at port/)).toBeNull();
   });
 
@@ -371,7 +375,7 @@ describe("OtherApps: the switch", () => {
     await show();
     await click(theSwitch());
     expect(screen.getByRole("alert").textContent).toContain("The sharing key could not be read from or saved to the system keychain.");
-    expect(theSwitch().checked).toBe(false);
+    expect(isOn(theSwitch())).toBe(false);
   });
 
   it("says when no model is loaded, when another app uses it, and counts refused requests", async () => {
@@ -433,9 +437,9 @@ describe("OtherApps: the switch", () => {
       vi.advanceTimersByTime(POLL_MS);
     });
     await click(theSwitch());
-    expect(theSwitch().checked).toBe(true);
+    expect(isOn(theSwitch())).toBe(true);
     await act(async () => late(share()));
-    expect(theSwitch().checked).toBe(true);
+    expect(isOn(theSwitch())).toBe(true);
   });
 
   it("says the model is still loading while it stops for a restart, as the other app is told", async () => {
@@ -510,7 +514,7 @@ describe("OtherApps: the switch", () => {
     await act(async () => reveal.resolve(KEY));
     // On again: no key on the page until Show key is clicked again.
     await click(theSwitch());
-    expect(theSwitch().checked).toBe(true);
+    expect(isOn(theSwitch())).toBe(true);
     expect(screen.queryByText(KEY)).toBeNull();
     expect(screen.getByRole("button", { name: "Show key" })).toBeTruthy();
   });

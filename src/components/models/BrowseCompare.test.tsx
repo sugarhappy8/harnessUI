@@ -111,7 +111,7 @@ describe("Browse results", () => {
     act(() => void useCompare.getState().add({ catalogId: "c" }));
     const add = screen.getByRole("button", { name: "Add to comparison: someone/beta-GGUF" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
-    expect(add.title).toBe(COMPARE_FULL);
+    expect(add.getAttribute("data-tip")).toBe(COMPARE_FULL);
     expect(screen.getByText(COMPARE_FULL)).toBeTruthy();
   });
 

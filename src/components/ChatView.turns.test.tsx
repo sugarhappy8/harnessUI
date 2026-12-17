@@ -492,3 +492,55 @@ describe("edit and resend", () => {
     expect(plain.copyAttachments).toBeUndefined();
   });
 });
+
+describe("many tool calls under one line (0.6.5 B7)", () => {
+  it("B7: a reply with five tool calls in a row shows one group row", () => {
+    const toolResultMsg = (id: number, callId: string): MessageDto => ({
+      ...message(id, "assistant", ""),
+      role: "tool",
+      toolResult: { callId, name: "read_file", status: "ok", text: "ok", imageCount: 0 },
+    });
+    const steps: MessageDto[] = [message(1, "user", "Check five files")];
+    let nextId = 2;
+    for (let i = 1; i <= 5; i++) {
+      const cid = `call_${i}`;
+      steps.push(message(nextId++, "assistant", "", [{ id: cid, name: "read_file", arguments: { path: `f${i}.ts` }, recovered: false }]));
+      steps.push(toolResultMsg(nextId++, cid));
+    }
+    steps.push(message(nextId, "assistant", "Checked all five."));
+    start(chat(1, "Install the toolchain", steps));
+
+    const toggle = screen.getByRole("button", { name: "Used 5 tools" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Read a file")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByText("Read a file")).toHaveLength(5);
+  });
+
+  it("B7: inside a group, a call waiting for an answer shows only its approval card (B9.1)", () => {
+    const doneTool: MessageDto = {
+      ...message(3, "assistant", ""),
+      role: "tool",
+      toolResult: { callId: "c1", name: "read_file", status: "ok", text: "ok", imageCount: 0 },
+    };
+    const steps: MessageDto[] = [
+      message(1, "user", "Check and run"),
+      message(2, "assistant", "", [{ id: "c1", name: "read_file", arguments: { path: "a.ts" }, recovered: false }]),
+      doneTool,
+      message(4, "assistant", "", [{ id: "c9", name: "run_command", arguments: { command: "rm -rf build" }, recovered: false }]),
+    ];
+    start(chat(1, "Install the toolchain", steps), {
+      generation: generation(1),
+      approvals: [approval(1)],
+    });
+
+    const toggle = screen.getByRole("button", { name: "Using 2 tools…, 1 waiting for you" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // The completed call shows inside the open group; the waiting call shows only its approval card.
+    const group = document.querySelector<HTMLElement>("[data-tool-group]")!;
+    expect(group.textContent).toContain("Read a file");
+    expect(group.textContent).not.toContain("Run a command");
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+  });
+});

@@ -47,8 +47,11 @@ import {
   type SettingsSection,
 } from "./settings/sections";
 import { SECONDARY_BUTTON } from "./studio/styles";
+import { ChipGroup } from "./ui/ChipGroup";
 import { SelectField } from "./ui/SelectField";
+import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
+import { SettingsPage } from "./settings/SettingsPage";
 import type { DiagnosticsReport, ErrorInfo } from "../lib/types";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -80,61 +83,46 @@ function General() {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   const [textSize, setTextSize] = useState<TextSize>(loadTextSize);
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const themeId = useId();
+  const textSizeId = useId();
   useEffect(() => {
     if (ipc.isTauri()) ipc.appInfo().then(setInfo).catch(() => setInfo(null));
   }, []);
   return (
     <div className="space-y-5">
-      <fieldset>
-        <legend className="mb-2 text-sm font-medium">Theme</legend>
-        <div className="flex gap-2" role="radiogroup" aria-label="Theme">
-          {THEMES.map((t) => (
-            <button
-              key={t.value}
-              type="button"
-              role="radio"
-              aria-checked={theme === t.value}
-              onClick={() => {
-                setTheme(t.value);
-                applyTheme(t.value);
-              }}
-              className={
-                "rounded-md border px-3 py-1.5 text-sm " +
-                (theme === t.value
-                  ? "border-accent bg-accent text-accent-fg"
-                  : "border-border hover:bg-bg-muted")
-              }
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend className="mb-2 text-sm font-medium">{TEXT_SIZE.label}</legend>
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={TEXT_SIZE.label}>
-          {TEXT_SIZES.map((pct) => (
-            <button
-              key={pct}
-              type="button"
-              role="radio"
-              aria-checked={textSize === pct}
-              onClick={() => {
-                setTextSize(pct);
-                applyTextSize(pct);
-              }}
-              className={
-                "rounded-md border px-3 py-1.5 text-sm tabular-nums " +
-                (textSize === pct
-                  ? "border-accent bg-accent text-accent-fg"
-                  : "border-border hover:bg-bg-muted")
-              }
-            >
-              {TEXT_SIZE.choice(pct)}
-            </button>
-          ))}
-        </div>
-      </fieldset>
+      <div className="space-y-1.5">
+        <p id={themeId} className="text-sm font-medium">
+          Theme
+        </p>
+        <ChipGroup
+          label="Theme"
+          labelledBy={themeId}
+          size="md"
+          value={theme}
+          options={THEMES}
+          onChange={(next) => {
+            setTheme(next);
+            applyTheme(next);
+          }}
+        />
+      </div>
+      <div className="space-y-1.5">
+        <p id={textSizeId} className="text-sm font-medium">
+          {TEXT_SIZE.label}
+        </p>
+        <ChipGroup
+          label={TEXT_SIZE.label}
+          labelledBy={textSizeId}
+          size="md"
+          value={String(textSize)}
+          options={TEXT_SIZES.map((pct) => ({ value: String(pct), label: TEXT_SIZE.choice(pct) }))}
+          onChange={(v) => {
+            const pct = Number(v) as TextSize;
+            setTextSize(pct);
+            applyTextSize(pct);
+          }}
+        />
+      </div>
       <section aria-label="About">
         <h3 className="mb-1 text-sm font-medium">About</h3>
         <p className="text-sm text-fg-muted">
@@ -246,36 +234,30 @@ export function StepsPerTurn() {
   }
   // A value set some other way still shows as the current choice.
   const choices = STEP_CHOICES.includes(steps) ? STEP_CHOICES : [...STEP_CHOICES, steps].sort((a, b) => a - b);
+  const stepsId = useId();
   return (
-    <fieldset>
-      <legend className="mb-1 text-sm font-medium">Steps per turn</legend>
-      <p className="mb-2 text-xs text-fg-muted">
+    <div className="space-y-1.5">
+      <p id={stepsId} className="text-sm font-medium">
+        Steps per turn
+      </p>
+      <ChipGroup
+        label="Steps per turn"
+        labelledBy={stepsId}
+        size="md"
+        value={String(steps)}
+        options={choices.map((n) => ({ value: String(n), label: String(n) }))}
+        onChange={(v) => void choose(Number(v))}
+      />
+      <p className="text-xs text-fg-muted">
         How many times the model may act before it stops and reports. A long task, such as installing
         software, needs more. When the limit is reached you can choose Continue.
       </p>
-      <div className="flex gap-2" role="radiogroup" aria-label="Steps per turn">
-        {choices.map((n) => (
-          <button
-            key={n}
-            type="button"
-            role="radio"
-            aria-checked={steps === n}
-            onClick={() => void choose(n)}
-            className={
-              "rounded-md border px-3 py-1.5 text-sm " +
-              (steps === n ? "border-accent bg-accent text-accent-fg" : "border-border hover:bg-bg-muted")
-            }
-          >
-            {n}
-          </button>
-        ))}
-      </div>
       {error && (
         <div className="mt-2">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
         </div>
       )}
-    </fieldset>
+    </div>
   );
 }
 
@@ -524,20 +506,16 @@ export function Updates() {
         </p>
       ) : (
         <div className="space-y-2 text-sm">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={status.autoCheck}
-              onChange={(e) => {
-                const on = e.target.checked;
-                void run(async () => {
-                  await ipc.setUpdateAutoCheck(on);
-                  setStatus((cur) => (cur ? { ...cur, autoCheck: on } : cur));
-                });
-              }}
-            />
-            Check for updates automatically (contacts github.com)
-          </label>
+          <SwitchField
+            label="Check for updates automatically (contacts github.com)"
+            checked={status.autoCheck}
+            onChange={(on) => {
+              void run(async () => {
+                await ipc.setUpdateAutoCheck(on);
+                setStatus((cur) => (cur ? { ...cur, autoCheck: on } : cur));
+              });
+            }}
+          />
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -742,11 +720,6 @@ export function Diagnostics() {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-fg-muted">
-        Checks every llama.cpp backend on this computer, lists the devices it finds and, if a
-        model is loaded, times a short generation on each usable backend. Nothing is sent
-        anywhere; the report is saved to the logs folder.
-      </p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -765,6 +738,11 @@ export function Diagnostics() {
           Open logs folder
         </button>
       </div>
+      <p className="text-xs text-fg-muted">
+        Checks every llama.cpp backend on this computer, lists the devices it finds and, if a
+        model is loaded, times a short generation on each usable backend. Nothing is sent
+        anywhere; the report is saved to the logs folder.
+      </p>
       {report && (
         <>
           {/* The report names the loaded model's path: hidden and direction-changing characters
@@ -791,8 +769,12 @@ export function Diagnostics() {
 /** One page of Settings, with its own error boundary: a page that fails to draw shows a notice
  *  with Try again, and the other pages and the dialog keep working. Radix draws only the page
  *  shown, so another page chosen starts afresh. */
-function Page(props: { children: ReactNode }) {
-  return <PanelBoundary where="settings">{props.children}</PanelBoundary>;
+function Page(props: { section: SettingsSection; children: ReactNode }) {
+  return (
+    <PanelBoundary where="settings">
+      <SettingsPage section={props.section}>{props.children}</SettingsPage>
+    </PanelBoundary>
+  );
 }
 
 function SettingsBody(props: {
@@ -898,27 +880,27 @@ function SettingsBody(props: {
         </Tabs.List>
       </div>
       <div className="min-w-0 flex-1 overflow-y-auto p-5">
-        <Tabs.Content value="general"><Page><General /></Page></Tabs.Content>
-        <Tabs.Content value="prompts"><Page><SavedPrompts /></Page></Tabs.Content>
-        <Tabs.Content value="runtime"><Page><LocalModels /><ModelCheck /></Page></Tabs.Content>
-        <Tabs.Content value="endpoints"><Page><Endpoints /></Page></Tabs.Content>
-        <Tabs.Content value="huggingface"><Page><HuggingFace /></Page></Tabs.Content>
-        <Tabs.Content value="studio"><Page><StudioSettings /></Page></Tabs.Content>
-        <Tabs.Content value="voice"><Page><VoiceSettings /></Page></Tabs.Content>
-        <Tabs.Content value="permissions"><Page><PermissionsSettings /></Page></Tabs.Content>
-        <Tabs.Content value="browser"><Page><BrowserSettings /></Page></Tabs.Content>
-        <Tabs.Content value="computer"><Page><ComputerSettings /></Page></Tabs.Content>
-        <Tabs.Content value="git"><Page><GitSettings /></Page></Tabs.Content>
-        <Tabs.Content value="search"><Page><SearchSettings /></Page></Tabs.Content>
-        <Tabs.Content value="library"><Page><LibrarySettings /></Page></Tabs.Content>
-        <Tabs.Content value="mcp"><Page><McpSettings /></Page></Tabs.Content>
-        <Tabs.Content value="skills"><Page><SkillsSettings /></Page></Tabs.Content>
-        <Tabs.Content value="reverse"><Page><Reverse /></Page></Tabs.Content>
-        <Tabs.Content value="otherApps"><Page><OtherApps /></Page></Tabs.Content>
-        <Tabs.Content value="myComputers"><Page><MyComputers /></Page></Tabs.Content>
-        <Tabs.Content value="audit"><Page><AuditLogView /></Page></Tabs.Content>
-        <Tabs.Content value="network"><Page><NetworkContacts /></Page></Tabs.Content>
-        <Tabs.Content value="diagnostics"><Page><Diagnostics /><Benchmarks /></Page></Tabs.Content>
+        <Tabs.Content value="general"><Page section="general"><General /></Page></Tabs.Content>
+        <Tabs.Content value="prompts"><Page section="prompts"><SavedPrompts /></Page></Tabs.Content>
+        <Tabs.Content value="runtime"><Page section="runtime"><LocalModels /><ModelCheck /></Page></Tabs.Content>
+        <Tabs.Content value="endpoints"><Page section="endpoints"><Endpoints /></Page></Tabs.Content>
+        <Tabs.Content value="huggingface"><Page section="huggingface"><HuggingFace /></Page></Tabs.Content>
+        <Tabs.Content value="studio"><Page section="studio"><StudioSettings /></Page></Tabs.Content>
+        <Tabs.Content value="voice"><Page section="voice"><VoiceSettings /></Page></Tabs.Content>
+        <Tabs.Content value="permissions"><Page section="permissions"><PermissionsSettings /></Page></Tabs.Content>
+        <Tabs.Content value="browser"><Page section="browser"><BrowserSettings /></Page></Tabs.Content>
+        <Tabs.Content value="computer"><Page section="computer"><ComputerSettings /></Page></Tabs.Content>
+        <Tabs.Content value="git"><Page section="git"><GitSettings /></Page></Tabs.Content>
+        <Tabs.Content value="search"><Page section="search"><SearchSettings /></Page></Tabs.Content>
+        <Tabs.Content value="library"><Page section="library"><LibrarySettings /></Page></Tabs.Content>
+        <Tabs.Content value="mcp"><Page section="mcp"><McpSettings /></Page></Tabs.Content>
+        <Tabs.Content value="skills"><Page section="skills"><SkillsSettings /></Page></Tabs.Content>
+        <Tabs.Content value="reverse"><Page section="reverse"><Reverse /></Page></Tabs.Content>
+        <Tabs.Content value="otherApps"><Page section="otherApps"><OtherApps /></Page></Tabs.Content>
+        <Tabs.Content value="myComputers"><Page section="myComputers"><MyComputers /></Page></Tabs.Content>
+        <Tabs.Content value="audit"><Page section="audit"><AuditLogView /></Page></Tabs.Content>
+        <Tabs.Content value="network"><Page section="network"><NetworkContacts /></Page></Tabs.Content>
+        <Tabs.Content value="diagnostics"><Page section="diagnostics"><Diagnostics /><Benchmarks /></Page></Tabs.Content>
       </div>
     </Tabs.Root>
   );

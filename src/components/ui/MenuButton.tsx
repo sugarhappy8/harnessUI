@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Check, ChevronRight } from "lucide-react";
 import { FIELD, OPTION, POPUP } from "./styles";
+import { Tip } from "./Tip";
 
 /** A button that opens a menu (Radix DropdownMenu); `trigger` is what the button shows.
  *  `className` draws the button in place of the field look (a toolbar's chip); `contentClassName`
@@ -19,16 +20,14 @@ export function MenuButton(props: {
   contentClassName?: string;
   children: ReactNode;
 }) {
+  const trigger = (
+    <DropdownMenu.Trigger aria-label={props.label} disabled={props.disabled} className={props.className ?? FIELD}>
+      {props.trigger}
+    </DropdownMenu.Trigger>
+  );
   return (
     <DropdownMenu.Root open={props.open} onOpenChange={props.onOpenChange}>
-      <DropdownMenu.Trigger
-        aria-label={props.label}
-        title={props.title}
-        disabled={props.disabled}
-        className={props.className ?? FIELD}
-      >
-        {props.trigger}
-      </DropdownMenu.Trigger>
+      {props.title ? <Tip content={props.title}>{trigger}</Tip> : trigger}
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           align={props.align ?? "start"}

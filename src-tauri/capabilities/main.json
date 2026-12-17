@@ -395,6 +395,7 @@
     "allow-get-terminal-confinement",
     "allow-set-terminal-unconfined",
     "allow-preview-network-status",
-    "allow-test-clicks"
+    "allow-test-clicks",
+    "allow-this-computer"
   ]
 }

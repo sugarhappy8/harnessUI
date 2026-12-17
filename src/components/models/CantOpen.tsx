@@ -7,6 +7,7 @@ import { CANT_OPEN, cantOpenCardTip, updateLine } from "../../lib/words";
 import { openVoiceModels } from "../../lib/openVoice";
 import { toErrorInfo } from "../../store/app";
 import { Outside, shown } from "./Compare";
+import { Tip } from "../ui/Tip";
 
 // A model whose kind this version of the app cannot open yet (the model runner it comes with
 // does not know it). The words are words.ts's CANT_OPEN; this file is the pieces the
@@ -226,14 +227,16 @@ export function CantOpenLine(props: {
 export function CantOpenHint(props: { kind: string }) {
   const tip = cantOpenCardTip(shown(props.kind, 60));
   return (
-    <span
-      data-hint="listing"
-      title={tip}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-danger/40 px-2 py-0.5 text-xs text-danger"
-    >
-      <CircleSlash size={11} aria-hidden />
-      {CANT_OPEN.short}
-      <span className="sr-only"> ({tip})</span>
-    </span>
+    <Tip content={tip}>
+      <span
+        data-hint="listing"
+        tabIndex={0}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-danger/40 px-2 py-0.5 text-xs text-danger"
+      >
+        <CircleSlash size={11} aria-hidden />
+        {CANT_OPEN.short}
+        <span className="sr-only"> ({tip})</span>
+      </span>
+    </Tip>
   );
 }

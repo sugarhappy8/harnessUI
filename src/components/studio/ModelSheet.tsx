@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import type { ErrorInfo } from "../../lib/types";
-import { IMPORT, MODEL_SHEET, SETUP, STUDIO_ACTIONS, STUDIO_COMPANY, STUDIO_DOCK, STUDIO_PICKER } from "../../lib/words";
+import { IMPORT, LOCAL_FIT_SHORT, MODEL_SHEET, SETUP, STUDIO_ACTIONS, STUDIO_DOCK, STUDIO_PICKER } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { FITTING, fittingEntry, makesKind, useStudio, type SheetFilter, type StudioTab } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
@@ -39,6 +39,7 @@ import {
 } from "./sheetModels";
 import { ApartWords } from "./ApartWords";
 import { CutName, useCutNames } from "./CutName";
+import { LocalMark } from "./LocalMark";
 import { fitDotClass } from "./ModelCard";
 import { apartWords, cutApart, installedApart } from "./sameName";
 import { SECONDARY_BUTTON } from "./styles";
@@ -459,7 +460,6 @@ export function RecentTiles(props: {
                 className={`flex w-full min-w-0 flex-col items-start justify-between gap-0.5 rounded-xl border border-border bg-bg px-3 py-2 text-left hover:border-border-strong hover:bg-bg-muted aria-[current=true]:border-accent/60 aria-[current=true]:bg-accent/5 ${FOCUS_RING}`}
               >
                 <span className="flex w-full min-w-0 items-start gap-1.5">
-                  <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${here ? "bg-success" : "bg-accent"}`} />
                   <CutName
                     data-sheet-name
                     mark="sheet-tile"
@@ -469,10 +469,14 @@ export function RecentTiles(props: {
                     className="text-sm font-medium"
                   />
                 </span>
-                {apart && <ApartWords apart={apart.full} shown={apart.tile} className="w-full truncate pl-3.5 text-xs" />}
-                <span className="w-full truncate pl-3.5 text-xs text-fg-muted">
-                  {here ? STUDIO_COMPANY.local : (row.endpoint?.name ?? "")}
-                  {row.loras > 0 && <span className="text-accent"> · {MODEL_SHEET.loraCount(row.loras)}</span>}
+                {apart && <ApartWords apart={apart.full} shown={apart.tile} className="w-full truncate text-xs" />}
+                <span className="flex w-full min-w-0 items-center gap-1 text-xs text-fg-muted">
+                  {here ? (
+                    <LocalMark />
+                  ) : (
+                    <span className="min-w-0 truncate">{row.endpoint?.name ?? ""}</span>
+                  )}
+                  {row.loras > 0 && <span className="shrink-0 text-accent"> · {MODEL_SHEET.loraCount(row.loras)}</span>}
                 </span>
               </button>
             </li>
@@ -656,7 +660,7 @@ export function SheetRow(props: {
           {end && <span className="text-sm text-fg-muted tabular-nums">{end}</span>}
         </span>
       </button>
-      <span className="flex w-12 shrink-0 items-center justify-end">
+      <span className="flex w-24 shrink-0 items-center justify-end gap-1">
         {installed && !needsSetup && !unusable && <FitDot tab={props.tab} installed={installed} />}
         {notes && (
           <Tip content={notes}>
@@ -676,15 +680,23 @@ export function SheetRow(props: {
 
 /** An installed model's fit dot, coloured by its fit word as a card's is (`fitDotClass`): green
  *  when it fits, amber when slow or after the chat model is unloaded, red when it may not fit;
- *  its tooltip says which, or the warning. */
+ *  its short word sits beside the dot and its tooltip says which, or the warning. */
 function FitDot(props: { tab: StudioTab; installed: InstalledLocal }) {
   const { installed } = props;
   const words = fitWords(installed, props.tab);
   const colour = fitDotClass(installed.fit);
   return (
     <Tip content={words}>
-      <span role="img" tabIndex={0} aria-label={words} className={`grid size-6 place-items-center rounded-full ${FOCUS_RING}`}>
-        <span aria-hidden className={`size-2 rounded-full ${colour}`} />
+      <span
+        role="img"
+        tabIndex={0}
+        aria-label={words}
+        className={`inline-flex h-6 items-center gap-1.5 rounded-full px-1 ${FOCUS_RING}`}
+      >
+        <span aria-hidden className={`size-2 shrink-0 rounded-full ${colour}`} />
+        <span aria-hidden className="text-xs whitespace-nowrap text-fg-muted">
+          {LOCAL_FIT_SHORT[installed.fit.word]}
+        </span>
       </span>
     </Tip>
   );

@@ -58,17 +58,40 @@ vi.mock("../lib/ipc", () => ipcMock);
 const { ToolsPanel } = await import("./ToolsPanel");
 const { useApprovalMode } = await import("../lib/approvalMode");
 
+function toolsButton(): HTMLButtonElement {
+  const btn = document.querySelector("[data-tools-button]") as HTMLButtonElement | null;
+  if (!btn) throw new Error("Tools button [data-tools-button] not found");
+  return btn;
+}
+
+function toolsCost(): HTMLElement | null {
+  return document.querySelector("[data-tools-cost]") as HTMLElement | null;
+}
+
 async function openPanel(workingFolder: string | null = null) {
   await act(async () => {
     render(<ToolsPanel chatId={CHAT} nCtx={8192} workingFolder={workingFolder} />);
   });
   await act(async () => {
-    fireEvent.click(screen.getByTitle("Tools for this chat"));
+    fireEvent.click(toolsButton());
   });
 }
 
-function radio(path: string): HTMLInputElement {
-  return screen.getByTitle(path).querySelector("input[type=radio]") as HTMLInputElement;
+function isChecked(el: Element): boolean {
+  return el.getAttribute("aria-checked") === "true";
+}
+
+function checkboxFor(text: string): HTMLButtonElement {
+  const label = screen.getByText(text).closest("label") as HTMLLabelElement;
+  return document.getElementById(label.htmlFor) as HTMLButtonElement;
+}
+
+function sectionTitles(): (string | undefined)[] {
+  return [...document.querySelectorAll("section > div > label")].map((l) => l.textContent?.trim());
+}
+
+function radio(path: string): HTMLButtonElement {
+  return screen.getByTitle(path).closest('[role="radio"]') as HTMLButtonElement;
 }
 
 describe("ToolsPanel: folders and loaded skills", () => {
@@ -114,15 +137,15 @@ describe("ToolsPanel: folders and loaded skills", () => {
 
   it("marks the folder the backend uses as the working folder", async () => {
     await openPanel(null);
-    expect(radio("/home/u/all").checked).toBe(true);
+    expect(isChecked(radio("/home/u/all"))).toBe(true);
     cleanup();
     await openPanel("/home/u/proj");
-    expect(radio("/home/u/proj").checked).toBe(true);
-    expect(radio("/home/u/all").checked).toBe(false);
+    expect(isChecked(radio("/home/u/proj"))).toBe(true);
+    expect(isChecked(radio("/home/u/all"))).toBe(false);
     cleanup();
     // A stored folder that is no longer approved is not used: the first one is.
     await openPanel("/home/u/removed");
-    expect(radio("/home/u/all").checked).toBe(true);
+    expect(isChecked(radio("/home/u/all"))).toBe(true);
   });
 
   it("saves the chosen working folder", async () => {
@@ -197,7 +220,7 @@ describe("ToolsPanel: folders and loaded skills", () => {
       expect(screen.getAllByText(FULL_ACCESS_NOTE)).toHaveLength(1);
       expect(screen.queryByText(NOTE)).toBeNull();
       // The chat's folders and its working folder are still listed and chosen as before.
-      expect(radio("/home/u/all").checked).toBe(true);
+      expect(isChecked(radio("/home/u/all"))).toBe(true);
       expect(screen.getByText("/home/u/proj")).toBeTruthy();
       cleanup();
       // With no folder the working folder is the home folder, which the line says.
@@ -284,9 +307,9 @@ describe("ToolsPanel: the Browser group", () => {
       await openPanel();
       // Once on the group, not once per tool.
       expect(screen.getAllByText(NO_BROWSER)).toHaveLength(1);
-      const navigate = screen.getByText("browser_navigate").closest("label")!.querySelector("input")!;
+      const navigate = checkboxFor("browser_navigate");
       expect(navigate.disabled).toBe(true);
-      expect(navigate.checked).toBe(false);
+      expect(isChecked(navigate)).toBe(false);
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Set up the browser" }));
       });
@@ -305,7 +328,7 @@ describe("ToolsPanel: the Browser group", () => {
     ]);
     await openPanel();
     expect(screen.queryByRole("button", { name: "Set up the browser" })).toBeNull();
-    expect(screen.getByTitle("Tools for this chat").textContent).toContain("Tools (2)");
+    expect(toolsButton().textContent).toContain("Tools (2)");
   });
 
   it("keeps another group's per-tool reason on the tool", async () => {
@@ -352,11 +375,10 @@ describe("ToolsPanel: the Subagents group", () => {
     ]);
     await openPanel();
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
-    const titles = [...document.querySelectorAll("section > label")].map((l) => l.textContent?.trim());
-    expect(titles).toEqual(["Files", "Browser", "Subagents"]);
-    const group = screen.getByText("Subagents").closest("label")!.querySelector("input")!;
-    expect(group.checked).toBe(false);
-    expect(screen.getByTitle("Tools for this chat").textContent).toContain("Tools (1)");
+    expect(sectionTitles()).toEqual(["Files", "Browser", "Subagents"]);
+    const group = checkboxFor("Subagents");
+    expect(isChecked(group)).toBe(false);
+    expect(toolsButton().textContent).toContain("Tools (1)");
     await act(async () => {
       fireEvent.click(group);
     });
@@ -413,9 +435,9 @@ describe("ToolsPanel: tools chosen for each task", () => {
       ...companions,
     ]);
     await openPanel();
-    expect(screen.getByTitle("Tools for this chat").textContent).toContain("Tools (2)");
+    expect(toolsButton().textContent).toContain("Tools (2)");
     // The context estimate is what a request carries: the shown tools, companions included.
-    expect(screen.getByTitle("Context the tool descriptions take on every request").textContent).toContain("~440 tokens");
+    expect(toolsCost()!.textContent).toContain("~440 tokens");
   });
 
   it("adds the list of tools and the call guide in the system message to the estimate once", async () => {
@@ -428,7 +450,7 @@ describe("ToolsPanel: tools chosen for each task", () => {
       ].map((t) => ({ ...t, guideTokens: 250 })),
     );
     await openPanel();
-    expect(screen.getByTitle("Context the tool descriptions take on every request").textContent).toContain(
+    expect(toolsCost()!.textContent).toContain(
       "~690 tokens",
     );
   });
@@ -439,18 +461,17 @@ describe("ToolsPanel: tools chosen for each task", () => {
       ...companions,
     ]);
     await openPanel();
-    const titles = [...document.querySelectorAll("section > label")].map((l) => l.textContent?.trim());
-    expect(titles).toEqual(["Files"]);
+    expect(sectionTitles()).toEqual(["Files"]);
     const line = screen.getByText(/Always included/);
     expect(line.textContent).toContain("find_tools, call_tool, update_task");
     expect(line.closest("label")).toBeNull();
     // The automatic-choice switch, Files, read_file and (0.0.6) the Coding apps switch:
     // no companion has one.
-    expect(document.querySelectorAll("input[type=checkbox]").length).toBe(4);
+    expect(document.querySelectorAll('[role="checkbox"], [role="switch"]').length).toBe(4);
     expect(screen.getByRole("switch", { name: "Coding apps (experimental)" })).toBeTruthy();
     // Switching a group on never sends a companion as a switch.
     await act(async () => {
-      fireEvent.click(screen.getByText("Files").closest("label")!.querySelector("input")!);
+      fireEvent.click(checkboxFor("Files"));
     });
     expect(ipcMock.setChatTools).toHaveBeenCalledWith(CHAT, []);
   });
@@ -462,7 +483,7 @@ describe("ToolsPanel: tools chosen for each task", () => {
     ]);
     await openPanel();
     expect(screen.queryByText(/Always included/)).toBeNull();
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools");
+    expect(toolsButton().textContent).toBe(" Tools");
   });
 
   it("has a switch for choosing tools automatically, with one line saying what it does", async () => {
@@ -471,8 +492,8 @@ describe("ToolsPanel: tools chosen for each task", () => {
       tool("git", "git_commit", { enabledInChat: true, shown: false }),
     ]);
     await openPanel();
-    const auto = screen.getByRole("switch", { name: "Choose tools for each task automatically" }) as HTMLInputElement;
-    expect(auto.checked).toBe(true);
+    const auto = screen.getByRole("switch", { name: "Choose tools for each task automatically" }) as HTMLButtonElement;
+    expect(isChecked(auto)).toBe(true);
     expect(screen.getByText(/gets the tools that fit your message/)).toBeTruthy();
     // It is not a tool group.
     expect(auto.closest("section")).toBeNull();
@@ -487,7 +508,7 @@ describe("ToolsPanel: tools chosen for each task", () => {
     });
     expect(ipcMock.setToolSelection).toHaveBeenCalledWith(false);
     expect(ipcMock.listChatTools.mock.calls.length).toBeGreaterThan(before);
-    expect(auto.checked).toBe(false);
+    expect(isChecked(auto)).toBe(false);
     expect(row("git_commit").textContent).not.toContain("on request");
   });
 
@@ -495,8 +516,8 @@ describe("ToolsPanel: tools chosen for each task", () => {
     ipcMock.getToolSelection.mockImplementation(async () => ({ auto: false, max: 14 }));
     ipcMock.listChatTools.mockImplementation(async () => [tool("files", "read_file", { enabledInChat: true })]);
     await openPanel();
-    const auto = screen.getByRole("switch", { name: "Choose tools for each task automatically" }) as HTMLInputElement;
-    expect(auto.checked).toBe(false);
+    const auto = screen.getByRole("switch", { name: "Choose tools for each task automatically" }) as HTMLButtonElement;
+    expect(isChecked(auto)).toBe(false);
   });
 
   it("names the new groups", async () => {
@@ -505,8 +526,7 @@ describe("ToolsPanel: tools chosen for each task", () => {
       tool("search", "web_search", { enabledInChat: true }),
     ]);
     await openPanel();
-    const titles = [...document.querySelectorAll("section > label")].map((l) => l.textContent?.trim());
-    expect(titles).toEqual(["Artifacts", "Web search"]);
+    expect(sectionTitles()).toEqual(["Artifacts", "Web search"]);
   });
 });
 
@@ -538,7 +558,7 @@ describe("ToolsPanel: the Coding apps group (0.0.6)", () => {
     ],
     message: null,
   };
-  const groupSwitch = () => screen.getByRole("switch", { name: "Coding apps (experimental)" }) as HTMLInputElement;
+  const groupSwitch = () => screen.getByRole("switch", { name: "Coding apps (experimental)" }) as HTMLButtonElement;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -553,15 +573,14 @@ describe("ToolsPanel: the Coding apps group (0.0.6)", () => {
     ipcMock.listChatTools.mockImplementation(async () => [tool("files", "read_file", { enabledInChat: true })]);
     await openPanel();
     expect(ipcMock.codingAppsStatus).toHaveBeenCalled();
-    expect(groupSwitch().checked).toBe(false);
+    expect(isChecked(groupSwitch())).toBe(false);
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
     // Nothing was looked for yet, so no program is named.
     expect(ipcMock.findCodingApps).not.toHaveBeenCalled();
     expect(screen.queryByText("Claude Code")).toBeNull();
     // It is not one of the ordinary groups, and it does not count as a tool that is on.
-    const titles = [...document.querySelectorAll("section > label")].map((l) => l.textContent?.trim());
-    expect(titles).toEqual(["Files"]);
-    expect(screen.getByTitle("Tools for this chat").textContent).toContain("Tools (1)");
+    expect(sectionTitles()).toEqual(["Files"]);
+    expect(toolsButton().textContent).toContain("Tools (1)");
   });
 
   it("looks for the programs when switched on, names each by its full path and turns its tools on", async () => {
@@ -583,8 +602,7 @@ describe("ToolsPanel: the Coding apps group (0.0.6)", () => {
     expect(screen.getByText("/home/u/.local/share/claude/versions/2.1.322")).toBeTruthy();
     expect(screen.getByText("Codex is not installed on this computer.")).toBeTruthy();
     // The coding apps never show up as an ordinary group as well.
-    const titles = [...document.querySelectorAll("section > label")].map((l) => l.textContent?.trim());
-    expect(titles).toEqual(["Files"]);
+    expect(sectionTitles()).toEqual(["Files"]);
   });
 
   it("says when neither program is installed and turns nothing on", async () => {
@@ -600,7 +618,7 @@ describe("ToolsPanel: the Coding apps group (0.0.6)", () => {
     });
     expect(screen.getByText(NOT_INSTALLED)).toBeTruthy();
     expect(ipcMock.setChatTools).not.toHaveBeenCalled();
-    expect(groupSwitch().checked).toBe(false);
+    expect(isChecked(groupSwitch())).toBe(false);
   });
 
   it("is on when its tools are on, and switching it off turns them off without looking again", async () => {
@@ -610,7 +628,7 @@ describe("ToolsPanel: the Coding apps group (0.0.6)", () => {
       tool("coding_apps", "ask_claude_code", { enabledInChat: true }),
     ]);
     await openPanel();
-    expect(groupSwitch().checked).toBe(true);
+    expect(isChecked(groupSwitch())).toBe(true);
     expect(screen.getByText("/home/u/.local/share/claude/versions/2.1.322")).toBeTruthy();
     await act(async () => {
       fireEvent.click(groupSwitch());
@@ -669,12 +687,12 @@ describe("ToolsPanel: the Reverse engineering group (0.0.6)", () => {
     return [one(OPEN, reasons.open), one(CHECK, reasons.check), ...SESSION.map((n) => one(n, reasons.session))];
   }
 
-  function groupBox(): HTMLInputElement {
-    return screen.getByText("Reverse engineering").closest("label")!.querySelector("input")!;
+  function groupBox(): HTMLButtonElement {
+    return checkboxFor("Reverse engineering");
   }
 
-  function toolBox(name: string): HTMLInputElement {
-    return screen.getByText(name).closest("label")!.querySelector("input")!;
+  function toolBox(name: string): HTMLButtonElement {
+    return checkboxFor(name);
   }
 
   async function opensSettingsOnTheTab(button: string) {
@@ -706,10 +724,9 @@ describe("ToolsPanel: the Reverse engineering group (0.0.6)", () => {
       ...reverse({}),
     ]);
     await openPanel();
-    const titles = [...document.querySelectorAll("section > label")].map((l) => l.textContent?.trim());
-    expect(titles).toEqual(["Files", "Reverse engineering"]);
+    expect(sectionTitles()).toEqual(["Files", "Reverse engineering"]);
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
-    expect(groupBox().checked).toBe(false);
+    expect(isChecked(groupBox())).toBe(false);
     expect(groupBox().disabled).toBe(false);
     // Everything can run: no line about setting it up.
     expect(screen.queryByRole("button", { name: "Set up reverse engineering" })).toBeNull();
@@ -773,7 +790,7 @@ describe("ToolsPanel: the Reverse engineering group (0.0.6)", () => {
     expect(screen.getAllByText(NOT_SET_UP)).toHaveLength(1);
     // Nothing to switch on yet.
     expect(groupBox().disabled).toBe(true);
-    expect(groupBox().checked).toBe(false);
+    expect(isChecked(groupBox())).toBe(false);
     expect(toolBox(OPEN).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Open Reverse engineering settings" })).toBeNull();
     await opensSettingsOnTheTab("Set up reverse engineering");
@@ -829,9 +846,9 @@ describe("ToolsPanel: the Reverse engineering group (0.0.6)", () => {
       ...reverse({ session: DECOMPILER }, { enabledInChat: true }),
     ]);
     await openPanel();
-    expect(groupBox().checked).toBe(true);
+    expect(isChecked(groupBox())).toBe(true);
     // Saved but not able to run: not counted as tools that are on.
-    expect(screen.getByTitle("Tools for this chat").textContent).toContain("Tools (3)");
+    expect(toolsButton().textContent).toContain("Tools (3)");
     await act(async () => {
       fireEvent.click(groupBox());
     });
@@ -858,7 +875,7 @@ describe("ToolsPanel: the Reverse engineering group (0.0.6)", () => {
     ]);
     await openPanel();
     await act(async () => {
-      fireEvent.click(screen.getByText("Computer").closest("label")!.querySelector("input")!);
+      fireEvent.click(checkboxFor("Computer"));
     });
     expect(ipcMock.setChatTools).toHaveBeenCalledWith(CHAT, ["computer_screenshot"]);
   });
@@ -877,7 +894,7 @@ describe("ToolsPanel: the header button (header-layout r2)", () => {
     await act(async () => {
       render(<ToolsPanel chatId={CHAT} nCtx={8192} unsupported />);
     });
-    const button = screen.getByTitle("Tools for this chat");
+    const button = toolsButton();
     const full = button.querySelector("[data-tools-label='full']") as HTMLElement;
     const short = button.querySelector("[data-tools-label='short']") as HTMLElement;
     // jsdom has no layout: the classes are checked here, the real 720-pixel window in the e2e
@@ -896,7 +913,7 @@ describe("ToolsPanel: the header button (header-layout r2)", () => {
     await act(async () => {
       render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
-    const button = screen.getByTitle("Tools for this chat");
+    const button = toolsButton();
     expect(button.textContent).toBe(" Tools");
     expect(button.querySelector("[data-tools-label]")).toBeNull();
   });
@@ -908,7 +925,7 @@ describe("ToolsPanel: the header button (header-layout r2)", () => {
     await act(async () => {
       render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
-    const button = screen.getByTitle("Tools for this chat");
+    const button = toolsButton();
     for (const c of [...HEADER_CONTROL.split(" "), "px-2"]) expect(button.className.split(" "), c).toContain(c);
     expect(button.className).not.toMatch(/(^| )(border|bg-surface|shadow-soft)( |$)/);
   });
@@ -975,7 +992,7 @@ describe("ToolsPanel: listening for tool changes (0.0.7 P6)", () => {
         tool("terminal", "run_command", { enabledInChat: true }),
       ]),
     );
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (1)");
+    expect(toolsButton().textContent).toBe(" Tools (1)");
   });
 });
 
@@ -1008,8 +1025,8 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
     ],
     message: null,
   };
-  const subagents = () => screen.getByText("Subagents").closest("label")!.querySelector("input")!;
-  const codingSwitch = () => screen.getByRole("switch", { name: "Coding apps (experimental)" }) as HTMLInputElement;
+  const subagents = () => checkboxFor("Subagents");
+  const codingSwitch = () => screen.getByRole("switch", { name: "Coding apps (experimental)" }) as HTMLButtonElement;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1032,22 +1049,22 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
     await act(async () => {
       view = render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (3)");
+    expect(toolsButton().textContent).toBe(" Tools (3)");
     // Another chat is opened; its list has not come yet.
     await act(async () => {
       view.rerender(<ToolsPanel chatId={CHAT + 1} nCtx={8192} />);
     });
     await act(async () => {
-      fireEvent.click(screen.getByTitle("Tools for this chat"));
+      fireEvent.click(toolsButton());
     });
     // Nothing of the first chat is shown or can be switched.
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools");
+    expect(toolsButton().textContent).toBe(" Tools");
     expect(screen.queryByText("Subagents")).toBeNull();
     expect(screen.queryByText("run_command")).toBeNull();
     expect(ipcMock.setChatTools).not.toHaveBeenCalled();
     // Its own list comes: its tools are shown, and a switch saves them.
     await act(async () => answerTwo(chatTwo));
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (1)");
+    expect(toolsButton().textContent).toBe(" Tools (1)");
     await act(async () => {
       fireEvent.click(subagents());
     });
@@ -1077,9 +1094,9 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
       view.rerender(<ToolsPanel chatId={CHAT + 1} nCtx={8192} />);
     });
     await act(async () => {
-      fireEvent.click(screen.getByTitle("Tools for this chat"));
+      fireEvent.click(toolsButton());
     });
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools");
+    expect(toolsButton().textContent).toBe(" Tools");
     await act(async () => {
       fireEvent.click(codingSwitch());
     });
@@ -1096,7 +1113,7 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
       view = render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
     await act(async () => {
-      fireEvent.click(screen.getByTitle("Tools for this chat"));
+      fireEvent.click(toolsButton());
     });
     await act(async () => {
       fireEvent.click(codingSwitch());
@@ -1105,11 +1122,11 @@ describe("ToolsPanel: after a chat switch (0.0.7 P6a review)", () => {
     await act(async () => {
       view.rerender(<ToolsPanel chatId={CHAT + 1} nCtx={8192} />);
     });
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (1)");
+    expect(toolsButton().textContent).toBe(" Tools (1)");
     await act(async () => found(FOUND));
     // The first chat gets its coding app, as asked there; this chat's panel keeps its own list.
     expect(ipcMock.setChatTools).toHaveBeenCalledWith(CHAT, ["read_file", "write_file", "run_command", "ask_claude_code"]);
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (1)");
+    expect(toolsButton().textContent).toBe(" Tools (1)");
     expect(screen.queryByText("run_command")).toBeNull();
     ipcMock.setChatTools.mockClear();
     await act(async () => {
@@ -1138,7 +1155,6 @@ describe("ToolsPanel: a model that can't use tools (0.3.0)", () => {
     message: null,
   };
   const WHY = /This model's chat template has no tool-calling format, so it can't request tools\./;
-  const COST = "Context the tool descriptions take on every request";
   const LARGE = "The switched-on tools take a large part of the context. Switch off the ones this chat does not need.";
 
   beforeEach(() => {
@@ -1166,11 +1182,11 @@ describe("ToolsPanel: a model that can't use tools (0.3.0)", () => {
       render(<ToolsPanel chatId={CHAT} nCtx={nCtx} unsupported={unsupported} />);
     });
     await act(async () => {
-      fireEvent.click(screen.getByTitle("Tools for this chat"));
+      fireEvent.click(toolsButton());
     });
   }
-  const switches = () => [...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
-  const box = (name: string) => screen.getByText(name).closest("label")!.querySelector("input")!;
+  const switches = () => [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"], [role="switch"]')];
+  const box = (name: string) => checkboxFor(name);
 
   it("lets nothing be switched, and keeps saying why", async () => {
     await open(true);
@@ -1179,15 +1195,15 @@ describe("ToolsPanel: a model that can't use tools (0.3.0)", () => {
     expect(switches()).toHaveLength(7);
     for (const s of switches()) expect(s.disabled).toBe(true);
     // What is on for the chat still shows: it counts again with a model that can use tools.
-    expect(box("read_file").checked).toBe(true);
-    expect(box("git_commit").checked).toBe(false);
+    expect(isChecked(box("read_file"))).toBe(true);
+    expect(isChecked(box("git_commit"))).toBe(false);
   });
 
   it("shows no token cost: the tools take none of this model's context", async () => {
     // A small context, where the tools that are on would take a large part.
     await open(true, 1000);
     expect(screen.getByText(WHY)).toBeTruthy();
-    expect(screen.queryByTitle(COST)).toBeNull();
+    expect(toolsCost()).toBeNull();
     expect(screen.queryByText(LARGE)).toBeNull();
     const panel = screen.getByRole("dialog").textContent ?? "";
     expect(panel).not.toMatch(/~\d|tokens|% of context/);
@@ -1202,7 +1218,7 @@ describe("ToolsPanel: a model that can't use tools (0.3.0)", () => {
     await open(false, 1000);
     expect(screen.queryByText(WHY)).toBeNull();
     for (const s of switches()) expect(s.disabled).toBe(false);
-    expect(screen.getByTitle(COST).textContent).toBe("~380 tokens (38% of context)");
+    expect(toolsCost()!.textContent).toBe("~380 tokens (38% of context)");
     expect(screen.getByText(LARGE)).toBeTruthy();
     const panel = screen.getByRole("dialog").textContent ?? "";
     expect(panel).toContain("~140");
@@ -1260,7 +1276,7 @@ describe("ToolsPanel: header store integration (0.5.0 B1.1)", () => {
     await act(async () => {
       render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
-    const btn = screen.getByTitle("Tools for this chat");
+    const btn = toolsButton();
     expect(btn.textContent).toBe(" Tools");
     expect(btn.textContent).not.toContain("(0)");
   });
@@ -1274,7 +1290,7 @@ describe("ToolsPanel: header store integration (0.5.0 B1.1)", () => {
     await act(async () => {
       render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
     });
-    expect(screen.getByTitle("Tools for this chat").textContent).toBe(" Tools (3)");
+    expect(toolsButton().textContent).toBe(" Tools (3)");
   });
 
   it("shows Keep sign-ins for this chat with the browser tools", async () => {
@@ -1283,13 +1299,25 @@ describe("ToolsPanel: header store integration (0.5.0 B1.1)", () => {
       tool("browser", "browser_snapshot", { enabledInChat: true }),
     ]);
     await openPanel();
-    const sw = screen.getByRole("switch", { name: "Keep sign-ins for this chat" }) as HTMLInputElement;
-    expect(sw.checked).toBe(false);
+    const sw = screen.getByRole("switch", { name: "Keep sign-ins for this chat" }) as HTMLButtonElement;
+    expect(isChecked(sw)).toBe(false);
     expect(screen.getByText(/when the chat is deleted, the browser restarts or the app quits/)).toBeTruthy();
     await act(async () => {
       fireEvent.click(sw);
     });
     expect(ipcMock.setChatBrowserKeepSignins).toHaveBeenCalledWith(CHAT, true);
-    expect(sw.checked).toBe(true);
+    expect(isChecked(sw)).toBe(true);
+  });
+
+  it("the Tools button shows its hint when focused", async () => {
+    ipcMock.listChatTools.mockImplementation(async () => [tool("files", "read_file", { enabledInChat: true })]);
+    await act(async () => {
+      render(<ToolsPanel chatId={CHAT} nCtx={8192} />);
+    });
+    const btn = toolsButton();
+    await act(async () => {
+      btn.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Tools for this chat");
   });
 });

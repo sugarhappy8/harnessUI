@@ -119,7 +119,7 @@ describe("ModelPicker: a gear on each local model", () => {
       render(<ModelPicker />);
     });
     const button = screen.getByRole("button", { name: "Model for this chat" });
-    expect(button.title).toBe(name);
+    expect(button.getAttribute("data-tip")).toBe(name);
     expect(button.className.split(" ")).toContain("min-w-[9.75rem]");
     const shown = button.querySelector("[data-model-name]") as HTMLElement;
     expect(shown.getAttribute("data-cut")).toBe("chip");
@@ -308,7 +308,7 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
   it("shows a catalog model's name with its file name as the tooltip", () => {
     const { button } = show(`local:${A}`, { state: "ready", modelPath: A }, "Fancy 4B");
     expect(button.textContent).toBe("Fancy 4B");
-    expect(button.getAttribute("title")).toBe("a.gguf");
+    expect(button.getAttribute("data-tip")).toBe("a.gguf");
   });
 });
 

@@ -133,33 +133,32 @@ function DiffDialog(props: {
   files: ChangedFile[];
 }) {
   const [diffs, setDiffs] = useState<Record<string, DiffEntry>>({});
+  const diffScope = `${props.chatId}:${props.firstMessageId}:`;
 
   useEffect(() => {
     if (!props.open) return;
     let alive = true;
-    const initial: Record<string, DiffEntry> = {};
-    for (const f of props.files) initial[f.path] = { kind: "loading" };
-    setDiffs(initial);
 
     for (const f of props.files) {
+      const cacheKey = `${diffScope}${f.path}`;
       ipc
         .replyChangeDiff(props.chatId, props.firstMessageId, f.path)
         .then((text) => {
-          if (alive) setDiffs((prev) => ({ ...prev, [f.path]: { kind: "ok", text } }));
+          if (alive) setDiffs((prev) => ({ ...prev, [cacheKey]: { kind: "ok", text } }));
         })
         .catch((err: unknown) => {
           if (!alive) return;
           const info = toErrorInfo(err);
           setDiffs((prev) => ({
             ...prev,
-            [f.path]: { kind: "error", message: diffErrorText(info.code, info.message) },
+            [cacheKey]: { kind: "error", message: diffErrorText(info.code, info.message) },
           }));
         });
     }
     return () => {
       alive = false;
     };
-  }, [props.open, props.chatId, props.firstMessageId, props.files]);
+  }, [props.open, props.chatId, props.firstMessageId, props.files, diffScope]);
 
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
@@ -169,7 +168,7 @@ function DiffDialog(props: {
           <Dialog.Title className="shrink-0 text-base font-semibold">{UNDO.diffTitle}</Dialog.Title>
           <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
             {props.files.map((f) => {
-              const entry = diffs[f.path] ?? { kind: "loading" };
+              const entry = diffs[`${diffScope}${f.path}`] ?? { kind: "loading" };
               return (
                 <section key={f.path} className="space-y-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
@@ -236,36 +235,33 @@ export function ReplyChangesRow(props: {
     return existing && existing > Date.now() ? existing : null;
   });
 
-  // Sync deadline whenever key changes or component remounts after openChat.
+  // Keep deadline aligned across key/state changes and hide Redo automatically once 30s elapses.
   useEffect(() => {
-    const existing = redoDeadlines.get(key);
-    if (existing && existing > Date.now()) {
-      setRedoDeadline(existing);
-    } else {
+    const existing = redoDeadlines.get(key) ?? null;
+    const active = existing !== null && existing > Date.now() ? existing : null;
+    if (active === null) {
       redoDeadlines.delete(key);
-      setRedoDeadline(null);
     }
-  }, [key, changes.undone]);
-
-  // Hide Redo button automatically when the 30-second window expires.
-  useEffect(() => {
-    if (redoDeadline === null) return;
-    const remaining = redoDeadline - Date.now();
-    if (remaining <= 0) {
-      redoDeadlines.delete(key);
-      setRedoDeadline(null);
-      return;
+    const syncTimer = window.setTimeout(() => {
+      setRedoDeadline(active);
+    }, 0);
+    if (active === null) {
+      return () => window.clearTimeout(syncTimer);
     }
-    const timer = window.setTimeout(() => {
+    const remaining = Math.max(0, active - Date.now());
+    const expireTimer = window.setTimeout(() => {
       redoDeadlines.delete(key);
       setRedoDeadline(null);
     }, remaining);
-    return () => window.clearTimeout(timer);
-  }, [key, redoDeadline]);
+    return () => {
+      window.clearTimeout(syncTimer);
+      window.clearTimeout(expireTimer);
+    };
+  }, [key, changes.undone, redoDeadline]);
 
   const pending = changes.files.filter((f) => !f.undone);
   const done = changes.undone || pending.length === 0;
-  const canRedo = done && redoDeadline !== null && redoDeadline > Date.now();
+  const canRedo = done && redoDeadline !== null;
 
   const undo = () => {
     setWorking(true);
@@ -324,7 +320,7 @@ export function ReplyChangesRow(props: {
         </span>
         <span
           className="min-w-0 flex-1 truncate text-fg-muted"
-          title={fullPathsTitle}
+          title={fullPathsTitle} // title: shows the whole cut-off name
           data-reply-changes-names
         >
           {namesLine}

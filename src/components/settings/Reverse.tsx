@@ -617,7 +617,6 @@ export function Reverse() {
 
   return (
     <div className="space-y-4 text-sm">
-      <h2 className="text-lg font-medium">Reverse engineering</h2>
       <p className="text-fg-muted">{INTRO}</p>
       <p className="text-fg-muted">
         {OWN_FILES} <SafeLink href={RESPONSIBLE_USE_URL}>rea's notes on responsible use</SafeLink>

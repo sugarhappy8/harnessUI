@@ -18,8 +18,8 @@ async function show() {
   });
 }
 
-function box(): HTMLInputElement {
-  return screen.getByRole("checkbox", { name: /Tell me when something finishes/ }) as HTMLInputElement;
+function box(): HTMLElement {
+  return screen.getByRole("switch", { name: /Tell me when something finishes/ });
 }
 
 describe("Notifications", () => {
@@ -32,14 +32,14 @@ describe("Notifications", () => {
 
   it("is_on_when_nothing_is_saved", async () => {
     await show();
-    expect(box().checked).toBe(true);
+    expect(box().getAttribute("aria-checked")).toBe("true");
     expect(ipcMock.getSetting).toHaveBeenCalledWith("notifications");
   });
 
   it("is_off_when_saved_false", async () => {
     ipcMock.getSetting.mockResolvedValue(false);
     await show();
-    expect(box().checked).toBe(false);
+    expect(box().getAttribute("aria-checked")).toBe("false");
   });
 
   it("turning_it_off_saves_false", async () => {
@@ -48,7 +48,7 @@ describe("Notifications", () => {
       fireEvent.click(box());
     });
     expect(ipcMock.setSetting).toHaveBeenCalledWith("notifications", false);
-    expect(box().checked).toBe(false);
+    expect(box().getAttribute("aria-checked")).toBe("false");
   });
 
   it("a_failed_save_puts_the_box_back_and_shows_the_error", async () => {
@@ -57,7 +57,7 @@ describe("Notifications", () => {
     await act(async () => {
       fireEvent.click(box());
     });
-    expect(box().checked).toBe(true);
+    expect(box().getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/The settings could not be saved\./)).toBeTruthy();
   });
 

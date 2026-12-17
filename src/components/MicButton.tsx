@@ -5,6 +5,7 @@ import { DICTATE } from "../lib/words";
 import { type DictateNotice, type DictateWhere, useDictate } from "../store/dictate";
 import { BOX_CHIP, BOX_CHIP_ICON, BOX_CHIP_WORD } from "./chatStyles";
 import { FOCUS_RING } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 // Speaking instead of typing (0.4.0, roadmap B2 step 1), for a text box: the microphone button,
 // the line under the box while it listens or after, and the hold-to-talk keys (Ctrl+Shift+Space,
@@ -97,31 +98,33 @@ export function MicButton({
     else if (phase === "idle" && !disabled) void store.start(where, deliver);
   }
 
+  const tipText = recording || working ? label : `${label} (${DICTATE.shortcut(isMac)})`;
   return (
-    <button
-      ref={ref}
-      type="button"
-      data-dictate-button={where}
-      aria-label={name}
-      aria-pressed={recording}
-      aria-busy={working || undefined}
-      title={recording || working ? label : `${label} (${DICTATE.shortcut(isMac)})`}
-      data-dictate-ready={status === null ? undefined : status.installed !== null}
-      disabled={working || elsewhere || (disabled === true && !recording)}
-      onClick={press}
-      className={`${BOX_CHIP} disabled:opacity-60 ${recording ? "text-danger" : "text-fg-muted hover:text-fg"}`}
-    >
-      <span className={BOX_CHIP_ICON}>
-        {working ? (
-          <Loader2 size={16} className="animate-spin" aria-hidden />
-        ) : recording ? (
-          <Square size={13} fill="currentColor" aria-hidden />
-        ) : (
-          <Mic size={16} aria-hidden />
-        )}
-      </span>
-      <span className={BOX_CHIP_WORD}>{DICTATE.button.word}</span>
-    </button>
+    <Tip content={tipText}>
+      <button
+        ref={ref}
+        type="button"
+        data-dictate-button={where}
+        aria-label={name}
+        aria-pressed={recording}
+        aria-busy={working || undefined}
+        data-dictate-ready={status === null ? undefined : status.installed !== null}
+        disabled={working || elsewhere || (disabled === true && !recording)}
+        onClick={press}
+        className={`${BOX_CHIP} disabled:opacity-60 ${recording ? "text-danger" : "text-fg-muted hover:text-fg"}`}
+      >
+        <span className={BOX_CHIP_ICON}>
+          {working ? (
+            <Loader2 size={16} className="animate-spin" aria-hidden />
+          ) : recording ? (
+            <Square size={13} fill="currentColor" aria-hidden />
+          ) : (
+            <Mic size={16} aria-hidden />
+          )}
+        </span>
+        <span className={BOX_CHIP_WORD}>{DICTATE.button.word}</span>
+      </button>
+    </Tip>
   );
 }
 

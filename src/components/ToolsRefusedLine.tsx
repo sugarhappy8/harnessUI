@@ -34,7 +34,7 @@ export function ToolsRefusedLine(props: { modelRef: string | null }) {
         className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-fg-muted [@media(max-height:28rem)]:flex-nowrap"
       >
         <span
-          title={TOOLS_REFUSED.line}
+          title={TOOLS_REFUSED.line} // title: shows the whole cut-off name
           className="[@media(max-height:28rem)]:min-w-0 [@media(max-height:28rem)]:truncate"
         >
           {TOOLS_REFUSED.line}

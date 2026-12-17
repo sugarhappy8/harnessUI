@@ -86,6 +86,17 @@ const STATUS_TEXT: Record<string, string> = {
   stopped: COMMAND_WORDS.stoppedByYou,
 };
 
+/** [0.6.5 B7.3] Status word colour matching StatusIcon (green ok, amber waiting, red error, muted otherwise). */
+const STATUS_TONE: Record<string, string> = {
+  running: "text-fg-muted",
+  waiting: "text-warning",
+  ok: "text-success",
+  denied: "text-fg-muted",
+  cancelled: "text-fg-muted",
+  refused: "text-fg-muted",
+  stopped: "text-fg-muted",
+};
+
 /**
  * Whether a result ends like one the app shortened (src-tauri/src/outputs.rs,
  * `shortened_line`). Anyone can write such a line (a file's last line, a server's
@@ -245,12 +256,11 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   // [0.3.0 C3] Whether anything shows under the header: the header's own corners follow.
   const below = (helperNow !== "" && !open) || why !== null || extra !== null || savedId !== null || open;
   return (
-    // [0.3.0 C3] A Studio card. The header is the whole width, so all of it opens the card and
-    // its hover fills the card's top; the card's padding is on the header and on each part.
-    <div className="enter overflow-hidden rounded-2xl border border-border bg-surface text-sm shadow-soft">
+    // [0.6.5 B7.2] Lighter card: hairline border, no shadow, bare icon.
+    <div className="enter overflow-hidden rounded-xl border border-border/70 bg-surface text-sm">
       <button
         type="button"
-        className={`flex w-full items-center gap-2.5 px-4 py-3 text-left hover:bg-bg-muted/60 focus-visible:ring-inset ${below ? "rounded-t-2xl" : "rounded-2xl"} ${FOCUS_RING}`}
+        className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left hover:bg-bg-muted/60 focus-visible:ring-inset ${below ? "rounded-t-xl" : "rounded-xl"} ${FOCUS_RING}`}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -259,29 +269,29 @@ export function ToolCallCard(props: { call: ToolCallView }) {
         ) : (
           <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
         )}
-        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
-          <Icon size={14} aria-hidden />
-        </span>
+        <Icon size={15} className="shrink-0 text-fg-muted" aria-hidden />
         {/* WW2 R2-25: a name of one long word is cut short, so the status always shows. */}
         <span
           className="min-w-0 truncate font-medium"
-          title={look.name === rawName ? rawName : `${look.name} (${rawName})`}
+          title={look.name === rawName ? rawName : `${look.name} (${rawName})`} // title: shows the whole cut-off name
         >
           {look.name}
         </span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">{argSummary(c.arguments)}</span>
         <StatusIcon status={status} />
-        <span className="shrink-0 text-meta whitespace-nowrap">{STATUS_TEXT[status] ?? status}</span>
+        <span className={`shrink-0 text-xs whitespace-nowrap ${STATUS_TONE[status] ?? "text-danger"}`}>
+          {STATUS_TEXT[status] ?? status}
+        </span>
       </button>
       {helperNow && !open && (
-        // Under the tool's name: past the chevron and the icon.
-        <p className="-mt-1 truncate pr-4 pb-3 pl-[4.875rem] font-mono text-xs text-fg-muted" aria-live="off">
+        // Under the tool's name: past the chevron (14) + gap (10) + icon (15) + gap (10) + padding (16) = 4.0625rem.
+        <p className="-mt-1 truncate pr-4 pb-2.5 pl-[4.0625rem] font-mono text-xs text-fg-muted" aria-live="off">
           {helperNow}
         </p>
       )}
       {why !== null && (
         <p
-          className={`-mt-1 truncate pr-4 pb-3 pl-[4.875rem] text-xs ${c.status === "error" ? "text-danger" : "text-fg-muted"}`}
+          className={`-mt-1 truncate pr-4 pb-2.5 pl-[4.0625rem] text-xs ${c.status === "error" ? "text-danger" : "text-fg-muted"}`}
         >
           {why}
         </p>

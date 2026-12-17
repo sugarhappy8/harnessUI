@@ -7,6 +7,9 @@ import type { ErrorInfo, ModelOption, SavedPrompt, ToolDto } from "../../lib/typ
 import { SAVED_PROMPT_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
+import { CheckboxField } from "../ui/CheckboxField";
+import { SelectField } from "../ui/SelectField";
+import { SwitchField } from "../ui/SwitchField";
 import { parseBlanks } from "./blanks";
 import {
   BOX,
@@ -34,16 +37,26 @@ export function SavedPromptEditor(props: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
 
+  const openKey = props.open
+    ? `open:${props.initial?.id ?? "new"}:${props.initial?.name ?? ""}:${props.initial?.text ?? ""}`
+    : "closed";
+  const [prevOpenKey, setPrevOpenKey] = useState("closed");
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (props.open) {
+      const init = props.initial;
+      setName(init?.name ?? "");
+      setText(init?.text ?? "");
+      setModelRef(init?.modelRef ?? "");
+      setSystemPrompt(init?.systemPrompt ?? "");
+      setTools(init?.tools ? [...init.tools] : []);
+      setUseTools(Array.isArray(init?.tools) && init.tools.length > 0);
+      setError(null);
+    }
+  }
+
   useEffect(() => {
     if (!props.open) return;
-    const init = props.initial;
-    setName(init?.name ?? "");
-    setText(init?.text ?? "");
-    setModelRef(init?.modelRef ?? "");
-    setSystemPrompt(init?.systemPrompt ?? "");
-    setTools(init?.tools ? [...init.tools] : []);
-    setUseTools(Array.isArray(init?.tools) && init.tools.length > 0);
-    setError(null);
     let alive = true;
     ipc
       .listModelOptions()
@@ -56,7 +69,7 @@ export function SavedPromptEditor(props: {
     return () => {
       alive = false;
     };
-  }, [props.open, props.initial]);
+  }, [props.open]);
 
   const parsed = parseBlanks(text);
   const clientError =
@@ -158,25 +171,17 @@ export function SavedPromptEditor(props: {
                   <h4 className="text-sm font-medium">{SAVED_PROMPT_WORDS.personaHeading}</h4>
                   <p className="text-xs text-fg-muted">{SAVED_PROMPT_WORDS.personaHint}</p>
                 </div>
-                <div className="space-y-1">
-                  <label htmlFor="saved-prompt-model" className="block text-sm font-medium">
-                    {SAVED_PROMPT_WORDS.modelLabel}
-                  </label>
-                  <select
-                    id="saved-prompt-model"
-                    value={modelRef}
-                    onChange={(e) => setModelRef(e.target.value)}
-                    className={`w-full ${BOX}`}
-                  >
-                    <option value="">{SAVED_PROMPT_WORDS.modelNone}</option>
-                    {!modelInList && modelRef && <option value={modelRef}>{modelRef}</option>}
-                    {models.map((m) => (
-                      <option key={m.ref} value={m.ref}>
-                        {m.friendlyName || m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SelectField
+                  id="saved-prompt-model"
+                  label={SAVED_PROMPT_WORDS.modelLabel}
+                  value={modelRef || "__none__"}
+                  options={[
+                    { value: "__none__", label: SAVED_PROMPT_WORDS.modelNone },
+                    ...(!modelInList && modelRef ? [{ value: modelRef, label: modelRef }] : []),
+                    ...models.map((m) => ({ value: m.ref, label: m.friendlyName || m.label })),
+                  ]}
+                  onChange={(v) => setModelRef(v === "__none__" ? "" : v)}
+                />
                 <div className="space-y-1">
                   <label htmlFor="saved-prompt-instructions" className="block text-sm font-medium">
                     {SAVED_PROMPT_WORDS.instructionsLabel}
@@ -192,29 +197,26 @@ export function SavedPromptEditor(props: {
                 </div>
                 {switchableTools.length > 0 && (
                   <div className="space-y-2">
-                    <label className="flex items-center gap-2 text-sm font-medium">
-                      <input
-                        type="checkbox"
-                        checked={useTools}
-                        onChange={(e) => setUseTools(e.target.checked)}
-                        className="accent-accent"
-                      />
-                      <span>{SAVED_PROMPT_WORDS.toolsLabel}</span>
-                    </label>
-                    <p className="text-xs text-fg-muted">{SAVED_PROMPT_WORDS.toolsHint}</p>
+                    <SwitchField
+                      label={SAVED_PROMPT_WORDS.toolsLabel}
+                      description={SAVED_PROMPT_WORDS.toolsHint}
+                      checked={useTools}
+                      onChange={setUseTools}
+                    />
                     {useTools && (
                       <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-bg p-2">
                         {switchableTools.map((t) => (
-                          <label key={t.exposed} className="flex items-center gap-2 text-xs">
-                            <input
-                              type="checkbox"
-                              checked={tools.includes(t.exposed)}
-                              onChange={() => toggleTool(t.exposed)}
-                              className="accent-accent"
-                            />
-                            <span className="truncate font-mono">{t.exposed}</span>
-                            {t.server && <span className="ml-auto shrink-0 text-fg-muted">{t.server}</span>}
-                          </label>
+                          <CheckboxField
+                            key={t.exposed}
+                            label={
+                              <span className="flex items-center gap-2 text-xs">
+                                <span className="truncate font-mono">{t.exposed}</span>
+                                {t.server && <span className="ml-auto shrink-0 text-fg-muted">{t.server}</span>}
+                              </span>
+                            }
+                            checked={tools.includes(t.exposed)}
+                            onChange={() => toggleTool(t.exposed)}
+                          />
                         ))}
                       </div>
                     )}

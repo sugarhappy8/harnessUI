@@ -10,6 +10,7 @@ import { useStudio } from "../store/studio";
 import { visiblePath } from "./FolderChip";
 import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING, OPTION, POPUP } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 const INITIAL_VISIBLE_CHATS = 5;
 
@@ -80,18 +81,19 @@ export function ProjectList(props: {
                   {p.chats > 0 && <span className="shrink-0 text-xs text-fg-muted">{p.chats}</span>}
                 </button>
                 <div className="flex shrink-0 items-center opacity-0 group-hover/proj:opacity-100 group-focus-within/proj:opacity-100 [@media(hover:none)]:opacity-100">
-                  <button
-                    type="button"
-                    aria-label={PROJECT_WORDS.newChatIn(displayName)}
-                    title={PROJECT_WORDS.newChatIn(displayName)}
-                    className={ICON_BUTTON}
-                    onClick={() => {
-                      showChat();
-                      void newChatInProject(p.id).catch(fail);
-                    }}
-                  >
-                    <Plus size={13} aria-hidden />
-                  </button>
+                  <Tip content={PROJECT_WORDS.newChatIn(displayName)}>
+                    <button
+                      type="button"
+                      aria-label={PROJECT_WORDS.newChatIn(displayName)}
+                      className={ICON_BUTTON}
+                      onClick={() => {
+                        showChat();
+                        void newChatInProject(p.id).catch(fail);
+                      }}
+                    >
+                      <Plus size={13} aria-hidden />
+                    </button>
+                  </Tip>
                   <DropdownMenu.Root>
                     <DropdownMenu.Trigger asChild>
                       <button

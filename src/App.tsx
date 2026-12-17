@@ -359,6 +359,8 @@ export default function App() {
       const studio = useStudio.getState();
       studio.showStudio(tab === "image" || tab === "video" ? tab : undefined);
       if (tab === "local") studio.showLocalModels(true);
+      setSettingsOpen(false);
+      setModelsOpen(false);
       focusStudioPrompt();
     };
     // Voice, as it was left; "models" opens it on Get models (a voice model found in Models, a

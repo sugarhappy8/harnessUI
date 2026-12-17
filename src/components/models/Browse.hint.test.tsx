@@ -71,7 +71,7 @@ describe("a search card for a model this version can't open yet", () => {
     // A hint is a guess from the listing: its tooltip says "may", and the page checks.
     const tip =
       "From the listing: this version of harnessUI may not know this kind of model (“futurearch”). Open it to check.";
-    expect(badge.getAttribute("title")).toBe(tip);
+    expect(badge.getAttribute("data-tip")).toBe(tip);
     // A screen reader gets the same sentence, which a tooltip would not give it.
     expect(badge.textContent).toContain(tip);
     // The other card says nothing.
@@ -94,7 +94,7 @@ describe("a search card for a model this version can't open yet", () => {
 
   it("shows the kind's own text with its invisible characters made visible", async () => {
     await results([hit(NEW, { unknownArchitecture: "fu‮ture" })]);
-    expect(within(card(NEW)).getByText("Can't open yet").closest("[data-hint]")?.getAttribute("title")).toContain(
+    expect(within(card(NEW)).getByText("Can't open yet").closest("[data-hint]")?.getAttribute("data-tip")).toContain(
       "(“fu[U+202E]ture”)",
     );
   });

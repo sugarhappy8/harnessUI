@@ -2161,6 +2161,9 @@ export interface ClickTestRound {
   hits: ClickTestHits;
 }
 
+/** [0.6.5 B17.1] Shared hardware line for Models → Browse, Studio and Voice Get models. */
+export type { HardwareLine } from "../components/studio/types";
+
 
 
 

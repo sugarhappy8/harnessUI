@@ -1,0 +1,78 @@
+// [0.6.5 B17.2] Shared "This computer" hardware strip used by Models → Browse, Studio's Get models,
+// and Voice's Get models.
+import { useEffect, useState } from "react";
+import { Gpu, HardDrive, MemoryStick, Monitor, type LucideIcon } from "lucide-react";
+import { formatBytes } from "../../lib/format";
+import * as ipc from "../../lib/ipc";
+import type { HardwareLine } from "../../lib/types";
+import { capacityGb, GET_MODELS, HARDWARE_STRIP_WORDS } from "../../lib/words";
+
+/**
+ * This computer as quiet chips: the graphics card and its memory (on shared memory, the computer's
+ * memory with it, never the graphics working set; without one, "Processor only"), the computer's
+ * memory, and the models folder's free disk. A figure not known is left out.
+ */
+export function hardwareChips(h: HardwareLine): { icon: LucideIcon; text: string }[] {
+  const chips: { icon: LucideIcon; text: string }[] = [];
+  if (h.sharedMemory) {
+    chips.push({ icon: Gpu, text: h.ramBytes === null ? h.device : GET_MODELS.shared(h.device, capacityGb(h.ramBytes)) });
+  } else {
+    chips.push(
+      h.graphicsBytes === null
+        ? { icon: Monitor, text: GET_MODELS.processorOnly }
+        : { icon: Gpu, text: GET_MODELS.gpu(h.device, capacityGb(h.graphicsBytes)) },
+    );
+    if (h.ramBytes !== null) chips.push({ icon: MemoryStick, text: GET_MODELS.ram(capacityGb(h.ramBytes)) });
+  }
+  if (h.freeDiskBytes !== null) chips.push({ icon: HardDrive, text: GET_MODELS.freeDisk(formatBytes(h.freeDiskBytes)) });
+  return chips;
+}
+
+/** One call per mount to `this_computer` when `enabled`; `null` until it answers or if it fails. */
+export function useThisComputer(enabled = true): HardwareLine | null {
+  const [hardware, setHardware] = useState<HardwareLine | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    let call: (() => Promise<HardwareLine>) | undefined;
+    try {
+      call = ipc.thisComputer;
+    } catch {
+      return;
+    }
+    if (typeof call !== "function") return;
+    Promise.resolve(call())
+      .then((h) => {
+        if (alive && h) setHardware(h);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return enabled ? hardware : null;
+}
+
+/**
+ * Shared "This computer" hardware chips strip. When `hardware` is passed (as in Studio's Get
+ * models, which already has `local.hardware`), draws it directly without an extra IPC call;
+ * otherwise queries `this_computer` once on mount and stays hidden until it answers.
+ */
+export function HardwareStrip(props: { hardware?: HardwareLine | null }) {
+  const loaded = useThisComputer(props.hardware === undefined);
+  const hardware = props.hardware !== undefined ? props.hardware : loaded;
+  if (!hardware) return null;
+  return (
+    <ul aria-label={HARDWARE_STRIP_WORDS.label} className="flex flex-wrap gap-1.5">
+      {hardwareChips(hardware).map(({ icon: Icon, text }) => (
+        <li
+          key={text}
+          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg-muted"
+        >
+          <Icon size={14} aria-hidden className="shrink-0" />
+          {text}
+        </li>
+      ))}
+    </ul>
+  );
+}

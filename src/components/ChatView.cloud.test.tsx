@@ -57,8 +57,8 @@ describe("the chat header's Cloud mark", () => {
     const line = document.querySelector("[data-model-line]") as HTMLElement;
     const mark = line.querySelector("[data-cloud-mark]") as HTMLElement;
     expect(mark).toBeTruthy();
-    expect(mark.title).toBe("Messages and files in this chat go to api.anthropic.com.");
-    expect(mark.title).toBe(cloudMarkTitle("api.anthropic.com"));
+    expect(mark.getAttribute("data-tip")).toBe("Messages and files in this chat go to api.anthropic.com.");
+    expect(mark.getAttribute("data-tip")).toBe(cloudMarkTitle("api.anthropic.com"));
     expect(mark.textContent).toContain("Cloud");
     // Right after the name.
     expect(mark.previousElementSibling?.hasAttribute("data-model-name")).toBe(true);

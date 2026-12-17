@@ -352,20 +352,47 @@ describe("Settings: opening on a section shows its row in the list", () => {
     expect(shown(list, "General")).toBe(true);
   });
 
-  it("General → Text size keeps the choice and sets the root size (0.5.0 E1.2)", async () => {
+  it("General → Text size keeps the choice and sets the root size (0.5.0 E1.2 / B16.3)", async () => {
     window.localStorage.removeItem("textSize");
     document.documentElement.style.fontSize = "";
     try {
       const dialog = await open("general");
-      const group = within(dialog).getByRole("radiogroup", { name: "Text size" });
-      expect(within(group).getByRole("radio", { name: "100%" }).getAttribute("aria-checked")).toBe("true");
-      fireEvent.click(within(group).getByRole("radio", { name: "125%" }));
-      expect(within(group).getByRole("radio", { name: "125%" }).getAttribute("aria-checked")).toBe("true");
+      const group = within(dialog).getByRole("group", { name: "Text size" });
+      expect(within(group).getByRole("button", { name: "100%" }).getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(within(group).getByRole("button", { name: "125%" }));
+      expect(within(group).getByRole("button", { name: "125%" }).getAttribute("aria-pressed")).toBe("true");
       expect(document.documentElement.style.fontSize).toBe("125%");
       expect(window.localStorage.getItem("textSize")).toBe("125");
     } finally {
       window.localStorage.removeItem("textSize");
       document.documentElement.style.fontSize = "";
+    }
+  });
+
+  it("draws the theme, text size, and steps per turn as chips (0.6.5 B16.3)", async () => {
+    tauriMode = true;
+    try {
+      const dialog = await open("general");
+      const theme = within(dialog).getByRole("group", { name: "Theme" });
+      const themeButtons = within(theme).getAllByRole("button");
+      expect(themeButtons).toHaveLength(3);
+      expect(themeButtons.filter((b) => b.getAttribute("aria-pressed") === "true")).toHaveLength(1);
+      const steps = within(dialog).getByRole("group", { name: "Steps per turn" });
+      expect(within(steps).getAllByRole("button")).toHaveLength(4);
+    } finally {
+      tauriMode = false;
+    }
+  });
+
+  it("starts every page with its title and one sentence (0.6.5 B16.2)", async () => {
+    for (const s of SETTINGS_SECTIONS) {
+      const dialog = await open(s.value);
+      const page = dialog.querySelector<HTMLElement>(`[data-settings-page="${s.value}"]`);
+      expect(page, s.value).not.toBeNull();
+      const header = page!.querySelector("header");
+      expect(header?.querySelector("h2")?.textContent).toBe(s.label);
+      expect(header?.querySelector("p")?.textContent?.trim().length).toBeGreaterThan(0);
+      cleanup();
     }
   });
 });

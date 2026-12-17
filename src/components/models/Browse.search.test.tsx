@@ -170,7 +170,9 @@ describe("owner/name in the search box", () => {
     expect(listed()).toEqual([ALPHA]);
     expect(box().value).toBe(ALPHA);
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value: "likes" } });
+    const sort = screen.getByRole("combobox", { name: "Sort by" });
+    fireEvent.pointerDown(sort, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(document.querySelector('[role="option"][data-value="likes"]')!);
     await wait();
     expect(ipcMock.hubSearch).toHaveBeenLastCalledWith(ALPHA, "likes", false);
     expect(screen.queryByRole("button", { name: "Back to results" })).toBeNull();
@@ -277,8 +279,15 @@ describe("answers that come late", () => {
   });
 
   it.each([
-    ["a new sort", () => fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value: "likes" } })],
-    ["the checkbox", () => fireEvent.click(screen.getByRole("checkbox"))],
+    [
+      "a new sort",
+      () => {
+        const sort = screen.getByRole("combobox", { name: "Sort by" });
+        fireEvent.pointerDown(sort, { button: 0, ctrlKey: false, pointerType: "mouse" });
+        fireEvent.click(document.querySelector('[role="option"][data-value="likes"]')!);
+      },
+    ],
+    ["Show every GGUF repository", () => fireEvent.click(screen.getByRole("button", { name: "Show every GGUF repository" }))],
   ])("a repository found after %s, with the text unchanged, opens its page", async (_what, change) => {
     await open();
     const slow = later<RepoView>();

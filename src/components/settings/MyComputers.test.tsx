@@ -73,7 +73,7 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
 
   it("switching_on_anywhere_shows_what_the_relay_sees_once", async () => {
     render(<MyComputers />);
-    const toggle = screen.getByRole("checkbox", { name: new RegExp(CONNECT.relaySwitch) });
+    const toggle = screen.getByRole("switch", { name: new RegExp(CONNECT.relaySwitch) });
     fireEvent.click(toggle);
 
     expect(screen.getByText(CONNECT.relayNoticeTitle)).toBeTruthy();
@@ -84,15 +84,15 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
     expect(screen.queryByText(CONNECT.relayNoticeTitle)).toBeNull();
 
     // Switching off and back on does not show the notice a second time.
-    fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(CONNECT.relaySwitch) }));
-    fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(CONNECT.relaySwitch) }));
+    fireEvent.click(screen.getByRole("switch", { name: new RegExp(CONNECT.relaySwitch) }));
+    fireEvent.click(screen.getByRole("switch", { name: new RegExp(CONNECT.relaySwitch) }));
     expect(screen.queryByText(CONNECT.relayNoticeTitle)).toBeNull();
   });
 
   it("own_relay_field_refuses_http", () => {
     useConnect.setState({ status: makeStatus({ relayNoticeSeen: true }) });
     render(<MyComputers />);
-    fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(CONNECT.relaySwitch) }));
+    fireEvent.click(screen.getByRole("switch", { name: new RegExp(CONNECT.relaySwitch) }));
     fireEvent.click(screen.getByRole("radio", { name: CONNECT.relayKindOwn }));
 
     const input = screen.getByLabelText(CONNECT.relayUrlLabel);
@@ -106,18 +106,19 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
   it("a_region_must_be_chosen_before_n0_switches_on", () => {
     useConnect.setState({ status: makeStatus({ relayNoticeSeen: true }) });
     render(<MyComputers />);
-    fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(CONNECT.relaySwitch) }));
+    fireEvent.click(screen.getByRole("switch", { name: new RegExp(CONNECT.relaySwitch) }));
 
     // Region starts empty (nothing pre-chosen); saving refuses with plain message.
-    const select = screen.getByLabelText(CONNECT.relayRegionLabel) as HTMLSelectElement;
-    expect(select.value).toBe("");
+    const select = screen.getByRole("combobox", { name: CONNECT.relayRegionLabel });
+    expect(select.textContent).toContain(CONNECT.relayRegionPlaceholder);
 
     fireEvent.click(screen.getByRole("button", { name: CONNECT.relaySave }));
     expect(screen.getByRole("alert").textContent).toBe(CONNECT.relayChooseRegionFirst);
     expect(setRelayMock).not.toHaveBeenCalled();
 
     // Picking Europe then saving calls setRelay with euc1.
-    fireEvent.change(select, { target: { value: "euc1" } });
+    fireEvent.pointerDown(select, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(document.querySelector('[role="option"][data-value="euc1"]')!);
     fireEvent.click(screen.getByRole("button", { name: CONNECT.relaySave }));
     expect(setRelayMock).toHaveBeenCalledWith({ kind: "n0", region: "euc1" });
   });

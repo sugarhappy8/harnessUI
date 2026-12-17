@@ -1,11 +1,11 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Switch } from "radix-ui";
 import { FOCUS_RING } from "./styles";
 
 /** An on/off switch with its label, and an optional line of help under it. */
 export function SwitchField(props: {
-  label: string;
-  description?: string;
+  label: ReactNode;
+  description?: ReactNode;
   checked: boolean;
   onChange(v: boolean): void;
   disabled?: boolean;

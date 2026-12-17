@@ -50,20 +50,20 @@ describe("BackupRestore (0.6.5 C2.6)", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.backup }));
     });
-    const checkbox = (await screen.findByRole("checkbox")) as HTMLInputElement;
-    expect(checkbox.checked).toBe(false);
-    fireEvent.click(checkbox);
-    expect(checkbox.checked).toBe(true);
+    const toggle = await screen.findByRole("switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
 
-    // Close and reopen -> checkbox resets to false.
+    // Close and reopen -> switch resets to false.
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.cancel }));
     });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: EXPORT_WORDS.backup }));
     });
-    const checkbox2 = (await screen.findByRole("checkbox")) as HTMLInputElement;
-    expect(checkbox2.checked).toBe(false);
+    const toggle2 = await screen.findByRole("switch");
+    expect(toggle2.getAttribute("aria-checked")).toBe("false");
   });
 
   it("shows what a backup holds before restoring", async () => {

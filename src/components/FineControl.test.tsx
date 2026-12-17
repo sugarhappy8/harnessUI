@@ -41,13 +41,17 @@ function show(opts: Opts = {}) {
   return { writes, onToggle, last: (): FineSettings => writes[writes.length - 1] as FineSettings };
 }
 
-function select(label: string): HTMLSelectElement {
-  return screen.getByLabelText(label) as HTMLSelectElement;
+function select(label: string): HTMLButtonElement {
+  return screen.getByRole("combobox", { name: label }) as HTMLButtonElement;
 }
 
 function choose(label: string, value: string) {
+  const box = select(label);
+  fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const opt = document.querySelector(`[role="option"][data-value="${value}"]`);
+  if (!opt) throw new Error(`Option ${value} not found for ${label}`);
   act(() => {
-    fireEvent.change(select(label), { target: { value } });
+    fireEvent.click(opt);
   });
 }
 
@@ -58,7 +62,12 @@ function slide(label: string, value: number) {
 }
 
 function options(label: string): string[] {
-  return [...select(label).options].map((o) => o.textContent ?? "");
+  const box = select(label);
+  if (box.disabled) return [box.textContent ?? ""];
+  fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const labels = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+  fireEvent.keyDown(box, { key: "Escape" });
+  return labels;
 }
 
 const text = () => document.body.textContent ?? "";
@@ -99,10 +108,10 @@ describe("FineControl: the finer offloading settings of one model", () => {
     expect(last().fastAttention).toBe("off");
     expect(options("Fast attention")).toEqual(["Automatic", "On", "Off"]);
 
-    expect(options("Leave free on the graphics card")).toEqual(["Automatic (1 GB)", "0.5 GB", "2 GB", "4 GB"]);
     // A custom placement greys Leave free out; back to Automatic layers and experts to set it.
     choose("Layers on the graphics card", "auto");
     choose("Expert parts on the processor", "auto");
+    expect(options("Leave free on the graphics card")).toEqual(["Automatic (1 GB)", "0.5 GB", "2 GB", "4 GB"]);
     choose("Leave free on the graphics card", "4096");
     expect(last().leaveFree).toEqual({ mib: 4096 });
     expect(last()).toEqual({
@@ -200,15 +209,18 @@ describe("FineControl: the finer offloading settings of one model", () => {
   });
 
   it("says Apple graphics on a Mac, in labels, help lines and notes", () => {
-    show({ facts: { apple: true, graphicsLimitBytes: gb(10.7) }, gpuOff: true, gpu: "off" });
-    expect(screen.getByLabelText("Layers on Apple graphics")).toBeTruthy();
-    expect(screen.getByLabelText("Conversation memory with Apple graphics")).toBeTruthy();
-    expect(screen.getByLabelText("Memory to leave free")).toBeTruthy();
+    show({ facts: { apple: true, graphicsLimitBytes: gb(10.7) } });
+    expect(screen.getByRole("combobox", { name: "Layers on Apple graphics" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Conversation memory with Apple graphics" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Memory to leave free" })).toBeTruthy();
     expect(options("Layers on Apple graphics")[0]).toBe("Automatic (follows Use Apple graphics)");
     expect(options("Conversation memory with Apple graphics")[1]).toBe("No, keep it with the processor");
     expect(text()).toContain("as long as they fit in Apple graphics' share of memory (up to 10.7 GB here).");
-    expect(text()).toContain("Not used while Use Apple graphics is Don't use it.");
     expect(text()).toContain("Automatic turns it on where Apple graphics supports it.");
+    expect(text()).not.toMatch(/graphics card/);
+    cleanup();
+    show({ facts: { apple: true, graphicsLimitBytes: gb(10.7) }, gpuOff: true, gpu: "off" });
+    expect(text()).toContain("Not used while Use Apple graphics is Don't use it.");
     expect(text()).not.toMatch(/graphics card/);
   });
 

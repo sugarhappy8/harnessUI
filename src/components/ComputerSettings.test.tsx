@@ -40,8 +40,21 @@ async function show() {
   });
 }
 
-function radio(name: string | RegExp): HTMLInputElement {
-  return screen.getByRole("radio", { name }) as HTMLInputElement;
+function radio(name: string | RegExp): HTMLElement {
+  return screen.getByRole("radio", { name });
+}
+
+async function pickModel(label: string) {
+  await act(async () => {
+    fireEvent.pointerDown(screen.getByRole("combobox", { name: "Model" }), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: label }));
+  });
 }
 
 describe("ComputerSettings", () => {
@@ -70,7 +83,7 @@ describe("ComputerSettings", () => {
   it("needs no setup: a model starts on Automatic, with what that is", async () => {
     await show();
     expect(ipcMock.computerStatus).toHaveBeenCalledWith(TARS);
-    expect(radio(/^Automatic: pixels of the image the model saw/).checked).toBe(true);
+    expect(radio(/^Automatic: pixels of the image the model saw/).getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByText(/best guess/i)).toBeNull();
     // No confirmation tick box, and nothing to save.
     expect(screen.queryByRole("checkbox")).toBeNull();
@@ -80,13 +93,11 @@ describe("ComputerSettings", () => {
 
   it("says when Automatic is a best guess", async () => {
     await show();
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Model"), { target: { value: OTHER } });
-    });
+    await pickModel("some-vision-model");
     expect(ipcMock.computerStatus).toHaveBeenLastCalledWith(OTHER);
     const auto = radio(/^Automatic: 0–1000 grid, \[x, y\]/);
-    expect(auto.checked).toBe(true);
-    expect(auto.closest("label")!.textContent).toContain("Best guess for an unknown model.");
+    expect(auto.getAttribute("aria-checked")).toBe("true");
+    expect(auto.textContent).toContain("Best guess for an unknown model.");
   });
 
   it("saves another convention when one is chosen, and goes back to Automatic", async () => {
@@ -95,24 +106,24 @@ describe("ComputerSettings", () => {
       fireEvent.click(radio(/^0–1000 grid, \[x, y\]/));
     });
     expect(ipcMock.setComputerProfile).toHaveBeenLastCalledWith(TARS, "grid1000");
-    expect(radio(/^0–1000 grid, \[x, y\]/).checked).toBe(true);
+    expect(radio(/^0–1000 grid, \[x, y\]/).getAttribute("aria-checked")).toBe("true");
     // Automatic still says what it would pick.
     const auto = radio(/^Automatic: pixels of the image the model saw/);
-    expect(auto.checked).toBe(false);
+    expect(auto.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
       fireEvent.click(auto);
     });
     expect(ipcMock.setComputerProfile).toHaveBeenLastCalledWith(TARS, null);
-    expect(radio(/^Automatic: pixels of the image the model saw/).checked).toBe(true);
-    expect(radio(/^0–1000 grid, \[x, y\]/).checked).toBe(false);
+    expect(radio(/^Automatic: pixels of the image the model saw/).getAttribute("aria-checked")).toBe("true");
+    expect(radio(/^0–1000 grid, \[x, y\]/).getAttribute("aria-checked")).toBe("false");
   });
 
   it("shows a choice made earlier", async () => {
     profiles[TARS] = { convention: "box1000Yx", automatic: false, autoConvention: "pixels", autoGuess: false };
     await show();
-    expect(radio(/^0–1000 boxes, \[y1, x1, y2, x2\]/).checked).toBe(true);
-    expect(radio(/^Automatic/).checked).toBe(false);
+    expect(radio(/^0–1000 boxes, \[y1, x1, y2, x2\]/).getAttribute("aria-checked")).toBe("true");
+    expect(radio(/^Automatic/).getAttribute("aria-checked")).toBe("false");
   });
 
   it("keeps the macOS permission checks and links", async () => {
@@ -178,9 +189,7 @@ describe("ComputerSettings", () => {
       hits: { pixels: false, grid1000: true, box1000: false, box1000Yx: false },
     });
     await show();
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Model"), { target: { value: OTHER } });
-    });
+    await pickModel("some-vision-model");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Test the clicks" }));
     });
@@ -200,9 +209,7 @@ describe("ComputerSettings", () => {
       hits: { pixels: false, grid1000: true, box1000: false, box1000Yx: false },
     });
     await show();
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Model"), { target: { value: OTHER } });
-    });
+    await pickModel("some-vision-model");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Test the clicks" }));
     });

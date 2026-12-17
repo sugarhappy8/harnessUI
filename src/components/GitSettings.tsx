@@ -51,7 +51,6 @@ export function GitSettings() {
   if (!info) return error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null;
   return (
     <div className="space-y-4 text-sm">
-      <h2 className="text-lg font-medium">Git</h2>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <p className={info.notice ? "text-warning" : "text-fg-muted"}>
         {info.notice ??

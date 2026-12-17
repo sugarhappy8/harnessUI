@@ -14,6 +14,7 @@ import { BROWSER_CHATS, OLD_BROWSER } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
+import { SwitchField } from "./ui/SwitchField";
 
 /** "about 200 MB": the download size to the nearest 10 MB. */
 function roughSize(bytes: number): string {
@@ -210,8 +211,7 @@ export function BrowserSettings() {
   );
   return (
     <div className="space-y-4 text-sm">
-      <h2 className="text-lg font-medium">Browser</h2>
-      <p className="text-fg-muted">{BROWSER_CHATS.settingsLine}</p>
+      <p className="text-xs text-fg-muted">{BROWSER_CHATS.settingsLine}</p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <section className="space-y-1">
         <h3 className="font-medium">Browser used</h3>
@@ -368,35 +368,25 @@ export function BrowserSettings() {
           )}
         </section>
       )}
-      <label className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={s.allowPrivateNetworks}
-          onChange={(e) => void save({ ...s, allowPrivateNetworks: e.target.checked })}
-        />
-        <span>
-          Allow pages on private networks (your router, a NAS, an intranet). This computer&apos;s own addresses stay
-          blocked, including the local model server.
-        </span>
-      </label>
-      <label className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={s.loopbackPort}
-          onChange={(e) => void save({ ...s, loopbackPort: e.target.checked })}
-        />
-        <span>
-          Connect through a local port instead of a pipe, for sites that refuse automated browsers.
-          {s.loopbackPort && (
+      <SwitchField
+        label="Allow pages on private networks (your router, a NAS, an intranet)."
+        description="This computer's own addresses stay blocked, including the local model server."
+        checked={s.allowPrivateNetworks}
+        onChange={(checked) => void save({ ...s, allowPrivateNetworks: checked })}
+      />
+      <SwitchField
+        label="Connect through a local port instead of a pipe, for sites that refuse automated browsers."
+        description={
+          s.loopbackPort ? (
             <span className="mt-1 flex items-start gap-1 text-xs text-warning">
               <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
               While the agent&apos;s browser runs, any program on this computer can connect to that port and control it.
             </span>
-          )}
-        </span>
-      </label>
+          ) : undefined
+        }
+        checked={s.loopbackPort}
+        onChange={(checked) => void save({ ...s, loopbackPort: checked })}
+      />
       <section className="space-y-1">
         <label className="font-medium" htmlFor="strict-sites">
           Strict sites

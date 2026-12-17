@@ -307,4 +307,35 @@ describe("ToolCallCard: plain names, icons and the reason a call failed (0.4.0 A
       unmount();
     }
   });
+
+  it("B7: the card has a hairline border and no shadow, and its icon has no tile", () => {
+    const { container } = render(<ToolCallCard call={call({ name: "read_file", status: "ok", arguments: { path: "a.txt" } })} />);
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain("border-border/70");
+    expect(root.className).toContain("rounded-xl");
+    expect(root.className).not.toContain("shadow-soft");
+    // The tool icon sits directly in the header without a rounded tile wrapper.
+    const icon = container.querySelector("svg.lucide-folder")!;
+    expect(icon.parentElement?.tagName).toBe("BUTTON");
+    expect(icon.getAttribute("class")).toContain("text-fg-muted");
+  });
+
+  it("B7: the status word has its icon's colour", () => {
+    const cases: [string, string, string][] = [
+      ["ok", "Done", "text-success"],
+      ["waiting", "Waiting for you", "text-warning"],
+      ["error", "Failed", "text-danger"],
+      ["running", "Running", "text-fg-muted"],
+      ["denied", "Denied", "text-fg-muted"],
+      ["cancelled", "Cancelled", "text-fg-muted"],
+      ["refused", "Not allowed", "text-fg-muted"],
+      ["stopped", "Stopped by you", "text-fg-muted"],
+    ];
+    for (const [status, word, cls] of cases) {
+      const { unmount } = render(<ToolCallCard call={call({ name: "read_file", status })} />);
+      const span = screen.getAllByText(word).find((e) => e.tagName === "SPAN")!;
+      expect(span.className, `${status} -> ${cls}`).toContain(cls);
+      unmount();
+    }
+  });
 });

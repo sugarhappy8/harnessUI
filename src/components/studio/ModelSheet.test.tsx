@@ -473,7 +473,7 @@ describe("ModelSheet", () => {
     const tiles = within(recent).getAllByRole("button");
     expect(tiles.map((t) => t.textContent)).toEqual([
       "K3 EditOpenRouter",
-      "FLUX.2 klein 4BThis computer",
+      "FLUX.2 klein 4BOn this computer: Your prompt and pictures stay on this computer.",
       "Nano Banana 2.1OpenRouter",
       "GPT Image 2.6 FlareOpenRouter",
     ]);
@@ -667,10 +667,10 @@ describe("ModelSheet", () => {
     ]);
     expect(row(/^Nano Banana 2\.1/).textContent).toContain("$0.04 a picture");
     // An OpenRouter picture whose price was never asked for: its price comes once picked.
-    expect(row(/^K3 Edit/).textContent).toContain("price unknown");
+    expect(row(/^K3 Edit/).textContent).toContain("Price shown before you run");
     expect(row(/^K3 Edit/).textContent).not.toContain("when picked");
     const cloud = within(sheet()).getByRole("region", { name: "OpenRouter" });
-    for (const r of within(cloud).getAllByRole("button", { name: /price|a picture/ })) {
+    for (const r of within(cloud).getAllByRole("button", { name: /price|Price|a picture/ })) {
       expect(within(r).queryAllByRole("img").length).toBeLessThanOrEqual(2);
     }
     // The old badges are gone.
@@ -956,5 +956,54 @@ describe("chooseModel", () => {
     });
     await flush();
     expect(useStudio.getState().drafts.image.extra).toEqual({});
+  });
+
+  // [0.6.5 B20.2] Fit short words, Recent local mark, and Price shown before you run.
+  it("says the fit in a word beside the dot", async () => {
+    const cases: [InstalledLocal["fit"]["word"], string][] = [
+      ["fits", "Fits"],
+      ["slow", "Slow"],
+      ["afterUnload", "Tight"],
+      ["notHere", "May not fit"],
+    ];
+    for (const [word, shortWord] of cases) {
+      const m: InstalledLocal = { ...sdxlInstalled, fit: { ...sdxlInstalled.fit, word } };
+      await load({ local: { ...LOCAL, installed: LOCAL.installed.map((x) => (x === sdxlInstalled ? m : x)) } });
+      await renderChip();
+      await openSheet();
+      const li = row(/^sd_xl_base_1\.0/).closest("li")!;
+      expect(within(li).getByText(shortWord)).toBeTruthy();
+      cleanup();
+      useStudio.getState().openSheet(false);
+    }
+  });
+
+  it("marks a Recent model on this computer with the local mark, not a green dot", async () => {
+    await load({
+      runs: [runOf("a", kleinInstalled.model.id, 900, null), runOf("b", k3.id, 800, 1)],
+    });
+    await renderChip();
+    await openSheet();
+    const recent = within(sheet()).getByRole("region", { name: "Recent" });
+    const localTile = within(recent).getByRole("button", { name: /^FLUX\.2 klein 4B/ });
+    expect(localTile.querySelector("[data-local-mark]")).not.toBeNull();
+    expect(localTile.querySelector(".bg-success")).toBeNull();
+    const cloudTile = within(recent).getByRole("button", { name: /^K3 Edit/ });
+    expect(cloudTile.querySelector("[data-local-mark]")).toBeNull();
+    expect(cloudTile.querySelector(".bg-accent")).toBeNull();
+  });
+
+  it("says Price shown before you run for a price asked when picked", async () => {
+    await load({ endpoints: [endpoint({ models: [k3] })] });
+    await renderChip();
+    await openSheet();
+    expect(row(/^K3 Edit/).textContent).toContain("Price shown before you run");
+  });
+
+  it("keeps price unknown where no price exists", async () => {
+    await load({ endpoints: [endpoint({ models: [flare] })] });
+    await renderChip();
+    await openSheet();
+    expect(row(/^GPT Image 2\.6 Flare/).textContent).toContain("price unknown");
   });
 });

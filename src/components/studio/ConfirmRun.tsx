@@ -4,6 +4,7 @@ import { STUDIO_COMPANY, STUDIO_CONFIRM, STUDIO_DOCK, STUDIO_PRICE, studioDay } 
 import { endpointOf, listedModel, useStudio, type StudioTab } from "../../store/studio";
 import { valueWords, type Values } from "./canonical";
 import { formatUsd } from "./cost";
+import { CheckboxField } from "../ui/CheckboxField";
 import type { Canonical, Estimate, MediaKind, MediaModel, ParamSpec, StartRequest, StudioEndpoint } from "./types";
 
 // Studio's confirmation before a cloud run (0.1.0 Task B7; design Wireframe 3): every cloud
@@ -134,10 +135,13 @@ function Body(props: {
         </div>
       </AlertDialog.Description>
       {videoOnly && (
-        <label className="mt-3 flex shrink-0 items-center gap-2">
-          <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} />
-          {STUDIO_CONFIRM.dontAskVideos(estimate.confirmAtUsd === null ? null : formatUsd(estimate.confirmAtUsd))}
-        </label>
+        <div className="mt-3 shrink-0">
+          <CheckboxField
+            label={STUDIO_CONFIRM.dontAskVideos(estimate.confirmAtUsd === null ? null : formatUsd(estimate.confirmAtUsd))}
+            checked={dontAsk}
+            onChange={setDontAsk}
+          />
+        </div>
       )}
       <div className="mt-4 flex shrink-0 justify-end gap-2">
         <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted">

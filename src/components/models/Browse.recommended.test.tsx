@@ -12,6 +12,7 @@ const ipcMock = vi.hoisted(() => ({
   startDownload: vi.fn(),
   catalogList: vi.fn<(ctx: number | null) => Promise<CatalogListEntry[]>>(),
   startCatalogDownload: vi.fn<(id: string) => Promise<string>>(),
+  thisComputer: vi.fn<() => Promise<import("../../lib/types").HardwareLine>>(),
 }));
 vi.mock("../../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
@@ -156,5 +157,31 @@ describe("Browse's Recommended for this computer", () => {
     expect(document.querySelectorAll("[data-recommended]")).toHaveLength(6);
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(document.querySelectorAll("[data-recommended]")).toHaveLength(4);
+  });
+
+  it("shows this computer above the recommendations", async () => {
+    ipcMock.thisComputer.mockResolvedValue({
+      device: "AMD Radeon RX 7600",
+      graphicsBytes: 8 * 1024 ** 3,
+      sharedMemory: false,
+      ramBytes: 32 * 1024 ** 3,
+      freeDiskBytes: 500e9,
+    });
+    await show();
+    const strip = screen.getByRole("list", { name: "This computer" });
+    expect(strip.textContent).toContain("AMD Radeon RX 7600 · 8 GB graphics memory");
+    const heading = screen.getByRole("heading", { name: "Recommended for this computer" });
+    expect(strip.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("uses Studio's card look and keeps its words", async () => {
+    await show();
+    const a = document.querySelector<HTMLElement>('[data-recommended="a"]')!;
+    expect(a.className).toContain("rounded-2xl");
+    expect(a.className).toContain("bg-surface");
+    expect(a.className).toContain("shadow-soft");
+    expect(a.parentElement?.className).toContain("grid");
+    expect(within(a).getByText("Top pick")).toBeTruthy();
+    expect(within(a).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
   });
 });

@@ -14,6 +14,7 @@ vi.mock("../../store/app", () => ({
 }));
 
 const { SameCallLimit, sameCallLimitFrom, storedSameCallLimit } = await import("./SameCallLimit");
+const { SETTINGS_PLAIN_WORDS } = await import("../../lib/words");
 
 async function show() {
   await act(async () => {
@@ -23,7 +24,7 @@ async function show() {
 
 function box(): HTMLInputElement {
   return screen.getByRole("spinbutton", {
-    name: /Stop when the model makes the same call this many times in a row/,
+    name: new RegExp(SETTINGS_PLAIN_WORDS.sameCall.label),
   }) as HTMLInputElement;
 }
 
@@ -50,15 +51,22 @@ describe("SameCallLimit", () => {
   });
   afterEach(cleanup);
 
-  it("shows 5 by default, with a one-line help in plain words", async () => {
+  it("says Stop a model that repeats itself", async () => {
     await show();
+    expect(screen.getByText(SETTINGS_PLAIN_WORDS.sameCall.legend)).toBeTruthy();
     expect(box().value).toBe("5");
+    expect(screen.getByText(SETTINGS_PLAIN_WORDS.sameCall.help)).toBeTruthy();
+    expect(ipcMock.getSetting).toHaveBeenCalledWith("sameCallLimit");
+  });
+
+  it("keeps the 2 to 100 limit", async () => {
+    await show();
     expect(box().min).toBe("2");
     expect(box().max).toBe("100");
-    expect(
-      screen.getByText(/The model is warned two calls before the limit \(one call before at 3, no warning at 2\)\./),
-    ).toBeTruthy();
-    expect(ipcMock.getSetting).toHaveBeenCalledWith("sameCallLimit");
+    await typeAndLeave("1");
+    expect(box().value).toBe("2");
+    await typeAndLeave("150");
+    expect(box().value).toBe("100");
   });
 
   it("shows the stored number, held to 2 to 100 as a turn reads it", async () => {

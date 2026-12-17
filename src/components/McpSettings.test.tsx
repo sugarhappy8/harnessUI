@@ -57,7 +57,7 @@ describe("McpSettings: servers renamed at start (0.0.6)", () => {
   it("shows nothing when no server was renamed", async () => {
     ipcMock.getSetting.mockResolvedValue(null);
     render(<McpSettings />);
-    expect(await screen.findByText("MCP servers")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add servers" })).toBeTruthy();
     await Promise.resolve();
     expect(screen.queryByRole("status")).toBeNull();
     expect(ipcMock.setSetting).not.toHaveBeenCalled();

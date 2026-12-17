@@ -8,6 +8,7 @@ import { BROWSE, licencePlain } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { FitBadge } from "../FitBadge";
+import { MODEL_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { Badge } from "./Badge";
 import { Outside } from "./Compare";
 
@@ -44,66 +45,59 @@ export function RecommendedCard(props: {
   }
 
   return (
-    <li
-      data-recommended={c.id}
-      className="space-y-1.5 rounded-md border border-border px-3 py-2 text-sm"
-    >
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 font-medium">
+    <li data-recommended={c.id} className={`${MODEL_CARD} justify-between text-sm`}>
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-medium">
             <Outside text={c.name} cap={80} />
-            {entry.topPick && <Badge>{BROWSE.topPick}</Badge>}
           </p>
-          {c.publisher && (
-            <p className="text-xs text-fg-muted">
-              <Outside text={c.publisher} cap={80} />
-            </p>
-          )}
-          {c.summary && (
-            <p className="line-clamp-2 text-xs text-fg-muted">
-              <Outside text={c.summary} cap={300} />
-            </p>
-          )}
-          {sentence && <p className="text-xs text-fg-muted">{sentence}</p>}
-          <p className="text-xs text-fg-muted">
-            {formatBytes(entry.sizeBytes)} · {licencePlain(entry.licenceId)}
-          </p>
-          {abilities.length > 0 && (
-            <p className="mt-1 flex flex-wrap gap-1">
-              {abilities.map((k) => (
-                <Badge key={k}>{BROWSE.capabilities[k]}</Badge>
-              ))}
-            </p>
-          )}
-          {entry.fit ? (
-            <FitBadge fit={entry.fit} />
-          ) : (
-            <p className="mt-0.5 text-xs text-fg-muted">{BROWSE.fitsEstimate}</p>
-          )}
+          {entry.topPick && <Badge>{BROWSE.topPick}</Badge>}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        {c.publisher && (
+          <p className="text-xs text-fg-muted">
+            <Outside text={c.publisher} cap={80} />
+          </p>
+        )}
+        {c.summary && (
+          <p className="line-clamp-2 text-xs text-fg-muted">
+            <Outside text={c.summary} cap={300} />
+          </p>
+        )}
+        {sentence && <p className="text-xs text-fg-muted">{sentence}</p>}
+        <p className="text-xs text-fg-muted">
+          {formatBytes(entry.sizeBytes)} · {licencePlain(entry.licenceId)}
+        </p>
+        {abilities.length > 0 && (
+          <p className="flex flex-wrap gap-1">
+            {abilities.map((k) => (
+              <Badge key={k}>{BROWSE.capabilities[k]}</Badge>
+            ))}
+          </p>
+        )}
+        {entry.fit ? (
+          <FitBadge fit={entry.fit} />
+        ) : (
+          <p className="text-xs text-fg-muted">{BROWSE.fitsEstimate}</p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+        <button type="button" onClick={() => props.onOpen(entry.repo)} className={`${SECONDARY_BUTTON} py-1 text-xs`}>
+          {BROWSE.details}
+        </button>
+        {entry.installedPath !== null ? (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
+            <Check size={12} aria-hidden /> {BROWSE.installed}
+          </span>
+        ) : (
           <button
             type="button"
-            onClick={() => props.onOpen(entry.repo)}
-            className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+            disabled={starting}
+            onClick={() => void download()}
+            className={`${PRIMARY_BUTTON} inline-flex items-center gap-1 text-xs disabled:opacity-40`}
           >
-            {BROWSE.details}
+            <Download size={12} aria-hidden /> {BROWSE.download}
           </button>
-          {entry.installedPath !== null ? (
-            <span className="flex items-center gap-1 text-xs text-success">
-              <Check size={12} aria-hidden /> {BROWSE.installed}
-            </span>
-          ) : (
-            <button
-              type="button"
-              disabled={starting}
-              onClick={() => void download()}
-              className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
-            >
-              <Download size={12} aria-hidden /> {BROWSE.download}
-            </button>
-          )}
-        </div>
+        )}
       </div>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
     </li>

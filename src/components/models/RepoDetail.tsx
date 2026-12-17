@@ -10,12 +10,14 @@ import { COMPARE_FULL, COMPARE_LIMIT, useAddToComparison, useCompare } from "../
 import { ErrorBanner } from "../ErrorBanner";
 import { FitBadge } from "../FitBadge";
 import { SafeLink } from "../Markdown";
+import { SwitchField } from "../ui/SwitchField";
 import { Badge } from "./Badge";
 import { bestFile } from "./bestFile";
 import { CantOpenBox } from "./CantOpen";
 import { AddToComparison, Outside, shown } from "./Compare";
 import { tokenAction } from "./gated";
 import { useFileChecks } from "./useFileChecks";
+import { Tip } from "../ui/Tip";
 
 /** A file's quantisation in plain words with a capital ("Smaller file, good quality"); null
  *  for a label this app does not know. */
@@ -73,9 +75,11 @@ function DownloadSlot(props: { variant: VariantView; checking: boolean; starting
   return (
     <>
       {!read && (
-        <span id={labelId} title={label.title} className="text-xs whitespace-nowrap text-fg-muted">
-          {label.short}
-        </span>
+        <Tip content={label.title}>
+          <span id={labelId} tabIndex={0} className="rounded-sm text-xs whitespace-nowrap text-fg-muted">
+            {label.short}
+          </span>
+        </Tip>
       )}
       <button
         type="button"
@@ -192,7 +196,10 @@ export function RepoDetail(props: {
       {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="truncate text-base font-semibold" title={props.repoId}>
+          <h3
+            className="truncate text-base font-semibold"
+            title={props.repoId} // title: shows the whole cut-off name
+          >
             {props.repoId}
           </h3>
           {view && (
@@ -232,10 +239,11 @@ export function RepoDetail(props: {
       {view && (
         <>
           {view.projector && !cantOpen && (
-            <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={withProjector} onChange={(e) => setWithProjector(e.target.checked)} />
-              Also download the image file ({formatBytes(view.projector.size)}) so the model can read images
-            </label>
+            <SwitchField
+              label={`Also download the image file (${formatBytes(view.projector.size)}) so the model can read images`}
+              checked={withProjector}
+              onChange={setWithProjector}
+            />
           )}
           {/* A model no update would open gets no memory line: "once this version can open it"
               would promise what is not true. */}
@@ -291,9 +299,11 @@ export function RepoDetail(props: {
                     <Check size={12} aria-hidden /> Installed
                   </span>
                 ) : cantOpen ? (
-                  <span title={noUpdate ? noUpdate.title : CANT_OPEN.title} className="text-xs text-fg-muted">
-                    {noUpdate ? noUpdate.short : CANT_OPEN.short}
-                  </span>
+                  <Tip content={noUpdate ? noUpdate.title : CANT_OPEN.title}>
+                    <span className="text-xs text-fg-muted">
+                      {noUpdate ? noUpdate.short : CANT_OPEN.short}
+                    </span>
+                  </Tip>
                 ) : (
                   <DownloadSlot variant={v} checking={checking} starting={starting} onDownload={() => void download(v)} />
                 )}

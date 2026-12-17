@@ -21,9 +21,9 @@ describe("citations in an answer", () => {
     const chips = container.querySelectorAll("button[data-citation]");
     expect(chips).toHaveLength(2);
     expect(chips[0]!.textContent).toBe("1");
-    expect(chips[0]!.getAttribute("title")).toBe("spawn_blocking in tokio::task - Rust — docs.rs");
+    expect(chips[0]!.getAttribute("data-tip")).toBe("spawn_blocking in tokio::task - Rust — docs.rs");
     expect(chips[0]!.getAttribute("aria-label")).toBe("Source 1: spawn_blocking in tokio::task - Rust — docs.rs");
-    expect(chips[1]!.getAttribute("title")).toBe("blog.example.com");
+    expect(chips[1]!.getAttribute("data-tip")).toBe("blog.example.com");
     fireEvent.click(chips[0]!);
     expect(onOpen).toHaveBeenCalledWith(1);
     expect(container.textContent).toBe("It runs on another thread 1. A post agrees 2.");
@@ -33,7 +33,7 @@ describe("citations in an answer", () => {
     const { container } = render(<Markdown text={"Made up [9], real [1]."} citations={citations()} />);
     const missing = container.querySelector("[data-citation-missing]");
     expect(missing?.textContent).toBe("[9]");
-    expect(missing?.getAttribute("title")).toBe("No such source");
+    expect(missing?.getAttribute("data-tip")).toBe("No such source");
     expect(missing?.tagName).toBe("SPAN");
     expect(missing?.className).toContain("decoration-dotted");
     expect(container.querySelectorAll("button[data-citation]")).toHaveLength(1);

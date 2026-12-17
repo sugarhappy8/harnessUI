@@ -12,6 +12,7 @@ import { visiblePath } from "./FolderChip";
 import { PinnedList } from "./context/PinnedList";
 import { ProjectToolsList } from "./ToolsPanel";
 import { LibraryFolderList } from "./settings/LibrarySettings";
+import { SelectField } from "./ui/SelectField";
 import {
   BOX,
   DIALOG_CLOSE,
@@ -43,48 +44,57 @@ export function ProjectDialog() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const [libraryStatus, setLibraryStatus] = useState<LibraryStatus | null>(null);
+  const [libraryEntry, setLibraryEntry] = useState<{ libId: number; status: LibraryStatus } | null>(null);
   const [confirmSharedLibrary, setConfirmSharedLibrary] = useState(false);
 
-  useEffect(() => {
+  const dialogSyncKey = `${String(dialog)}:${project?.name ?? ""}`;
+  const [prevDialogSyncKey, setPrevDialogSyncKey] = useState(dialogSyncKey);
+  if (dialogSyncKey !== prevDialogSyncKey) {
+    setPrevDialogSyncKey(dialogSyncKey);
     setError(null);
     setConfirmSharedLibrary(false);
     if (isNew) {
       setName("");
-      setLibraryStatus(null);
+      setLibraryEntry(null);
     } else if (project) {
       setName(project.name);
+    }
+  }
+
+  const projectIdForRefresh = project?.id ?? null;
+  useEffect(() => {
+    if (!isNew && projectIdForRefresh !== null) {
       void refreshModelOptions().catch(() => undefined);
     }
-  }, [dialog, isNew, project?.id, project?.name, refreshModelOptions]);
+  }, [dialog, isNew, projectIdForRefresh, refreshModelOptions]);
 
+  const projectLibraryId = project?.libraryId ?? null;
   useEffect(() => {
     let active = true;
-    const libId = project?.libraryId ?? null;
-    if (libId === null) {
-      setLibraryStatus(null);
-      return;
-    }
+    if (projectLibraryId === null) return;
     if (typeof ipc.libraryStatus === "function") {
       ipc
-        .libraryStatus(libId)
+        .libraryStatus(projectLibraryId)
         .then((st) => {
-          if (active) setLibraryStatus(st);
+          if (active) setLibraryEntry({ libId: projectLibraryId, status: st });
         })
         .catch(() => {
-          if (active) setLibraryStatus(null);
+          if (active) setLibraryEntry(null);
         });
     }
     return () => {
       active = false;
     };
-  }, [project?.libraryId]);
+  }, [projectLibraryId]);
+
+  const libraryStatus =
+    projectLibraryId !== null && libraryEntry?.libId === projectLibraryId ? libraryEntry.status : null;
 
   async function refreshProjectLibrary(libId: number) {
     if (typeof ipc.libraryStatus === "function") {
       try {
         const st = await ipc.libraryStatus(libId);
-        setLibraryStatus(st);
+        setLibraryEntry({ libId, status: st });
       } catch {
         // leave existing status
       }
@@ -187,7 +197,7 @@ export function ProjectDialog() {
     try {
       await updateProject(project.id, { ownLibrary: false });
       await refreshProjects();
-      setLibraryStatus(null);
+      setLibraryEntry(null);
       setConfirmSharedLibrary(false);
     } catch (err) {
       setError(toErrorInfo(err));
@@ -286,7 +296,11 @@ export function ProjectDialog() {
                   {project.folder ? (
                     <div className="flex items-center gap-2 rounded-lg border border-border bg-bg px-3 py-2">
                       <FolderOpen size={14} className="shrink-0 text-fg-muted" aria-hidden />
-                      <bdi dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs" title={visiblePath(project.folder)}>
+                      <bdi
+                        dir="ltr"
+                        className="min-w-0 flex-1 truncate font-mono text-xs"
+                        title={visiblePath(project.folder)} // title: shows the whole cut-off name
+                      >
                         {visiblePath(project.folder)}
                       </bdi>
                       <button
@@ -330,25 +344,19 @@ export function ProjectDialog() {
 
                 {/* Default model */}
                 <section className="space-y-1.5" aria-label={PROJECT_WORDS.modelLabel}>
-                  <label htmlFor="project-default-model" className="block font-medium">
-                    {PROJECT_WORDS.modelLabel}
-                  </label>
-                  <select
+                  <SelectField
                     id="project-default-model"
-                    value={project.defaultModelRef ?? ""}
+                    label={PROJECT_WORDS.modelLabel}
+                    value={project.defaultModelRef ?? "__none__"}
                     disabled={busy}
-                    onChange={(e) => void handleModelChange(e.target.value)}
-                    className={`w-full ${BOX}`}
-                  >
-                    <option value="">{PROJECT_WORDS.modelNone}</option>
-                    {modelOptions
-                      .filter((m) => !m.cantOpen)
-                      .map((m) => (
-                        <option key={m.ref} value={m.ref}>
-                          {visiblePath(m.friendlyName || m.label)}
-                        </option>
-                      ))}
-                  </select>
+                    options={[
+                      { value: "__none__", label: PROJECT_WORDS.modelNone },
+                      ...modelOptions
+                        .filter((m) => !m.cantOpen)
+                        .map((m) => ({ value: m.ref, label: visiblePath(m.friendlyName || m.label) })),
+                    ]}
+                    onChange={(v) => void handleModelChange(v === "__none__" ? "" : v)}
+                  />
                 </section>
 
                 {/* Tools for new chats */}

@@ -6,6 +6,9 @@ import type { ErrorInfo, SkillList } from "../lib/types";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visibleLines, visiblePath } from "./FolderChip";
+import { CheckboxField } from "./ui/CheckboxField";
+import { SwitchField } from "./ui/SwitchField";
+import { Tip } from "./ui/Tip";
 
 const TEMPLATE = (name: string) => `---
 name: ${name}
@@ -127,12 +130,6 @@ export function SkillsSettings() {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-lg font-medium">Skills</h2>
-      <p className="text-sm text-fg-muted">
-        A skill is a folder with a SKILL.md: instructions the model loads when a task needs them. Only the name and
-        description of enabled skills are in every prompt. Scripts in a skill run only through the terminal tool, with
-        its approval cards.
-      </p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <div className="flex flex-wrap gap-2">
         <button
@@ -181,30 +178,29 @@ export function SkillsSettings() {
           onError={setError}
         />
       )}
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={list?.sharedEnabled ?? false}
-          onChange={(e) => act(() => ipc.setSharedSkills(e.target.checked))}
-        />
-        <span>
-          Also use skills from <bdi dir="ltr">{visiblePath(list?.sharedPath ?? "~/.agents/skills")}</bdi> (shared with
-          other agent apps; read-only here)
-        </span>
-      </label>
+      <SwitchField
+        label={
+          <>
+            Also use skills from <bdi dir="ltr">{visiblePath(list?.sharedPath ?? "~/.agents/skills")}</bdi> (shared with
+            other agent apps; read-only here)
+          </>
+        }
+        checked={list?.sharedEnabled ?? false}
+        onChange={(checked) => act(() => ipc.setSharedSkills(checked))}
+      />
       <ul className="space-y-2">
         {list?.skills.length === 0 && <li className="text-sm text-fg-muted">No skills yet.</li>}
         {list?.skills.map((s) => (
           <li key={s.name} className="rounded-lg border border-border p-3 text-sm">
             <div className="flex items-start gap-2">
-              <input
-                type="checkbox"
-                className="mt-1"
-                aria-label={`Enable ${s.name}`}
-                checked={s.enabled}
-                onChange={(e) => act(() => ipc.setSkillEnabled(s.name, e.target.checked))}
-              />
+              <div className="mt-0.5">
+                <CheckboxField
+                  label={`Enable ${s.name}`}
+                  hideLabel
+                  checked={s.enabled}
+                  onChange={(checked) => act(() => ipc.setSkillEnabled(s.name, checked))}
+                />
+              </div>
               <div className="min-w-0 flex-1">
                 <div className="font-medium">
                   {s.name}
@@ -225,17 +221,20 @@ export function SkillsSettings() {
               </div>
               {!s.shared && (
                 <>
-                  <button type="button" title="Edit" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s.name)}>
-                    <Pencil size={14} aria-hidden />
-                  </button>
-                  <button
-                    type="button"
-                    title="Delete"
-                    aria-label={`Delete ${s.name}`}
-                    onClick={() => void remove(s.name)}
-                  >
-                    <Trash2 size={14} aria-hidden />
-                  </button>
+                  <Tip content="Edit">
+                    <button type="button" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s.name)}>
+                      <Pencil size={14} aria-hidden />
+                    </button>
+                  </Tip>
+                  <Tip content="Delete">
+                    <button
+                      type="button"
+                      aria-label={`Delete ${s.name}`}
+                      onClick={() => void remove(s.name)}
+                    >
+                      <Trash2 size={14} aria-hidden />
+                    </button>
+                  </Tip>
                 </>
               )}
             </div>

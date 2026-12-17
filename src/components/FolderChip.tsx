@@ -17,6 +17,7 @@ import { useChatMode, type ApprovalModeName } from "../lib/approvalMode";
 import { COMPOSER_ACTION_WORDS, PROJECT_WORDS } from "../lib/words";
 import { MODE_LOOK } from "./AllowAllButton";
 import { HEADER_CONTROL, HEADER_CONTROL_BOX } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 import { toErrorInfo, useApp } from "../store/app";
 import { openToolsPanel as openHeaderToolsPanel } from "../store/header";
 
@@ -260,23 +261,23 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
         if (open) void reload().catch((e) => showError(toErrorInfo(e)));
       }}
     >
-      <DropdownMenu.Trigger asChild>
-        <button
-          ref={trigger}
-          type="button"
-          aria-label={text ? `Folders for this chat: ${text}` : "Folders for this chat"}
-          title={title}
-          data-folder-chip
-          // [0.3.0 C4] The header's quiet ghost button; in Full access, the header's same box in
-          // the danger colour (`HEADER_CONTROL_BOX`: no quiet colour under it to fight the danger's).
-          className={`${full ? `${HEADER_CONTROL_BOX} ${MODE_LOOK.fullAccess.button}` : HEADER_CONTROL} px-2`}
-        >
-          <Icon size={15} className="shrink-0" aria-hidden />
-          {/* [0.0.6 header-layout] "Whole computer" and "No folder · Choose" show in words at
-              every width (the header moves its buttons to a second row to keep room for them).
-              Below @2xl (a header under 42rem: a window under about 950 pixels with the sidebar
-              open) only " more" waits, after the folder's name and the count. The accessible
-              name and the title always hold all of it. */}
+      <Tip content={title}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            ref={trigger}
+            type="button"
+            aria-label={text ? `Folders for this chat: ${text}` : "Folders for this chat"}
+            data-folder-chip
+            // [0.3.0 C4] The header's quiet ghost button; in Full access, the header's same box in
+            // the danger colour (`HEADER_CONTROL_BOX`: no quiet colour under it to fight the danger's).
+            className={`${full ? `${HEADER_CONTROL_BOX} ${MODE_LOOK.fullAccess.button}` : HEADER_CONTROL} px-2`}
+          >
+            <Icon size={15} className="shrink-0" aria-hidden />
+            {/* [0.0.6 header-layout] "Whole computer" and "No folder · Choose" show in words at
+                every width (the header moves its buttons to a second row to keep room for them).
+                Below @2xl (a header under 42rem: a window under about 950 pixels with the sidebar
+                open) only " more" waits, after the folder's name and the count. The accessible
+                name and the title always hold all of it. */}
           {full ? (
             <span>{WHOLE_COMPUTER}</span>
           ) : working ? (
@@ -305,6 +306,7 @@ export function FolderChip(props: { chatId: number; workingFolder: string | null
           )}
         </button>
       </DropdownMenu.Trigger>
+      </Tip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           align="end"

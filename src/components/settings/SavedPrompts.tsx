@@ -32,8 +32,22 @@ export function SavedPrompts() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let alive = true;
+    ipc
+      .listSavedPrompts()
+      .then((list) => {
+        if (alive) setPrompts(list);
+      })
+      .catch((err: unknown) => {
+        if (alive) setError(toErrorInfo(err));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   async function handleDelete(prompt: SavedPrompt) {
     setError(null);
@@ -106,7 +120,7 @@ export function SavedPrompts() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-medium text-fg">{prompt.name}</span>
                     {persona && (
-                      <span className="rounded-full border border-border bg-bg-subtle px-2 py-0.5 text-[0.6875rem] text-fg-muted">
+                      <span className="rounded-full border border-border bg-bg-subtle px-2 py-0.5 text-xs text-fg-muted">
                         {SAVED_PROMPT_WORDS.startsNewChat}
                       </span>
                     )}

@@ -9,6 +9,7 @@ import { CHAT_COLUMN } from "./chatStyles";
 import { visiblePath } from "./FolderChip";
 import { localModelName } from "../lib/modelName";
 import type { ModelOption, RuntimeStatus } from "../lib/types";
+import { Tip } from "./ui/Tip";
 
 /** [0.4.0 A3] The name a model goes by here, as the header and the reply byline name it: its
  *  catalog name when the model list gives one (B5), else its file's name, made visible. */
@@ -190,31 +191,33 @@ export function ModelGate(props: { modelRef: string | null; cantOpen: boolean; s
           <span className="shrink-0 whitespace-pre">{usesAfter}</span>
         </p>
         <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            className={`${PRIMARY_BUTTON} shrink-0`}
-            title={keep ? g.loadHint(name) : g.loadHintFree(name)}
-            onClick={() => {
-              setPressed({ chatId: activeChatId, modelRef });
-              void pickModel(modelRef);
-            }}
-          >
-            {g.loadIt}
-          </button>
-          {keep && (
+          <Tip content={keep ? g.loadHint(name) : g.loadHintFree(name)}>
             <button
               type="button"
-              className={`${LINK_BUTTON} min-w-0 max-w-64`}
-              aria-label={g.useInstead(keepName)}
-              title={g.continueHint(keepName)}
-              onClick={() => void pickModel(`local:${keep}`)}
+              className={`${PRIMARY_BUTTON} shrink-0`}
+              onClick={() => {
+                setPressed({ chatId: activeChatId, modelRef });
+                void pickModel(modelRef);
+              }}
             >
-              <span className="flex min-w-0 items-baseline">
-                <span className="shrink-0 whitespace-pre">{insteadBefore}</span>
-                <CutName mark="gate-other" full={keepName} shown={keepCut} title={null} />
-                <span className="shrink-0 whitespace-pre">{insteadAfter}</span>
-              </span>
+              {g.loadIt}
             </button>
+          </Tip>
+          {keep && (
+            <Tip content={g.continueHint(keepName)}>
+              <button
+                type="button"
+                className={`${LINK_BUTTON} min-w-0 max-w-64`}
+                aria-label={g.useInstead(keepName)}
+                onClick={() => void pickModel(`local:${keep}`)}
+              >
+                <span className="flex min-w-0 items-baseline">
+                  <span className="shrink-0 whitespace-pre">{insteadBefore}</span>
+                  <CutName mark="gate-other" full={keepName} shown={keepCut} title={null} />
+                  <span className="shrink-0 whitespace-pre">{insteadAfter}</span>
+                </span>
+              </button>
+            </Tip>
           )}
         </div>
       </div>

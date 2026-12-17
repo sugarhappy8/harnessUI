@@ -212,7 +212,7 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     expect(within(header).getByRole("button", { name: "Model ready" })).toBeTruthy();
     expect(within(header).getByRole("button", { name: "Approval mode: Ask first" })).toBeTruthy();
     expect(within(header).getByRole("button", { name: "More for this chat" })).toBeTruthy();
-    expect(within(header).queryByTitle("Tools for this chat")).toBeNull();
+    expect(header.querySelector("[data-tools-button]")).toBeNull();
     expect(header.querySelector("[data-folder-chip]")).toBeNull();
     expect(within(header).queryByRole("button", { name: "System prompt" })).toBeNull();
     expect(within(header).queryByRole("button", { name: "Panel" })).toBeNull();
@@ -345,7 +345,7 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     measure.setWidth(1000);
     await renderChat();
     const header = document.querySelector("header[data-chat-header]") as HTMLElement;
-    expect(within(header).getByTitle("Tools for this chat")).toBeTruthy();
+    expect(header.querySelector("[data-tools-button]")).toBeTruthy();
     expect(within(header).getByRole("button", { name: "More for this chat" })).toBeTruthy();
     expect(header.querySelector("[data-header-status]")).toBeNull();
     expect(within(header).queryByRole("button", { name: "System prompt" })).toBeNull();
@@ -385,7 +385,7 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     const header = document.querySelector("header[data-chat-header]") as HTMLElement;
     const controls = header.querySelector("[data-header-controls]") as HTMLElement;
     const buttons = [...controls.querySelectorAll("button")];
-    expect(buttons.map((b) => b.getAttribute("data-folder-chip") !== null ? "folder" : b.getAttribute("title") === "Tools for this chat" ? "tools" : b.getAttribute("data-header-more") !== null ? "more" : b.getAttribute("aria-label"))).toEqual([
+    expect(buttons.map((b) => b.getAttribute("data-folder-chip") !== null ? "folder" : b.hasAttribute("data-tools-button") ? "tools" : b.getAttribute("data-header-more") !== null ? "more" : b.getAttribute("aria-label"))).toEqual([
       "folder",
       "Thinking: Model's setting",
       "Ask first",
@@ -395,7 +395,7 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     expect(within(header).queryByRole("button", { name: "System prompt" })).toBeNull();
     expect(within(header).queryByRole("button", { name: "Panel" })).toBeNull();
     const status = header.querySelector("[data-model-status]") as HTMLElement;
-    expect(status.querySelector("[title^='How much it can remember']")).toBeTruthy();
+    expect(status.querySelector("[data-context-meter]")).toBeTruthy();
     expect(within(status).queryByRole("button", { name: /Thinking/ })).toBeNull();
   });
 

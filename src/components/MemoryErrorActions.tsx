@@ -4,6 +4,7 @@ import { CHAT_WORDS } from "../lib/words";
 import { LINK_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { openToolsPanel } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
+import { Tip } from "./ui/Tip";
 
 /** Errors about the chat no longer fitting the model's memory (and what the buttons under them
  *  do): Model settings (a local model's) can help with each. */
@@ -57,16 +58,17 @@ export function MemoryErrorActions(props: {
     // the row is pulled back by it, so the first link's words line up with the lines above.
     <div className={"flex flex-wrap items-center gap-2" + (offersSummary ? "" : " -ml-2")} data-memory-actions>
       {offersSummary && (
-        <button
-          type="button"
-          title={w.summariseHint}
-          disabled={carrying !== null}
-          aria-busy={summarising}
-          onClick={() => void continueInNewChat(chatId)}
-          className={main ? PRIMARY_BUTTON : SECONDARY_BUTTON}
-        >
-          {summarising ? w.summarising : w.summarise}
-        </button>
+        <Tip content={w.summariseHint}>
+          <button
+            type="button"
+            disabled={carrying !== null}
+            aria-busy={summarising}
+            onClick={() => void continueInNewChat(chatId)}
+            className={main ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+          >
+            {summarising ? w.summarising : w.summarise}
+          </button>
+        </Tip>
       )}
       {tooLong && (
         <button

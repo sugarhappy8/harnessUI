@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Checkbox } from "radix-ui";
 import { Check } from "lucide-react";
 import { FOCUS_RING } from "./styles";
@@ -13,29 +13,30 @@ const BOX = {
 /** A tick box with its label. `hideLabel` keeps the label for a screen reader only (a grid
  *  tile's box, named for its picture); `tone` draws the box over a picture. */
 export function CheckboxField(props: {
-  label: string;
+  label: ReactNode;
   checked: boolean;
   onChange(v: boolean): void;
   disabled?: boolean;
   hideLabel?: boolean;
   tone?: keyof typeof BOX;
+  alignTop?: boolean;
 }) {
   const id = useId();
   const overlay = props.tone === "overlay";
   return (
-    <div className="flex items-center gap-2 has-disabled:opacity-60">
+    <div className={`flex ${props.alignTop ? "items-start" : "items-center"} gap-2 has-disabled:opacity-60`}>
       <Checkbox.Root
         id={id}
         checked={props.checked}
         disabled={props.disabled}
         onCheckedChange={(v) => props.onChange(v === true)}
-        className={`flex shrink-0 items-center justify-center ${BOX[props.tone ?? "form"]} data-[state=checked]:border-accent data-[state=checked]:bg-accent ${FOCUS_RING}`}
+        className={`flex shrink-0 items-center justify-center ${props.alignTop ? "mt-0.5" : ""} ${BOX[props.tone ?? "form"]} data-[state=checked]:border-accent data-[state=checked]:bg-accent ${FOCUS_RING}`}
       >
         <Checkbox.Indicator>
           <Check className={`${overlay ? "size-4" : "size-3"} text-accent-fg`} strokeWidth={3} aria-hidden />
         </Checkbox.Indicator>
       </Checkbox.Root>
-      <label htmlFor={id} className={props.hideLabel ? "sr-only" : "text-sm"}>
+      <label htmlFor={id} className={props.hideLabel ? "sr-only" : "min-w-0 flex-1 text-sm"}>
         {props.label}
       </label>
     </div>

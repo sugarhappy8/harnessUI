@@ -176,7 +176,8 @@ describe("ConfirmRun", () => {
       expect.arrayContaining(["min-h-0", "overflow-y-auto"]),
     );
     const tick = screen.getByRole("checkbox", { name: "Don't ask again for videos under $1.00" });
-    expect(classes(tick.closest("label")!)).toContain("shrink-0");
+    expect(tick.tagName).not.toBe("INPUT");
+    expect(classes(tick.parentElement!.parentElement!)).toContain("shrink-0");
     expect(classes(screen.getByRole("button", { name: "Cancel" }).parentElement!)).toContain("shrink-0");
   });
 

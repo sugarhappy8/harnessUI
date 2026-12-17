@@ -114,7 +114,7 @@ describe("MicButton", () => {
     render(<Box onSend={onSend} />);
     const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
     const mic = screen.getByRole("button", { name: DICTATE.button.name });
-    expect(mic.title).toContain("Shift Space");
+    expect(mic.getAttribute("data-tip")).toContain("Shift Space");
     await waitFor(() => expect(mic.getAttribute("data-dictate-ready")).toBe("true"));
     box.focus();
     box.setSelectionRange(5, 5);
@@ -132,13 +132,13 @@ describe("MicButton", () => {
   // [0.5.0 B20.3] The button asks the app's one Mac check, not a copy of its own.
   it("names the keys with ⌘ on a Mac and Ctrl elsewhere", () => {
     render(<Box />);
-    expect(screen.getByRole("button", { name: DICTATE.button.name }).title).toBe(
+    expect(screen.getByRole("button", { name: DICTATE.button.name }).getAttribute("data-tip")).toBe(
       `${DICTATE.button.speak} (Hold Ctrl Shift Space to speak)`,
     );
     cleanup();
     platform.mac = true;
     render(<Box />);
-    expect(screen.getByRole("button", { name: DICTATE.button.name }).title).toBe(
+    expect(screen.getByRole("button", { name: DICTATE.button.name }).getAttribute("data-tip")).toBe(
       `${DICTATE.button.speak} (Hold ⌘ Shift Space to speak)`,
     );
   });
@@ -152,7 +152,7 @@ describe("MicButton", () => {
       useDictate.setState({ phase, where: phase === "idle" ? null : "chat" });
       const r = render(<Box />);
       const btn = screen.getByRole("button", { name: expectedName });
-      expect(btn.title).toBe(expectedTitle);
+      expect(btn.getAttribute("data-tip")).toBe(expectedTitle);
       const tokens = btn.className.split(/\s+/);
       expect(tokens).toContain("w-8");
       expect(tokens).toContain("@min-[44rem]/box:w-auto");

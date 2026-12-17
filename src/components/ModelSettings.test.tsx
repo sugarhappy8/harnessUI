@@ -153,17 +153,41 @@ async function openPanel(info: ModelLoadInfo, onClose = vi.fn()) {
   return onClose;
 }
 
-function select(label: string): HTMLSelectElement {
-  return screen.getByLabelText(label) as HTMLSelectElement;
+function select(label: string): HTMLButtonElement {
+  return screen.getByRole("combobox", { name: label }) as HTMLButtonElement;
+}
+
+function selectedValue(label: string): string {
+  return select(label).getAttribute("data-value") ?? "";
 }
 
 function optionTexts(label: string): string[] {
-  return [...select(label).options].map((o) => o.textContent ?? "");
+  const box = select(label);
+  fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const labels = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+  fireEvent.keyDown(box, { key: "Escape" });
+  return labels;
+}
+
+function optionItems(label: string): { value: string; text: string; disabled: boolean }[] {
+  const box = select(label);
+  fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const list = screen.getAllByRole("option").map((o) => ({
+    value: o.getAttribute("data-value") ?? "",
+    text: o.textContent ?? "",
+    disabled: o.hasAttribute("data-disabled") || o.getAttribute("aria-disabled") === "true",
+  }));
+  fireEvent.keyDown(box, { key: "Escape" });
+  return list;
 }
 
 async function choose(label: string, value: string) {
+  const box = select(label);
+  fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  const opt = document.querySelector(`[role="option"][data-value="${value}"]`);
+  if (!opt) throw new Error(`Option ${value} not found for ${label}`);
   await act(async () => {
-    fireEvent.change(select(label), { target: { value } });
+    fireEvent.click(opt);
   });
 }
 
@@ -189,7 +213,7 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     await openPanel(sample());
     expect(screen.getByText("Settings for this model")).toBeTruthy();
     expect(screen.getByText("model.gguf")).toBeTruthy();
-    expect(select("How much it can remember").value).toBe("default");
+    expect(selectedValue("How much it can remember")).toBe("default");
     expect(optionTexts("How much it can remember")).toEqual([
       "Same as default (8,192 tokens, about 6,000 words)",
       "Automatic: 24,576 tokens, about 18,000 words · Fits",
@@ -222,7 +246,7 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     expect(text).toContain("Longer thinking can give better answers but takes more time.");
     expect(text).toContain("The most this model can remember is 40,960 tokens, about 30,000 words.");
     // One graphics card: no "Which graphics card", and never a device id on screen.
-    expect(screen.queryByLabelText("Which graphics card")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Which graphics card" })).toBeNull();
     expect(text).not.toMatch(/Vulkan0|vulkan/);
     // Not loaded: it offers to load with these settings, and Save waits for a change.
     expect(screen.getByRole("button", { name: "Load with these settings" })).toBeTruthy();
@@ -247,9 +271,9 @@ describe("ModelSettings: one model's load settings in plain words", () => {
   it("shows Faster replies after Keep the model in memory and saves On", async () => {
     await openPanel(sample());
     // The row follows Keep the model in memory directly: no other choice between them.
-    const rows = [...document.querySelectorAll("select")];
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="combobox"]')];
     expect(rows.indexOf(select("Faster replies"))).toBe(rows.indexOf(select("Keep the model in memory")) + 1);
-    expect(select("Faster replies").value).toBe("default");
+    expect(selectedValue("Faster replies")).toBe("default");
     expect(select("Faster replies").id).toBe("model-faster-replies");
     // Nothing is changed by looking: Save waits for a change.
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
@@ -257,7 +281,7 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     await click("Save");
     expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf", { ...DEFAULTS, fasterReplies: "on" });
     expect(screen.getByRole("status").textContent).toContain("Saved.");
-    expect(select("Faster replies").value).toBe("on");
+    expect(selectedValue("Faster replies")).toBe("on");
     // Same as default again is saved as such, and Off is a choice of its own.
     await choose("Faster replies", "off");
     await click("Save");
@@ -289,10 +313,10 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     expect(screen.getByRole("status").textContent).toBe("Saving…");
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Load with these settings" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((select("Save memory") as HTMLSelectElement).disabled).toBe(true);
+    expect(select("Save memory").disabled).toBe(true);
     await act(async () => finish(sample()));
     expect(screen.getByRole("status").textContent).toContain("Saved.");
-    expect((select("Save memory") as HTMLSelectElement).disabled).toBe(false);
+    expect(select("Save memory").disabled).toBe(false);
 
     let reset: (info: ModelLoadInfo) => void = () => undefined;
     ipcMock.resetModelLoadSettings.mockImplementation((path) => new Promise((resolve) => (reset = () => resolve(sample(path)))));
@@ -353,7 +377,7 @@ describe("ModelSettings: one model's load settings in plain words", () => {
       });
       const apply = screen.getByRole("button", { name: "Apply and restart" }) as HTMLButtonElement;
       expect(apply.disabled).toBe(true);
-      expect(apply.title).toBe("This change needs no restart. Save keeps it.");
+      expect(apply.getAttribute("data-tip")).toBe("This change needs no restart. Save keeps it.");
       await click("Save");
       expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf", { ...DEFAULTS, thinkingLimit: "short" });
       expect(screen.getByRole("status").textContent).toBe("Saved. They are used from the next reply.");
@@ -438,12 +462,12 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     const info = sample();
     info.overrides = { ...DEFAULTS, context: { fixed: 4096 }, gpu: "fit" };
     await openPanel(info);
-    expect(select("How much it can remember").value).toBe("fixed:4096");
-    expect(select("Use the graphics card").value).toBe("fit");
+    expect(selectedValue("How much it can remember")).toBe("fixed:4096");
+    expect(selectedValue("Use the graphics card")).toBe("fit");
     await click("Reset to defaults");
     expect(ipcMock.resetModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf");
-    expect(select("How much it can remember").value).toBe("default");
-    expect(select("Use the graphics card").value).toBe("default");
+    expect(selectedValue("How much it can remember")).toBe("default");
+    expect(selectedValue("Use the graphics card")).toBe("default");
   });
 
   it("Load with these settings saves, makes it the chat's model and loads it with no settings", async () => {
@@ -760,21 +784,22 @@ describe("ModelSettings: Fine control and where the model goes (0.0.6 item 6)", 
     await openPanel(onCard());
     await openFine();
     await choose("Layers on the graphics card", "count");
-    const gpu = select("Use the graphics card");
-    expect(gpu.value).toBe("custom");
-    const custom = [...gpu.options].find((o) => o.value === "custom") as HTMLOptionElement;
-    expect(custom.textContent).toBe("Custom: 41 of 41 layers (set in Fine control)");
+    expect(selectedValue("Use the graphics card")).toBe("custom");
+    const custom = optionItems("Use the graphics card").find((o) => o.value === "custom")!;
+    expect(custom.text).toBe("Custom: 41 of 41 layers (set in Fine control)");
     expect(custom.disabled).toBe(true);
     expect(text()).toContain("Fine control sets where the model goes. Choose another option here to go back to it.");
     await act(async () => {
       fireEvent.change(screen.getByLabelText("Layers on the graphics card: how many"), { target: { value: "30" } });
     });
-    expect(custom.textContent).toBe("Custom: 30 of 41 layers (set in Fine control)");
+    expect(optionItems("Use the graphics card").find((o) => o.value === "custom")?.text).toBe(
+      "Custom: 30 of 41 layers (set in Fine control)",
+    );
 
     await choose("Use the graphics card", "all");
-    expect(select("Use the graphics card").value).toBe("all");
-    expect(select("Layers on the graphics card").value).toBe("auto");
-    expect([...select("Use the graphics card").options].some((o) => o.value === "custom")).toBe(false);
+    expect(selectedValue("Use the graphics card")).toBe("all");
+    expect(selectedValue("Layers on the graphics card")).toBe("auto");
+    expect(optionItems("Use the graphics card").some((o) => o.value === "custom")).toBe(false);
     await click("Save");
     // Fine control all Automatic is not sent at all.
     expect(ipcMock.setModelLoadSettings).toHaveBeenLastCalledWith("/models/model.gguf", { ...DEFAULTS, gpu: "all" });
@@ -784,11 +809,11 @@ describe("ModelSettings: Fine control and where the model goes (0.0.6 item 6)", 
     await openPanel({ ...onCard(), fineFacts: fineFacts({ expertLayers: 40 }) });
     await openFine();
     await choose("Expert parts on the processor", "all");
-    expect(select("Use the graphics card").value).toBe("custom");
+    expect(selectedValue("Use the graphics card")).toBe("custom");
     expect(optionTexts("Use the graphics card")).toContain("Custom: expert parts on the processor (set in Fine control)");
     await choose("Use the graphics card", "default");
-    expect(select("Use the graphics card").value).toBe("default");
-    expect(select("Expert parts on the processor").value).toBe("auto");
+    expect(selectedValue("Use the graphics card")).toBe("default");
+    expect(selectedValue("Expert parts on the processor")).toBe("auto");
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -798,8 +823,8 @@ describe("ModelSettings: Fine control and where the model goes (0.0.6 item 6)", 
     info.overrides = { ...DEFAULTS, fine: { layers: { count: 20 }, experts: "auto", kv: "auto", threads: "auto", fastAttention: "auto", leaveFree: "auto" } };
     await openPanel(info);
     await openFine();
-    expect(select("Use the graphics card").value).toBe("default");
-    expect([...select("Use the graphics card").options].some((o) => o.value === "custom")).toBe(false);
+    expect(selectedValue("Use the graphics card")).toBe("default");
+    expect(optionItems("Use the graphics card").some((o) => o.value === "custom")).toBe(false);
     expect(select("Layers on the graphics card").disabled).toBe(true);
     expect(screen.getAllByText("Not used while Use the graphics card is Don't use it.").length).toBeGreaterThan(0);
   });
@@ -973,7 +998,7 @@ describe("ModelSettings: Fine control and where the model goes (0.0.6 item 6)", 
     await openPanel(old as ModelLoadInfo);
     expect(screen.queryByText("Where the model goes")).toBeNull();
     expect(fineSection()).toBeNull();
-    expect(select("How much it can remember").value).toBe("default");
+    expect(selectedValue("How much it can remember")).toBe("default");
   });
 });
 
@@ -1214,11 +1239,8 @@ describe("ModelSettings: Chat format (0.6.5 C23)", () => {
       chatFormats: ["chatml"],
     };
     await openPanel(info);
-    const select = screen.getByLabelText("Chat format") as HTMLSelectElement;
-    expect(select.tagName).toBe("SELECT");
-    const labels = Array.from(select.options).map((o) => o.text);
-    expect(labels).toEqual(["Automatic", "chatml"]);
-    expect(select.value).toBe("automatic");
+    expect(optionTexts("Chat format")).toEqual(["Automatic", "chatml"]);
+    expect(selectedValue("Chat format")).toBe("automatic");
     expect(document.body.textContent).toContain(
       "Only needed if a model's own template is broken. Changing it may stop tools from working.",
     );

@@ -127,7 +127,10 @@ export function LibraryFolderList(props: {
                         {LIBRARY_WORDS.ready(folder.ready)}
                       </span>
                     </div>
-                    <p className="truncate font-mono text-xs text-fg-muted" title={shownPath}>
+                    <p
+                      className="truncate font-mono text-xs text-fg-muted"
+                      title={shownPath} // title: shows the whole cut-off name
+                    >
                       <bdi dir="ltr">{cutMiddle(shownPath)}</bdi>
                     </p>
                     {folder.missing && (
@@ -285,8 +288,19 @@ export function LibrarySettings() {
   }, []);
 
   useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
+    let alive = true;
+    ipc
+      .libraryStatus()
+      .then((next) => {
+        if (alive) setStatus(next);
+      })
+      .catch((err: unknown) => {
+        if (alive) setError(toErrorInfo(err));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     return listenInEffect(() =>

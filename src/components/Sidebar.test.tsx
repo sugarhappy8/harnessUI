@@ -107,11 +107,11 @@ describe("the sidebar's model chip, in plain words", () => {
     useApp.setState({ modelOptions: [{ ref: "local:/models/a.gguf", label: "a.gguf", source: "local" as const, contextLength: null, friendlyName: "Fancy 4B" }] });
     show(status({}));
     const name = screen.getByText("Fancy 4B");
-    expect(name.closest("button")?.title).toBe("a.gguf · /models/a.gguf");
+    expect(name.closest("button")?.getAttribute("data-tip")).toBe("a.gguf · /models/a.gguf");
     cleanup();
     useApp.setState({ modelOptions: [] });
     show(status({}));
-    expect(screen.getByText("a.gguf").closest("button")?.title).toBe("/models/a.gguf");
+    expect(screen.getByText("a.gguf").closest("button")?.getAttribute("data-tip")).toBe("/models/a.gguf");
   });
 
   // A GGUF named with a right-to-left override reads reversed unless the name is escaped
@@ -121,7 +121,7 @@ describe("the sidebar's model chip, in plain words", () => {
     const name = screen.getByText("X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
     expect(name.tagName).toBe("BDI");
     expect(name.getAttribute("dir")).toBe("ltr");
-    expect(name.closest("button")?.title).toBe("/models/X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
+    expect(name.closest("button")?.getAttribute("data-tip")).toBe("/models/X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
     expect(new XMLSerializer().serializeToString(document.body)).not.toMatch(/[\u202E\u200B]/);
     cleanup();
     show(status({ state: "stopped", modelPath: null, modelName: null, unloadedPath: "/models/X-\u202Efuug.Q4_K_M.gguf" }));
@@ -233,18 +233,50 @@ describe("the Studio button", () => {
     render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
   }
 
-  it("lists Chat, Studio and Voice as tabs, and counts working runs on Studio", () => {
+  it("lists Chat, Studio and Voice as tabs, and counts working runs on Studio", async () => {
     useStudio.setState({ view: "chat", live: { r1: run({ status: "waiting", watching: true }) } });
     show();
     expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label") ?? t.textContent)).toEqual([
       "Chat",
-      "Studio (1 working)",
+      "Studio, 1 picture or video being made",
       "Voice",
     ]);
-    const studio = screen.getByRole("tab", { name: "Studio (1 working)" });
-    expect(studio.title).toBe("Studio (Ctrl+G)");
-    expect(within(studio).getByText("1")).toBeTruthy();
+    const studio = screen.getByRole("tab", { name: "Studio, 1 picture or video being made" });
+    expect(studio.title).toBe("");
+    const badge = within(studio).getByText("1");
+    expect(badge).toBeTruthy();
+    expect(badge.className).not.toContain("absolute");
+    await act(async () => {
+      studio.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Studio (Ctrl+G) · 1 picture or video being made");
   });
+
+  it("puts Studio's number inside the tab and says what is being made", async () => {
+    useStudio.setState({
+      view: "chat",
+      live: {
+        r1: run({ status: "running", watching: true }),
+        r2: run({ id: "r2", status: "waiting", watching: true }),
+      },
+    });
+    show();
+    const studio = screen.getByRole("tab", { name: "Studio, 2 pictures or videos being made" });
+    const badge = within(studio).getByText("2");
+    expect(badge.className).not.toContain("absolute");
+    expect(badge.className).toContain("text-xs");
+    await act(async () => {
+      studio.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Studio (Ctrl+G) · 2 pictures or videos being made");
+  });
+
+  it("counts pictures or videos being made", () => {
+    useStudio.setState({ view: "chat", live: { r1: run({ status: "running", watching: true }) } });
+    show();
+    expect(screen.getByRole("tab", { name: "Studio, 1 picture or video being made" })).toBeTruthy();
+  });
+
   it("says only its name when nothing works, and opens Studio", () => {
     useStudio.setState({ view: "chat", live: { r1: run({ status: "done" }) } });
     show();
@@ -596,7 +628,7 @@ describe("the Voice button", () => {
     show();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Chat", "Studio", "Voice"]);
     const voice = screen.getByRole("tab", { name: "Voice" });
-    expect(voice.title).toBe("Voice (Ctrl+J)");
+    expect(voice.getAttribute("data-tip")).toBe("Voice (Ctrl+J)");
     expect(voice.getAttribute("aria-selected")).toBe("false");
     fireEvent.click(voice);
     expect(useStudio.getState().view).toBe("voice");
@@ -915,18 +947,25 @@ describe("the sidebar's shortcut hints", () => {
     render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
   }
 
-  const hints = () => ({
-    models: screen.getByRole("button", { name: "Models" }).title,
-    settings: screen.getByRole("button", { name: "Settings" }).title,
-    newChat: screen.getByRole("button", { name: "New chat" }).title,
-    studio: screen.getByRole("tab", { name: "Studio" }).title,
-    voice: screen.getByRole("tab", { name: "Voice" }).title,
-    search: screen.getByRole("textbox").getAttribute("placeholder"),
-  });
+  const hints = async () => {
+    const studio = screen.getByRole("tab", { name: "Studio" });
+    await act(async () => {
+      studio.focus();
+    });
+    const studioTip = (await screen.findByRole("tooltip")).textContent ?? "";
+    return {
+      models: screen.getByRole("button", { name: "Models" }).getAttribute("data-tip"),
+      settings: screen.getByRole("button", { name: "Settings" }).getAttribute("data-tip"),
+      newChat: screen.getByRole("button", { name: "New chat" }).getAttribute("data-tip"),
+      studio: studioTip,
+      voice: screen.getByRole("tab", { name: "Voice" }).getAttribute("data-tip"),
+      search: screen.getByRole("textbox").getAttribute("placeholder"),
+    };
+  };
 
-  it("writes Ctrl on a Windows computer", () => {
+  it("writes Ctrl on a Windows computer", async () => {
     show();
-    expect(hints()).toEqual({
+    expect(await hints()).toEqual({
       models: "Models (Ctrl+M)",
       settings: "Settings (Ctrl+,)",
       newChat: "New chat (Ctrl+N)",
@@ -936,10 +975,10 @@ describe("the sidebar's shortcut hints", () => {
     });
   });
 
-  it("shows ⌘ in the tooltips on a Mac", () => {
+  it("shows ⌘ in the tooltips on a Mac", async () => {
     platform.mac = true;
     show();
-    expect(hints()).toEqual({
+    expect(await hints()).toEqual({
       models: "Models (⌘M)",
       settings: "Settings (⌘,)",
       newChat: "New chat (⌘N)",
@@ -948,8 +987,10 @@ describe("the sidebar's shortcut hints", () => {
       search: "Search chats (⌘K)",
     });
     // Nothing in the sidebar still says Ctrl.
-    for (const el of Array.from(document.querySelectorAll("[title], [placeholder]"))) {
-      expect(`${el.getAttribute("title") ?? ""}${el.getAttribute("placeholder") ?? ""}`).not.toContain("Ctrl");
+    for (const el of Array.from(document.querySelectorAll("[title], [data-tip], [placeholder]"))) {
+      expect(
+        `${el.getAttribute("title") ?? ""}${el.getAttribute("data-tip") ?? ""}${el.getAttribute("placeholder") ?? ""}`,
+      ).not.toContain("Ctrl");
     }
   });
 });

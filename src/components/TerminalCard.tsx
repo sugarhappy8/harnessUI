@@ -5,6 +5,7 @@ import { COMMAND_WORDS } from "../lib/words";
 import { CARD_BUTTON } from "./studio/styles";
 import type { ToolCallView } from "./ToolCallCard";
 import { calledTool } from "./CalledTool";
+import { Tip } from "./ui/Tip";
 
 /**
  * [0.4.0 A6] The button on a running terminal card. It ends that one command (and the
@@ -26,15 +27,16 @@ function KillButton(props: { callId: string }) {
       .catch(() => setStopping(false));
   };
   return (
-    <button
-      type="button"
-      className={CARD_BUTTON}
-      disabled={stopping || chatId === null}
-      title={COMMAND_WORDS.killTip}
-      onClick={onClick}
-    >
-      {stopping ? COMMAND_WORDS.stopping : COMMAND_WORDS.kill}
-    </button>
+    <Tip content={COMMAND_WORDS.killTip}>
+      <button
+        type="button"
+        className={CARD_BUTTON}
+        disabled={stopping || chatId === null}
+        onClick={onClick}
+      >
+        {stopping ? COMMAND_WORDS.stopping : COMMAND_WORDS.kill}
+      </button>
+    </Tip>
   );
 }
 

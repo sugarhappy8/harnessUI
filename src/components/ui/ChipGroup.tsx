@@ -4,12 +4,12 @@ import { FOCUS_RING } from "./styles";
 /** A row of chips of which one is pressed at a time. Pressing the pressed one keeps it.
  *  `size` "md" draws them at body size, for a page's main filter (Get models).
  *  `labelledBy` names them by a visible label on the page instead of by `label`. */
-export function ChipGroup<T extends string>(props: {
+export function ChipGroup<const T extends string>(props: {
   label: string;
   labelledBy?: string;
   value: T;
-  options: { value: T; label: string }[];
-  onChange(v: T): void;
+  options: readonly { value: T; label: string }[];
+  onChange(v: NoInfer<T>): void;
   size?: "sm" | "md";
 }) {
   return (

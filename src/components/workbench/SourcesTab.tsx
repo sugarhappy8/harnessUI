@@ -8,6 +8,7 @@ import { checkQuotes, type QuoteCheck } from "../sources/quotes";
 import { useSources } from "../sources/state";
 import type { Source } from "../sources/types";
 import { SECONDARY_BUTTON } from "../studio/styles";
+import { Tip } from "../ui/Tip";
 
 function when(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -155,9 +156,11 @@ function SourceCard(props: { chatId: number; source: Source; check: QuoteCheck; 
           </div>
           {s.contentSha256 && (
             <div className="flex gap-1.5">
-              <dt className="shrink-0" title="A fingerprint of the page's text when it was read. The same text always gives the same one.">
-                Text hash (SHA-256)
-              </dt>
+              <Tip content="A fingerprint of the page's text when it was read. The same text always gives the same one.">
+                <dt tabIndex={0} className="shrink-0 rounded-sm">
+                  Text hash (SHA-256)
+                </dt>
+              </Tip>
               <dd className="min-w-0 font-mono break-all text-fg">{s.contentSha256}</dd>
             </div>
           )}

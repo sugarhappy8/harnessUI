@@ -17,6 +17,7 @@ import { ReadAloudButton, ReadAloudNote } from "./ReadAloudButton";
 import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
+import { Tip } from "./ui/Tip";
 
 // How a message is drawn (0.3.0 Task C2), on the section's grey page with Studio's look. The
 // person's message is a bubble at the right, at most 80% of the column, with its pictures, files
@@ -90,16 +91,17 @@ function AttachedImage(props: { id: number; small?: boolean; studio?: OpenInStud
     <div className="relative flex max-w-full justify-end">
       {picture}
       {/* Over the picture, as a result's actions are in Studio. */}
-      <button
-        type="button"
-        aria-label={studio.label}
-        title={studio.label}
-        disabled={studio.busy}
-        onClick={() => studio.open(src)}
-        className={`absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-lg bg-black/55 text-white backdrop-blur-sm hover:bg-black/75 disabled:opacity-40 ${FOCUS_RING}`}
-      >
-        <Sparkles size={14} aria-hidden />
-      </button>
+      <Tip content={studio.label}>
+        <button
+          type="button"
+          aria-label={studio.label}
+          disabled={studio.busy}
+          onClick={() => studio.open(src)}
+          className={`absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-lg bg-black/55 text-white backdrop-blur-sm hover:bg-black/75 disabled:opacity-40 ${FOCUS_RING}`}
+        >
+          <Sparkles size={14} aria-hidden />
+        </button>
+      </Tip>
     </div>
   );
 }
@@ -372,20 +374,22 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             )}
             {(m.mentions ?? []).length > 0 && (
               <ul aria-label="Mentions" className="flex max-w-full flex-wrap justify-end gap-1.5">
-                {(m.mentions ?? []).map((mention) => (
-                  <li
-                    key={mention.attachmentId}
-                    className={`${ATTACHMENT_CHIP} font-mono`}
-                    title={
-                      mention.kind === "file"
-                        ? `${mention.path}${mention.truncated ? " (first part sent)" : ""}`
-                        : `${mention.kind}, lines ${mention.startLine}-${mention.endLine} of ${mention.path}`
-                    }
-                  >
-                    <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
-                    <span className="truncate">{mention.label}</span>
-                  </li>
-                ))}
+                {(m.mentions ?? []).map((mention) => {
+                  const mentionTitle =
+                    mention.kind === "file"
+                      ? `${mention.path}${mention.truncated ? " (first part sent)" : ""}`
+                      : `${mention.kind}, lines ${mention.startLine}-${mention.endLine} of ${mention.path}`;
+                  return (
+                    <li
+                      key={mention.attachmentId}
+                      className={`${ATTACHMENT_CHIP} font-mono`}
+                      title={mentionTitle} // title: shows the whole cut-off name
+                    >
+                      <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
+                      <span className="truncate">{mention.label}</span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {m.text && (
@@ -403,21 +407,22 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         <div className="mb-2.5 flex shrink-0 items-center gap-1">
           {!editing && (
             <div className={ACTIONS}>
-              <button
-                ref={editButton}
-                type="button"
-                aria-label="Edit and resend"
-                title="Edit and resend"
-                disabled={props.busy}
-                onClick={() => {
-                  setDraft(m.text);
-                  setKept([...images, ...documents.map((d) => d.id), ...mentions.map((x) => x.attachmentId)]);
-                  setEditing(true);
-                }}
-                className={ACTION}
-              >
-                <Pencil size={14} aria-hidden />
-              </button>
+              <Tip content="Edit and resend">
+                <button
+                  ref={editButton}
+                  type="button"
+                  aria-label="Edit and resend"
+                  disabled={props.busy}
+                  onClick={() => {
+                    setDraft(m.text);
+                    setKept([...images, ...documents.map((d) => d.id), ...mentions.map((x) => x.attachmentId)]);
+                    setEditing(true);
+                  }}
+                  className={ACTION}
+                >
+                  <Pencil size={14} aria-hidden />
+                </button>
+              </Tip>
               {/* [0.0.4 pinned] Pins this message's stored text for the chat. */}
               {m.text && <PinMessageButton messageId={m.id} />}
             </div>
@@ -484,15 +489,16 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         {m.status === "stopped" && <span>Stopped</span>}
         {m.tokensPerSecond !== null && m.status !== "streaming" && (
           // [0.4.0 A2] The speed is a tooltip on a small gauge, not a number under every reply.
-          <span
-            role="img"
-            tabIndex={0}
-            aria-label={TOOL_CARD.speedTip(m.tokensPerSecond)}
-            title={TOOL_CARD.speedTip(m.tokensPerSecond)}
-            className={`grid place-items-center rounded text-fg-muted ${FOCUS_RING}`}
-          >
-            <Gauge size={14} aria-hidden />
-          </span>
+          <Tip content={TOOL_CARD.speedTip(m.tokensPerSecond)}>
+            <span
+              role="img"
+              tabIndex={0}
+              aria-label={TOOL_CARD.speedTip(m.tokensPerSecond)}
+              className={`grid place-items-center rounded text-fg-muted ${FOCUS_RING}`}
+            >
+              <Gauge size={14} aria-hidden />
+            </span>
+          </Tip>
         )}
         {(m.text || canRegenerate) && (
           // The newest reply's buttons stay in sight: it is the one a person copies or asks for
@@ -509,7 +515,6 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               <button
                 type="button"
                 aria-label="Regenerate"
-                title="Regenerate"
                 onClick={() => props.onRegenerate(m.id)}
                 className={ACTION_LABELLED}
               >

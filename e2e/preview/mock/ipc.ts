@@ -1165,6 +1165,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return state.local.engine;
     case "studio_local_models":
       return { ...state.local, noticeAccepted: state.prefs.localNoticeAcceptedAt !== null };
+    case "this_computer":
+      return state.local.hardware;
     case "studio_local_search":
       await new Promise((r) => setTimeout(r, 150));
       if (real) return realFiles[`${REAL}search.json`];

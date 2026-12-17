@@ -8,6 +8,9 @@ import type { McpImportPreview, McpServerDto, ToolDto } from "../lib/types";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
+import { CheckboxField } from "./ui/CheckboxField";
+import { SwitchField } from "./ui/SwitchField";
+import { Tip } from "./ui/Tip";
 import type { ErrorInfo } from "../lib/types";
 
 /** What to install when a server's runtime is missing (section 15). */
@@ -45,14 +48,15 @@ function ToolRow(props: { tool: ToolDto; onChange: () => void; onError: (e: Erro
   return (
     <li className="rounded-md border border-border p-2">
       <div className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          className="mt-1"
-          aria-label={`Offer ${t.original} to the model`}
-          checked={t.available}
-          disabled={t.schemaError !== null}
-          onChange={(e) => void save(e.target.checked, t.allowAnyArgs, t.alwaysAsk)}
-        />
+        <div className="mt-0.5">
+          <CheckboxField
+            label={`Offer ${t.original} to the model`}
+            hideLabel
+            checked={t.available}
+            disabled={t.schemaError !== null}
+            onChange={(checked) => void save(checked, t.allowAnyArgs, t.alwaysAsk)}
+          />
+        </div>
         <div className="min-w-0 flex-1">
           <div className="font-mono text-xs">
             {t.original}
@@ -61,23 +65,17 @@ function ToolRow(props: { tool: ToolDto; onChange: () => void; onError: (e: Erro
           </div>
           <p className="text-xs whitespace-pre-wrap text-fg-muted">{t.description}</p>
           {t.schemaError && <p className="text-xs text-danger">Disabled: {t.schemaError}</p>}
-          <div className="mt-1 flex gap-4 text-xs">
-            <label className="flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={t.allowAnyArgs}
-                onChange={(e) => void save(t.available, e.target.checked, t.alwaysAsk)}
-              />
-              Allow any arguments when allowed for a chat
-            </label>
-            <label className="flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={t.alwaysAsk}
-                onChange={(e) => void save(t.available, t.allowAnyArgs, e.target.checked)}
-              />
-              Always ask
-            </label>
+          <div className="mt-1 flex flex-wrap gap-4 text-xs">
+            <CheckboxField
+              label={<span className="text-xs">Allow any arguments when allowed for a chat</span>}
+              checked={t.allowAnyArgs}
+              onChange={(checked) => void save(t.available, checked, t.alwaysAsk)}
+            />
+            <CheckboxField
+              label={<span className="text-xs">Always ask</span>}
+              checked={t.alwaysAsk}
+              onChange={(checked) => void save(t.available, t.allowAnyArgs, checked)}
+            />
           </div>
         </div>
         <span className="text-xs text-fg-muted">~{t.tokenEstimate} tokens</span>
@@ -114,7 +112,10 @@ function ServerRow(props: { server: McpServerDto; onChange: () => void; onError:
             {s.name} {s.builtin && <span className="text-xs font-normal text-fg-muted">built in</span>}
           </div>
           {/* The program and its arguments with hidden and right-to-left characters as codes. */}
-          <div className="truncate font-mono text-xs text-fg-muted" title={visiblePath(s.summary)}>
+          <div
+            className="truncate font-mono text-xs text-fg-muted"
+            title={visiblePath(s.summary)} // title: shows the whole cut-off name
+          >
             <bdi dir="ltr">{visiblePath(s.summary)}</bdi>
           </div>
         </div>
@@ -122,28 +123,28 @@ function ServerRow(props: { server: McpServerDto; onChange: () => void; onError:
         <span className="text-xs text-fg-muted">{s.toolCount} tools</span>
         {!s.builtin && (
           <>
-            <label className="flex items-center gap-1 text-xs">
-              <input
-                type="checkbox"
-                checked={s.enabled}
-                onChange={(e) => act(() => ipc.setMcpServerEnabled(s.name, e.target.checked))()}
-              />
-              On
-            </label>
-            <button type="button" title="Restart" aria-label="Restart" onClick={act(() => ipc.restartMcpServer(s.name))}>
-              <RotateCw size={14} aria-hidden />
-            </button>
-            <button
-              type="button"
-              title="Remove"
-              aria-label="Remove"
-              onClick={act(async () => {
+            <SwitchField
+              label="On"
+              checked={s.enabled}
+              onChange={(checked) => act(() => ipc.setMcpServerEnabled(s.name, checked))()}
+            />
+            <Tip content="Restart">
+              <button type="button" aria-label="Restart" onClick={act(() => ipc.restartMcpServer(s.name))}>
+                <RotateCw size={14} aria-hidden />
+              </button>
+            </Tip>
+            <Tip content="Remove">
+              <button
+                type="button"
+                aria-label="Remove"
+                onClick={act(async () => {
                 if (await confirmBox(`Remove ${s.name}? Its saved secrets are deleted from the keychain.`))
                   await ipc.removeMcpServer(s.name);
               })}
             >
               <Trash2 size={14} aria-hidden />
             </button>
+            </Tip>
           </>
         )}
       </div>
@@ -252,57 +253,55 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
           <ul className="space-y-1">
             {preview.map((p) => (
               <li key={p.name} className="rounded-md border border-border p-2 text-sm">
-                <label className="flex items-start gap-2">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    disabled={p.exists}
-                    checked={chosen.has(p.name)}
-                    onChange={(e) => {
-                      const next = new Set(chosen);
-                      if (e.target.checked) next.add(p.name);
-                      else next.delete(p.name);
-                      setChosen(next);
-                    }}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="font-medium">{p.name}</span>{" "}
-                    <span className="text-xs text-fg-muted">{p.kind}</span>
-                    {p.exists && <span className="ml-2 text-xs text-warning">a server with this name exists</span>}
-                    <bdi dir="ltr" className="block font-mono text-xs break-all text-fg-muted">
-                      {visiblePath(p.summary)}
-                    </bdi>
-                    {p.findings.length > 0 && (
-                      <span className="block text-xs text-warning">
-                        Looks like credentials: {p.findings.map((f) => f.what).join("; ")}
-                      </span>
-                    )}
-                    {(p.envKeys.length > 0 || p.headerKeys.length > 0) && (
-                      <span className="block text-xs text-fg-muted">
-                        Saved in the system keychain: {[...p.envKeys, ...p.headerKeys].join(", ")}
-                      </span>
-                    )}
-                  </span>
-                </label>
+                <CheckboxField
+                  alignTop
+                  disabled={p.exists}
+                  checked={chosen.has(p.name)}
+                  onChange={(checked) => {
+                    const next = new Set(chosen);
+                    if (checked) next.add(p.name);
+                    else next.delete(p.name);
+                    setChosen(next);
+                  }}
+                  label={
+                    <span className="block min-w-0">
+                      <span className="font-medium">{p.name}</span>{" "}
+                      <span className="text-xs text-fg-muted">{p.kind}</span>
+                      {p.exists && <span className="ml-2 text-xs text-warning">a server with this name exists</span>}
+                      <bdi dir="ltr" className="block font-mono text-xs break-all text-fg-muted">
+                        {visiblePath(p.summary)}
+                      </bdi>
+                      {p.findings.length > 0 && (
+                        <span className="block text-xs text-warning">
+                          Looks like credentials: {p.findings.map((f) => f.what).join("; ")}
+                        </span>
+                      )}
+                      {(p.envKeys.length > 0 || p.headerKeys.length > 0) && (
+                        <span className="block text-xs text-fg-muted">
+                          Saved in the system keychain: {[...p.envKeys, ...p.headerKeys].join(", ")}
+                        </span>
+                      )}
+                    </span>
+                  }
+                />
               </li>
             ))}
           </ul>
           {preview.some((p) => p.findings.length > 0) && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={moveCredentials} onChange={(e) => setMoveCredentials(e.target.checked)} />
-              Move the credentials found above to the system keychain (recommended)
-            </label>
+            <SwitchField
+              label="Move the credentials found above to the system keychain (recommended)"
+              checked={moveCredentials}
+              onChange={setMoveCredentials}
+            />
           )}
           <div className="flex items-start gap-2 rounded-md border border-warning/60 p-2 text-sm">
             <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden />
-            <label className="flex items-start gap-2">
-              <input type="checkbox" className="mt-1" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-              <span>
-                A local server runs as a program on this computer with your permissions: it can read and change your
-                files and use your network, whatever the model asks. A remote server receives what the model sends it.
-                Only add servers you trust.
-              </span>
-            </label>
+            <CheckboxField
+              alignTop
+              checked={ack}
+              onChange={setAck}
+              label="A local server runs as a program on this computer with your permissions: it can read and change your files and use your network, whatever the model asks. A remote server receives what the model sends it. Only add servers you trust."
+            />
           </div>
           <div className="flex gap-2">
             <button
@@ -386,9 +385,8 @@ export function McpSettings() {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-medium">MCP servers</h2>
-        {!adding && (
+      {!adding && (
+        <div className="flex justify-start">
           <button
             type="button"
             onClick={() => setAdding(true)}
@@ -396,8 +394,8 @@ export function McpSettings() {
           >
             <Plus size={14} aria-hidden /> Add servers
           </button>
-        )}
-      </div>
+        </div>
+      )}
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <RenamedNote />
       {adding && (

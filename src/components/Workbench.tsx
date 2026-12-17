@@ -10,6 +10,7 @@ import { PanelBoundary } from "./CrashNotice";
 import { ICON_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 import { usePanelCovers } from "../lib/usePanelCovers";
+import { Tip } from "./ui/Tip";
 
 /** The tabs, in order. Each tab is one file in `workbench/`, owned by its feature. */
 const TABS: {
@@ -106,15 +107,16 @@ export function Workbench() {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={close}
-          aria-label="Close the panel"
-          title="Close the panel"
-          className={ICON_BUTTON}
-        >
-          <X size={15} aria-hidden />
-        </button>
+        <Tip content="Close the panel">
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Close the panel"
+            className={ICON_BUTTON}
+          >
+            <X size={15} aria-hidden />
+          </button>
+        </Tip>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" aria-label={current.label}>
         {/* A tab that fails to draw shows a notice here; the tab list and Close stay, and

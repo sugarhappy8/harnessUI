@@ -2,7 +2,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode, 
 import { Dialog } from "radix-ui";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { ChevronLeft, ChevronRight, Cloud, Copy, Star, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Cloud, Copy, MoreHorizontal, Star, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
 import {
@@ -35,6 +35,7 @@ import {
 import { ErrorBanner } from "../ErrorBanner";
 import { PlaceMark } from "../PlaceMark";
 import { CheckboxField } from "../ui/CheckboxField";
+import { MenuButton, MenuItem } from "../ui/MenuButton";
 import { FOCUS_RING } from "../ui/styles";
 import { ExactCommand, ExactRequest } from "./AdvancedDrawer";
 import * as api from "./api";
@@ -46,22 +47,21 @@ import { LocalMark } from "./LocalMark";
 import { CARD_BUTTON } from "./styles";
 import type { Company, MediaModel, ModelChoice, Output, RequestPreview, Run, StudioEndpoint } from "./types";
 
-// Studio's viewer (0.1.0 Task B9; design Wireframe 4, local addendum): one result full size,
-// over the whole view, moved through among its run's results with the arrows (← and → too).
-// Beside it: the prompt; the model and where it ran (the company, and the one OpenRouter ran it
-// at when known, with the Cloud mark; for a local run "On this computer"); the size and seed;
-// every setting; the cost and the time it took (a local run's "Cost: free · took … · on
-// <device> · engine build <n>"); when it was made; the file; the model's notes and, for a local
-// run, the AI label in the file. The actions: Star, Again, Edit, Animate, Use as reference, Show
-// in folder, Delete (after the question that says what the audit log keeps), Reuse all and
-// Reuse without seed (which fill the prompt box and never start a run), Save as (the settings
-// file only when asked), Copy (a picture, as a PNG; Save as when the clipboard refuses), Send to
-// chat (a picture, into the chat's message box: Task B11) and the exact request or command.
-// Keys: ←/→, F, R, Shift R, A, S, C, Del, Space and Esc, which closes the viewer and never
-// cancels a run. A picture is shown with an `img` element only, so an SVG's scripts never run;
-// a video plays from a `blob:` URL (the CSP's `media-src blob:`; Task B12), and the first time
-// one without a thumbnail plays, the frame shown is kept as its poster (`capturePoster`). A
-// video over 256 MiB is not played here: the viewer says so, and Show in folder opens it.
+// Studio's viewer (0.1.0 Task B9; design Wireframe 4, local addendum; 0.5.0 B20.1): one result
+// full size, over the whole view, moved through among its run's results with the arrows (← and →
+// too). One action bar under the result holds Star, Again, Edit, Animate, Send to chat (pictures),
+// Save as (with its settings checkbox) and a More actions menu with Use as reference, Copy, Show
+// in folder, Same settings and seed, Same settings, new result (which fill the prompt box and
+// never start a run) and Delete (after the question that says what the audit log keeps). Beside
+// it: the prompt; the model and where it ran; the size and seed; every setting; the cost and the
+// time it took; when it was made; the model's notes and, for a local run, the AI label in the
+// file; and a closed-by-default Details fold with the file path, local engine build and exact
+// request or command. Keys: ←/→, F, R, Shift R, A, S, C, Del, Space and Esc, which closes the
+// viewer and never cancels a run. A picture is shown with an `img` element only, so an SVG's
+// scripts never run; a video plays from a `blob:` URL (the CSP's `media-src blob:`; Task B12),
+// and the first time one without a thumbnail plays, the frame shown is kept as its poster
+// (`capturePoster`). A video over 256 MiB is not played here: the viewer says so, and Show in
+// folder opens it.
 
 /** Why an action said something: what it did (where it saved the result), or why it could not. */
 type Said = { text: string; warn: boolean } | { savedTo: string } | { error: ErrorInfo };
@@ -271,6 +271,7 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
     null,
   );
   const [asking, setAsking] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [withSettings, setWithSettings] = useState(false);
   const [opened, setOpened] = useState(props.outputId);
@@ -511,7 +512,6 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
           STUDIO_PRICE.free,
           tookText,
           run.local?.device ? STUDIO_VIEWER.on(run.local.device) : null,
-          run.local?.engineBuild != null ? STUDIO_VIEWER.engineBuild(run.local.engineBuild) : null,
         ]
           .filter((p): p is string => p !== null)
           .join(STUDIO_CARD.joiner)
@@ -593,22 +593,63 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                     <button type="button" disabled={busy} onClick={() => putPicture("animate")} className={ACTION}>
                       {STUDIO_VIEWER.animate}
                     </button>
-                    <button type="button" disabled={busy} onClick={useAsReference} className={ACTION}>
-                      {STUDIO_VIEWER.useAsReference}
+                    <button type="button" disabled={busy} onClick={sendToChat} className={ACTION}>
+                      {STUDIO_CHAT_LINK.sendToChat}
                     </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => perform(() => api.studioShowInFolder(output.id))}
-                  className={ACTION}
-                >
-                  {STUDIO_VIEWER.showInFolder}
+                <button type="button" disabled={busy} onClick={saveAs} className={ACTION}>
+                  {STUDIO_VIEWER.saveAs}
                 </button>
-                <button type="button" disabled={busy} onClick={() => setAsking(true)} className={`${ACTION} text-danger`}>
-                  {STUDIO_VIEWER.delete}
-                </button>
+                <span className="px-1">
+                  <CheckboxField label={STUDIO_VIEWER.withSettings} checked={withSettings} onChange={setWithSettings} />
+                </span>
+                <div className="ml-auto">
+                  <MenuButton
+                    label={STUDIO_VIEWER.more}
+                    align="end"
+                    open={menuOpen}
+                    onOpenChange={setMenuOpen}
+                    className={`${ACTION} inline-flex items-center justify-center`}
+                    contentClassName="w-64"
+                    trigger={<MoreHorizontal size={16} aria-hidden />}
+                  >
+                    {picture && (
+                      <>
+                        <MenuItem disabled={busy} onSelect={useAsReference}>
+                          {STUDIO_VIEWER.useAsReference}
+                        </MenuItem>
+                        <MenuItem disabled={busy} onSelect={copy}>
+                          {STUDIO_VIEWER.copy}
+                        </MenuItem>
+                      </>
+                    )}
+                    <MenuItem disabled={busy} onSelect={() => perform(() => api.studioShowInFolder(output.id))}>
+                      {STUDIO_VIEWER.showInFolder}
+                    </MenuItem>
+                    <MenuItem onSelect={() => reuse(true)}>
+                      <span className="flex flex-col items-start text-left">
+                        <span>{STUDIO_VIEWER.reuseAll}</span>
+                        <span className="text-xs text-fg-muted">{STUDIO_VIEWER.reuseHint}</span>
+                      </span>
+                    </MenuItem>
+                    <MenuItem onSelect={() => reuse(false)}>
+                      <span className="flex flex-col items-start text-left">
+                        <span>{STUDIO_VIEWER.reuseWithoutSeed}</span>
+                        <span className="text-xs text-fg-muted">{STUDIO_VIEWER.reuseHint}</span>
+                      </span>
+                    </MenuItem>
+                    <MenuItem
+                      disabled={busy}
+                      onSelect={() => {
+                        setMenuOpen(false);
+                        setAsking(true);
+                      }}
+                    >
+                      <span className="text-danger">{STUDIO_VIEWER.delete}</span>
+                    </MenuItem>
+                  </MenuButton>
+                </div>
               </div>
             )}
           </section>
@@ -660,13 +701,6 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                   <Row label={STUDIO_VIEWER.size}>{sizeWords(run, output, model)}</Row>
                   {settings && <Row label={STUDIO_VIEWER.settings}>{settings}</Row>}
                   <Row label={STUDIO_VIEWER.made}>{madeWords(run.createdAt)}</Row>
-                  <Row label={STUDIO_VIEWER.file}>
-                    {/* Shown whole, so no tooltip; it breaks after a folder's slash before it
-                        breaks inside a name (critique h). */}
-                    <span className="font-mono text-xs [overflow-wrap:anywhere]">
-                      <PathBreaks path={output.path} />
-                    </span>
-                  </Row>
                 </dl>
                 {local ? (
                   <p>
@@ -688,32 +722,6 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                     ))}
                   </ul>
                 )}
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => reuse(true)} className={CARD_BUTTON}>
-                    {STUDIO_VIEWER.reuseAll}
-                  </button>
-                  <button type="button" onClick={() => reuse(false)} className={CARD_BUTTON}>
-                    {STUDIO_VIEWER.reuseWithoutSeed}
-                  </button>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex flex-wrap gap-2">
-                    {picture && (
-                      <button type="button" disabled={busy} onClick={sendToChat} className={CARD_BUTTON}>
-                        {STUDIO_CHAT_LINK.sendToChat}
-                      </button>
-                    )}
-                    <button type="button" disabled={busy} onClick={saveAs} className={CARD_BUTTON}>
-                      {STUDIO_VIEWER.saveAs}
-                    </button>
-                    {picture && (
-                      <button type="button" disabled={busy} onClick={copy} className={CARD_BUTTON}>
-                        {STUDIO_VIEWER.copy}
-                      </button>
-                    )}
-                  </div>
-                  <CheckboxField label={STUDIO_VIEWER.withSettings} checked={withSettings} onChange={setWithSettings} />
-                </div>
                 {offer && (
                   <div role="status" className="flex flex-col gap-1.5 rounded-lg border border-border bg-bg-subtle p-2.5">
                     <p>{offer.text}</p>
@@ -746,24 +754,51 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                       {said.text}
                     </p>
                   ))}
-                <div className="flex flex-col gap-2 border-t border-border pt-3">
-                  <button
-                    type="button"
-                    aria-expanded={shownPreview !== null}
-                    onClick={seeRequest}
-                    className="self-start rounded-lg border border-border px-2.5 py-1 text-xs hover:border-border-strong"
+                <details
+                  data-viewer-more-details
+                  className="group/details flex flex-col gap-2 border-t border-border pt-3"
+                >
+                  <summary
+                    className={`flex cursor-pointer list-none items-center gap-1.5 rounded-md text-xs font-medium text-fg-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}
                   >
-                    {local ? STUDIO_ADVANCED.seeCommand : STUDIO_ADVANCED.seeRequest}
-                  </button>
-                  {shownPreview &&
-                    ("error" in shownPreview ? (
-                      <ErrorBanner error={shownPreview.error} />
-                    ) : shownPreview.preview.method === "run" ? (
-                      <ExactCommand preview={shownPreview.preview} />
-                    ) : (
-                      <ExactRequest preview={shownPreview.preview} />
-                    ))}
-                </div>
+                    <ChevronRight
+                      size={13}
+                      aria-hidden
+                      className="shrink-0 transition-transform group-open/details:rotate-90"
+                    />
+                    {STUDIO_VIEWER.details}
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-2">
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+                      <Row label={STUDIO_VIEWER.file}>
+                        {/* Shown whole, so no tooltip; it breaks after a folder's slash before it
+                            breaks inside a name (critique h). */}
+                        <span className="font-mono text-xs [overflow-wrap:anywhere]">
+                          <PathBreaks path={output.path} />
+                        </span>
+                      </Row>
+                    </dl>
+                    {local && run.local?.engineBuild != null && (
+                      <p className="text-xs text-fg-muted">{STUDIO_VIEWER.engineBuild(run.local.engineBuild)}</p>
+                    )}
+                    <button
+                      type="button"
+                      aria-expanded={shownPreview !== null}
+                      onClick={seeRequest}
+                      className="self-start rounded-lg border border-border px-2.5 py-1 text-xs hover:border-border-strong"
+                    >
+                      {local ? STUDIO_ADVANCED.seeCommand : STUDIO_ADVANCED.seeRequest}
+                    </button>
+                    {shownPreview &&
+                      ("error" in shownPreview ? (
+                        <ErrorBanner error={shownPreview.error} />
+                      ) : shownPreview.preview.method === "run" ? (
+                        <ExactCommand preview={shownPreview.preview} />
+                      ) : (
+                        <ExactRequest preview={shownPreview.preview} />
+                      ))}
+                  </div>
+                </details>
               </>
             )}
           </aside>

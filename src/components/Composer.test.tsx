@@ -1024,7 +1024,7 @@ describe("audio files and the microphone (0.4.0 B2)", () => {
     setup();
     const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
     for (const ext of [".wav", ".mp3", ".flac", ".ogg"]) expect(input.accept.split(",")).toContain(ext);
-    expect(screen.getByRole("button", { name: "Add to this message" }).title).toBe("Add to this message");
+    expect(screen.getByRole("button", { name: "Add to this message" }).getAttribute("data-tip")).toBe("Add to this message");
     screen.getByRole("button", { name: "Dictate: speak instead of typing" });
   });
 

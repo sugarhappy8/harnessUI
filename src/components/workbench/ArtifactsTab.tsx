@@ -28,6 +28,7 @@ import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
 import { ProblemList } from "../artifacts/ProblemList";
 import { SelectionBar } from "../artifacts/SelectionBar";
 import { SourceEditor, type TextRange } from "../artifacts/SourceEditor";
+import { Tip } from "../ui/Tip";
 import { inApp, runIsolationCheck } from "../artifacts/startup";
 import { reportKey, useArtifacts, type ArtifactSelection } from "../artifacts/state";
 import { runsScripts, useFrame } from "../artifacts/useFrame";
@@ -390,27 +391,32 @@ export function ArtifactsTab(props: { chatId: number }) {
           <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
             {renaming === null ? (
               <>
-                <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={artifact.title}>
+                <h2
+                  className="min-w-0 flex-1 truncate text-sm font-semibold"
+                  title={artifact.title} // title: shows the whole cut-off name
+                >
                   {artifact.title}
                 </h2>
-                <button
-                  type="button"
-                  aria-label="Rename"
-                  title="Rename"
-                  className={ICON_BUTTON}
-                  onClick={() => setRenaming(artifact.title)}
-                >
-                  <Pencil size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Delete artifact"
-                  title="Delete"
-                  className={ICON_BUTTON}
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  <Trash2 size={14} aria-hidden />
-                </button>
+                <Tip content="Rename">
+                  <button
+                    type="button"
+                    aria-label="Rename"
+                    className={ICON_BUTTON}
+                    onClick={() => setRenaming(artifact.title)}
+                  >
+                    <Pencil size={14} aria-hidden />
+                  </button>
+                </Tip>
+                <Tip content="Delete">
+                  <button
+                    type="button"
+                    aria-label="Delete artifact"
+                    className={ICON_BUTTON}
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                  </button>
+                </Tip>
               </>
             ) : (
               <form
@@ -473,29 +479,31 @@ export function ArtifactsTab(props: { chatId: number }) {
             </div>
 
             <div className="flex items-center gap-0.5" aria-label="Versions">
-              <button
-                type="button"
-                aria-label="Older version"
-                title={dirty ? "Save or discard your changes first" : "Older version"}
-                disabled={!older || dirty}
-                className={ICON_BUTTON}
-                onClick={() => older && select(artifact.id, older.version)}
-              >
-                <ChevronLeft size={14} aria-hidden />
-              </button>
+              <Tip content={dirty ? "Save or discard your changes first" : "Older version"}>
+                <button
+                  type="button"
+                  aria-label="Older version"
+                  disabled={!older || dirty}
+                  className={ICON_BUTTON}
+                  onClick={() => older && select(artifact.id, older.version)}
+                >
+                  <ChevronLeft size={14} aria-hidden />
+                </button>
+              </Tip>
               <span className="tabular-nums whitespace-nowrap">
                 Version {shown.version} of {artifact.latestVersion}
               </span>
-              <button
-                type="button"
-                aria-label="Newer version"
-                title={dirty ? "Save or discard your changes first" : "Newer version"}
-                disabled={!newer || dirty}
-                className={ICON_BUTTON}
-                onClick={() => newer && select(artifact.id, newer.version)}
-              >
-                <ChevronRight size={14} aria-hidden />
-              </button>
+              <Tip content={dirty ? "Save or discard your changes first" : "Newer version"}>
+                <button
+                  type="button"
+                  aria-label="Newer version"
+                  disabled={!newer || dirty}
+                  className={ICON_BUTTON}
+                  onClick={() => newer && select(artifact.id, newer.version)}
+                >
+                  <ChevronRight size={14} aria-hidden />
+                </button>
+              </Tip>
             </div>
             {versionInfo && (
               <span className="min-w-0 truncate text-fg-muted">
@@ -521,15 +529,16 @@ export function ArtifactsTab(props: { chatId: number }) {
             )}
             <div className="flex-1" />
             {visibleKey && (
-              <button
-                type="button"
-                aria-label="Reload preview"
-                title="Load the preview again"
-                className={ICON_BUTTON}
-                onClick={() => setReload((n) => n + 1)}
-              >
-                <RefreshCw size={14} aria-hidden />
-              </button>
+              <Tip content="Load the preview again">
+                <button
+                  type="button"
+                  aria-label="Reload preview"
+                  className={ICON_BUTTON}
+                  onClick={() => setReload((n) => n + 1)}
+                >
+                  <RefreshCw size={14} aria-hidden />
+                </button>
+              </Tip>
             )}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>

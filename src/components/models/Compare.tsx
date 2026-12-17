@@ -22,7 +22,7 @@ import {
   sizeAnswer,
   tagWords,
 } from "../../lib/abilities";
-import { backendWords, CANT_OPEN, FIT_WORDS, refusedFileWords, tokensWithWords } from "../../lib/words";
+import { backendWords, CANT_OPEN, COMPARE_WORDS, FIT_WORDS, refusedFileWords, tokensWithWords } from "../../lib/words";
 import {
   COMPARE_FULL,
   COMPARE_LIMIT,
@@ -37,8 +37,10 @@ import {
 import { toErrorInfo } from "../../store/app";
 import { FitBadge } from "../FitBadge";
 import { SafeLink } from "../Markdown";
+import { SelectField } from "../ui/SelectField";
 import { OPEN_TOKEN_SETTINGS, tokenAction } from "./gated";
 import { useFileChecks } from "./useFileChecks";
+import { Tip } from "../ui/Tip";
 
 // Models → Compare (0.0.6 item 4): up to four models side by side, each row a plain
 // question, each answer with where it comes from (D6): the publisher's model card (signed
@@ -334,7 +336,16 @@ function willItFit(f: CompareFacts): Answer | null {
   // Task RW3: the column's own file was not read (offline, a busy server, or its first bytes
   // name no kind): no verdict yet, as its row on the repository's page says.
   if (f.fileFacts?.fileUnread) {
-    return { node: <span title={CANT_OPEN.notChecked.title}>{CANT_OPEN.notChecked.short}</span>, source: null };
+    return {
+      node: (
+        <Tip content={CANT_OPEN.notChecked.title}>
+          <span tabIndex={0} className="rounded-sm">
+            {CANT_OPEN.notChecked.short}
+          </span>
+        </Tip>
+      ),
+      source: null,
+    };
   }
   return f.fit ? { node: <FitBadge fit={f.fit} />, source: fitSource(f.ctx) } : null;
 }
@@ -492,18 +503,18 @@ export function AddToComparison(props: {
       </button>
     );
   }
-  return (
+  const btn = (
     <button
       type="button"
       onClick={props.onAdd}
       disabled={props.full}
-      title={props.full ? COMPARE_FULL : undefined}
       className={SMALL_BUTTON}
       aria-label={named("Add to comparison")}
     >
       <Plus size={12} aria-hidden /> Add to comparison
     </button>
   );
+  return props.full ? <Tip content={COMPARE_FULL}>{btn}</Tip> : btn;
 }
 
 /** The Compare tab's label, with how many models are chosen. */
@@ -765,23 +776,21 @@ export function Compare(props: { onOpen?: (tab: "installed" | "browse") => void 
 
   return (
     <div className="space-y-4">
+      <p className="text-sm text-fg-muted">{COMPARE_WORDS.purpose(COMPARE_LIMIT)}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="compare-ctx" className="text-sm font-medium">
-          Compare at
-        </label>
-        <select
+        <SelectField
           id="compare-ctx"
-          value={shownCtx === null ? "" : String(shownCtx)}
-          onChange={(e) => chooseCtx(e.target.value === "" ? null : Number(e.target.value))}
-          className="rounded-md border border-border bg-bg px-2 py-1 text-sm"
-        >
-          <option value="">Same as your default{defaultCtx ? ` (${tokensWithWords(defaultCtx)})` : ""}</option>
-          {COMPARE_SIZES.map((n) => (
-            <option key={n} value={String(n)}>
-              {tokensWithWords(n)}
-            </option>
-          ))}
-        </select>
+          label="Compare at"
+          value={shownCtx === null ? "__default__" : String(shownCtx)}
+          options={[
+            {
+              value: "__default__",
+              label: `Same as your default${defaultCtx ? ` (${tokensWithWords(defaultCtx)})` : ""}`,
+            },
+            ...COMPARE_SIZES.map((n) => ({ value: String(n), label: tokensWithWords(n) })),
+          ]}
+          onChange={(v) => chooseCtx(v === "__default__" ? null : Number(v))}
+        />
         <p className="w-full text-xs text-fg-muted">
           How much of a chat each model should remember. “Will it fit on this computer?” is checked at this size.
         </p>
@@ -940,15 +949,16 @@ function ColumnHead(props: {
         <p className="min-w-0 flex-1 text-sm font-semibold break-words">
           <Outside text={title} />
         </p>
-        <button
-          type="button"
-          onClick={props.onRemove}
-          aria-label={`Remove ${shown(title)} from comparison`}
-          title="Remove from comparison"
-          className="rounded-md p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
-        >
-          <X size={14} aria-hidden />
-        </button>
+        <Tip content="Remove from comparison">
+          <button
+            type="button"
+            onClick={props.onRemove}
+            aria-label={`Remove ${shown(title)} from comparison`}
+            className="rounded-md p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
+          >
+            <X size={14} aria-hidden />
+          </button>
+        </Tip>
       </div>
       {fileLine && (
         <p className="text-xs text-fg-muted">

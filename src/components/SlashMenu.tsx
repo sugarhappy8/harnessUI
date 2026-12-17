@@ -44,8 +44,6 @@ export function SlashMenu(props: {
     );
   }
 
-  let lastGroup: string | null = null;
-
   return (
     <ul
       id={props.id}
@@ -54,8 +52,7 @@ export function SlashMenu(props: {
       className="absolute right-0 bottom-full left-0 z-20 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-soft"
     >
       {props.rows.map((row, index) => {
-        const showHeader = row.group !== lastGroup;
-        lastGroup = row.group;
+        const showHeader = index === 0 || props.rows[index - 1]?.group !== row.group;
         const selected = index === props.active;
         const descId = row.hint ? slashDescId(props.id, index) : undefined;
         return (
@@ -63,7 +60,7 @@ export function SlashMenu(props: {
             {showHeader && (
               <div
                 aria-hidden
-                className="px-3 pt-1.5 pb-0.5 text-[0.6875rem] font-medium tracking-wide text-fg-muted uppercase"
+                className="px-3 pt-1.5 pb-0.5 text-xs font-medium tracking-wide text-fg-muted uppercase"
               >
                 {row.group}
               </div>
@@ -85,7 +82,7 @@ export function SlashMenu(props: {
                 <div className="flex items-center gap-2">
                   <span className="truncate font-medium text-fg">{row.label}</span>
                   {row.badge && (
-                    <span className="shrink-0 rounded-full border border-border bg-bg-subtle px-1.5 py-0.5 text-[0.6875rem] text-fg-muted">
+                    <span className="shrink-0 rounded-full border border-border bg-bg-subtle px-1.5 py-0.5 text-xs text-fg-muted">
                       {row.badge}
                     </span>
                   )}

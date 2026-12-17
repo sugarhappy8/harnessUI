@@ -10,6 +10,7 @@ import { useProjects } from "../store/projects";
 import { visiblePath } from "./FolderChip";
 import { ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { OPTION, POPUP } from "./ui/styles";
+import { Tip } from "./ui/Tip";
 
 /** Row icon button opening a menu of projects to move `chat` into or out of. */
 export function MoveToProjectMenu(props: { chat: ChatSummary }) {
@@ -45,17 +46,18 @@ export function MoveToProjectMenu(props: { chat: ChatSummary }) {
   return (
     <>
       <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            type="button"
-            data-chat-move={props.chat.id}
-            aria-label={`${PROJECT_WORDS.moveToProject} ${props.chat.title}`}
-            title={PROJECT_WORDS.moveToProject}
-            className={ICON_BUTTON}
-          >
-            <FolderInput size={13} aria-hidden />
-          </button>
-        </DropdownMenu.Trigger>
+        <Tip content={PROJECT_WORDS.moveToProject}>
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              data-chat-move={props.chat.id}
+              aria-label={`${PROJECT_WORDS.moveToProject} ${props.chat.title}`}
+              className={ICON_BUTTON}
+            >
+              <FolderInput size={13} aria-hidden />
+            </button>
+          </DropdownMenu.Trigger>
+        </Tip>
         <DropdownMenu.Portal>
           <DropdownMenu.Content align="end" sideOffset={4} className={`${POPUP} min-w-44 max-h-64 overflow-y-auto`}>
             <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">

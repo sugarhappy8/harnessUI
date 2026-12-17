@@ -498,6 +498,7 @@ pub fn run() {
             studio::engine_cmd::studio_engine_cancel,
             studio::engine_cmd::studio_engine_remove,
             studio::local_cmd::studio_local_models,
+            studio::local_cmd::this_computer,
             studio::local_cmd::studio_local_search,
             studio::local_cmd::studio_local_repo,
             studio::setup_cmd::studio_setup_plan,

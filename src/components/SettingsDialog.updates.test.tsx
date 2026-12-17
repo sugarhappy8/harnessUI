@@ -86,13 +86,13 @@ describe("Settings → General → Updates", () => {
 
   it("checks automatically by default, says it contacts github.com, and can be turned off", async () => {
     await show();
-    const box = screen.getByRole("checkbox", { name: "Check for updates automatically (contacts github.com)" });
-    expect((box as HTMLInputElement).checked).toBe(true);
+    const box = screen.getByRole("switch", { name: "Check for updates automatically (contacts github.com)" });
+    expect(box.getAttribute("aria-checked")).toBe("true");
     await act(async () => {
       fireEvent.click(box);
     });
     expect(ipc.setUpdateAutoCheck).toHaveBeenCalledWith(false);
-    expect((box as HTMLInputElement).checked).toBe(false);
+    expect(box.getAttribute("aria-checked")).toBe("false");
   });
 
   it("says the version is the latest after Check now finds nothing", async () => {

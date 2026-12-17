@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ChipGroup } from "../ui/ChipGroup";
 import { FOCUS_RING } from "../ui/styles";
+import { Tip } from "../ui/Tip";
 import { ArrowDown, ArrowUp, Pencil, Pin as PinIcon, X } from "lucide-react";
 import { PROJECT_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -75,16 +77,17 @@ function ScopeSwitch(props: {
 
 function IconButton(props: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      aria-label={props.label}
-      title={props.label}
-      disabled={props.disabled}
-      onClick={props.onClick}
-      className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent"
-    >
-      {props.children}
-    </button>
+    <Tip content={props.label}>
+      <button
+        type="button"
+        aria-label={props.label}
+        disabled={props.disabled}
+        onClick={props.onClick}
+        className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {props.children}
+      </button>
+    </Tip>
   );
 }
 
@@ -217,14 +220,16 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const [scope, setScope] = useState<PinScope>(isProjectMode ? "project" : "chat");
+  const scopeKey = `${isProjectMode ? "p" : "c"}:${chatId ?? ""}:${projectId ?? ""}`;
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+  if (scopeKey !== prevScopeKey) {
+    setPrevScopeKey(scopeKey);
+    setScope(isProjectMode ? "project" : "chat");
+  }
 
   const target: PinTarget = isProjectMode
     ? { projectId: projectId! }
     : { chatId: chatId! };
-
-  useEffect(() => {
-    setScope(isProjectMode ? "project" : "chat");
-  }, [isProjectMode, chatId, projectId]);
 
   useEffect(() => {
     let gone = false;
@@ -358,38 +363,18 @@ export function PinnedList(props: { chatId?: number; projectId?: number; project
           <CharCounter text={text} max={maxChars} id="new-pin-count" />
           <div className="flex-1" />
           {!isProjectMode && (
-            <fieldset className="flex items-center gap-3 text-xs" disabled={full}>
-              <legend className="sr-only">Pin for</legend>
-              <label className="flex items-center gap-1">
-                <input
-                  type="radio"
-                  name="pin-scope"
-                  checked={activeScope === "chat"}
-                  onChange={() => setScope("chat")}
-                />
-                {PROJECT_WORDS.scopeChat}
-              </label>
-              {inProject && (
-                <label className="flex items-center gap-1">
-                  <input
-                    type="radio"
-                    name="pin-scope"
-                    checked={activeScope === "project"}
-                    onChange={() => setScope("project")}
-                  />
-                  {PROJECT_WORDS.scopeProject}
-                </label>
-              )}
-              <label className="flex items-center gap-1">
-                <input
-                  type="radio"
-                  name="pin-scope"
-                  checked={activeScope === "everyChat"}
-                  onChange={() => setScope("everyChat")}
-                />
-                {PROJECT_WORDS.scopeEveryChat}
-              </label>
-            </fieldset>
+            <ChipGroup
+              label="Pin for"
+              value={activeScope}
+              options={[
+                { value: "chat" as PinScope, label: PROJECT_WORDS.scopeChat },
+                ...(inProject ? [{ value: "project" as PinScope, label: PROJECT_WORDS.scopeProject }] : []),
+                { value: "everyChat" as PinScope, label: PROJECT_WORDS.scopeEveryChat },
+              ]}
+              onChange={(v) => {
+                if (!full) setScope(v);
+              }}
+            />
           )}
           <button
             type="button"

@@ -365,3 +365,4 @@ get_terminal_confinement
 set_terminal_unconfined
 preview_network_status
 test_clicks
+this_computer

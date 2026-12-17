@@ -5,6 +5,7 @@ import type { ErrorInfo, NetworkContactDto } from "../lib/types";
 import { NETWORK_CONTACTS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { Tip } from "./ui/Tip";
 
 function formatAddress(c: NetworkContactDto): string {
   const standardPort = (c.scheme === "https" && c.port === 443) || (c.scheme === "http" && c.port === 80);
@@ -61,18 +62,17 @@ export function NetworkContacts() {
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-medium">{NETWORK_CONTACTS.title}</h2>
+        <p className="text-xs text-fg-muted">{NETWORK_CONTACTS.intro}</p>
         <button
           type="button"
           disabled={busy}
           onClick={() => void refresh()}
-          className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted disabled:opacity-50"
+          className="flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted disabled:opacity-50"
         >
           <RefreshCw size={13} aria-hidden className={busy ? "animate-spin" : undefined} />
           {NETWORK_CONTACTS.refresh}
         </button>
       </div>
-      <p className="text-fg-muted">{NETWORK_CONTACTS.intro}</p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       {rows !== null && rows.length === 0 && (
         <p className="rounded-lg border border-border bg-bg-muted/50 px-3 py-4 text-fg-muted">
@@ -101,13 +101,20 @@ export function NetworkContacts() {
                 const addr = formatAddress(row);
                 return (
                   <tr key={`${row.atMs}-${row.reason}-${row.host}-${row.port}-${idx}`} className="border-b border-border last:border-b-0">
-                    <td className="px-3 py-2 whitespace-nowrap text-fg-muted" title={fullTime}>
-                      {NETWORK_CONTACTS.relative(row.atMs)}
+                    <td className="px-3 py-2 whitespace-nowrap text-fg-muted">
+                      <Tip content={fullTime}>
+                        <span tabIndex={0} className="rounded-sm">
+                          {NETWORK_CONTACTS.relative(row.atMs)}
+                        </span>
+                      </Tip>
                     </td>
                     <td className="px-3 py-2">{reasonLabel(row.reason)}</td>
                     <td className="px-3 py-2 font-mono">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate" title={addr}>
+                        <span
+                          className="min-w-0 truncate"
+                          title={addr} // title: shows the whole cut-off name
+                        >
                           {addr}
                         </span>
                         {row.count > 1 && (

@@ -19,6 +19,7 @@ import {
 import { useApp } from "../store/app";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
+import { Tip } from "./ui/Tip";
 
 /** The usage line asks every 1.5 seconds while the window is visible (I6-9). */
 const usageDelay = () => 1500;
@@ -134,7 +135,11 @@ export function UsageText() {
   if (!now) return null;
   const text = usageLine(now, "wide");
   return (
-    <span data-usage-text title={text} className="block truncate text-xs text-fg-muted tabular-nums">
+    <span
+      data-usage-text
+      title={text} // title: shows the whole cut-off name
+      className="block truncate text-xs text-fg-muted tabular-nums"
+    >
       {text}
     </span>
   );
@@ -167,38 +172,38 @@ export function UsageLine(props: {
   const crowded = props.crowded === true;
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          aria-label="Computer usage"
-          // The whole line, also when a crowded header cuts it short.
-          title={usageLine(now, "wide")}
-          className="block h-4 w-full min-w-0 truncate px-2.5 text-left text-xs leading-4 text-fg-muted tabular-nums hover:text-fg focus-visible:underline @max-xl:pr-0"
-        >
-          <span className={crowded ? "hidden @7xl:inline" : "hidden @5xl:inline"} data-usage="wide">
-            {usageLine(now, "wide")}
-          </span>
-          <span className={crowded ? "hidden @6xl:inline @7xl:hidden" : "hidden @3xl:inline @5xl:hidden"} data-usage="medium">
-            {usageLine(now, "medium")}
-          </span>
-          <span className={crowded ? "hidden @xl:inline @6xl:hidden" : "hidden @xl:inline @3xl:hidden"} data-usage="small">
-            {usageLine(now, "small")}
-          </span>
-          <span className="inline-flex items-center gap-1.5 @xl:hidden" data-usage="icons" data-icons={icons.length}>
-            {icons.map((i) => {
-              const Icon = ICON[i.kind];
-              return (
-                <span key={i.kind} className="inline-flex items-center gap-0.5" data-usage-icon={i.kind}>
-                  <span role="img" aria-label={i.label} title={i.label} className="inline-flex">
-                    <Icon size={12} aria-hidden />
+      <Tip content={usageLine(now, "wide")}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            aria-label="Computer usage"
+            className="block h-4 w-full min-w-0 truncate px-2.5 text-left text-xs leading-4 text-fg-muted tabular-nums hover:text-fg focus-visible:underline @max-xl:pr-0"
+          >
+            <span className={crowded ? "hidden @7xl:inline" : "hidden @5xl:inline"} data-usage="wide">
+              {usageLine(now, "wide")}
+            </span>
+            <span className={crowded ? "hidden @6xl:inline @7xl:hidden" : "hidden @3xl:inline @5xl:hidden"} data-usage="medium">
+              {usageLine(now, "medium")}
+            </span>
+            <span className={crowded ? "hidden @xl:inline @6xl:hidden" : "hidden @xl:inline @3xl:hidden"} data-usage="small">
+              {usageLine(now, "small")}
+            </span>
+            <span className="inline-flex items-center gap-1.5 @xl:hidden" data-usage="icons" data-icons={icons.length}>
+              {icons.map((i) => {
+                const Icon = ICON[i.kind];
+                return (
+                  <span key={i.kind} className="inline-flex items-center gap-0.5" data-usage-icon={i.kind}>
+                    <span role="img" aria-label={i.label} className="inline-flex">
+                      <Icon size={12} aria-hidden />
+                    </span>
+                    {i.value}
                   </span>
-                  {i.value}
-                </span>
-              );
-            })}
-          </span>
-        </button>
-      </DropdownMenu.Trigger>
+                );
+              })}
+            </span>
+          </button>
+        </DropdownMenu.Trigger>
+      </Tip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           align="start"

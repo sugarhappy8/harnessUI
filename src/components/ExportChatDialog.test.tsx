@@ -66,13 +66,15 @@ describe("[0.5.0 C2.2] ExportChatDialog", () => {
       />,
     );
     expect(screen.getByRole("heading", { name: EXPORT_WORDS.title })).toBeTruthy();
-    expect((screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.markdown) }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.webPage) }) as HTMLInputElement).checked).toBe(false);
-    expect((screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.pdf) }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.markdown) }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.webPage) }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.pdf) }).getAttribute("aria-checked")).toBe("false");
 
-    expect((screen.getByRole("checkbox", { name: EXPORT_WORDS.attachments }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("checkbox", { name: EXPORT_WORDS.reasoning }) as HTMLInputElement).checked).toBe(false);
-    expect((screen.getByRole("checkbox", { name: new RegExp(EXPORT_WORDS.tools) }) as HTMLInputElement).checked).toBe(false);
+    const att = screen.getByRole("checkbox", { name: EXPORT_WORDS.attachments });
+    expect(att.tagName).not.toBe("INPUT");
+    expect(att.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: EXPORT_WORDS.reasoning }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("checkbox", { name: new RegExp(EXPORT_WORDS.tools) }).getAttribute("aria-checked")).toBe("false");
   });
 
   it("saves Markdown with the chat title as the file name", async () => {
@@ -205,8 +207,8 @@ describe("[0.5.0 C2.2] ExportChatDialog", () => {
       />,
     );
     expect(screen.getByRole("heading", { name: EXPORT_WORDS.titleAll })).toBeTruthy();
-    expect((screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.markdown) }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.webPage) }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.markdown) }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: new RegExp(EXPORT_WORDS.webPage) }).getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByRole("radio", { name: new RegExp(EXPORT_WORDS.pdf) })).toBeNull();
     expect(screen.getByRole("button", { name: EXPORT_WORDS.chooseFolder })).toBeTruthy();
   });

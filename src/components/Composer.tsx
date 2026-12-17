@@ -53,6 +53,7 @@ import {
   useDraft,
 } from "../store/drafts";
 import { ApprovalHint } from "./AllowAllButton";
+import { Tip } from "./ui/Tip";
 import { AUDIO_EXTENSIONS, AudioChip, isAudioFile, withAudios } from "./AudioChip";
 import {
   ATTACHMENT_CHIP,
@@ -418,7 +419,8 @@ export function Composer(props: {
   }, [talking]);
   const pickerOpen = picking !== null;
   const slashOpen = slash !== null;
-  const totalMentions = hits.length + mcpResources.length;
+  const visibleMcpResources = pickerOpen ? mcpResources : [];
+  const totalMentions = hits.length + visibleMcpResources.length;
 
   const allSlashRows = useMemo(
     () =>
@@ -435,6 +437,8 @@ export function Composer(props: {
     () => (slash ? filterActions(allSlashRows, slash.query) : []),
     [allSlashRows, slash],
   );
+  const clampedSlashActive = Math.min(slashActive, Math.max(0, filteredSlashRows.length - 1));
+  const clampedActive = Math.min(active, Math.max(0, totalMentions - 1));
   const enabledSkills = useMemo(() => skills.filter((s) => s.enabled), [skills]);
 
   // Loads skills and whether the `load_skill` tool is enabled for this chat (on menu or "/" open).
@@ -498,12 +502,6 @@ export function Composer(props: {
     };
   }, [slashOpen, loadSkillSources]);
 
-  // Keep slashActive within bounds when rows filter or MCP prompts arrive.
-  useEffect(() => {
-    if (!slashOpen) return;
-    setSlashActive((a) => Math.min(a, Math.max(0, filteredSlashRows.length - 1)));
-  }, [slashOpen, filteredSlashRows.length]);
-
   // Search as the query changes; ask again while the folders are still being indexed.
   useEffect(() => {
     if (!picking) return;
@@ -534,10 +532,7 @@ export function Composer(props: {
   // [0.6.5 C5.3c] Fetch MCP resources under "@" after 200 ms debounce; drop stale answers.
   useEffect(() => {
     const listMcpResources = ipcFn("listMcpResources");
-    if (!picking || !listMcpResources) {
-      setMcpResources([]);
-      return;
-    }
+    if (!picking || !listMcpResources) return;
     let alive = true;
     const query = picking.query;
     const timer = setTimeout(() => {
@@ -554,12 +549,6 @@ export function Composer(props: {
       clearTimeout(timer);
     };
   }, [picking]);
-
-  // Keep mention active index within bounds as file hits or MCP resources arrive.
-  useEffect(() => {
-    if (!pickerOpen) return;
-    setActive((a) => Math.min(a, Math.max(0, totalMentions - 1)));
-  }, [pickerOpen, totalMentions]);
 
   /** Opens, updates or closes the "@" and "/" pickers for the text and caret now in the box. */
   function track(value: string, caret: number) {
@@ -1003,9 +992,9 @@ export function Composer(props: {
         : undefined;
   const activeDescendantId =
     slashOpen && filteredSlashRows.length > 0
-      ? slashOptionId(slashListId, slashActive)
+      ? slashOptionId(slashListId, clampedSlashActive)
       : pickerOpen && totalMentions > 0
-        ? optionId(listId, active)
+        ? optionId(listId, clampedActive)
         : undefined;
 
   return (
@@ -1054,7 +1043,7 @@ export function Composer(props: {
           <SlashMenu
             id={slashListId}
             rows={filteredSlashRows}
-            active={slashActive}
+            active={clampedSlashActive}
             onChoose={chooseSlashRow}
             onHover={setSlashActive}
           />
@@ -1063,8 +1052,8 @@ export function Composer(props: {
           <MentionPicker
             id={listId}
             hits={hits}
-            mcpResources={mcpResources}
-            active={active}
+            mcpResources={visibleMcpResources}
+            active={clampedActive}
             indexing={indexing}
             onChoose={choose}
             onChooseResource={chooseMcpResource}
@@ -1169,7 +1158,7 @@ export function Composer(props: {
                   <li
                     key={c.label}
                     className={`${ATTACHMENT_CHIP} font-mono`}
-                    title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`}
+                    title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`} // title: shows the whole cut-off name
                   >
                     <AtSign size={11} className="shrink-0 text-accent" aria-hidden />
                     <span className="truncate">{c.label}</span>
@@ -1188,10 +1177,13 @@ export function Composer(props: {
                     key={m.previewId}
                     data-mcp-chip={m.previewId}
                     className={ATTACHMENT_CHIP}
-                    title={SAVED_PROMPT_WORDS.mcpFromOutside(m.server)}
                   >
                     <Plug size={11} className="shrink-0 text-accent" aria-hidden />
-                    <span className="truncate">{m.name}</span>
+                    <Tip content={SAVED_PROMPT_WORDS.mcpFromOutside(m.server)}>
+                      <span tabIndex={0} className="truncate rounded-sm">
+                        {m.name}
+                      </span>
+                    </Tip>
                     <span className="shrink-0 text-fg-muted">{m.server}</span>
                     <button
                       type="button"
@@ -1262,7 +1254,7 @@ export function Composer(props: {
                     }
                     if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
                       e.preventDefault();
-                      const row = filteredSlashRows[slashActive] ?? filteredSlashRows[0];
+                      const row = filteredSlashRows[clampedSlashActive] ?? filteredSlashRows[0];
                       if (row) chooseSlashRow(row);
                       return;
                     }
@@ -1287,11 +1279,11 @@ export function Composer(props: {
                     }
                     if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
                       e.preventDefault();
-                      if (active < hits.length) {
-                        const hit = hits[active] ?? hits[0];
+                      if (clampedActive < hits.length) {
+                        const hit = hits[clampedActive] ?? hits[0];
                         if (hit) choose(hit);
                       } else {
-                        const res = mcpResources[active - hits.length];
+                        const res = visibleMcpResources[clampedActive - hits.length];
                         if (res) chooseMcpResource(res);
                       }
                       return;
@@ -1416,20 +1408,21 @@ export function Composer(props: {
               <MicButton ref={micRef} where="chat" box={ref} setText={setSpoken} disabled={queued !== null} />
               <TalkButton disabled={queued !== null || sending} />
               {props.busy ? (
-                <button
-                  type="button"
-                  // [WW2 R2-19] Stop and Send take each other's place: the message box keeps the
-                  // keyboard's place, not the page.
-                  onClick={() => {
-                    ref.current?.focus();
-                    props.onStop();
-                  }}
-                  className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
-                  aria-label="Stop"
-                  title="Stop"
-                >
-                  <Square size={13} fill="currentColor" aria-hidden />
-                </button>
+                <Tip content="Stop">
+                  <button
+                    type="button"
+                    // [WW2 R2-19] Stop and Send take each other's place: the message box keeps the
+                    // keyboard's place, not the page.
+                    onClick={() => {
+                      ref.current?.focus();
+                      props.onStop();
+                    }}
+                    className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
+                    aria-label="Stop"
+                  >
+                    <Square size={13} fill="currentColor" aria-hidden />
+                  </button>
+                </Tip>
               ) : queued !== null ? (
                 <>
                   <Loader2 size={16} className="ml-auto animate-spin text-fg-muted" aria-hidden />
@@ -1445,27 +1438,28 @@ export function Composer(props: {
                   </button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    ref.current?.focus();
-                    void submit();
-                  }}
-                  disabled={sendOff}
-                  aria-busy={sending || undefined}
-                  // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
-                  // the page's focus outline.
-                  className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
-                  aria-label="Send"
-                  aria-describedby={picturesOff !== null ? reasonId : undefined}
-                  title={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}
-                >
-                  {sending ? (
-                    <Loader2 size={16} className="animate-spin" aria-hidden />
-                  ) : (
-                    <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
-                  )}
-                </button>
+                <Tip content={props.holdReason ? COMPOSER_WORDS.queuedSendTitle : "Send (Enter)"}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ref.current?.focus();
+                      void submit();
+                    }}
+                    disabled={sendOff}
+                    aria-busy={sending || undefined}
+                    // No focus ring of its own: `.btn-primary`'s shadow would cover it, so it keeps
+                    // the page's focus outline.
+                    className="btn-primary ml-auto grid size-9 shrink-0 place-items-center rounded-full"
+                    aria-label="Send"
+                    aria-describedby={picturesOff !== null ? reasonId : undefined}
+                  >
+                    {sending ? (
+                      <Loader2 size={16} className="animate-spin" aria-hidden />
+                    ) : (
+                      <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
+                    )}
+                  </button>
+                </Tip>
               )}
             </div>
           </div>
@@ -1482,12 +1476,18 @@ export function Composer(props: {
           className={`${BOX_HINT}${props.disabledReason ? " [@media(max-height:28rem)]:hidden" : ""}`}
         >
           {talking ? (
-            <span title={hint} className={BOX_HINT_START}>
+            <span
+              title={hint} // title: shows the whole cut-off name
+              className={BOX_HINT_START}
+            >
               {hint}
             </span>
           ) : (
             <>
-              <span title={COMPOSER_WORDS.sendHint} className={BOX_HINT_START}>
+              <span
+                title={COMPOSER_WORDS.sendHint} // title: shows the whole cut-off name
+                className={BOX_HINT_START}
+              >
                 {COMPOSER_WORDS.sendHint}
               </span>{" "}
               <span data-approval-hint className={BOX_HINT_END}>

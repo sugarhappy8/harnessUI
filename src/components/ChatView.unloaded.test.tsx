@@ -331,17 +331,17 @@ describe("the message box with no chat open", () => {
 describe("the header of a chat whose model is not the one loaded", () => {
   afterEach(cleanup);
 
-  const meter = () => document.querySelector("[title^='How much it can remember']") as HTMLElement | null;
+  const meter = () => document.querySelector("[data-context-meter]") as HTMLElement | null;
   const tools = () => screen.getByTestId("tools");
 
   it("measures the chat against its own model's memory, never the loaded model's", () => {
     show(holding("ready", B), `local:${B}`, ANSWERED);
-    expect(meter()?.title).toBe("How much it can remember: 60 of 4,096 tokens used (fewer than 100 of about 3,000 words)");
+    expect(meter()?.getAttribute("data-tip")).toBe("How much it can remember: 60 of 4,096 tokens used (fewer than 100 of about 3,000 words)");
     expect(tools().dataset.nCtx).toBe("4096");
     cleanup();
     // Model A is loaded: its 4,096 tokens say nothing about model B.
     show(holding("ready", A), `local:${B}`, ANSWERED);
-    expect(meter()?.title).toBe("How much it can remember: 60 tokens used");
+    expect(meter()?.getAttribute("data-tip")).toBe("How much it can remember: 60 tokens used");
     expect(tools().dataset.nCtx).toBe("null");
   });
 

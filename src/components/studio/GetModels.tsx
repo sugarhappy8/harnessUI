@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, FilePlus2, Gpu, HardDrive, Layers, MemoryStick, Monitor, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
+import { ArrowLeft, FilePlus2, HardDrive, Layers, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
-import { formatBytes } from "../../lib/format";
-import { capacityGb, GET_MODELS, LOCAL_MODELS } from "../../lib/words";
+import { GET_MODELS, LOCAL_MODELS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
+import { HardwareStrip, hardwareChips } from "../models/HardwareStrip";
 import { FOCUS_RING } from "../ui/styles";
 import { EngineLine } from "./EngineLine";
 import { CatalogCard, InstalledCard, LoraCard, ResultCard, useTokenSaved } from "./ModelCard";
@@ -23,6 +23,8 @@ import type {
   MediaKind,
   SearchFilter,
 } from "./types";
+
+export { hardwareChips };
 
 // Get models (0.1.0 Task B13; since 0.2.0 Task U5, design 10.3): Studio's full view for finding
 // and downloading models, in place of the results, the composer and the side panel, opened at
@@ -59,28 +61,6 @@ function forget(popular: Partial<Record<SearchFilter, Popular>>, filter: SearchF
 
 /** The kind of model each filter is for; LoRAs are for models of either kind. */
 const KIND_OF: Record<SearchFilter, MediaKind | null> = { pictures: "image", video: "video", loras: null };
-
-/** This computer as the header's chips: the graphics card and its memory (on shared memory,
- *  the computer's memory with it, never the graphics working set; without one, "Processor
- *  only"), the computer's memory, and the models folder's free disk. A figure not known is left
- *  out. Memory is a capacity, counted as the computer counts it and as the fit's reason says
- *  it ("8 GB graphics memory", "needs 6 GB of graphics memory"): `capacityGb`. The free disk is
- *  what a download fills, so it is in the cards' size format (Task U7): `formatBytes`. */
-export function hardwareChips(h: HardwareLine): { icon: LucideIcon; text: string }[] {
-  const chips: { icon: LucideIcon; text: string }[] = [];
-  if (h.sharedMemory) {
-    chips.push({ icon: Gpu, text: h.ramBytes === null ? h.device : GET_MODELS.shared(h.device, capacityGb(h.ramBytes)) });
-  } else {
-    chips.push(
-      h.graphicsBytes === null
-        ? { icon: Monitor, text: GET_MODELS.processorOnly }
-        : { icon: Gpu, text: GET_MODELS.gpu(h.device, capacityGb(h.graphicsBytes)) },
-    );
-    if (h.ramBytes !== null) chips.push({ icon: MemoryStick, text: GET_MODELS.ram(capacityGb(h.ramBytes)) });
-  }
-  if (h.freeDiskBytes !== null) chips.push({ icon: HardDrive, text: GET_MODELS.freeDisk(formatBytes(h.freeDiskBytes)) });
-  return chips;
-}
 
 /** The catalog models shown for `kind`: Studio's list, then (while *Fits this computer* is off)
  *  those that may not fit this computer, which keep Download. Its picks come first. */
@@ -308,19 +288,7 @@ export function GetModelsHeader(props: { titleId: string; local: LocalModels | n
 
 /** This computer as quiet chips: graphics card and memory, the computer's memory, free disk. */
 export function HardwareChips(props: { hardware: HardwareLine }) {
-  return (
-    <ul aria-label={GET_MODELS.thisComputer} className="flex flex-wrap gap-1.5">
-      {hardwareChips(props.hardware).map(({ icon: Icon, text }) => (
-        <li
-          key={text}
-          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg-muted"
-        >
-          <Icon size={14} aria-hidden className="shrink-0" />
-          {text}
-        </li>
-      ))}
-    </ul>
-  );
+  return <HardwareStrip hardware={props.hardware} />;
 }
 
 /** One of the view's sections: an icon heading, an optional quiet note and action, then its
