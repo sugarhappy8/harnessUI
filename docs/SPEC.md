@@ -4,7 +4,7 @@
 Build a cross-platform desktop app (Windows .exe installer, macOS .dmg) that gives local AI models the agentic capabilities of the Claude, ChatGPT and Kimi desktop apps: chat, tools, skills and MCP. It is for people who run models on their own hardware. Keep the app name in one config constant so it's easy to change.
 
 Non-negotiable:
-- Works fully offline once a model is downloaded. Network use happens only when the user starts it: Hugging Face search and downloads, git clone/pull, the browser tool, remote endpoints and MCP servers the user adds, and an opt-in update check. *(Changed in 0.0.8 at the owner's request: the update check is automatic unless the user turns it off; see [docs/dev/0.0.8/README.md](dev/0.0.8/README.md). Added in 0.6.0 at the owner's request (OD-11a): opt-in LAN pairing and encrypted chat-model sharing between the user's own computers in Settings → My computers, off by default, same network only, no relay and no account.)*
+- Works fully offline once a model is downloaded. Network use happens only when the user starts it: Hugging Face search and downloads, git clone/pull, the browser tool, remote endpoints and MCP servers the user adds, and an opt-in update check. *(Changed in 0.0.8 at the owner's request: the update check is automatic unless the user turns it off; see [docs/dev/0.0.8/README.md](dev/0.0.8/README.md). Added in 0.6.0 at the owner's request (OD-11a): opt-in LAN pairing and encrypted chat-model sharing between the user's own computers in Settings → My computers, off by default, same network only, no relay and no account. Extended in 0.6.5: optional away-from-home relay in Settings → My computers, off by default, choosing one n0 region or the user's own `https://` relay; see [docs/relay-guide.md](relay-guide.md).)*
 - No account, no telemetry, no remote crash reporting. Logs stay on disk.
 - All user data (chats, settings, audit log) is stored locally.
 
@@ -53,6 +53,7 @@ Non-negotiable:
    - Per-chat model and system prompt, plus a system prompt editor.
    - Attachments: images for vision models only. PDFs and text files have their text extracted locally.
    - Tokens/sec and context usage display.
+   *(Added in 0.6.5: Settings → Library lets the model search folders of your own documents; see [docs/dev/0.5.0/added/ask-my-folder.md](dev/0.5.0/added/ask-my-folder.md).)*
 2. Model manager:
    - Search Hugging Face from inside the app, showing GGUF files only. Show size, quantization, license and whether the repo is gated (with an optional HF token for gated models).
    - Fit check against VRAM, unified memory or RAM. Estimate model weights + KV cache for the chosen context length + runtime overhead. Show green, yellow or red with a one-line plain explanation.

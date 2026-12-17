@@ -670,6 +670,15 @@ Since 0.1.0 the policy also has `media-src blob:`, so Studio can play a video fr
 video can play. The notification and window-state plugins are used from Rust only; the
 webview has no permission for them.
 
+Since 0.6.5, every webview window is routed to an app-owned refusing HTTP proxy on
+`127.0.0.1` (`src-tauri/src/webview_net.rs`) that answers every request with `403 Forbidden`
+and never opens an outbound connection: on Windows through WebView2's `--proxy-server` and
+`--force-webrtc-ip-handling-policy=disable_non_proxied_udp` arguments, on Linux through
+`proxy_url`, and on macOS 14+ through `WKWebsiteDataStore`'s runtime-resolved
+`nw_proxy_config` API plus disabling WebRTC on `WKPreferences`. On macOS 13 (or if the local
+port cannot be opened) the app still launches and the *Run scripts* notice stays on its open
+wording.
+
 ## Audit log
 
 Every tool call is recorded with its time, chat, server, tool, full arguments, the preview
@@ -681,6 +690,12 @@ without their text. Each Studio run (0.1.0) is one row under the server `studio`
 `picture` or `video`, decided by you: it keeps the prompt's length only, never the prompt
 (and a negative prompt's length only, never its text), and a local run's row names the
 model's revision and the Studio engine's build. A finished row is never changed.
+
+Since 0.6.5, deleting a chat redacts all of its audit rows in the same transaction (replacing
+`arguments` with a redacted stub carrying a SHA-256 fingerprint and clearing `preview`, `note`
+and `result_summary`, while keeping the append-only timestamp, tool and decision record).
+New audit rows also cap individual argument strings at 512 characters and serialized JSON
+arguments at 4,096 bytes.
 
 ## Model files
 
@@ -1000,3 +1015,80 @@ router port opening, and sends nothing to the internet.
   default and accepts only opaque per-session HMAC keys for installed chat models, never file
   paths.
 
+## Terminal confinement (0.6.5)
+
+Starting in 0.6.5, terminal commands and coding benchmarks are confined by operating-system policy
+where supported, rather than relying only on the command-line parser:
+
+- **Mac (macOS):** Terminal commands and coding benchmarks run under `/usr/bin/sandbox-exec` with a
+  Seatbelt profile (`crates/runtime/src/spawn_confine.rs`, `macos.rs`). Outside Full access,
+  commands can write only inside the chat's approved folders and temporary folders; sensitive home
+  locations (shell start-up files, SSH/GPG keys, git config, LaunchAgents, and Claude Code / Codex
+  settings) and harnessUI's own data and install folders stay non-writable even inside an approved
+  folder. Outbound network access is blocked by default; commands that need the internet show an
+  approval card with **Allow once with internet** (one-command only; never saved as a chat grant)
+  and **Allow once (no internet)**. If the macOS confinement self-test fails, commands are refused
+  rather than silently falling back unconfined. Confined commands can still read files your account
+  can read.
+- **Full access:** On a Mac in Full access, terminal commands may write outside approved folders and
+  change protected home places, while harnessUI's own data and install folders remain non-writable
+  by the profile. Turning on *Settings → Permissions →* **Run terminal commands unconfined**
+  disables confinement completely so commands can change any of your files and use the internet,
+  and displays a red **Unconfined** badge in every chat header.
+- **Windows:** Terminal commands are not confined yet (Windows AppContainer confinement is not
+  built in 0.6.5). Approved terminal commands and benchmarks run with your normal user permissions,
+  as before, and *Settings → Permissions* says so instead of showing the unconfined switch.
+- **Linux:** Linux is a development target only and terminal commands are not confined there;
+  commands run with your normal user permissions, and *Settings → Permissions* says so.
+
+## My computers from anywhere (0.6.5)
+
+*Settings → My computers → Use from anywhere* is off by default. Switching it on lets paired
+computers reach each other across different networks through one relay you choose: either n0's free
+public relay in one region you pick (`use1`, `usw1`, `euc1` or `aps1`, never probing all four), or
+**My own relay** (`https://` DNS hostname, at most 100 bytes, no IP literals, no path, query or
+credentials; see [docs/relay-guide.md](docs/relay-guide.md)).
+
+- **End-to-end encryption unchanged.** Messages remain encrypted end to end over QUIC with TLS 1.3
+  and the Ed25519 keys pinned at pairing. A relay cannot read or modify chats, files, tools or
+  keys; it sees only both computers' public internet addresses, when they talk, and how much data
+  passes through. A one-time notice explains this before the first switch-on.
+- **No silent relay adoption.** Pairing codes with a relay address (`HUI1-`, capped at 311
+  characters) never dial an unconfigured relay silently: the guest asks first and adopts that relay
+  only after you confirm. No relay password or account service is built. Each start or rebuild with
+  a relay is noted in *Settings → What this app contacted*.
+
+## Ask my folder / Library (0.6.5)
+
+*Settings → Library* indexes folders of your own documents locally into SQLite (`app.db`) so a chat
+model can search and read quoted passages (`search_library`, `read_passage`). Projects can use
+their own private library or share the main library.
+
+- **Allowed and refused folders.** The library refuses a whole drive, the folder that holds the
+  users' home folders, the home folder itself, and any folder that holds or sits inside the app's
+  own folders or a key store. Library roots act as path-sandbox roots for scanning, **Open file**,
+  and **Show in folder**; symlinks or junctions leaving a library folder, hidden system folders,
+  and online-only cloud placeholders (OneDrive, iCloud Drive) are skipped without reading or
+  triggering downloads.
+- **Untrusted documents and Word worker.** Passages returned by `search_library` and `read_passage`
+  are marked as outside content like any file or web page. PDFs are parsed in the isolated PDF
+  worker. Word files are read in a separate process that opens at most 64 MB, stops inflating at
+  64 MB or 100 times the compressed size, refuses document type declarations, keeps at most 4 MB of
+  text, uses at most 1 GB of memory and is stopped after 30 seconds.
+- **Local by default; cloud warning.** Embedding runs on loopback only (`127.0.0.1`) with a
+  per-launch key. Passages from your library leave this computer only when the chat that asked uses
+  a cloud model; the Tools panel and the approval card say so.
+- **Deleting passages and backups.** Removing a folder, deleting a library or deleting the index
+  removes those passages from the library's tables, its full-text index and the write-ahead log,
+  with freed space overwritten; passages a chat already quoted stay in that chat until it is
+  deleted, and the copy taken before the next schema upgrade keeps what the database held then.
+  Full `.zip` backups leave the library index out so deleted passages are not carried forward.
+
+## Backup and restore (0.6.5)
+
+*Settings → General → Your chats and data* creates and restores full `.zip` backups offline.
+Backups hold `app.db`, attachments, skills, Voice voices and clips, and optionally Studio's gallery,
+along with a SHA-256 manifest, and never read or export keychain secrets or library indexes.
+Restoring validates archive paths (refusing traversal, absolute paths and symlinks), verifies
+SHA-256 digests and schema compatibility before writing, and replaces live data only after you
+inspect the archive summary and confirm.

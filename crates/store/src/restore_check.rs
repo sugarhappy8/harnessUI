@@ -91,7 +91,7 @@ fn check_quick(conn: &Connection) -> Result<(), RebuildError> {
     let mut stmt = conn.prepare("PRAGMA quick_check")?;
     let rows: Vec<String> = stmt
         .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| map_sqlite_corrupt(e))?
+        .map_err(map_sqlite_corrupt)?
         .collect::<Result<_, _>>()
         .map_err(map_sqlite_corrupt)?;
     if rows.len() != 1 || rows[0] != "ok" {
@@ -283,10 +283,9 @@ fn split_clean_parts(raw: &str) -> Option<(String, Vec<String>)> {
         let drive = norm[..2].to_ascii_lowercase();
         let after = norm[2..].strip_prefix('/').unwrap_or(&norm[2..]);
         (drive, after)
-    } else if let Some(after) = norm.strip_prefix('/') {
-        ("/".to_string(), after)
     } else {
-        return None;
+        let after = norm.strip_prefix('/')?;
+        ("/".to_string(), after)
     };
     let mut parts = Vec::new();
     for seg in rest.split('/') {

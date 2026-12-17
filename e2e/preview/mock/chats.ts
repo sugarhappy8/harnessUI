@@ -441,6 +441,23 @@ export function chatFor(id: number): ChatDetail {
   return { ...detail, chat: { ...detail.chat }, messages: [...detail.messages] };
 }
 
+/** Updates a reply's undone flag in the preview mock so Undo -> Redo round-trips like the app. */
+export function setReplyUndone(chatId: number, firstMessageId: number, undone: boolean) {
+  const detail = kept(chatId);
+  detail.messages = detail.messages.map((m) =>
+    m.id === firstMessageId && m.changes
+      ? {
+          ...m,
+          changes: {
+            ...m.changes,
+            undone,
+            files: m.changes.files.map((f) => ({ ...f, undone })),
+          },
+        }
+      : m,
+  );
+}
+
 /** [0.6.5 D6.2] What `get_messages_after` answers: messages strictly after `afterId` on the
  *  current path, or a `pathChanged` error if `afterId` is not on the path. */
 export function messagesAfter(id: number, afterId: number): { messages: MessageDto[]; parentSiblingIds: number[] } {

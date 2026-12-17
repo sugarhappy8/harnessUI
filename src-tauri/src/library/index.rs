@@ -276,13 +276,12 @@ fn choose_cut(slice: &str, char_offsets: &[usize], start_char: usize) -> usize {
     for (rel, _) in window.match_indices("\n\n") {
         let abs_b = b_min + rel + 2;
         let c_idx = char_offsets.partition_point(|&b| b < abs_b).min(max_c);
-        if c_idx > start_char {
-            if best_para.is_none()
+        if c_idx > start_char
+            && (best_para.is_none()
                 || c_idx <= target_c
-                || best_para.is_some_and(|p| p < target_c && c_idx <= max_c)
-            {
-                best_para = Some(c_idx);
-            }
+                || best_para.is_some_and(|p| p < target_c && c_idx <= max_c))
+        {
+            best_para = Some(c_idx);
         }
     }
     if let Some(c) = best_para {

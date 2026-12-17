@@ -124,7 +124,7 @@ export function ProjectList(props: {
               </div>
 
               {!p.folded && shown.length > 0 && (
-                <ul className="mt-0.5 space-y-0.5 pl-4" data-project-chats={p.id}>
+                <ul className="mt-0.5 ml-1.5 space-y-0.5 border-l border-border/60 pl-1" data-project-chats={p.id}>
                   {shown.map((c) => props.renderChatRow(c))}
                   {hasMore && (
                     <li>

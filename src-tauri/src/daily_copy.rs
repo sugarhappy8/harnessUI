@@ -96,7 +96,7 @@ fn prune_old_daily_copies(backups_dir: &Path, keep: usize) {
             dated.push((date, entry.path()));
         }
     }
-    dated.sort_by(|a, b| b.0.cmp(&a.0));
+    dated.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, old_path) in dated.into_iter().skip(keep) {
         let _ = std::fs::remove_file(old_path);
     }

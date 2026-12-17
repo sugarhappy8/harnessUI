@@ -158,8 +158,10 @@ impl LibraryBackend for AppLibraryBackend {
 
 /// Empty fake backend used by `tool_catalog::tests::builtin_host()` so tool schemas and
 /// catalog examples are verified against the real `LibraryServer`.
+#[cfg(test)]
 pub struct FakeLibraryBackend;
 
+#[cfg(test)]
 #[async_trait]
 impl LibraryBackend for FakeLibraryBackend {
     async fn library_for_chat(&self, _chat_id: i64) -> i64 {
@@ -209,6 +211,7 @@ impl LibraryServer {
         Self { backend }
     }
 
+    #[cfg(test)]
     pub fn fake() -> Self {
         Self {
             backend: Arc::new(FakeLibraryBackend),
@@ -643,7 +646,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let v = quantize_i8(&vec![1.0_f32; 32]);
+        let v = quantize_i8(&[1.0_f32; 32]);
         store
             .replace_library_chunks(
                 doc_id,

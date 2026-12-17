@@ -70,6 +70,7 @@ impl From<RelayRuntimeState> for ConnectRelayStateDto {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)] // variant names define snake_case wire contract
 pub enum ConnectRelayFailureDto {
     RelayUnreachable,
     RelayRefused,

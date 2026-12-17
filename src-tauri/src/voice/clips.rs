@@ -1459,6 +1459,7 @@ pub async fn repair(store: &Store) -> AppResult<usize> {
 /// and recording it, or its row was deleted) is removed once it was last changed more than
 /// `ORPHAN_QUIET` before. The Voice folder is the one in the settings, else `default_folder`.
 /// Returns how many files were removed.
+#[allow(dead_code)]
 pub async fn sweep(
     store: &Store,
     default_folder: &Path,

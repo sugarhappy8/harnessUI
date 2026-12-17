@@ -68,9 +68,13 @@ export function SelectField<const T extends string>(props: {
           <Select.Content
             position="popper"
             sideOffset={4}
-            className={clsx(POPUP, "min-w-[var(--radix-select-trigger-width)]")}
+            collisionPadding={8}
+            className={clsx(
+              POPUP,
+              "flex max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] flex-col overflow-hidden",
+            )}
           >
-            <Select.Viewport>
+            <Select.Viewport className="min-h-0 flex-1 overflow-y-auto">
               {props.groups && byValue
                 ? props.groups.map((g) => {
                     const items = g.values

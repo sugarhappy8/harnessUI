@@ -1405,7 +1405,6 @@ mod own_command;
 
 #[cfg(test)]
 mod internet_tests {
-    use super::*;
     use crate::command::{Shell, classify};
 
     #[test]

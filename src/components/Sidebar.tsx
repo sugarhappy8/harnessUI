@@ -76,7 +76,7 @@ const CURRENT_ROW =
  *  over the row or focus is in it (on the chat or on either of them), so the keyboard reaches
  *  them. Where nothing can hover (a touch screen) they are always shown. */
 const ROW_ACTIONS =
-  "absolute inset-y-0 right-0 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+  "pointer-events-none absolute inset-y-0 right-0 flex items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 /** The room the chat's own button leaves for them, only while they show: at rest a title has
  *  the whole row. Three 28px icon buttons (Pin, Rename, Delete) take 5.25rem (`pr-21`). */
 const ROW_ACTIONS_ROOM = "group-hover:pr-21 group-focus-within:pr-21 [@media(hover:none)]:pr-21";
@@ -282,7 +282,7 @@ export function Sidebar(props: {
   const projectNames = new Map(projects.map((p) => [p.id, visiblePath(p.name)]));
   const hasProjects = projects.length > 0;
   const actionsRoom = hasProjects
-    ? "group-hover:pr-28 group-focus-within:pr-28 [@media(hover:none)]:pr-28"
+    ? "group-hover:pr-24 group-focus-within:pr-24 [@media(hover:none)]:pr-24"
     : ROW_ACTIONS_ROOM;
 
   const searching = search.trim().length > 0;
@@ -354,7 +354,10 @@ export function Sidebar(props: {
               <span className="flex items-center gap-1.5">
                 <span className="min-w-0 flex-1 truncate text-sm">{c.title}</span>
                 {pinned && (
-                  <span data-chat-mark="pinned" className="shrink-0 text-fg-muted">
+                  <span
+                    data-chat-mark="pinned"
+                    className="shrink-0 text-fg-muted group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0"
+                  >
                     <Pin size={12} aria-hidden />
                     <span className="sr-only">{CHAT_GROUP_WORDS.pinnedLabel}</span>
                   </span>
@@ -380,7 +383,7 @@ export function Sidebar(props: {
               )}
               {c.snippet && <span className="block truncate text-xs text-fg-muted">{c.snippet}</span>}
             </button>
-            <div className={ROW_ACTIONS}>
+            <div className={hasProjects ? `${ROW_ACTIONS} [&>button]:w-6` : ROW_ACTIONS}>
               <button
                 type="button"
                 data-chat-pin={c.id}

@@ -79,6 +79,22 @@ describe("shared controls", () => {
     expect(onChange).toHaveBeenCalledWith("voice");
   });
 
+  it("caps SelectField popup height to the viewport and scrolls long option lists", () => {
+    render(
+      <SelectField
+        label="Long list"
+        value={"o1" as string}
+        options={Array.from({ length: 24 }, (_, i) => ({ value: `o${i + 1}`, label: `Option ${i + 1}` }))}
+        onChange={() => undefined}
+      />,
+    );
+    const box = screen.getByRole("combobox", { name: "Long list" });
+    fireEvent.pointerDown(box, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    const listbox = screen.getByRole("listbox");
+    expect(listbox.className).toContain("max-h-[min(24rem,var(--radix-select-content-available-height))]");
+    expect(listbox.querySelector("[data-radix-select-viewport]")?.className).toContain("overflow-y-auto");
+  });
+
   it("SwitchField has role switch with aria-checked, and toggles on click and Space", () => {
     function Host() {
       const [on, setOn] = useState(false);

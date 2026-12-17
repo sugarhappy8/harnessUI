@@ -510,7 +510,7 @@ pub async fn list_chats(
     project_id: Option<store::ProjectId>,
 ) -> AppResult<Vec<ChatSummaryDto>> {
     let rows = match project_id {
-        Some(pid) if query.as_deref().map_or(true, |q| q.trim().is_empty()) => {
+        Some(pid) if query.as_deref().is_none_or(|q| q.trim().is_empty()) => {
             state
                 .store
                 .list_project_chats(pid, list_limit(limit), 0)

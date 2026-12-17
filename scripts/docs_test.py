@@ -2869,5 +2869,68 @@ class CiRunsConnectOffline(unittest.TestCase):
         self.assertIn("scripts/engine_coverage.py", cov)
 
 
+class Release0_6_5Docs(unittest.TestCase):
+    """0.6.5: relay-guide iroh pin matches Cargo.lock, terminal unconfined wording quotes the
+    Settings label, SECURITY.md names each OS + Full access honestly and carries all four pinned
+    Ask my folder sentences verbatim, and CHANGELOG.md carries the 0.6.5 entry."""
+
+    def test_relay_guide_iroh_version_matches_cargo_lock(self):
+        lock = read("Cargo.lock")
+        m = re.search(r'\[\[package\]\]\nname = "iroh"\nversion = "([^"]+)"', lock)
+        self.assertIsNotNone(m, "Cargo.lock must pin iroh")
+        version = m.group(1)
+        guide = read("docs/relay-guide.md")
+        self.assertIn(f"`iroh` {version}", guide)
+        self.assertIn(f"`iroh-relay` {version}", guide)
+        self.assertIn(f"--version {version}", guide)
+
+    def test_terminal_words_quote_the_settings_label(self):
+        terminal = read("crates/tools/src/terminal.rs")
+        m = re.search(r'pub const UNCONFINED_SWITCH_NAME: &str = "([^"]+)";', terminal)
+        self.assertIsNotNone(m, "terminal.rs must define UNCONFINED_SWITCH_NAME")
+        label = m.group(1)
+        words = read("src/lib/words.ts")
+        self.assertIn(f'switchLabel: "{label}"', words)
+        sec = doc_section("SECURITY.md", "## Terminal confinement (0.6.5)")
+        self.assertIn(label, sec)
+
+    def test_security_terminal_section_names_each_system(self):
+        sec = doc_section("SECURITY.md", "## Terminal confinement (0.6.5)")
+        for required in ("Mac", "Windows", "Linux", "Full access"):
+            with self.subTest(required):
+                self.assertIn(required, sec)
+
+    def test_security_library_section_pins_four_sentences(self):
+        sec = " ".join(doc_section("SECURITY.md", "## Ask my folder / Library (0.6.5)").split())
+        sentences = (
+            "The library refuses a whole drive, the folder that holds the users' home folders, "
+            "the home folder itself, and any folder that holds or sits inside the app's own "
+            "folders or a key store.",
+            "Word files are read in a separate process that opens at most 64 MB, stops inflating "
+            "at 64 MB or 100 times the compressed size, refuses document type declarations, keeps "
+            "at most 4 MB of text, uses at most 1 GB of memory and is stopped after 30 seconds.",
+            "Passages from your library leave this computer only when the chat that asked uses a "
+            "cloud model; the Tools panel and the approval card say so.",
+            "Removing a folder, deleting a library or deleting the index removes those passages "
+            "from the library's tables, its full-text index and the write-ahead log, with freed "
+            "space overwritten; passages a chat already quoted stay in that chat until it is "
+            "deleted, and the copy taken before the next schema upgrade keeps what the database "
+            "held then.",
+        )
+        for sentence in sentences:
+            with self.subTest(sentence[:48]):
+                self.assertIn(sentence, sec)
+
+    def test_changelog_0_6_5_exists_with_known_limits(self):
+        heading = next(
+            (line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.6.5 (")),
+            "",
+        )
+        self.assertTrue(heading, "CHANGELOG.md must carry a ## 0.6.5 (<date>) heading")
+        entry = doc_section("CHANGELOG.md", heading)
+        for section_name in ("### Added", "### Changed", "### Known limits"):
+            self.assertIn(section_name, entry)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -350,15 +350,14 @@ pub async fn process_one_pending(
         for lib in libs {
             if let Some(prev_model) = lib.model_id.as_deref()
                 && prev_model != model.id
+                && store.clear_library_passages(lib.id).await.is_ok()
             {
-                if store.clear_library_passages(lib.id).await.is_ok() {
-                    generations.bump(lib.id);
-                    queue.mark_fts_dirty();
-                    tracing::info!(
-                        library_id = lib.id,
-                        "cleared library passages after model change"
-                    );
-                }
+                generations.bump(lib.id);
+                queue.mark_fts_dirty();
+                tracing::info!(
+                    library_id = lib.id,
+                    "cleared library passages after model change"
+                );
             }
         }
     }
@@ -853,7 +852,7 @@ mod tests {
                     ordinal: 0,
                     page: None,
                     text: "old text".into(),
-                    vector: quantize_i8(&vec![1.0_f32; 32]),
+                    vector: quantize_i8(&[1.0_f32; 32]),
                 }],
                 10,
                 1,

@@ -37,11 +37,15 @@ const SKIP_DIR_NAMES: &[&str] = &[
 const WIN_ATTR_HIDDEN: u32 = 0x0000_0002;
 #[allow(dead_code)]
 const WIN_ATTR_SYSTEM: u32 = 0x0000_0004;
+#[allow(dead_code)]
 const WIN_ATTR_OFFLINE: u32 = 0x0000_1000;
+#[allow(dead_code)]
 const WIN_ATTR_RECALL_ON_OPEN: u32 = 0x0004_0000;
+#[allow(dead_code)]
 const WIN_ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
 
 // macOS `stat.st_flags` bit for iCloud Drive dataless placeholders (`SF_DATALESS`).
+#[allow(dead_code)]
 const MAC_SF_DATALESS: u32 = 0x4000_0000;
 
 /// Why adding a folder to a library was refused.
@@ -90,6 +94,7 @@ pub fn check_folder_rules(
 
 /// Pure function tested on every OS: whether Windows file attributes or macOS `st_flags`
 /// indicate a cloud placeholder kept online only (OneDrive / iCloud Drive).
+#[allow(dead_code)]
 pub fn is_online_only_bits(win_attrs: u32, mac_flags: u32) -> bool {
     (win_attrs & (WIN_ATTR_OFFLINE | WIN_ATTR_RECALL_ON_OPEN | WIN_ATTR_RECALL_ON_DATA_ACCESS)) != 0
         || (mac_flags & MAC_SF_DATALESS) != 0

@@ -390,11 +390,12 @@ async fn downloading_pct(
                     | DownloadStatus::Paused
             )
         {
-            let pct = if d.size_bytes > 0 {
-                ((d.bytes_done.saturating_mul(100)) / d.size_bytes).min(100) as u8
-            } else {
-                0
-            };
+            let pct = d
+                .bytes_done
+                .saturating_mul(100)
+                .checked_div(d.size_bytes)
+                .unwrap_or(0)
+                .min(100) as u8;
             return Ok(Some(pct));
         }
     }

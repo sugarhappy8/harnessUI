@@ -424,10 +424,7 @@ pub(crate) async fn restore_starters_in(
     store: &store::Store,
     host: &mcp_host::Host,
 ) -> AppResult<Vec<SavedPrompt>> {
-    let mut stored = match read_raw(store).await? {
-        Some(list) => list,
-        None => Vec::new(),
-    };
+    let mut stored: Vec<SavedPrompt> = read_raw(store).await?.unwrap_or_default();
     let existing_keys: HashSet<String> = stored
         .iter()
         .filter_map(|p| p.starter_key.clone())

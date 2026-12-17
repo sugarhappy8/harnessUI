@@ -25,6 +25,7 @@ const MAX_NEW_SERVICES: usize = 3;
 
 /// Outcome returned by [`apply_pending_restore`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 pub enum Applied {
     /// No `restore-pending` folder was present.
     None,

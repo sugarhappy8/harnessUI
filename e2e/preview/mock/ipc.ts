@@ -28,7 +28,7 @@ import {
 } from "./data";
 import { pictureBytes } from "./pictures";
 import { getArtifact, listArtifacts, notFound as artifactNotFound } from "./artifacts";
-import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, stopReply, writeReply } from "./chats";
+import { answerApproval, chatFor, messagesAfter, REFUSED_MODELS, resolveMentions, searchMentions, setReplyUndone, stopReply, writeReply } from "./chats";
 import type { MentionInput, ModelLoadSettings, PackInfo } from "../../../src/lib/types";
 import {
   type ChecksMode,
@@ -1894,8 +1894,10 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { chat: chatFor(Number(a.chatId)).chat };
     // 0.4.0 B1 + 0.6.5 B8: "Undo file changes", Redo, and View changes diff.
     case "undo_reply_changes":
+      setReplyUndone(Number(a.chatId), Number(a.firstMessageId), true);
       return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
     case "redo_reply_changes":
+      setReplyUndone(Number(a.chatId), Number(a.firstMessageId), false);
       return { restored: ["/home/me/docs/gpu-notes.md", "/home/me/docs/old-log.txt"], removed: [], skipped: [] };
     case "reply_change_diff": {
       const p = String(a.path ?? "");
@@ -2464,14 +2466,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         accessibility: true,
         screenRecordingUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
         accessibilityUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        profile: a.model
-          ? {
-              convention: "grid1000",
-              automatic: true,
-              autoConvention: "grid1000",
-              autoGuess: false,
-            }
-          : null,
+        profile:
+          a.modelRef ?? a.model
+            ? {
+                convention: "grid1000",
+                automatic: true,
+                autoConvention: "grid1000",
+                autoGuess: false,
+              }
+            : null,
       };
     case "set_computer_profile":
       return null;
@@ -2492,7 +2495,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "get_default_approval_mode":
       return approval;
     case "update_status":
-      return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.1.2" };
+      return { checking: false, checked: true, downloading: null, available: null, ready: null, error: null, configured: true, autoCheck: true, currentVersion: "0.6.5" };
     case "stop_hotkey_status":
       // The app's own default (src-tauri/src/hotkey.rs), which the shortcut sheet's row draws as keys.
       return { accelerator: "Control+Alt+Backspace", registered: true, error: null };

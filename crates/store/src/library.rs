@@ -1205,14 +1205,14 @@ impl Store {
     /// to pending, clearing `model_id`), wipes the FTS5 index with `delete-all`, checkpoints
     /// the WAL, and compacts freed pages.
     pub async fn delete_library_index(&self) -> Result<(), StoreError> {
-        self.call(|c| delete_index(c)).await?;
+        self.call(delete_index).await?;
         self.compact_after_delete().await;
         Ok(())
     }
 
     /// Optimizes the library FTS5 index and truncates the WAL after deletions or rescans.
     pub async fn optimize_library_text_index(&self) -> Result<(), StoreError> {
-        self.call(|c| optimize_text_index(c)).await
+        self.call(optimize_text_index).await
     }
 }
 
