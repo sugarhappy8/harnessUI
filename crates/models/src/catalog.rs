@@ -91,6 +91,24 @@ pub struct Catalog {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub dictation: BTreeMap<String, serde_json::Value>,
+
+    // ---- 0.6.5 Ask my folder (C1.4b): read by `embed::embed_catalog` and
+    // `embed::reranker_catalog`, raw so older builds ignore them and one bad entry never
+    // fails the rest of the catalog.
+    /// Local embedding models for Settings → Library, by id.
+    #[serde(
+        default,
+        deserialize_with = "embedding_or_empty",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub embedding: BTreeMap<String, serde_json::Value>,
+    /// Optional local reranker models for Settings → Library, by id.
+    #[serde(
+        default,
+        deserialize_with = "reranker_or_empty",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub reranker: BTreeMap<String, serde_json::Value>,
 }
 
 fn generators_or_empty<'de, D: serde::Deserializer<'de>>(
@@ -121,6 +139,18 @@ fn dictation_or_empty<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
     object_or_empty(d, "dictation")
+}
+
+fn embedding_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
+    object_or_empty(d, "embedding")
+}
+
+fn reranker_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
+    object_or_empty(d, "reranker")
 }
 
 /// Reads the catalog's `key` as a map of raw values. Anything but an object (a malformed

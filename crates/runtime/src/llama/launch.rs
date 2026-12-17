@@ -263,6 +263,82 @@ impl Speculation {
     }
 }
 
+/// Pooling mode for an embedding server (`--pooling <name>`, 0.6.5 C1.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EmbedPooling {
+    /// Average across tokens (`--pooling mean`).
+    Mean,
+    /// First / classification token (`--pooling cls`).
+    Cls,
+    /// Last token (`--pooling last`).
+    Last,
+}
+
+impl EmbedPooling {
+    /// The exact CLI word passed to `--pooling`.
+    pub fn as_arg(self) -> &'static str {
+        match self {
+            Self::Mean => "mean",
+            Self::Cls => "cls",
+            Self::Last => "last",
+        }
+    }
+}
+
+/// What job a `llama-server` instance runs (0.6.5 C1.4).
+///
+/// [`ServerRole::Chat`] adds no flags so every existing chat, voice and dictation launch
+/// stays unchanged. [`ServerRole::Embed`] and [`ServerRole::Rerank`] add their dedicated
+/// server flags and the batch sizes needed to embed or rank passages cleanly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ServerRole {
+    /// Standard chat / completion / audio server (default).
+    #[default]
+    Chat,
+    /// Dedicated embeddings server (`--embedding [--pooling <word>] --batch-size 2048 --ubatch-size 2048`).
+    Embed {
+        /// Optional pooling override from the model's catalog entry.
+        #[serde(default)]
+        pooling: Option<EmbedPooling>,
+    },
+    /// Dedicated reranking server (`--reranking --batch-size 2048 --ubatch-size 2048`).
+    Rerank,
+}
+
+impl ServerRole {
+    /// The extra arguments emitted after the model flags (`-m` / `--mmproj`).
+    fn args(self) -> Vec<String> {
+        match self {
+            Self::Chat => Vec::new(),
+            Self::Embed { pooling } => {
+                let mut out = vec!["--embedding".to_owned()];
+                if let Some(p) = pooling {
+                    out.push("--pooling".to_owned());
+                    out.push(p.as_arg().to_owned());
+                }
+                out.extend(
+                    ["--batch-size", "2048", "--ubatch-size", "2048"]
+                        .into_iter()
+                        .map(str::to_owned),
+                );
+                out
+            }
+            Self::Rerank => [
+                "--reranking",
+                "--batch-size",
+                "2048",
+                "--ubatch-size",
+                "2048",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        }
+    }
+}
+
 /// Everything that varies between launches.
 ///
 /// `Debug` shows the API key as `<redacted>`, so a logged config never leaks it.
@@ -320,6 +396,9 @@ pub struct LaunchConfig {
     /// Only names in [`super::chat_formats::BUILTIN_TEMPLATES`] are ever emitted.
     #[serde(default)]
     pub chat_template: Option<String>,
+    /// Which server role to run (0.6.5 C1.4). Defaults to [`ServerRole::Chat`].
+    #[serde(default)]
+    pub role: ServerRole,
 }
 
 fn default_alias() -> String {
@@ -354,6 +433,7 @@ impl Default for LaunchConfig {
             fine: FineLaunch::default(),
             speculation: Speculation::None,
             chat_template: None,
+            role: ServerRole::Chat,
         }
     }
 }
@@ -415,6 +495,7 @@ impl std::fmt::Debug for LaunchConfig {
             .field("fine", &self.fine)
             .field("speculation", &self.speculation)
             .field("chat_template", &self.chat_template)
+            .field("role", &self.role)
             .finish()
     }
 }
@@ -498,6 +579,11 @@ pub const LLAMA_FLAGS: &[&str] = &[
     "--reasoning-budget",
     "--spec-type",
     "-md",
+    "--embedding",
+    "--pooling",
+    "--reranking",
+    "--batch-size",
+    "--ubatch-size",
 ];
 
 /// The exact argument list for `cfg`:
@@ -585,6 +671,7 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         args.push("--mmproj".to_owned());
         args.push(mmproj.to_string_lossy().into_owned());
     }
+    args.extend(cfg.role.args());
     let device = cfg.device_arg();
     args.extend([
         "-c".to_owned(),
@@ -1409,6 +1496,15 @@ mod tests {
             chat_template: Some("chatml".to_owned()),
             ..config()
         });
+        for role in [
+            ServerRole::Embed { pooling: None },
+            ServerRole::Embed {
+                pooling: Some(EmbedPooling::Mean),
+            },
+            ServerRole::Rerank,
+        ] {
+            configs.push(LaunchConfig { role, ..config() });
+        }
         configs
     }
 
@@ -2476,5 +2572,49 @@ mod tests {
                 .any(|a| a.contains("chat-template-file"))
         );
         assert!(!LLAMA_FLAGS.iter().any(|f| f.contains("chat-template-file")));
+    }
+
+    #[test]
+    fn embed_role_adds_embedding_pooling_and_batches() {
+        let mut cfg = config();
+        cfg.role = ServerRole::Embed {
+            pooling: Some(EmbedPooling::Mean),
+        };
+        let args = build_args(&cfg);
+        assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));
+        assert!(args.windows(2).any(|w| w == ["--cors-origins", "none"]));
+        let m_idx = args.iter().position(|a| a == "-m").expect("-m");
+        let emb_idx = args
+            .iter()
+            .position(|a| a == "--embedding")
+            .expect("--embedding");
+        assert!(emb_idx > m_idx);
+        assert_eq!(args.get(emb_idx + 1).map(String::as_str), Some("--pooling"));
+        assert_eq!(args.get(emb_idx + 2).map(String::as_str), Some("mean"));
+        assert!(args.windows(2).any(|w| w == ["--batch-size", "2048"]));
+        assert!(args.windows(2).any(|w| w == ["--ubatch-size", "2048"]));
+
+        // No pooling emits --embedding and batches without --pooling.
+        cfg.role = ServerRole::Embed { pooling: None };
+        let args_no_pool = build_args(&cfg);
+        assert!(args_no_pool.iter().any(|a| a == "--embedding"));
+        assert!(!args_no_pool.iter().any(|a| a == "--pooling"));
+        assert!(
+            args_no_pool
+                .windows(2)
+                .any(|w| w == ["--batch-size", "2048"])
+        );
+    }
+
+    #[test]
+    fn rerank_role_adds_reranking_and_batches() {
+        let mut cfg = config();
+        cfg.role = ServerRole::Rerank;
+        let args = build_args(&cfg);
+        assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));
+        assert!(args.iter().any(|a| a == "--reranking"));
+        assert!(!args.iter().any(|a| a == "--embedding"));
+        assert!(args.windows(2).any(|w| w == ["--batch-size", "2048"]));
+        assert!(args.windows(2).any(|w| w == ["--ubatch-size", "2048"]));
     }
 }

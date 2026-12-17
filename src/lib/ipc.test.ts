@@ -606,6 +606,67 @@ describe("Wave 3 commands (0.6.5 C5, C3)", () => {
   });
 });
 
+describe("Wave 4 commands (0.6.5 C1 Ask my folder)", () => {
+  afterEach(() => {
+    core.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it("invokes all 13 library_* commands and listens to library-changed", async () => {
+    const mod = await import("./ipc");
+    core.invoke.mockResolvedValue({ libraryId: 1 });
+
+    await mod.libraryStatus(2);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_status", { libraryId: 2 });
+
+    await mod.libraryAddFolder(1);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_add_folder", { libraryId: 1 });
+
+    await mod.libraryRemoveFolder(5);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_remove_folder", { folderId: 5 });
+
+    await mod.libraryRescan();
+    expect(core.invoke).toHaveBeenLastCalledWith("library_rescan");
+
+    await mod.librarySetPaused(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_set_paused", { paused: true });
+
+    await mod.libraryFiles("skipped", 0, 200, 1);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_files", {
+      libraryId: 1,
+      filter: "skipped",
+      offset: 0,
+      limit: 200,
+    });
+
+    await mod.libraryDeleteIndex();
+    expect(core.invoke).toHaveBeenLastCalledWith("library_delete_index");
+
+    await mod.libraryCreate("Research");
+    expect(core.invoke).toHaveBeenLastCalledWith("library_create", { name: "Research" });
+
+    await mod.libraryDelete(3);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_delete", { libraryId: 3 });
+
+    await mod.libraryOpenFile(7, 2);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_open_file", { chatId: 7, n: 2 });
+
+    await mod.libraryShowInFolder(7, 2);
+    expect(core.invoke).toHaveBeenLastCalledWith("library_show_in_folder", { chatId: 7, n: 2 });
+
+    await mod.libraryModelDownload("embed");
+    expect(core.invoke).toHaveBeenLastCalledWith("library_model_download", { which: "embed" });
+
+    await mod.libraryModelRemove("rerank");
+    expect(core.invoke).toHaveBeenLastCalledWith("library_model_remove", { which: "rerank" });
+
+    const unlisten = vi.fn();
+    events.listen.mockResolvedValueOnce(unlisten);
+    await mod.onLibraryChanged(vi.fn());
+    expect(events.listen).toHaveBeenLastCalledWith("library-changed", expect.any(Function));
+  });
+});
+
 
 
 

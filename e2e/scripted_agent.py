@@ -463,7 +463,7 @@ def p_markdown(c, notes):
 def p_settings(c, notes):
     s = c.s
     s.click_button("Settings")
-    tabs = ["General", "Saved prompts", "Local models", "Endpoints", "Hugging Face", "MCP servers", "Skills", "Git", "Browser",
+    tabs = ["General", "Saved prompts", "Local models", "Endpoints", "Hugging Face", "Library", "MCP servers", "Skills", "Git", "Browser",
             "Computer use", "Permissions", "My computers", "Audit log", "What this app contacted", "Diagnostics"]
     for tab in tabs:
         s.click_button(tab)

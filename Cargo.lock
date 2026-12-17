@@ -8583,6 +8583,7 @@ dependencies = [
  "mcp-host",
  "pdf-extract",
  "policy",
+ "quick-xml 0.42.0",
  "regex",
  "runtime",
  "serde",

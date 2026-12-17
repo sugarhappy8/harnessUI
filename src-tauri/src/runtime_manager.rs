@@ -791,6 +791,8 @@ impl RuntimeManager {
             crate::voice::stop_if_on_card(&self.app).await;
             // 0.4.0: so does the dictation engine.
             crate::dictate::stop_if_on_card(&self.app).await;
+            // 0.6.5 C1: and the library engines.
+            crate::library::stop_if_on_card(&self.app).await;
             return StudioPass(None);
         };
         let pass = pass_studio_gate(Arc::clone(&gate), |waiting| {
@@ -809,6 +811,8 @@ impl RuntimeManager {
         crate::voice::stop_if_on_card(&self.app).await;
         // 0.4.0: the dictation engine gives way the same way.
         crate::dictate::stop_if_on_card(&self.app).await;
+        // 0.6.5 C1: and the library engines too.
+        crate::library::stop_if_on_card(&self.app).await;
         if gate.take_reprobe() {
             self.backends(true).await;
         }

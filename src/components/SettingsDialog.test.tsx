@@ -51,6 +51,7 @@ vi.mock("./settings/Reverse", () => ({ Reverse: () => <p>reverse page</p> }));
 vi.mock("./settings/Notifications", () => ({ Notifications: () => null }));
 vi.mock("./settings/SameCallLimit", () => ({ SameCallLimit: () => null }));
 vi.mock("./settings/StudioSettings", () => ({ StudioSettings: () => <p>studio page</p> }));
+vi.mock("./settings/LibrarySettings", () => ({ LibrarySettings: () => <p>library page</p> }));
 // Voice's page, with a voice's name box open as *Manage voices* opens it.
 vi.mock("./settings/VoiceSettings", () => ({
   VoiceSettings: () => (

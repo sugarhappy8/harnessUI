@@ -345,3 +345,16 @@ approve_project_folder
 remove_project_folder
 list_project_tools
 set_project_tools
+library_status
+library_rescan
+library_set_paused
+library_add_folder
+library_remove_folder
+library_files
+library_delete_index
+library_create
+library_delete
+library_open_file
+library_show_in_folder
+library_model_download
+library_model_remove

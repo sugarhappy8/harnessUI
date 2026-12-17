@@ -14,6 +14,10 @@ fn main() {
         Some(flag) if flag == tools::pdf::WORKER_FLAG => {
             tools::pdf::worker_main(&args.next().unwrap_or_default());
         }
+        // [0.6.5 C1.5b] Word (.docx) extraction runs in this binary as a short-lived worker.
+        Some(flag) if flag == tools::docx::WORKER_FLAG => {
+            tools::docx::worker_main(&args.next().unwrap_or_default());
+        }
         // libgit2 network operations (clone, pull, push) run in this binary as a
         // short-lived worker so Stop can kill them (ARCHITECTURE.md 4, 9.3).
         Some(flag) if flag == tools::git::WORKER_FLAG => {

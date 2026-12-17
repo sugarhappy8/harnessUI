@@ -1825,6 +1825,8 @@ pub(crate) async fn app_model_files(
     files.extend(crate::voice::models::voice_model_paths(store, models_dir).await?);
     // 0.4.0: and both files of the speech model.
     files.extend(crate::dictate::models::dictate_model_paths(store).await?);
+    // 0.6.5 C1: and the library embedding and reranker models.
+    files.extend(crate::library::models::library_model_paths(store).await?);
     Ok(files)
 }
 

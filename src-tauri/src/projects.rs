@@ -116,8 +116,23 @@ pub async fn update_project(
     } else {
         None
     };
+    let prev_lib = state
+        .store
+        .get_project(store::ProjectId(id))
+        .await
+        .map_err(map_store_err)?
+        .and_then(|p| p.library_id);
+    let dropping_own_lib = patch.own_library == Some(false);
     let updated =
         update_project_in(&state.store, listed.as_ref(), store::ProjectId(id), patch).await?;
+    if dropping_own_lib
+        && let Some(lib_id) = prev_lib
+        && let Some(rt) = app.try_state::<Arc<crate::library::commands::LibraryRuntime>>()
+    {
+        rt.generations.bump(lib_id);
+        rt.search.evict(lib_id);
+        rt.queue.wake();
+    }
     emit_changed(&app);
     Ok(updated)
 }
@@ -153,9 +168,7 @@ pub(crate) async fn update_project_in(
                 .map_err(map_store_err)?;
             project.library_id = Some(lib_id);
         } else if let Some(lib_id) = project.library_id {
-            // Wave 4 (C3.9) will route this through library::libraries::delete_library to
-            // also stop active indexing and drop the vector cache.
-            let _ = store.delete_library(lib_id).await;
+            let _ = crate::library::libraries::delete_library(store, None, lib_id).await;
             project = store
                 .get_project(project_id)
                 .await
@@ -182,7 +195,7 @@ pub async fn delete_project(
         .map_err(map_store_err)?
         && let Some(lib_id) = project.library_id
     {
-        let _ = state.store.delete_library(lib_id).await;
+        let _ = crate::library::libraries::delete_library_for_app(&app, &state.store, lib_id).await;
     }
     state
         .store

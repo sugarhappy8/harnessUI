@@ -542,6 +542,7 @@ pub async fn backup_restore(
     crate::voice::stop(&app).await;
     let _dictate_held = crate::dictate::hold_starts(&app);
     crate::dictate::stop(&app).await;
+    crate::library::stop_all(&app).await;
     state.generation.cancel();
 
     app.restart();

@@ -71,6 +71,7 @@ SETTINGS_PAGES = [
     "Computer use",
     "Git",
     "Search",
+    "Library",
     "MCP servers",
     "Skills",
     "Reverse engineering",

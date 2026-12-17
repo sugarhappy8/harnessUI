@@ -1,0 +1,153 @@
+// [0.6.5 C1.7] Tests for Settings → Library and reusable LibraryFolderList.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { LibraryChangedEvent, LibraryStatus } from "../../lib/types";
+import { LIBRARY_WORDS } from "../../lib/words";
+
+let changedListener: ((ev: LibraryChangedEvent) => void) | null = null;
+const libraryStatusMock = vi.fn();
+const libraryAddFolderMock = vi.fn();
+const libraryRemoveFolderMock = vi.fn();
+const librarySetPausedMock = vi.fn();
+const libraryRescanMock = vi.fn();
+const libraryFilesMock = vi.fn();
+const libraryDeleteIndexMock = vi.fn();
+const libraryModelDownloadMock = vi.fn();
+const libraryModelRemoveMock = vi.fn();
+
+vi.mock("../../lib/ipc", () => ({
+  libraryStatus: (...a: unknown[]) => libraryStatusMock(...a),
+  libraryAddFolder: (...a: unknown[]) => libraryAddFolderMock(...a),
+  libraryRemoveFolder: (...a: unknown[]) => libraryRemoveFolderMock(...a),
+  librarySetPaused: (...a: unknown[]) => librarySetPausedMock(...a),
+  libraryRescan: (...a: unknown[]) => libraryRescanMock(...a),
+  libraryFiles: (...a: unknown[]) => libraryFilesMock(...a),
+  libraryDeleteIndex: (...a: unknown[]) => libraryDeleteIndexMock(...a),
+  libraryModelDownload: (...a: unknown[]) => libraryModelDownloadMock(...a),
+  libraryModelRemove: (...a: unknown[]) => libraryModelRemoveMock(...a),
+  onLibraryChanged: vi.fn(async (cb: (ev: LibraryChangedEvent) => void) => {
+    changedListener = cb;
+    return () => {
+      if (changedListener === cb) changedListener = null;
+    };
+  }),
+}));
+
+const { LibrarySettings } = await import("./LibrarySettings");
+
+function makeStatus(overrides: Partial<LibraryStatus> = {}): LibraryStatus {
+  return {
+    libraryId: 1,
+    model: { state: "notOffered" },
+    reranker: { state: "notOffered" },
+    folders: [
+      { id: 10, name: "Work", path: "/home/me/Documents/Work", ready: 812, skipped: 10, failed: 4, missing: false },
+      { id: 11, name: "Notes", path: "/home/me/Notes", ready: 95, skipped: 0, failed: 0, missing: false },
+    ],
+    state: "reading",
+    done: 120,
+    total: 900,
+    passages: 4200,
+    lastCheckedAt: Date.now() - 120_000,
+    ...overrides,
+  };
+}
+
+describe("LibrarySettings (0.6.5 C1.7)", () => {
+  afterEach(() => {
+    cleanup();
+    changedListener = null;
+    vi.clearAllMocks();
+  });
+
+  it("renders folders, reading progress, pause/resume, skipped files, and confirmed removal", async () => {
+    const initial = makeStatus();
+    libraryStatusMock.mockResolvedValue(initial);
+    librarySetPausedMock.mockResolvedValue(makeStatus({ state: "paused" }));
+    libraryFilesMock.mockImplementation(async (filter: string) =>
+      filter === "skipped"
+        ? [{ docId: 1, folderName: "Work", relPath: "scan.pdf", kind: "pdf", state: "skipped", reason: "scanned" }]
+        : [],
+    );
+    libraryRemoveFolderMock.mockResolvedValue(undefined);
+    libraryDeleteIndexMock.mockResolvedValue(undefined);
+
+    await act(async () => {
+      render(<LibrarySettings />);
+    });
+
+    expect(screen.getByText(LIBRARY_WORDS.intro)).toBeTruthy();
+    expect(screen.getByText(LIBRARY_WORDS.privacy)).toBeTruthy();
+    expect(screen.getByText(LIBRARY_WORDS.noOffer)).toBeTruthy();
+    expect(screen.getByText("Work")).toBeTruthy();
+    expect(screen.getByText("Notes")).toBeTruthy();
+    expect(screen.getByText(LIBRARY_WORDS.reading(120, 900))).toBeTruthy();
+    expect(screen.getByText(LIBRARY_WORDS.skipped(14))).toBeTruthy();
+
+    // Pause reading
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: LIBRARY_WORDS.pause }));
+    });
+    expect(librarySetPausedMock).toHaveBeenCalledWith(true);
+    expect(screen.getByText(LIBRARY_WORDS.paused)).toBeTruthy();
+
+    // Show skipped files
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: LIBRARY_WORDS.showWhich }));
+    });
+    expect(libraryFilesMock).toHaveBeenCalledWith("skipped", 0, 200, 1);
+    expect(screen.getByText("Work/scan.pdf")).toBeTruthy();
+    expect(screen.getByText(LIBRARY_WORDS.reason.scanned)).toBeTruthy();
+
+    // Remove folder asks first, then confirms
+    const removeButtons = screen.getAllByRole("button", { name: LIBRARY_WORDS.remove });
+    fireEvent.click(removeButtons[0]!);
+    const removePrompt = screen.getByText(LIBRARY_WORDS.removeAsk("Work")).closest("div")!;
+    const confirmRemoveBtn = Array.from(removePrompt.querySelectorAll("button")).find(
+      (b) => b.textContent === LIBRARY_WORDS.remove,
+    )!;
+    await act(async () => {
+      fireEvent.click(confirmRemoveBtn);
+    });
+    expect(libraryRemoveFolderMock).toHaveBeenCalledWith(10);
+
+    // Delete the index asks first, then confirms
+    fireEvent.click(screen.getByRole("button", { name: LIBRARY_WORDS.deleteIndex }));
+    expect(screen.getByText(LIBRARY_WORDS.deleteIndexAsk)).toBeTruthy();
+    const confirmDeleteBtn = screen.getAllByRole("button", { name: LIBRARY_WORDS.deleteIndex }).at(-1)!;
+    await act(async () => {
+      fireEvent.click(confirmDeleteBtn);
+    });
+    expect(libraryDeleteIndexMock).toHaveBeenCalled();
+  });
+
+  it("shows offered embedding model download button and live library-changed updates", async () => {
+    libraryStatusMock.mockResolvedValue(
+      makeStatus({
+        model: { state: "offered", name: "bge-m3", size: 350_000_000 },
+        reranker: { state: "offered", name: "bge-reranker", size: 120_000_000 },
+        state: "needsModel",
+      }),
+    );
+    libraryModelDownloadMock.mockResolvedValue("grp-1");
+
+    await act(async () => {
+      render(<LibrarySettings />);
+    });
+
+    expect(screen.getByText(LIBRARY_WORDS.needsModel)).toBeTruthy();
+    const getButtons = screen.getAllByRole("button", { name: /Get the library model/ });
+    expect(getButtons.length).toBe(2);
+
+    await act(async () => {
+      fireEvent.click(getButtons[0]!);
+    });
+    expect(libraryModelDownloadMock).toHaveBeenCalledWith("embed");
+
+    // Live progress event updates counters without refetching until idle.
+    await act(async () => {
+      changedListener?.({ state: "reading", done: 42, total: 100 });
+    });
+    expect(screen.getByText(LIBRARY_WORDS.reading(42, 100))).toBeTruthy();
+  });
+});

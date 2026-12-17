@@ -74,7 +74,7 @@ pub async fn list_approved_folders(
 }
 
 /// Whether `path` is a home folder or a drive / volume root.
-fn is_broad(app: &AppHandle, path: &Path) -> bool {
+pub(crate) fn is_broad(app: &AppHandle, path: &Path) -> bool {
     let home = app
         .path()
         .home_dir()

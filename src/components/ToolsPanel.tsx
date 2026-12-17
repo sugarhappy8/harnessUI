@@ -7,7 +7,7 @@ import type { ApprovedFolder, CodingAppsStatus, ToolDto } from "../lib/types";
 import { useApp, toErrorInfo } from "../store/app";
 import { useHeader } from "../store/header";
 import { useChatMode } from "../lib/approvalMode";
-import { BROWSER_CHATS, HEADER, PROJECT_WORDS } from "../lib/words";
+import { BROWSER_CHATS, HEADER, LIBRARY_SOURCE_WORDS, PROJECT_WORDS } from "../lib/words";
 import { visiblePath } from "./FolderChip";
 import { HEADER_CONTROL } from "./ui/styles";
 
@@ -21,6 +21,7 @@ const SERVER_LABEL: Record<string, string> = {
   subagents: "Subagents",
   artifacts: "Artifacts",
   search: "Web search",
+  library: "Library",
   reverse: "Reverse engineering",
 };
 
@@ -28,6 +29,7 @@ const SERVER_LABEL: Record<string, string> = {
 const SERVER_NOTE: Record<string, string> = {
   subagents:
     "Lets the model hand a task to a helper that works in its own context with the same tools and the same approvals.",
+  library: LIBRARY_SOURCE_WORDS.toolsNote,
   // In Ask first and Allow all; Full access has its own line below.
   reverse: "Lets the model look inside program files in this chat's folders with rea. It never runs them.",
 };
@@ -169,6 +171,7 @@ export function ToolsPanel(props: {
   const [finding, setFinding] = useState(false);
   const showError = useApp((s) => s.showError);
   const openChat = useApp((s) => s.openChat);
+  const cloudHost = useApp((s) => (s.detail && s.detail.chat.id === props.chatId ? s.detail.chat.cloudHost : null));
   // The mode the header's approval menu reads and keeps up to date ("ask" until read, so a
   // note never says more than the chat allows); the Reverse engineering note and the
   // folders' line follow it.
@@ -499,6 +502,9 @@ export function ToolsPanel(props: {
                   <p className="mt-0.5 pl-6 text-xs text-fg-muted">
                     {server === REVERSE && mode === "fullAccess" ? REVERSE_NOTE_FULL_ACCESS : SERVER_NOTE[server]}
                   </p>
+                )}
+                {server === "library" && cloudHost && (
+                  <p className="mt-0.5 pl-6 text-xs text-warning">{LIBRARY_SOURCE_WORDS.cloudLine}</p>
                 )}
                 {noBrowser && (
                   <div className="mt-1 pl-6 text-xs">

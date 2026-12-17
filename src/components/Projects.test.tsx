@@ -22,6 +22,19 @@ const ipcMock = vi.hoisted(() => ({
   getApprovalModeDefault: vi.fn(),
   listModelOptions: vi.fn(async () => []),
   onProjectsChanged: vi.fn(async () => () => undefined),
+  libraryStatus: vi.fn(async (libraryId: number) => ({
+    libraryId,
+    model: { state: "notOffered" },
+    reranker: { state: "notOffered" },
+    folders: [],
+    state: "idle",
+    done: 0,
+    total: 0,
+    passages: 0,
+    lastCheckedAt: null,
+  })),
+  libraryAddFolder: vi.fn(),
+  libraryRemoveFolder: vi.fn(),
 }));
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("./context/api", () => ({
@@ -127,5 +140,26 @@ describe("Projects UI (0.6.5 C3.4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove /home/me/book" }));
     await waitFor(() => expect(ipcMock.removeProjectFolder).toHaveBeenCalledWith(1));
     expect(ipcMock.removeApprovedFolder).not.toHaveBeenCalled();
+  });
+
+  it("ProjectDialog lets a project switch to its own library and renders its folder list (0.6.5 C3.10)", async () => {
+    const base: Project = {
+      id: 11,
+      name: "Book",
+      folder: null,
+      defaultModelRef: null,
+      folded: false,
+      chats: 0,
+      libraryId: null,
+    };
+    const withLib: Project = { ...base, libraryId: 42 };
+    ipcMock.updateProject.mockResolvedValue(withLib);
+    ipcMock.listProjects.mockResolvedValue([withLib]);
+    useProjects.setState({ projects: [base], loaded: true, allChatsByProject: {}, dialog: 11 });
+
+    render(<ProjectDialog />);
+    fireEvent.click(screen.getByRole("radio", { name: PROJECT_WORDS.libraryOwn }));
+    await waitFor(() => expect(ipcMock.updateProject).toHaveBeenCalledWith(11, { ownLibrary: true }));
+    expect(await screen.findByRole("button", { name: "Add a folder…" })).toBeTruthy();
   });
 });

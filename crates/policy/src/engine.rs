@@ -113,6 +113,11 @@ pub enum Scope {
         origin: String,
         folder: String,
     },
+    /// Searching or reading passages from the user's local library (0.6.5 C1.6:
+    /// `search_library` and `read_passage`). One grant covers both for this chat.
+    /// Read-only and non-network, so Allow all runs it without a card while Ask first
+    /// asks once; its results still count as outside content for later outbound actions.
+    Library,
 }
 
 impl Scope {
@@ -1379,6 +1384,41 @@ mod tests {
         assert_eq!(
             serde_json::to_value(scope("https://a.example", "/p")).unwrap(),
             serde_json::json!({"type": "siteCapture", "origin": "https://a.example", "folder": "/p"})
+        );
+    }
+
+    #[test]
+    fn library_scope_asks_once_and_runs_in_allow_all() {
+        let lib = Action {
+            server: "library".into(),
+            tool: "search_library".into(),
+            ..action(Scope::Library, Risk::Normal, true, false)
+        };
+        let none: BTreeSet<Scope> = BTreeSet::new();
+        let granted: BTreeSet<Scope> = BTreeSet::from([Scope::Library]);
+        assert_eq!(
+            evaluate(&lib, &ready(), &none),
+            Decision::Ask {
+                card: CardKind::Grantable,
+                reason: AskReason::Normal
+            }
+        );
+        assert_eq!(evaluate(&lib, &ready(), &granted), Decision::AllowedByGrant);
+        // Allow all runs library without asking, even after earlier outside content.
+        let allow_all = TurnContext {
+            allow_all: true,
+            untrusted_in_turn: true,
+            ..ready()
+        };
+        assert_eq!(evaluate(&lib, &allow_all, &none), Decision::AllowedByMode);
+        let full = TurnContext {
+            full_access: true,
+            ..ready()
+        };
+        assert_eq!(evaluate(&lib, &full, &none), Decision::AllowedByFullAccess);
+        assert_eq!(
+            serde_json::to_value(Scope::Library).unwrap(),
+            serde_json::json!({"type": "library"})
         );
     }
 }

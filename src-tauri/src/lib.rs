@@ -34,6 +34,7 @@ mod hotkey;
 mod hub;
 // 0.4.0 A6: end one running command without stopping the turn.
 mod kill;
+mod library;
 mod load_settings;
 mod load_tracker;
 mod logging;
@@ -587,6 +588,20 @@ pub fn run() {
             projects::remove_project_folder,
             mcp_cmd::list_project_tools,
             mcp_cmd::set_project_tools,
+            // 0.6.5 Wave 4: Ask my folder (C1) & project libraries (C3.9).
+            library::commands::library_status,
+            library::commands::library_rescan,
+            library::commands::library_set_paused,
+            library::folders::library_add_folder,
+            library::folders::library_remove_folder,
+            library::folders::library_files,
+            library::folders::library_delete_index,
+            library::libraries::library_create,
+            library::libraries::library_delete,
+            library::open::library_open_file,
+            library::open::library_show_in_folder,
+            library::open::library_model_download,
+            library::open::library_model_remove,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -915,6 +930,12 @@ pub fn run() {
                     connect.start_saved().await;
                 });
             }
+            // 0.6.5 Wave 4: Ask my folder (C1) — library engines, background queue, hybrid search,
+            // and built-in `library` tool server.
+            {
+                let state = handle.state::<state::AppState>();
+                let _ = library::commands::init_library(&handle, &state);
+            }
             // 0.0.5: the coding apps found when the user last turned that group on.
             {
                 let handle = handle.clone();
@@ -1074,6 +1095,8 @@ pub fn run() {
                     voice::stop(handle).await;
                     // 0.4.0: and the dictation engine's.
                     dictate::stop(handle).await;
+                    // 0.6.5 C1: and the library engines and indexing queue.
+                    library::stop_all(handle).await;
                     runtime.shutdown().await;
                 });
             }

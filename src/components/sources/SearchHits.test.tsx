@@ -82,4 +82,22 @@ describe("the sources a search found, on its tool card", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
   });
+
+  it("shows library source chips with file name, page and folder (0.6.5 C1.7b)", () => {
+    useSources.setState({
+      byChat: {
+        7: [{ ...source(3, "contract-2025.pdf", "Work"), url: "library:5#1", kind: "library", page: 4 }],
+      },
+    });
+    render(
+      <>
+        {searchHitsExtra(
+          call({ name: "search_library", text: "Sources [3] for: notice period\n[3] contract-2025.pdf (Work, page 4)\n30 days" }),
+        )}
+      </>,
+    );
+    expect(screen.getByText("contract-2025.pdf · p. 4")).toBeTruthy();
+    expect(screen.getByText("Work")).toBeTruthy();
+    expect(readNumber("[3] contract-2025.pdf\n\nSection 3: Confidentiality")).toBe(3);
+  });
 });

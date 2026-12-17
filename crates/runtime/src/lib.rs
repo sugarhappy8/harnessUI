@@ -41,14 +41,15 @@ pub use llama::devices::{
     Device, ProbeError, ProbeResult, backend_of, parse_list_devices, pick_device, probe,
     probe_with_env,
 };
+pub use llama::embed::{EMBED_BATCH_MAX, EmbedError, embed, rerank};
 pub use llama::failure::{LoadFailure, classify, classify_load};
 pub use llama::fit_params::{
     FIT_PARAMS_TIMEOUT, FitParamsError, MeasureConfig, MeasureLayers, build_measure_args,
     measurable, measure, parse_measure_output,
 };
 pub use llama::launch::{
-    ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS, Speculation,
-    build_args, build_env, free_loopback_port, random_api_key,
+    EmbedPooling, ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS,
+    ServerRole, Speculation, build_args, build_env, free_loopback_port, random_api_key,
 };
 pub use llama::lock::{LlamaLock, PackFile, PackSpec};
 pub use llama::props::{Modalities, Props, TemplateCaps};

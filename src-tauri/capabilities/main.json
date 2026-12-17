@@ -375,6 +375,19 @@
     "allow-approve-project-folder",
     "allow-remove-project-folder",
     "allow-list-project-tools",
-    "allow-set-project-tools"
+    "allow-set-project-tools",
+    "allow-library-status",
+    "allow-library-rescan",
+    "allow-library-set-paused",
+    "allow-library-add-folder",
+    "allow-library-remove-folder",
+    "allow-library-files",
+    "allow-library-delete-index",
+    "allow-library-create",
+    "allow-library-delete",
+    "allow-library-open-file",
+    "allow-library-show-in-folder",
+    "allow-library-model-download",
+    "allow-library-model-remove"
   ]
 }

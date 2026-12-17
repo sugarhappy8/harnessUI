@@ -493,4 +493,19 @@ describe("the action in full (WW2 R2-21)", () => {
     expect(buttons[1]!.classList.contains("btn-primary")).toBe(false);
     expect(buttons[3]!.classList.contains("btn-primary")).toBe(false);
   });
+
+  it("shows the cloud-model warning line on library cards only when cloudHost is set (0.6.5 C1.7b)", () => {
+    const libReq: ApprovalRequest = {
+      ...base,
+      server: "library",
+      tool: "search_library",
+      summary: "Search your library for: notice period",
+      preview: "Search your library for:\nnotice period",
+    };
+    const { rerender } = render(<ApprovalCard request={libReq} cloudHost={null} onDecide={() => undefined} />);
+    expect(screen.queryByText(/This chat uses a cloud model/)).toBeNull();
+
+    rerender(<ApprovalCard request={libReq} cloudHost="api.openai.com" onDecide={() => undefined} />);
+    expect(screen.getByText("This chat uses a cloud model, so the passages found are sent to it.")).toBeTruthy();
+  });
 });

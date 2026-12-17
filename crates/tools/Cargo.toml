@@ -40,6 +40,8 @@ base64 = { workspace = true }
 runtime = { workspace = true }
 # PDF text extraction in pure Rust, run only inside the worker process (8.6).
 pdf-extract = { workspace = true }
+# Reads the text inside Word files (.docx); the version crates/browser already uses.
+quick-xml = { version = "0.42", default-features = false }
 # The git tools' libgit2 fallback for machines without git (9.3).
 git2 = { workspace = true }
 
@@ -66,6 +68,12 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 [[test]]
 name = "pdf_worker"
 path = "tests/pdf_worker.rs"
+harness = false
+
+# Doubles as the Word (.docx) worker when started with the hidden flag.
+[[test]]
+name = "docx_worker"
+path = "tests/docx_worker.rs"
 harness = false
 
 [lints]

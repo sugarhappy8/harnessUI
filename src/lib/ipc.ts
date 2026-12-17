@@ -774,6 +774,50 @@ export function onProjectsChanged(handler: () => void): Promise<UnlistenFn> {
   return listen<void>("projects-changed", () => handler());
 }
 
+// 0.6.5 (C1): Ask my folder / Library.
+export const libraryStatus = (libraryId?: number) =>
+  invoke<import("./types").LibraryStatus>("library_status", libraryId === undefined ? {} : { libraryId });
+export const libraryRescan = () => invoke<import("./types").LibraryStatus>("library_rescan");
+export const librarySetPaused = (paused: boolean) =>
+  invoke<import("./types").LibraryStatus>("library_set_paused", { paused });
+export const libraryAddFolder = (libraryId?: number) =>
+  invoke<import("./types").AddFolderResult | null>(
+    "library_add_folder",
+    libraryId === undefined ? {} : { libraryId },
+  );
+export const libraryRemoveFolder = (folderId: number) =>
+  invoke<void>("library_remove_folder", { folderId });
+export const libraryFiles = (
+  filter: "skipped" | "failed",
+  offset: number,
+  limit: number,
+  libraryId?: number,
+) =>
+  invoke<import("./types").LibraryFile[]>("library_files", {
+    ...(libraryId === undefined ? {} : { libraryId }),
+    filter,
+    offset,
+    limit,
+  });
+export const libraryDeleteIndex = () => invoke<void>("library_delete_index");
+export const libraryCreate = (name: string) =>
+  invoke<import("./types").CreatedLibrary>("library_create", { name });
+export const libraryDelete = (libraryId: number) => invoke<void>("library_delete", { libraryId });
+export const libraryOpenFile = (chatId: number, n: number) =>
+  invoke<void>("library_open_file", { chatId, n });
+export const libraryShowInFolder = (chatId: number, n: number) =>
+  invoke<void>("library_show_in_folder", { chatId, n });
+export const libraryModelDownload = (which: "embed" | "rerank") =>
+  invoke<string>("library_model_download", { which });
+export const libraryModelRemove = (which: "embed" | "rerank") =>
+  invoke<void>("library_model_remove", { which });
+export function onLibraryChanged(
+  handler: (event: import("./types").LibraryChangedEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").LibraryChangedEvent>("library-changed", (e) => handler(e.payload));
+}
+
+
 
 
 

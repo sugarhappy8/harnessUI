@@ -5,6 +5,7 @@
 //! re-checking it immediately before any side effect.
 
 pub mod checkpoint;
+pub mod docx;
 pub mod errors;
 pub mod files;
 pub mod git;

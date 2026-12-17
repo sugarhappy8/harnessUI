@@ -2744,6 +2744,9 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           updated.defaultModelRef = typeof patch.defaultModelRef === "string" ? patch.defaultModelRef : null;
         }
         if (typeof patch.folded === "boolean") updated.folded = patch.folded;
+        if (typeof patch.ownLibrary === "boolean") {
+          updated.libraryId = patch.ownLibrary ? (updated.libraryId ?? id + 100) : null;
+        }
         updated = { ...updated };
         wave3State.projects = wave3State.projects.map((p) => (p.id === id ? updated! : p));
         void emit("projects-changed", null);
@@ -2800,6 +2803,73 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       ];
     case "set_project_tools":
       return null;
+    case "library_status": {
+      const libId = Number(a.libraryId ?? 1);
+      const mode = new URLSearchParams(location.search).get("library") ?? "reading";
+      const folders =
+        libId === 1
+          ? [
+              { id: 1, name: "Work", path: "/home/me/Documents/Work", ready: 812, skipped: 10, failed: 4, missing: false },
+              { id: 2, name: "Notes", path: "/home/me/Notes", ready: 95, skipped: 0, failed: 0, missing: false },
+            ]
+          : [];
+      return {
+        libraryId: libId,
+        model:
+          mode === "nomodel"
+            ? { state: "notOffered" }
+            : { state: "ready", name: "bge-small-en", size: 134_000_000, dev: false },
+        reranker: { state: "notOffered" },
+        folders,
+        state: mode === "idle" ? "idle" : mode === "nomodel" ? "needsModel" : "reading",
+        done: mode === "reading" ? 120 : 0,
+        total: mode === "reading" ? 900 : 0,
+        passages: libId === 1 ? 4820 : 0,
+        lastCheckedAt: Date.now() - 120_000,
+      };
+    }
+    case "library_rescan":
+    case "library_set_paused": {
+      const libId = Number(a.libraryId ?? 1);
+      return {
+        libraryId: libId,
+        model: { state: "ready", name: "bge-small-en", size: 134_000_000, dev: false },
+        reranker: { state: "notOffered" },
+        folders:
+          libId === 1
+            ? [
+                { id: 1, name: "Work", path: "/home/me/Documents/Work", ready: 812, skipped: 10, failed: 4, missing: false },
+                { id: 2, name: "Notes", path: "/home/me/Notes", ready: 95, skipped: 0, failed: 0, missing: false },
+              ]
+            : [],
+        state: cmd === "library_set_paused" && Boolean(a.paused) ? "paused" : "idle",
+        done: 0,
+        total: 0,
+        passages: 4820,
+        lastCheckedAt: Date.now(),
+      };
+    }
+    case "library_add_folder":
+      return { added: true, refused: null };
+    case "library_remove_folder":
+    case "library_delete_index":
+      return null;
+    case "library_files":
+      return a.filter === "failed"
+        ? [{ docId: 103, folderName: "Work", relPath: "corrupt.pdf", kind: "pdf", state: "failed", reason: null }]
+        : [
+            { docId: 101, folderName: "Work", relPath: "scanned-receipt.pdf", kind: "pdf", state: "skipped", reason: "scanned" },
+            { docId: 102, folderName: "Work", relPath: "protected.docx", kind: "docx", state: "skipped", reason: "locked" },
+          ];
+    case "library_create":
+      return { id: 2 };
+    case "library_delete":
+    case "library_open_file":
+    case "library_show_in_folder":
+    case "library_model_remove":
+      return null;
+    case "library_model_download":
+      return "library-dl-1";
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

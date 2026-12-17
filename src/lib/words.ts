@@ -2231,7 +2231,7 @@ export const TOOLS_REFUSED = {
   again: "Try tools again",
 } as const;
 
-/** [0.4.0 A2] The kinds of tool a card has an icon for. The first 14 are exactly the `group`
+/** [0.4.0 A2] The kinds of tool a card has an icon for. The first 15 are exactly the `group`
  *  values of src-tauri/src/tool_catalog.rs; a tool from an MCP server is "mcp". */
 export type ToolKind =
   | "files"
@@ -2246,6 +2246,7 @@ export type ToolKind =
   | "outputs"
   | "artifacts"
   | "search"
+  | "library"
   | "task"
   | "reverse"
   | "mcp"
@@ -2304,6 +2305,8 @@ export const TOOL_NAMES: Readonly<Record<string, { kind: ToolKind; name: string 
   list_artifacts: { kind: "artifacts", name: "List the artifacts" },
   web_search: { kind: "search", name: "Search the web" },
   read_source: { kind: "search", name: "Read a search result" },
+  search_library: { kind: "library", name: "Search your library" },
+  read_passage: { kind: "library", name: "Read more of a passage" },
   update_task: { kind: "task", name: "Update the task" },
   open_binary: { kind: "reverse", name: "Open a program file" },
   close_binary: { kind: "reverse", name: "Close the program file" },
@@ -5042,9 +5045,72 @@ export const PROJECT_WORDS = {
   cancel: "Cancel",
 } as const;
 
+// [0.5.0 C1] Settings → Library and Project library folder list.
+export const LIBRARY_WORDS = {
+  navName: "Library",
+  intro:
+    "Choose folders of your own documents. The model can then find the passages that answer your question by what they mean.",
+  privacy:
+    "Your files are read on this computer. A chat that uses a cloud model sends it the passages it finds.",
+  kinds: "Reads PDFs with text, Word files (.docx), Markdown and plain text.",
+  where:
+    "The index lives in the app's database on this computer and holds passages from your files. Deleting it never changes your files.",
+  addFolder: "Add a folder…",
+  remove: "Remove",
+  removeAsk: (name: string) =>
+    `Stop using ${name} in the library? Its passages leave the index; the files stay where they are.`,
+  ready: (n: number) => (n === 1 ? "1 file ready" : `${n} files ready`),
+  folderMissing: "Not found right now. Its passages are kept until it is back.",
+  noOffer: "Searching by meaning needs a library model, and none is offered yet.",
+  needsModel: "Searching by meaning needs the library model.",
+  getModel: (size: string) => `Get the library model (${size})`,
+  gettingModel: (pct: number) => `Getting the library model… ${pct}%`,
+  devModel: "Test library model (development build)",
+  reading: (done: number, total: number) => `Reading your files: ${done} of ${total}`,
+  waitingForReply: "Paused while a reply is being written",
+  paused: "Paused",
+  pause: "Pause",
+  resume: "Resume",
+  upToDate: (n: number, when: string) => `${n === 1 ? "1 file" : `${n} files`} ready · checked ${when}`,
+  rescan: "Check for changes now",
+  skipped: (n: number) => (n === 1 ? "1 file skipped" : `${n} files skipped`),
+  showWhich: "Show which",
+  hideSkipped: "Hide",
+  reason: {
+    scanned: "No text found: it may be a scan",
+    too_big: "Too large to read",
+    locked: "Protected by a password",
+    unreadable: "Could not be read",
+    full: "The library is full (100,000 passages)",
+    online_only: "Kept online only. It is read once it is downloaded to this computer.",
+    failed: "The library model could not read it; it is tried again at the next check",
+  },
+  deleteIndex: "Delete the index",
+  deleteIndexAsk:
+    "Delete the whole index? Your folders stay listed and are read again. Your files are not touched.",
+  refused: {
+    broad: "Choose a folder inside your home folder, not a whole drive or the home folder itself.",
+    own: "That folder holds the app's own files or saved keys. Choose another one.",
+    overlap: "That folder overlaps one already in the library.",
+  },
+  rerankOffer: (size: string) => `Rank the passages found with a second small model (${size})`,
+  rerankReady: "Passages found are ranked by the second model.",
+  removeModel: "Remove model",
+  confirm: "Confirm",
+  cancel: "Cancel",
+  emptyFolders: "No folders added yet.",
+} as const;
 
-
-
-
-
-
+// [0.5.0 C1] Chat-side library citations, Sources tab, Tools panel, and approval card.
+export const LIBRARY_SOURCE_WORDS = {
+  openFile: "Open file",
+  showInFolder: "Show in folder",
+  page: (n: number) => `p. ${n}`,
+  found: (n: number) =>
+    n === 0 ? "No passage in your library matches" : n === 1 ? "Found 1 passage" : `Found ${n} passages`,
+  cloudLine: "This chat uses a cloud model, so the passages found are sent to it.",
+  toolsNote: "Finds passages in the folders you chose in Settings → Library.",
+  folderLabel: "Folder",
+  pageLabel: "Page",
+  passageHeading: "Passage given to the model",
+} as const;

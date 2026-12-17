@@ -4,7 +4,7 @@ import type { ApprovalRequest, KeepAsking } from "../lib/types";
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
 import { useInputDelay } from "../lib/useInputDelay";
-import { APPROVAL_CHOICES, CHAT_WORDS } from "../lib/words";
+import { APPROVAL_CHOICES, CHAT_WORDS, LIBRARY_SOURCE_WORDS } from "../lib/words";
 import { BOX, GHOST_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -68,6 +68,7 @@ function reasonText(request: ApprovalRequest, allowAll: boolean): string | null 
 export function ApprovalCard(props: {
   request: ApprovalRequest;
   onDecide: (decision: "allowOnce" | "allowForChat" | "deny", note: string | null) => void;
+  cloudHost?: string | null;
 }) {
   const { request } = props;
   const { armed, armedRef } = useInputDelay(CARD_INPUT_DELAY_MS);
@@ -129,6 +130,9 @@ export function ApprovalCard(props: {
             {request.reason === "recoveredFromText" && " · recovered from text"}
           </p>
           {reason && <p className="mt-1.5">{reason}</p>}
+          {request.server === "library" && props.cloudHost && (
+            <p className="mt-1.5 text-warning">{LIBRARY_SOURCE_WORDS.cloudLine}</p>
+          )}
         </div>
       </div>
       {/* [WW2 R2-21] It scrolls when long: the keyboard can reach it and scroll it. */}

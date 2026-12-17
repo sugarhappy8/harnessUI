@@ -1,15 +1,17 @@
-// [0.6.5 C3.4b] Project create / edit dialog.
+// [0.6.5 C3.4b, C3.10] Project create / edit dialog.
 import { useEffect, useState } from "react";
 import { Dialog } from "radix-ui";
 import { FolderOpen, Trash2, X } from "lucide-react";
+import * as ipc from "../lib/ipc";
 import { useApp, toErrorInfo } from "../store/app";
 import { useProjects } from "../store/projects";
-import { PROJECT_WORDS } from "../lib/words";
-import type { ErrorInfo } from "../lib/types";
+import { LIBRARY_WORDS, PROJECT_WORDS } from "../lib/words";
+import type { ErrorInfo, LibraryStatus } from "../lib/types";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
 import { PinnedList } from "./context/PinnedList";
 import { ProjectToolsList } from "./ToolsPanel";
+import { LibraryFolderList } from "./settings/LibrarySettings";
 import {
   BOX,
   DIALOG_CLOSE,
@@ -29,6 +31,7 @@ export function ProjectDialog() {
   const updateProject = useProjects((s) => s.updateProject);
   const approveFolder = useProjects((s) => s.approveFolder);
   const removeFolder = useProjects((s) => s.removeFolder);
+  const refreshProjects = useProjects((s) => s.refresh);
 
   const modelOptions = useApp((s) => s.modelOptions);
   const refreshModelOptions = useApp((s) => s.refreshModelOptions);
@@ -40,16 +43,53 @@ export function ProjectDialog() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  const [libraryStatus, setLibraryStatus] = useState<LibraryStatus | null>(null);
+  const [confirmSharedLibrary, setConfirmSharedLibrary] = useState(false);
 
   useEffect(() => {
     setError(null);
+    setConfirmSharedLibrary(false);
     if (isNew) {
       setName("");
+      setLibraryStatus(null);
     } else if (project) {
       setName(project.name);
       void refreshModelOptions().catch(() => undefined);
     }
   }, [dialog, isNew, project?.id, project?.name, refreshModelOptions]);
+
+  useEffect(() => {
+    let active = true;
+    const libId = project?.libraryId ?? null;
+    if (libId === null) {
+      setLibraryStatus(null);
+      return;
+    }
+    if (typeof ipc.libraryStatus === "function") {
+      ipc
+        .libraryStatus(libId)
+        .then((st) => {
+          if (active) setLibraryStatus(st);
+        })
+        .catch(() => {
+          if (active) setLibraryStatus(null);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [project?.libraryId]);
+
+  async function refreshProjectLibrary(libId: number) {
+    if (typeof ipc.libraryStatus === "function") {
+      try {
+        const st = await ipc.libraryStatus(libId);
+        setLibraryStatus(st);
+      } catch {
+        // leave existing status
+      }
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -115,6 +155,40 @@ export function ProjectDialog() {
     setError(null);
     try {
       await removeFolder(project.id);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUseOwnLibrary() {
+    if (!project || busy || project.libraryId != null) return;
+    setBusy(true);
+    setError(null);
+    setConfirmSharedLibrary(false);
+    try {
+      const updated = await updateProject(project.id, { ownLibrary: true });
+      await refreshProjects();
+      if (updated.libraryId != null) {
+        await refreshProjectLibrary(updated.libraryId);
+      }
+    } catch (err) {
+      setError(toErrorInfo(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSwitchBackToShared() {
+    if (!project || busy || project.libraryId == null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateProject(project.id, { ownLibrary: false });
+      await refreshProjects();
+      setLibraryStatus(null);
+      setConfirmSharedLibrary(false);
     } catch (err) {
       setError(toErrorInfo(err));
     } finally {
@@ -283,6 +357,79 @@ export function ProjectDialog() {
                   <ProjectToolsList projectId={project.id} />
                 </section>
 
+                {/* [0.6.5 C3.10] Project library */}
+                <section className="space-y-2" aria-label={PROJECT_WORDS.libraryLabel}>
+                  <h3 className="font-medium">{PROJECT_WORDS.libraryLabel}</h3>
+                  <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={PROJECT_WORDS.libraryLabel}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={project.libraryId == null}
+                      disabled={busy}
+                      onClick={() => {
+                        if (project.libraryId != null) setConfirmSharedLibrary(true);
+                      }}
+                      className={
+                        "rounded-md border px-3 py-1.5 text-xs " +
+                        (project.libraryId == null
+                          ? "border-accent bg-accent text-accent-fg"
+                          : "border-border hover:bg-bg-muted")
+                      }
+                    >
+                      {PROJECT_WORDS.libraryShared}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={project.libraryId != null}
+                      disabled={busy}
+                      onClick={() => void handleUseOwnLibrary()}
+                      className={
+                        "rounded-md border px-3 py-1.5 text-xs " +
+                        (project.libraryId != null
+                          ? "border-accent bg-accent text-accent-fg"
+                          : "border-border hover:bg-bg-muted")
+                      }
+                    >
+                      {PROJECT_WORDS.libraryOwn}
+                    </button>
+                  </div>
+                  <p className="text-xs text-fg-muted">{PROJECT_WORDS.libraryOwnHint}</p>
+
+                  {confirmSharedLibrary && project.libraryId != null && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-bg-subtle p-2.5 text-xs">
+                      <p className="min-w-0 flex-1 text-fg">{PROJECT_WORDS.libraryOwnHint}</p>
+                      <div className="flex shrink-0 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmSharedLibrary(false)}
+                          className={`${SECONDARY_BUTTON} min-h-7 text-xs`}
+                        >
+                          {LIBRARY_WORDS.cancel}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSwitchBackToShared()}
+                          className={`${PRIMARY_BUTTON} min-h-7 text-xs`}
+                        >
+                          {LIBRARY_WORDS.confirm}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {project.libraryId != null && (
+                    <LibraryFolderList
+                      libraryId={project.libraryId}
+                      folders={libraryStatus?.folders ?? []}
+                      onChanged={() => refreshProjectLibrary(project.libraryId!)}
+                      disabled={busy}
+                    />
+                  )}
+                </section>
+
                 <p className="text-xs text-fg-muted">{PROJECT_WORDS.newChatsOnlyNote}</p>
               </div>
               <div className="flex shrink-0 justify-end border-t border-border px-5 py-3">
@@ -297,3 +444,4 @@ export function ProjectDialog() {
     </Dialog.Root>
   );
 }
+

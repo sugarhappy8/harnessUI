@@ -38,6 +38,7 @@ import { Notifications } from "./settings/Notifications";
 import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
 import { VoiceSettings } from "./settings/VoiceSettings";
+import { LibrarySettings } from "./settings/LibrarySettings";
 import {
   isSettingsSection,
   matchSections,
@@ -909,6 +910,7 @@ function SettingsBody(props: {
         <Tabs.Content value="computer"><Page><ComputerSettings /></Page></Tabs.Content>
         <Tabs.Content value="git"><Page><GitSettings /></Page></Tabs.Content>
         <Tabs.Content value="search"><Page><SearchSettings /></Page></Tabs.Content>
+        <Tabs.Content value="library"><Page><LibrarySettings /></Page></Tabs.Content>
         <Tabs.Content value="mcp"><Page><McpSettings /></Page></Tabs.Content>
         <Tabs.Content value="skills"><Page><SkillsSettings /></Page></Tabs.Content>
         <Tabs.Content value="reverse"><Page><Reverse /></Page></Tabs.Content>

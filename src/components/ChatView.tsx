@@ -1129,7 +1129,12 @@ export function ChatView(
             </div>
           )}
           {chatApprovals.map((a) => (
-            <ApprovalCard key={a.id} request={a} onDecide={(d, note) => void decideApproval(a.id, d, note)} />
+            <ApprovalCard
+              key={a.id}
+              request={a}
+              cloudHost={detail?.chat.cloudHost ?? null}
+              onDecide={(d, note) => void decideApproval(a.id, d, note)}
+            />
           ))}
         </div>
       </div>

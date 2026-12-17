@@ -10,6 +10,7 @@ pub mod asr_live;
 pub mod backend;
 pub mod chat_formats;
 pub mod devices;
+pub mod embed;
 pub mod failure;
 pub mod fit_params;
 pub mod launch;

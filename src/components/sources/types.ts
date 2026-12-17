@@ -23,6 +23,10 @@ export interface Source {
   /** When the page was last read (Unix ms); null when it was not read. */
   fetchedAt: number | null;
   createdAt: number;
+  /** [0.6.5 C1] "web" for web search results, "library" for local document passages. */
+  kind?: "web" | "library";
+  /** [0.6.5 C1] 1-based page number for paginated library files (e.g. PDFs). */
+  page?: number | null;
 }
 
 export type SearchProvider = "duckduckgo" | "brave" | "tavily" | "searxng";
