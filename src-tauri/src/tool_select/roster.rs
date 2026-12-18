@@ -50,6 +50,22 @@ pub fn tool_guide(tools: &[RegisteredTool], builtin: &BTreeSet<String>, n_ctx: u
                 short: browser::capture::guide::GUIDE_SHORT.to_owned(),
             });
         }
+        // [0.6.7] Reverse-engineering workflow playbook (`reverse::guide`): teaches local
+        // models how to triage fast, orient once, search surgically, batch decompile, and
+        // paginate retained-evidence ids with `rea` whenever `open_binary` is on.
+        if own
+            && tool.server == reverse::server::SERVER_NAME
+            && tool.original == reverse::guide::GUIDE_TOOL
+        {
+            sections.push(GuideSection {
+                tool: tool.exposed.clone(),
+                full: reverse::guide::GUIDE
+                    .iter()
+                    .map(|line| (*line).to_owned())
+                    .collect(),
+                short: reverse::guide::GUIDE_SHORT.to_owned(),
+            });
+        }
         let purpose = match tool_catalog::entry_for(tool, own) {
             Some(entry) => entry.purpose.to_owned(),
             None => finder::first_sentence(&tool.def.description),
@@ -376,6 +392,39 @@ mod tests {
         // An added server's tool of that name: nothing.
         let mut lookalike = on();
         lookalike.push(registered("web", browser::capture::TOOL, "Captures sites."));
+        assert!(tool_guide(&lookalike, &builtin, 32_768).sections.is_empty());
+    }
+
+    /// [0.6.7] While `open_binary` is on in the built-in `reverse` group, `<tool_call_guide>`
+    /// teaches the local model how to use `rea` step by step; not otherwise, and not for an
+    /// external server that happens to expose a tool named `open_binary`.
+    #[test]
+    fn the_reverse_method_comes_with_open_binary() {
+        let mut builtin = builtin();
+        builtin.insert(reverse::server::SERVER_NAME.to_owned());
+        let mut tools = on();
+        tools.push(registered(
+            reverse::server::SERVER_NAME,
+            reverse::guide::GUIDE_TOOL,
+            "Open a program or library file in rea.",
+        ));
+        let guide = tool_guide(&tools, &builtin, 32_768);
+        assert_eq!(guide.sections.len(), 1);
+        let section = &guide.sections[0];
+        assert_eq!(section.tool, reverse::guide::GUIDE_TOOL);
+        assert_eq!(section.short, reverse::guide::GUIDE_SHORT);
+        let text = agent::prompt::tool_guide_blocks(&guide, &Sanitizer::generic()).join("\n\n");
+        assert!(text.contains(reverse::guide::GUIDE[0]), "{text}");
+        assert!(text.contains("trace_feature"), "{text}");
+        // Off in the chat: nothing.
+        assert!(tool_guide(&on(), &builtin, 32_768).sections.is_empty());
+        // External server lookalike: nothing.
+        let mut lookalike = on();
+        lookalike.push(registered(
+            "custom_re",
+            reverse::guide::GUIDE_TOOL,
+            "Opens a file.",
+        ));
         assert!(tool_guide(&lookalike, &builtin, 32_768).sections.is_empty());
     }
 }

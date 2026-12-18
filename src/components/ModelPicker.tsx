@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Boxes, ChevronDown, ChevronRight, Cloud, FolderOpen, HardDrive, Monitor, Network, Settings2 } from "lucide-react";
+import { Boxes, Check, ChevronDown, ChevronRight, Cloud, FolderOpen, HardDrive, Monitor, Network, Search, Settings2, Sparkles, X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { refreshModelsAfterDownloads, useApp } from "../store/app";
 import { useConnect } from "../store/connect";
@@ -56,6 +56,20 @@ function entryWords(o: ModelOption): string {
   return o.hint ? `${visiblePath(o.label)} · ${visiblePath(o.hint)}` : visiblePath(o.label);
 }
 
+/** Matches every whitespace-separated term in `query` against a model option's visible fields. */
+function optionMatchesFilter(o: ModelOption, fullName: string, query: string): boolean {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return true;
+  const hay = [fullName, o.label, o.friendlyName, o.quant, o.hint, o.computerName, o.source]
+    .filter((v): v is string => Boolean(v))
+    .join(" ")
+    .toLowerCase();
+  return terms.every((t) => hay.includes(t));
+}
+
+/** Show the inline filter bar inside the dropdown once a user has this many models. */
+const FILTER_THRESHOLD = 4;
+
 export function ModelPicker() {
   const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile, runtime } = useApp();
   const current = detail?.chat.modelRef ?? null;
@@ -66,6 +80,8 @@ export function ModelPicker() {
 
   // [0.3.0 F7] The header's "Choose another model" (after a load that cannot work) opens this menu.
   const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
   const [fits, setFits] = useState<Record<string, Verdict>>({});
 
   // [0.3.0 F7] A dimmed row's reason is its description for a screen reader: the ids hang on this.
@@ -103,6 +119,7 @@ export function ModelPicker() {
   useEffect(() => {
     const onChoose = () => {
       seedCachedFits(useApp.getState().modelOptions);
+      setFilter("");
       setOpen(true);
       refreshModelOptions().catch(() => undefined);
     };
@@ -219,6 +236,26 @@ export function ModelPicker() {
   const networkCuts = cutMenuNames.slice(networkStart, networkStart + networkNames.length);
   const onlineCuts = cutMenuNames.slice(networkStart + networkNames.length);
 
+  // [0.6.6] Inline search narrows all four groups when the user has multiple models.
+  const query = filter.trim();
+  const showFilter = modelOptions.length >= FILTER_THRESHOLD;
+  const localRows = local
+    .map((o, i) => ({ o, i, fullName: localNames[i]!, cutName: localCuts[i] ?? localNames[i]! }))
+    .filter((r) => optionMatchesFilter(r.o, r.fullName, query));
+  const computerRows = computers
+    .map((o, i) => ({ o, i, fullName: computerNames[i]!, cutName: computerCuts[i] ?? computerNames[i]! }))
+    .filter((r) => optionMatchesFilter(r.o, r.fullName, query));
+  const networkRows = network
+    .map((o, i) => ({ o, i, fullName: networkNames[i]!, cutName: networkCuts[i] ?? networkNames[i]! }))
+    .filter((r) => optionMatchesFilter(r.o, r.fullName, query));
+  const onlineRows = online
+    .map((o, i) => ({ o, i, fullName: onlineNames[i]!, cutName: onlineCuts[i] ?? onlineNames[i]! }))
+    .filter((r) => optionMatchesFilter(r.o, r.fullName, query));
+  const totalVisible = localRows.length + computerRows.length + networkRows.length + onlineRows.length;
+
+  // Which model ref is active right now (the chat's model, or the loaded model when no chat is open).
+  const activeRef = current ?? (loaded && runtime?.modelPath ? `local:${runtime.modelPath}` : null);
+
   // [0.3.0 C4] The chip's dot, as on Studio's model chip: green while this chat's model is
   // loaded and ready on this computer, grey while it is not (also while it loads: the line
   // beside the chip says so), and the accent for an endpoint's model, which nothing here loads.
@@ -243,6 +280,7 @@ export function ModelPicker() {
       open={open}
       onOpenChange={(o) => {
         if (o) seedCachedFits(modelOptions);
+        setFilter("");
         setOpen(o);
         if (o) void refreshModelOptions();
       }}
@@ -265,7 +303,7 @@ export function ModelPicker() {
               // [0.3.0 C4 fix 1] A hairline in the border colour for its edge: its ground alone stood
               // about 1.06 to 1 on Studio's grey; the surface with the soft shadow would have added
               // nothing in the dark theme.
-              "flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1 text-left text-sm font-medium " +
+              "group flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1.5 text-left text-sm font-medium " +
               "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
               (dot ? "pl-2 " : "pl-3 ") +
               FOCUS_RING
@@ -274,7 +312,11 @@ export function ModelPicker() {
           >
             {dot && <span data-model-dot aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />}
             <CutName mark="chip" full={shownName} shown={chipCut} title={shownTitle} data-model-name />
-            <ChevronDown size={12} className="shrink-0 text-fg-muted" aria-hidden />
+            <ChevronDown
+              size={12}
+              className="shrink-0 text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180"
+              aria-hidden
+            />
           </button>
         </DropdownMenu.Trigger>
       </Tip>
@@ -294,13 +336,88 @@ export function ModelPicker() {
             }
           }}
         >
-          {local.length > 0 && (
-            <DropdownMenu.Label className="px-2 py-1 text-xs text-fg-muted">{MODEL_MENU.local}</DropdownMenu.Label>
+          {showFilter && (
+            <div className="sticky top-0 z-10 -mx-1.5 -mt-1.5 mb-1 border-b border-border bg-surface/95 px-2 py-2 backdrop-blur-sm">
+              <div className="relative flex items-center">
+                <Search size={13} className="pointer-events-none absolute left-2.5 text-fg-muted" aria-hidden />
+                <input
+                  ref={filterRef}
+                  type="text"
+                  data-model-picker-filter
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      if (filter) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setFilter("");
+                      }
+                      return;
+                    }
+                    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Tab") {
+                      e.stopPropagation();
+                    }
+                  }}
+                  placeholder={MODEL_MENU.filterPlaceholder}
+                  aria-label={MODEL_MENU.filterLabel}
+                  className={`w-full rounded-lg border border-border bg-bg py-1.5 pr-7 pl-8 text-xs placeholder:text-fg-muted focus:border-border-strong ${FOCUS_RING}`}
+                />
+                {filter && (
+                  <button
+                    type="button"
+                    aria-label={MODEL_MENU.clearFilter}
+                    onClick={() => {
+                      setFilter("");
+                      filterRef.current?.focus();
+                    }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    className="absolute right-1.5 grid size-5 place-items-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg"
+                  >
+                    <X size={12} aria-hidden />
+                  </button>
+                )}
+              </div>
+            </div>
           )}
-          {local.map((o, i) => {
+          {modelOptions.length === 0 && (
+            <div className="px-2.5 py-2 text-xs text-fg-muted">
+              <p>{MODEL_MENU.emptyHint}</p>
+              <DropdownMenu.Item
+                onSelect={() => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))}
+                className="mt-2 flex cursor-default items-center gap-2 rounded-lg bg-accent/10 px-2.5 py-1.5 text-sm font-medium text-accent outline-none data-[highlighted]:bg-accent/15"
+              >
+                <Sparkles size={14} aria-hidden />
+                <span>{MODEL_MENU.browseModels}</span>
+              </DropdownMenu.Item>
+            </div>
+          )}
+          {query && totalVisible === 0 && (
+            <div className="space-y-1 px-2 py-2">
+              <p role="status" className="px-0.5 text-xs text-fg-muted">
+                {MODEL_MENU.noMatches(query)}
+              </p>
+              <DropdownMenu.Item
+                onSelect={() =>
+                  window.dispatchEvent(
+                    new CustomEvent("app:open-models", { detail: { tab: "browse", query } }),
+                  )
+                }
+                className="flex cursor-default items-center gap-2 rounded-lg bg-accent/10 px-2.5 py-1.5 text-sm font-medium text-accent outline-none data-[highlighted]:bg-accent/15"
+              >
+                <Search size={14} className="shrink-0" aria-hidden />
+                <span className="min-w-0 truncate">{MODEL_MENU.searchHub(query)}</span>
+              </DropdownMenu.Item>
+            </div>
+          )}
+          {localRows.length > 0 && (
+            <DropdownMenu.Label className="px-2 py-1 text-xs font-medium text-fg-muted">
+              {MODEL_MENU.local}
+            </DropdownMenu.Label>
+          )}
+          {localRows.map(({ o, i, fullName, cutName }) => {
             const path = o.ref.slice("local:".length);
-            const fullName = localNames[i]!;
-            const cutName = localCuts[i] ?? fullName;
+            const selected = o.ref === activeRef;
             const verdict = !o.cantOpen ? (fits[path] ?? null) : null;
             const headFacts = [o.quant, o.sizeBytes != null ? formatBytes(o.sizeBytes) : null].filter(
               (p): p is string => Boolean(p),
@@ -319,57 +436,71 @@ export function ModelPicker() {
                   // its Installed row say, as a tooltip and as the row's description.
                   disabled={o.cantOpen}
                   aria-describedby={o.cantOpen ? `${reasonId}-${i}` : undefined}
+                  data-selected={selected ? "true" : undefined}
                   title={itemTip} // title: shows the whole cut-off name
-                  className="flex min-w-0 flex-1 cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
+                  className={
+                    "flex min-w-0 flex-1 cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted" +
+                    (selected ? " bg-accent/8" : "")
+                  }
                 >
-                    <HardDrive size={14} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex min-w-0 items-baseline gap-1">
-                        <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1 pr-2" />
-                        {o.cantOpen && (
-                          <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
+                  <HardDrive
+                    size={14}
+                    className={`mt-0.5 shrink-0 ${selected ? "text-accent" : "text-fg-muted"}`}
+                    aria-hidden
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-baseline gap-1">
+                      <CutName
+                        mark="picker"
+                        full={fullName}
+                        shown={cutName}
+                        className={`min-w-0 flex-1 pr-2 ${selected ? "font-medium" : ""}`}
+                      />
+                      {o.cantOpen && (
+                        <span className="shrink-0 text-xs text-fg-muted">· {CANT_OPEN.picker.short}</span>
+                      )}
+                    </span>
+                    {hasSecondLine && (
+                      <span
+                        data-model-facts
+                        className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-xs text-fg-muted"
+                      >
+                        {headFacts.length > 0 && <span className="shrink-0">{MODEL_MENU.facts(headFacts)}</span>}
+                        {verdict !== null && (
+                          <>
+                            {headFacts.length > 0 && <span aria-hidden>·</span>}
+                            <span className="inline-flex shrink-0 items-center gap-1">
+                              <FitPip verdict={verdict} silent />
+                              <span>{FIT_WORDS[verdict]}</span>
+                            </span>
+                          </>
+                        )}
+                        {hintPart !== null && (
+                          <>
+                            {(headFacts.length > 0 || verdict !== null) && <span aria-hidden>·</span>}
+                            <span className="min-w-0 truncate">{hintPart}</span>
+                          </>
                         )}
                       </span>
-                      {hasSecondLine && (
-                        <span
-                          data-model-facts
-                          className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-xs text-fg-muted"
-                        >
-                          {headFacts.length > 0 && <span className="shrink-0">{MODEL_MENU.facts(headFacts)}</span>}
-                          {verdict !== null && (
-                            <>
-                              {headFacts.length > 0 && <span aria-hidden>·</span>}
-                              <span className="inline-flex shrink-0 items-center gap-1">
-                                <FitPip verdict={verdict} silent />
-                                <span>{FIT_WORDS[verdict]}</span>
-                              </span>
-                            </>
-                          )}
-                          {hintPart !== null && (
-                            <>
-                              {(headFacts.length > 0 || verdict !== null) && <span aria-hidden>·</span>}
-                              <span className="min-w-0 truncate">{hintPart}</span>
-                            </>
-                          )}
-                        </span>
-                      )}
-                      {!o.cantOpen &&
-                        (() => {
-                          const measured = measuredSpeedLine(o.measuredSpeed);
-                          if (!measured) return null;
-                          return (
-                            <span
-                              data-measured-speed
-                              className="mt-0.5 truncate text-xs text-fg-muted"
-                              title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text} // title: shows the whole cut-off name
-                            >
-                              {measured.text}
-                              {measured.stale && <> · {MODEL_SPEED.stale}</>}
-                            </span>
-                          );
-                        })()}
-                    </span>
-                  </DropdownMenu.Item>
+                    )}
+                    {!o.cantOpen &&
+                      (() => {
+                        const measured = measuredSpeedLine(o.measuredSpeed);
+                        if (!measured) return null;
+                        return (
+                          <span
+                            data-measured-speed
+                            className="mt-0.5 truncate text-xs text-fg-muted"
+                            title={measured.stale ? `${measured.text} · ${MODEL_SPEED.stale}` : measured.text} // title: shows the whole cut-off name
+                          >
+                            {measured.text}
+                            {measured.stale && <> · {MODEL_SPEED.stale}</>}
+                          </span>
+                        );
+                      })()}
+                  </span>
+                  {selected && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden />}
+                </DropdownMenu.Item>
                 {o.cantOpen && (
                   <span id={`${reasonId}-${i}`} className="sr-only">
                     {cantOpenReason(o.cantOpenWhy)}
@@ -400,14 +531,13 @@ export function ModelPicker() {
               </div>
             );
           })}
-          {computers.length > 0 && (
-            <DropdownMenu.Label data-model-group="computer" className="px-2 pt-2 pb-1 text-xs text-fg-muted">
+          {computerRows.length > 0 && (
+            <DropdownMenu.Label data-model-group="computer" className="px-2 pt-2 pb-1 text-xs font-medium text-fg-muted">
               {MODEL_MENU.myComputers}
             </DropdownMenu.Label>
           )}
-          {computers.map((o, i) => {
-            const fullName = computerNames[i]!;
-            const cutName = computerCuts[i] ?? fullName;
+          {computerRows.map(({ o, i, fullName, cutName }) => {
+            const selected = o.ref === activeRef;
             const disabled = Boolean(o.disabledReason);
             const device = o.deviceId ? connectDevices.find((d) => d.id === o.deviceId) : undefined;
             const canLoad = device?.link.state === "connected" ? device.link.canLoad : undefined;
@@ -419,15 +549,30 @@ export function ModelPicker() {
                     onSelect={() => void choose(o.ref)}
                     disabled={disabled}
                     aria-describedby={disabled ? `${reasonId}-computer-${i}` : undefined}
-                    className="flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted"
+                    data-selected={selected ? "true" : undefined}
+                    className={
+                      "flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[disabled]:opacity-60 data-[highlighted]:bg-bg-muted" +
+                      (selected ? " bg-accent/8" : "")
+                    }
                   >
-                    <Monitor size={14} data-group-icon="computer" className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+                    <Monitor
+                      size={14}
+                      data-group-icon="computer"
+                      className={`mt-0.5 shrink-0 ${selected ? "text-accent" : "text-fg-muted"}`}
+                      aria-hidden
+                    />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0" />
+                      <CutName
+                        mark="picker"
+                        full={fullName}
+                        shown={cutName}
+                        className={`min-w-0 ${selected ? "font-medium" : ""}`}
+                      />
                       {o.disabledReason && (
                         <span className="mt-0.5 truncate text-xs text-fg-muted">{o.disabledReason}</span>
                       )}
                     </span>
+                    {selected && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden />}
                   </DropdownMenu.Item>
                 </Tip>
                 {o.disabledReason && (
@@ -480,41 +625,69 @@ export function ModelPicker() {
               </div>
             );
           })}
-          {network.length > 0 && (
-            <DropdownMenu.Label data-model-group="network" className="px-2 pt-2 pb-1 text-xs text-fg-muted">
+          {networkRows.length > 0 && (
+            <DropdownMenu.Label data-model-group="network" className="px-2 pt-2 pb-1 text-xs font-medium text-fg-muted">
               {MODEL_MENU.network}
             </DropdownMenu.Label>
           )}
-          {network.map((o, i) => {
-            const fullName = networkNames[i]!;
-            const cutName = networkCuts[i] ?? fullName;
+          {networkRows.map(({ o, fullName, cutName }) => {
+            const selected = o.ref === activeRef;
             return (
               <DropdownMenu.Item
                 key={o.ref}
                 onSelect={() => void choose(o.ref)}
-                className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted"
+                data-selected={selected ? "true" : undefined}
+                className={
+                  "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted" +
+                  (selected ? " bg-accent/8" : "")
+                }
               >
-                <Network size={14} data-group-icon="network" className="shrink-0 text-fg-muted" aria-hidden />
-                <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1" />
+                <Network
+                  size={14}
+                  data-group-icon="network"
+                  className={`shrink-0 ${selected ? "text-accent" : "text-fg-muted"}`}
+                  aria-hidden
+                />
+                <CutName
+                  mark="picker"
+                  full={fullName}
+                  shown={cutName}
+                  className={`min-w-0 flex-1 ${selected ? "font-medium" : ""}`}
+                />
+                {selected && <Check size={14} className="shrink-0 text-accent" aria-hidden />}
               </DropdownMenu.Item>
             );
           })}
-          {online.length > 0 && (
-            <DropdownMenu.Label data-model-group="online" className="px-2 pt-2 pb-1 text-xs text-fg-muted">
+          {onlineRows.length > 0 && (
+            <DropdownMenu.Label data-model-group="online" className="px-2 pt-2 pb-1 text-xs font-medium text-fg-muted">
               {MODEL_MENU.online}
             </DropdownMenu.Label>
           )}
-          {online.map((o, i) => {
-            const fullName = onlineNames[i]!;
-            const cutName = onlineCuts[i] ?? fullName;
+          {onlineRows.map(({ o, fullName, cutName }) => {
+            const selected = o.ref === activeRef;
             return (
               <DropdownMenu.Item
                 key={o.ref}
                 onSelect={() => void choose(o.ref)}
-                className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted"
+                data-selected={selected ? "true" : undefined}
+                className={
+                  "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted" +
+                  (selected ? " bg-accent/8" : "")
+                }
               >
-                <Cloud size={14} data-group-icon="online" className="shrink-0 text-fg-muted" aria-hidden />
-                <CutName mark="picker" full={fullName} shown={cutName} className="min-w-0 flex-1" />
+                <Cloud
+                  size={14}
+                  data-group-icon="online"
+                  className={`shrink-0 ${selected ? "text-accent" : "text-fg-muted"}`}
+                  aria-hidden
+                />
+                <CutName
+                  mark="picker"
+                  full={fullName}
+                  shown={cutName}
+                  className={`min-w-0 flex-1 ${selected ? "font-medium" : ""}`}
+                />
+                {selected && <Check size={14} className="shrink-0 text-accent" aria-hidden />}
               </DropdownMenu.Item>
             );
           })}
@@ -523,13 +696,13 @@ export function ModelPicker() {
             onSelect={() => void openFile()}
             className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted"
           >
-            <FolderOpen size={14} aria-hidden /> Open a GGUF file…
+            <FolderOpen size={14} className="shrink-0 text-fg-muted" aria-hidden /> Open a GGUF file…
           </DropdownMenu.Item>
           <DropdownMenu.Item
             onSelect={() => window.dispatchEvent(new Event("app:open-models"))}
             className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-bg-muted"
           >
-            <Boxes size={14} aria-hidden /> Find and manage models…
+            <Boxes size={14} className="shrink-0 text-fg-muted" aria-hidden /> Find and manage models…
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

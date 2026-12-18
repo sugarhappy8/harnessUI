@@ -55,7 +55,24 @@ FILE_SUFFIXES = (".rs", ".py", ".yml", ".json", ".ts", ".tsx", ".sh", ".md")
 
 
 def read(rel: str) -> str:
-    return (ROOT / rel).read_text(encoding="utf-8")
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    if path.suffix in (".rs", ".ts", ".tsx"):
+        sub_dir = path.with_suffix("")
+        if sub_dir.is_dir():
+            exts = (".rs",) if path.suffix == ".rs" else (".ts", ".tsx")
+            parts = [text]
+            for child in sorted(sub_dir.rglob("*")):
+                name = child.name
+                if (
+                    child.is_file()
+                    and child.suffix in exts
+                    and name != "tests.rs"
+                    and not name.endswith(("_test.rs", ".test.ts", ".test.tsx"))
+                ):
+                    parts.append(child.read_text(encoding="utf-8"))
+            return "\n".join(parts)
+    return text
 
 
 def architecture() -> list[str]:

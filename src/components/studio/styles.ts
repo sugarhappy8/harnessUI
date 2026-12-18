@@ -39,7 +39,7 @@ export const MODEL_CARD = "flex min-w-0 flex-col gap-2.5 rounded-2xl border bord
 /** A Hugging Face result's card in Get models: a card that a pointer lifts, whose heading
  *  button (`CARD_OPEN_BUTTON`) covers it, so the whole card opens the result. Voice's results
  *  are drawn with it too (0.3.0 Task W5). */
-export const RESULT_CARD = `${MODEL_CARD} relative transition-[border-color,box-shadow] hover:border-border-strong hover:shadow-float`;
+export const RESULT_CARD = `${MODEL_CARD} relative transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-float`;
 
 /** The heading button of a result's card: its area covers the card (`RESULT_CARD`), and its
  *  focus ring is drawn round the card. */

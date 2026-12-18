@@ -25,6 +25,7 @@ pub mod archive;
 pub mod describe;
 pub mod diskspace;
 pub mod env;
+pub mod guide;
 pub mod identity;
 pub mod install;
 pub mod layout;

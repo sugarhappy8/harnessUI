@@ -2,12 +2,15 @@
 import type { McpPromptInfo, SavedPrompt, SkillDto } from "../lib/types";
 import { COMPOSER_ACTION_WORDS, SAVED_PROMPT_WORDS } from "../lib/words";
 
+import { REVERSE_WORKFLOWS } from "./composer/reverseWorkflows";
+
 export type ComposerActionKind =
   | { kind: "attach" }
   | { kind: "folder" }
   | { kind: "tools" }
   | { kind: "instructions" }
   | { kind: "skill"; skill: SkillDto }
+  | { kind: "reverseWorkflow"; prompt: string }
   | { kind: "prompt"; prompt: SavedPrompt; isPersona: boolean }
   | { kind: "mcp"; prompt: McpPromptInfo };
 
@@ -24,6 +27,8 @@ export interface ComposerActionRow {
 export interface ComposerActionsContext {
   skills: readonly SkillDto[];
   skillsOn: boolean;
+  /** [0.6.7] True when the Reverse engineering (rea) tools are enabled in this chat. */
+  reverseOn?: boolean;
   savedPrompts?: readonly SavedPrompt[];
   mcpPrompts?: readonly McpPromptInfo[];
   /** Optional map from modelRef -> human label for persona hints. */
@@ -106,6 +111,19 @@ export function composerActions(ctx: ComposerActionsContext): ComposerActionRow[
         hint: skill.description || COMPOSER_ACTION_WORDS.skillHint,
         keywords: ["skill", skill.name, skill.description ?? ""],
         action: { kind: "skill", skill },
+      });
+    }
+  }
+
+  if (ctx.reverseOn) {
+    for (const wf of REVERSE_WORKFLOWS) {
+      rows.push({
+        id: `reverse:${wf.id}`,
+        group: "Reverse engineering (rea)",
+        label: wf.label,
+        hint: wf.hint,
+        keywords: wf.keywords,
+        action: { kind: "reverseWorkflow", prompt: wf.prompt },
       });
     }
   }

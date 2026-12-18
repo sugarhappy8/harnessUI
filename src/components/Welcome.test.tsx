@@ -169,4 +169,18 @@ describe("the welcome screen", () => {
     expect(e.container.querySelector(".max-w-\\[45rem\\]")).toBeTruthy();
     expect(e.container.querySelector(".max-w-4xl")).toBeNull();
   });
+
+  it("0.6.6: Find a model to download opens the Models dialog directly on Browse", () => {
+    useApp.setState({ runtime: null, modelOptions: [] });
+    const opened = vi.fn();
+    window.addEventListener("app:open-models", opened);
+    try {
+      render(<Welcome />);
+      fireEvent.click(screen.getByRole("button", { name: "Find a model to download" }));
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect((opened.mock.calls[0]![0] as CustomEvent).detail).toBe("browse");
+    } finally {
+      window.removeEventListener("app:open-models", opened);
+    }
+  });
 });

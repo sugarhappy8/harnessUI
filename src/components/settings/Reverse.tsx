@@ -726,7 +726,21 @@ export function Reverse() {
           )}
         </section>
       )}
-      {reaOnDisk && <p className="text-xs text-fg-muted">{HOW_TO_USE}</p>}
+      {reaOnDisk && (
+        <div className="space-y-2 rounded-xl border border-border bg-bg-subtle/60 p-3.5 text-xs text-fg-muted">
+          <p className="text-fg">{HOW_TO_USE}</p>
+          <div className="space-y-1 border-t border-border/70 pt-2">
+            <p className="font-medium text-fg">How harnessUI teaches local models to use rea</p>
+            <p>
+              Whenever Reverse engineering is turned on in a chat, harnessUI automatically gives the model a step-by-step
+              playbook and live follow-up hints: run fast file checks first (hardening, imports, language/framework),
+              open the binary once and run an overview, search surgically by strings or features, inspect functions in
+              batches, and page large results safely by evidence id. Type <code className="rounded bg-bg-muted px-1 py-0.5 text-xs text-fg">/</code>{" "}
+              in chat for built-in reverse-engineering workflows.
+            </p>
+          </div>
+        </div>
+      )}
 
       <AlertDialog.Root open={asking !== null} onOpenChange={(o) => !o && setAsking(null)}>
         <AlertDialog.Portal>

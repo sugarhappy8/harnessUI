@@ -161,7 +161,11 @@ function ModelCard(props: { onOpenModels: () => void }) {
           >
             <FolderOpen size={14} aria-hidden /> Open a GGUF file…
           </button>
-          <button type="button" onClick={props.onOpenModels} className={GHOST_BUTTON}>
+          <button
+            type="button"
+            onClick={props.onOpenModels}
+            className={recent.length === 0 ? PRIMARY_BUTTON : GHOST_BUTTON}
+          >
             Find a model to download
           </button>
         </div>
@@ -172,7 +176,7 @@ function ModelCard(props: { onOpenModels: () => void }) {
 
 /** The first thing on screen when no chat is open. */
 export function Welcome() {
-  const openModels = () => window.dispatchEvent(new Event("app:open-models"));
+  const openModels = () => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }));
   return (
     // [0.3.0 C3] The message box's column, so the cards line up with it; short enough to be whole
     // above the box in the window's first size (1200x800), with or without a model loaded.
@@ -207,6 +211,9 @@ export function Welcome() {
 
 /** An open chat with nothing in it yet. */
 export function EmptyChat() {
+  const modelRef = useApp((s) => s.detail?.chat.modelRef ?? null);
+  const hasDetail = useApp((s) => s.detail !== null);
+  const needsModel = hasDetail && modelRef === null;
   return (
     <div className="px-4 py-12">
       <div className={`mx-auto flex ${CHAT_COLUMN} flex-col items-center gap-5`}>
@@ -215,6 +222,33 @@ export function EmptyChat() {
           <p className="text-title">Send a message to start.</p>
           <p className="text-sm text-fg-muted">Or begin with one of these.</p>
         </div>
+        {needsModel && (
+          <div className={`${NOTICE_CARD} flex w-full flex-wrap items-center justify-between gap-3`}>
+            <div className="flex min-w-0 items-center gap-3">
+              <Tile icon={Sparkles} />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-fg">Pick a model for this chat</p>
+                <p className="text-xs text-fg-muted">Choose an installed model or download one that fits your computer.</p>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event("app:choose-model"))}
+                className={PRIMARY_BUTTON}
+              >
+                Choose a model
+              </button>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))}
+                className={SECONDARY_BUTTON}
+              >
+                Find a model to download
+              </button>
+            </div>
+          </div>
+        )}
         <Ideas />
         <div className="enter-fade flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-fg-muted">
           <button

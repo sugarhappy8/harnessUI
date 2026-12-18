@@ -569,4 +569,71 @@ describe("ModelPicker: facts, fit cache and fixed width (0.6.0 B11)", () => {
     expect(menu.textContent).toContain("with ROCm");
     expect(menu.textContent).toContain("with Vulkan");
   });
+
+  it("0.6.6: filters models inline when 4+ exist, marks active selection, and hands off zero-match queries to Hugging Face Browse", async () => {
+    ipcMock.modelLoadInfo.mockResolvedValue(fitResponse("green"));
+    useApp.setState({
+      modelOptions: [
+        { ref: "local:/models/qwen-7b.gguf", label: "qwen-7b.gguf", source: "local", contextLength: null },
+        { ref: "local:/models/llama-8b.gguf", label: "llama-8b.gguf", source: "local", contextLength: null },
+        { ref: "local:/models/gemma-9b.gguf", label: "gemma-9b.gguf", source: "local", contextLength: null },
+        { ref: "provider:1:gpt-4o", label: "gpt-4o", source: "provider", contextLength: null },
+      ],
+      detail: {
+        chat: {
+          id: 1,
+          title: "t",
+          modelRef: "local:/models/qwen-7b.gguf",
+          systemPrompt: null,
+          leafMessageId: null,
+          createdAt: 0,
+          updatedAt: 0,
+          thinking: false,
+          workingFolder: null,
+        },
+        messages: [],
+        summary: null,
+      },
+    });
+    await openMenu();
+    const menu = screen.getByRole("menu");
+    const active = menu.querySelector("[data-selected='true']");
+    expect(active?.textContent).toContain("qwen-7b.gguf");
+
+    const filter = menu.querySelector("[data-model-picker-filter]") as HTMLInputElement;
+    expect(filter).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "llama" } });
+    expect(menu.textContent).toContain("llama-8b.gguf");
+    expect(menu.textContent).not.toContain("gemma-9b.gguf");
+
+    // Zero matches offers a direct handoff into Models → Browse prefilled with the query.
+    const opened = vi.fn();
+    window.addEventListener("app:open-models", opened);
+    try {
+      fireEvent.change(filter, { target: { value: "deepseek-r1" } });
+      const handoff = screen.getByRole("menuitem", { name: /Search Hugging Face for/ });
+      fireEvent.click(handoff);
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect((opened.mock.calls[0]![0] as CustomEvent).detail).toEqual({
+        tab: "browse",
+        query: "deepseek-r1",
+      });
+    } finally {
+      window.removeEventListener("app:open-models", opened);
+    }
+  });
+
+  it("0.6.6: offers Browse models to download when no models are installed", async () => {
+    useApp.setState({ modelOptions: [], detail: null });
+    await openMenu();
+    const opened = vi.fn();
+    window.addEventListener("app:open-models", opened);
+    try {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Browse models to download…" }));
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect((opened.mock.calls[0]![0] as CustomEvent).detail).toBe("browse");
+    } finally {
+      window.removeEventListener("app:open-models", opened);
+    }
+  });
 });

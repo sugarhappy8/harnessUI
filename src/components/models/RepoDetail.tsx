@@ -189,8 +189,8 @@ export function RepoDetail(props: {
 
   const hfUrl = `https://huggingface.co/${props.repoId}`;
   return (
-    <div className="space-y-3">
-      <button type="button" onClick={props.onBack} className="flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
+    <div className="enter space-y-3">
+      <button type="button" onClick={props.onBack} className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-xs text-fg-muted hover:bg-bg-muted hover:text-fg">
         <ArrowLeft size={12} aria-hidden /> Back to results
       </button>
       {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
@@ -235,7 +235,24 @@ export function RepoDetail(props: {
         </span>
       </div>
       {view && cantOpen && <CantOpenBox architecture={view.architecture} why={view.cantOpenWhy} />}
-      {!view && !error && <p className="text-sm text-fg-muted">Loading files…</p>}
+      {!view && !error && (
+        <div aria-busy="true" className="space-y-2">
+          <p className="text-sm text-fg-muted">Loading files…</p>
+          {[0, 1, 2].map((k) => (
+            <div
+              key={k}
+              aria-hidden="true"
+              className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3.5 py-3"
+            >
+              <div className="flex-1 space-y-2">
+                <div className="skeleton h-4 w-44 rounded-md" />
+                <div className="skeleton h-3 w-64 rounded-md" />
+              </div>
+              <div className="skeleton h-7 w-24 rounded-lg" />
+            </div>
+          ))}
+        </div>
+      )}
       {view && (
         <>
           {view.projector && !cantOpen && (
@@ -257,7 +274,15 @@ export function RepoDetail(props: {
           {compareFull && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
           <ul className="space-y-2">
             {view.variants.map((v) => (
-              <li key={v.label} className="flex items-center gap-3 rounded-md border border-border px-3 py-2 text-sm">
+              <li
+                key={v.label}
+                className={
+                  "flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition-colors " +
+                  (v.label === best
+                    ? "border-accent/40 bg-accent/5"
+                    : "border-border bg-surface hover:border-border-strong")
+                }
+              >
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">
                     <Outside text={v.label} cap={80} />

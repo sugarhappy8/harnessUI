@@ -1,27 +1,46 @@
 import { useEffect, useState } from "react";
 import { Dialog, Tabs } from "radix-ui";
-import { X } from "lucide-react";
+import { Download, HardDrive, Scale, Search, X } from "lucide-react";
 import { Browse } from "./models/Browse";
 import { Compare, CompareTabLabel } from "./models/Compare";
 import { Downloads } from "./models/Downloads";
 import { Installed } from "./models/Installed";
+import { useDownloads } from "../store/downloads";
 import { useTalk } from "../store/talk";
+import { FOCUS_RING } from "./ui/styles";
 
 // The Models dialog: the shell and its tabs. Each tab is its own file in ./models/ (0.0.5:
 // Installed is WP2's, Browse and RepoDetail are WP4b's; a new tab adds one trigger and one
 // content line here).
 
 const tabClass =
-  "rounded-md px-3 py-1.5 text-sm data-[state=active]:bg-bg-muted data-[state=active]:font-medium hover:bg-bg-muted";
+  "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-fg-muted " +
+  "hover:text-fg data-[state=active]:bg-surface data-[state=active]:font-medium data-[state=active]:text-fg data-[state=active]:shadow-soft " +
+  FOCUS_RING;
 
 /** The tabs a component elsewhere may ask for when it opens the dialog (`app:open-models`). */
 const TABS = ["installed", "browse", "compare", "downloads"];
 
+function parseOpenDetail(detail: unknown): { tab: string; query?: string } | null {
+  if (typeof detail === "string" && TABS.includes(detail)) return { tab: detail };
+  if (typeof detail === "object" && detail !== null && "tab" in detail) {
+    const { tab, query } = detail as { tab?: unknown; query?: unknown };
+    if (typeof tab === "string" && TABS.includes(tab)) {
+      return { tab, query: typeof query === "string" ? query : undefined };
+    }
+  }
+  return null;
+}
+
 export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [tab, setTab] = useState("installed");
+  const [browseSeed, setBrowseSeed] = useState<{ id: number; query: string } | null>(null);
   // The tab asked for by the event that opens the dialog, until it opens.
   const [asked, setAsked] = useState<string | null>(null);
   const [wasOpen, setWasOpen] = useState(props.open);
+  const activeDownloads = useDownloads(
+    (s) => s.groups.filter((g) => g.status === "downloading" || g.status === "verifying").length,
+  );
   // [0.4.1 final review M-2] Each opening starts on the tab asked for, else on Installed, never
   // on the tab it was left on: set as it opens, before anything acts on the tab (Compare ends
   // Talk, below). Not as it closes, so the closing dialog does not change under the eye.
@@ -37,13 +56,16 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
   }
 
   // [0.0.7 P2] "Learn more" after a load without the image file opens the dialog on Installed:
-  // the event's detail names the tab (App opens the dialog itself).
+  // the event's detail names the tab (or `{ tab, query }` to pre-fill Browse search).
   useEffect(() => {
     const onOpen = (event: Event) => {
-      const wanted: unknown = (event as CustomEvent<unknown>).detail;
-      if (typeof wanted === "string" && TABS.includes(wanted)) {
-        setTab(wanted);
-        setAsked(wanted);
+      const parsed = parseOpenDetail((event as CustomEvent<unknown>).detail);
+      if (parsed) {
+        setTab(parsed.tab);
+        setAsked(parsed.tab);
+        if (parsed.query !== undefined) {
+          setBrowseSeed((prev) => ({ id: (prev?.id ?? 0) + 1, query: parsed.query! }));
+        }
       }
     };
     window.addEventListener("app:open-models", onOpen);
@@ -61,26 +83,66 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[38rem] max-h-[calc(100vh-9rem)] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] w-[52rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
+        <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[38rem] max-h-[calc(100vh-9rem)] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] w-[54rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
           <div className="flex items-center justify-between border-b border-border px-5 py-3">
             <Dialog.Title className="text-base font-semibold">Models</Dialog.Title>
-            <Dialog.Close className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg" aria-label="Close models">
+            <Dialog.Close
+              className={`rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+              aria-label="Close models"
+            >
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>
           <Dialog.Description className="sr-only">Installed models, model search and downloads</Dialog.Description>
           <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-            <Tabs.List className="flex gap-1 border-b border-border px-4 py-2" aria-label="Model sections">
-              <Tabs.Trigger value="installed" className={tabClass}>Installed</Tabs.Trigger>
-              <Tabs.Trigger value="browse" className={tabClass}>Browse</Tabs.Trigger>
-              <Tabs.Trigger value="compare" className={tabClass}><CompareTabLabel /></Tabs.Trigger>
-              <Tabs.Trigger value="downloads" className={tabClass}>Downloads</Tabs.Trigger>
-            </Tabs.List>
+            <div className="border-b border-border px-5 py-2.5">
+              <Tabs.List
+                className="inline-flex flex-wrap gap-1 rounded-xl bg-bg-muted/80 p-1"
+                aria-label="Model sections"
+              >
+                <Tabs.Trigger value="installed" className={tabClass}>
+                  <HardDrive size={14} className="shrink-0" aria-hidden />
+                  Installed
+                </Tabs.Trigger>
+                <Tabs.Trigger value="browse" className={tabClass}>
+                  <Search size={14} className="shrink-0" aria-hidden />
+                  Browse
+                </Tabs.Trigger>
+                <Tabs.Trigger value="compare" className={tabClass}>
+                  <Scale size={14} className="shrink-0" aria-hidden />
+                  <CompareTabLabel />
+                </Tabs.Trigger>
+                <Tabs.Trigger value="downloads" className={tabClass}>
+                  <Download size={14} className="shrink-0" aria-hidden />
+                  Downloads
+                  {activeDownloads > 0 && (
+                    <span
+                      aria-hidden
+                      className="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/15 px-1.5 text-xs font-medium text-accent tabular-nums"
+                    >
+                      {activeDownloads}
+                    </span>
+                  )}
+                </Tabs.Trigger>
+              </Tabs.List>
+            </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-5">
-              <Tabs.Content value="installed"><Installed onClose={() => props.onOpenChange(false)} /></Tabs.Content>
-              <Tabs.Content value="browse"><Browse onStarted={() => setTab("downloads")} /></Tabs.Content>
-              <Tabs.Content value="compare"><Compare onOpen={setTab} /></Tabs.Content>
-              <Tabs.Content value="downloads"><Downloads /></Tabs.Content>
+              <Tabs.Content value="installed" className="tab-enter">
+                <Installed onClose={() => props.onOpenChange(false)} onBrowse={() => setTab("browse")} />
+              </Tabs.Content>
+              <Tabs.Content value="browse" className="tab-enter">
+                <Browse
+                  initialQuery={browseSeed?.query}
+                  initialQueryKey={browseSeed?.id}
+                  onStarted={() => setTab("downloads")}
+                />
+              </Tabs.Content>
+              <Tabs.Content value="compare" className="tab-enter">
+                <Compare onOpen={setTab} />
+              </Tabs.Content>
+              <Tabs.Content value="downloads" className="tab-enter">
+                <Downloads />
+              </Tabs.Content>
             </div>
           </Tabs.Root>
         </Dialog.Content>

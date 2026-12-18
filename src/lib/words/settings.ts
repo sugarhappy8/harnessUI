@@ -1,0 +1,290 @@
+// Plain words for shared UI controls, crash/start notices, undo, search, and Settings copy.
+import { APP_NAME } from "../app";
+import type { UndoReport } from "../types";
+import { VOICE_NAV } from "./models";
+
+/** [0.6.0 B15] Settings' list of pages: headings, the search box and the small-window drop-down. */
+export const SETTINGS_NAV_WORDS = {
+  groups: { basics: "Basics", models: "Models and media", agent: "Agent tools", advanced: "Advanced" },
+  search: "Search settings",
+  noMatch: (q: string) => `Nothing in Settings matches "${q}".`,
+  sectionPicker: "Settings section",
+} as const;
+
+
+/** The shared controls in `src/components/ui`. */
+export const UI = {
+  close: "Close",
+} as const;
+
+/** What the app says when part of a screen could not be drawn (0.2.1: the error boundaries,
+ *  `src/components/ErrorBoundary.tsx` and `CrashNotice.tsx`). The whole window's notice first,
+ *  then a panel's smaller one, which keeps the rest of the app working. */
+export const CRASH = {
+  title: "Something went wrong drawing this screen",
+  safe: "Your saved chats, models and downloads are safe.",
+  next: `Try again, or reload ${APP_NAME} if this keeps happening.`,
+  /** After a Try again that failed. */
+  nextAgain: `It happened again. Reload ${APP_NAME} to start this window afresh.`,
+  tryAgain: "Try again",
+  reload: `Reload ${APP_NAME}`,
+  details: "Details",
+  /** A panel's notice: "This model's page couldn't be shown." */
+  panel: (what: string) => `${what} couldn't be shown.`,
+  panelNext: "Something went wrong drawing it. The rest of the app still works.",
+  /** A panel's notice after a Try again that failed (it then offers Reload too). */
+  panelAgain: "It went wrong again. The rest of the app still works.",
+  /** Studio's own way out: leaves Get models and a model's page, back at the results. */
+  backToStudio: "Back to Studio",
+  /** Voice's own way out: leaves Get models, back at the clips. */
+  backToVoice: "Back to Voice",
+  /** What each panel with its own notice is called in it. */
+  where: {
+    studio: "Studio",
+    chat: "This chat",
+    workbench: "The side panel",
+    detail: "This model's page",
+    sheet: "The model list",
+    settings: "This page of Settings",
+    voice: VOICE_NAV.name,
+  },
+} as const;
+
+// 0.5.0 (E10.1): Copy details, in the crash box's Details and in the error banner. "Copied" shows
+// for 1.5 seconds after the text is on the clipboard.
+export const COPY_DETAILS = {
+  label: "Copy details",
+  done: "Copied",
+} as const;
+
+// 0.4.0 (A5): Settings -> General -> Notifications. The system notices themselves are made in
+// Rust (src-tauri/src/attention.rs) and never reach the page.
+export const NOTIFY_WORDS = {
+  heading: "Notifications",
+  label: "Tell me when something finishes",
+  help: "While harnessUI is behind other windows, a small notice says when a picture, a video or a download is ready, and when something is waiting for your approval. The notice never shows your chats, prompts or file names. Nothing is sent anywhere.",
+} as const;
+
+// 0.5.0 (E8.3): Settings -> Browser, when the browser downloaded for the agent is older than the one
+// this app comes with (a Mac only: that is where the download is offered). The line gives both
+// version numbers; one button downloads the new one, the old one is removed once that has finished
+// and no browser is running.
+export const OLD_BROWSER = {
+  line: (installed: string, pinned: string) =>
+    `The agent's browser is out of date (version ${installed}; this app comes with ${pinned}).`,
+  download: "Download the new version",
+  downloading: "Downloading…",
+  done: "The new browser is ready.",
+} as const;
+
+/** The terminal card's button that ends one command (0.4.0 A6). */
+export const COMMAND_WORDS = {
+  kill: "Stop this command",
+  stopping: "Stopping…",
+  killTip: "Ends only this command. The reply goes on and is told you stopped it.",
+  stoppedByYou: "Stopped by you",
+} as const;
+
+/** What the search services are called: as the app names them in a failed search's first line
+ *  (`ProviderKind::label` in crates/search). */
+export const SEARCH_SERVICE_NAME = {
+  duckduckgo: "DuckDuckGo",
+  brave: "Brave Search",
+  tavily: "Tavily",
+  searxng: "SearXNG",
+} as const;
+
+/** Under a search card whose service turned the search away (0.4.0 A6). */
+export const SEARCH_FALLBACK = {
+  lead: "Try another search service:",
+  button: (name: string) => `Use ${name}`,
+  done: (name: string) => `Searches now go to ${name}. Ask again to search with it.`,
+  none: "No other search service is set up. Add a key or a SearXNG address in Settings.",
+  openSettings: "Open search settings",
+  failed: "The search service could not be changed. Try again, or change it in Settings.",
+} as const;
+
+/** [0.4.0 B1] Undoing what a reply changed in files ("Undo file changes" under the reply). */
+export const UNDO = {
+  summary: (n: number) => (n === 1 ? "This reply changed 1 file" : `This reply changed ${n} files`),
+  button: "Undo file changes",
+  title: "Undo this reply's file changes?",
+  intro: "These files go back to how they were before this reply:",
+  created: "Made by this reply. It goes to the Trash.",
+  edited: "Changed by this reply. The earlier version comes back.",
+  deleted: "Deleted by this reply. It comes back.",
+  noCopy: "No copy was kept, so this one can't be undone.",
+  commands: "Commands this reply ran can't be undone here.",
+  confirm: "Undo changes",
+  keep: "Keep changes",
+  undone: "File changes undone",
+  /** One line after an undo: "Put back 2 files. Moved 1 to the Trash. Left 1 alone: it changed after this reply." */
+  report: (r: UndoReport): string => {
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    const parts: string[] = [];
+    if (r.restored.length > 0) parts.push(`Put back ${files(r.restored.length)}.`);
+    if (r.removed.length > 0) parts.push(`Moved ${r.removed.length} to the Trash.`);
+    const left = r.skipped.filter((s) => s.why !== "alreadyUndone");
+    if (left.length > 0) {
+      const why = [...new Set(left.map((s) => UNDO.skipped[s.why]))].join("; ");
+      parts.push(`Left ${left.length} alone: ${why}.`);
+    }
+    return parts.join(" ");
+  },
+  skipped: {
+    changedSince: "it changed after this reply",
+    noCopy: "no copy was kept",
+    copyMissing: "its saved copy is gone",
+    alreadyUndone: "already undone",
+    failed: "it could not be written",
+  },
+  othersOnly: (n: number) => (n === 1 ? "This reply moved or deleted 1 item" : `This reply moved or deleted ${n} items`),
+  folderDeleted: "Folder moved to the Trash. Restore it from the Trash.",
+  moved: "Moved. Move it back yourself.",
+  // [0.5.0 B8.1]
+  changed: (n: number) => (n === 1 ? "1 file changed" : `${n} files changed`),
+  undoneShort: "Undone",
+  redo: "Redo",
+  changedSinceUndo: "it changed after the undo",
+  redoReport: (r: UndoReport): string => {
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    const parts: string[] = [];
+    if (r.restored.length > 0) parts.push(`Put back ${files(r.restored.length)}.`);
+    if (r.removed.length > 0) parts.push(`Moved ${r.removed.length} to the Trash.`);
+    const left = r.skipped.filter((s) => s.why !== "alreadyUndone");
+    if (left.length > 0) {
+      const names = left.map((s) => s.path.split(/[/\\]/).pop() ?? s.path).join(", ");
+      const why = [
+        ...new Set(
+          left.map((s) => (s.why === "changedSince" ? UNDO.changedSinceUndo : UNDO.skipped[s.why])),
+        ),
+      ].join("; ");
+      parts.push(`Left ${names} alone: ${why}.`);
+    }
+    return parts.join(" ");
+  },
+  viewChanges: "View changes",
+  notText: "This file is not text, so its changes can't be shown.",
+  // [0.5.0 B8.4]
+  diffTitle: "Changes in this reply",
+  close: "Close",
+  diffChanged: "This file changed after the reply, so its changes can't be shown.",
+  diffNoCopy: "No copy of this file was kept, so its changes can't be shown.",
+  diffTooLarge: "This file is too large to show its changes.",
+  diffCut: "Only the start of the changes is shown.",
+} as const;
+
+/** [0.4.0 B1] The question before Regenerate or Edit and resend runs again over a reply that
+ *  changed files. */
+export const AGAIN = {
+  titleRegenerate: "Run this reply again?",
+  titleEdit: "Send the edited message?",
+  bodyRegenerate:
+    "The reply you are replacing changed files on this computer. Running again does not undo that.",
+  bodyEdit:
+    "The replies after this message changed files on this computer. Sending the edit does not undo that.",
+  filesIntro: (n: number) => (n === 1 ? "1 file it changed:" : `${n} files it changed:`),
+  othersIntro: "Folders it deleted or things it moved:",
+  commands: (n: number) =>
+    n === 1
+      ? "It also ran 1 command, which can't be undone here."
+      : `It also ran ${n} commands, which can't be undone here.`,
+  tip: "To put the files back first, cancel and use Undo file changes under the reply.",
+  runRegenerate: "Run again",
+  runEdit: "Send edit",
+  cancel: "Cancel",
+} as const;
+
+
+// 0.6.5 (A1.7): crash recovery and start-up notice bars in AppNotices.
+export const CRASH_NOTICE = {
+  title: "harnessUI quit unexpectedly last time.",
+  body: "Nothing you typed was sent anywhere. Details are in the log folder.",
+  openLogs: "Open logs folder",
+} as const;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export const START_NOTICE = {
+  dismiss: "Dismiss",
+  fromCopy: (date: string) =>
+    `The file that held your chats was damaged, so harnessUI started from the copy made on ${date}. The damaged file is kept in the app's data folder.`,
+  fresh:
+    "The file that held your chats was damaged, so harnessUI started fresh, with no chats or settings. The damaged file is kept in the app's data folder.",
+  setAside: "Files the chats no longer use were moved to set-aside folders, not deleted.",
+  dbProblem:
+    "harnessUI found damage in the file that holds your chats while copying it today. Your earlier copies were kept.",
+  restored: (date: string) =>
+    `Your data was restored from the backup made on ${date}. What you had before is kept in the app's data folder.`,
+  newServices: (list: string) =>
+    `Check these services before you use them. Their address is new on this computer: ${list}.`,
+  serversOff: (list: string) =>
+    `These tool servers came back turned off: ${list}. Turn them on in Settings if you trust them.`,
+  serversKeys: (list: string) =>
+    `These tool servers came back without their saved keys: ${list}. Add them again with their keys in Settings.`,
+  keysCleared: (list: string) =>
+    `Add the saved key again for ${list}: the address in the backup is different.`,
+  foldersDropped: (n: number) =>
+    `${plural(n, "approved folder", "approved folders")} from the backup ${n === 1 ? "was" : "were"} not kept. Approve ${n === 1 ? "it" : "them"} again if the model still needs ${n === 1 ? "it" : "them"}.`,
+  pathsCleared: (n: number) =>
+    `${plural(n, "Studio result or attached file", "Studio results or attached files")} ${n === 1 ? "is" : "are"} not on this computer and ${n === 1 ? "shows" : "show"} as missing.`,
+  keptExisting: (n: number) =>
+    `${plural(n, "file", "files")} ${n === 1 ? "was" : "were"} already here and ${n === 1 ? "was" : "were"} left as ${n === 1 ? "it is" : "they are"}.`,
+  notPlaced: (n: number) =>
+    `${plural(n, "file", "files")} could not be put back. They are in the app's data folder, in a folder named restore-leftover.`,
+  andMore: (n: number) => `and ${n} more`,
+  restoreFailed: "The restore could not finish, so nothing was changed.",
+  restoreFailedKeychain:
+    "harnessUI could not reach your system's keychain. Some saved keys may need to be added again.",
+  restorePartial:
+    "The restore was cut short. Your chats were restored, but some files may not have been put back. They are in the app's data folder, in a folder named restore-leftover.",
+} as const;
+
+// [0.6.5 C23] Choose a model's chat format by hand in More options.
+
+/** [0.5.0 B16] Settings in plain words: one sentence under each page's title, and reworded controls. */
+export const SETTINGS_PLAIN_WORDS = {
+  advanced: "Advanced",
+  leads: {
+    general: "How the app looks, its limits for each reply, updates and your data.",
+    prompts: "Reusable prompts and personas you can start from the message box.",
+    runtime: "How models run on this computer: the engine, the graphics card and the first model.",
+    endpoints: "Model servers, on this computer or online, that chats can use.",
+    huggingface: "Your Hugging Face access, for gated models and quicker downloads.",
+    studio: "Where pictures and videos are made, what they may cost, and where they are kept.",
+    voice: "Voices, reading aloud, dictation and Talk.",
+    permissions: "What the model may do without asking, which folders it may use, and the stop key.",
+    browser: "The browser the model uses to read web pages.",
+    computer: "Whether the model may look at the screen and use the mouse and keyboard.",
+    git: "What the model's git commands may use.",
+    search: "The web search the model can use.",
+    library: "Folders the model can search to answer questions from your own files.",
+    mcp: "Extra tools from MCP servers you add.",
+    skills: "Instructions the model can load when a task calls for them.",
+    reverse: "Tools the model can use to look inside programs.",
+    otherApps: "Coding apps on this computer that can use a model from this app.",
+    myComputers: "Use a model on another computer you own, on your network or over a relay.",
+    audit: "A record of every tool the model used.",
+    network: "Every server this app has contacted, and why.",
+    diagnostics: "Checks and logs to look at, or send, when something goes wrong.",
+  },
+  sameCall: {
+    legend: "Stop a model that repeats itself",
+    label: "Stop after the same tool call this many times in a row",
+    help: "The model gets a warning first; any number from 2 to 100, normally 5.",
+  },
+  remoteCtx: {
+    label: "How much a server's model remembers, when the server doesn't say",
+    help: "Only for servers that don't say and weren't given a size with Edit; too high, and older messages can be lost.",
+    option: (tokens: string, isDefault: boolean) => (isDefault ? `${tokens} (default)` : tokens),
+  },
+  terminalEnv: {
+    title: "Terminal environment",
+    help: "Commands run without variables whose names look secret (*_TOKEN, *_KEY, *_SECRET, *PASSWORD*); list any they still need, knowing the model can see them.",
+    field: "Variables passed through",
+  },
+} as const;
+
+
+
+

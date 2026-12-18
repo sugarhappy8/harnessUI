@@ -92,8 +92,8 @@
   --shadow-sm: 0 1px 2px hsl(var(--shadow-color) / 0.12), 0 1px 1px hsl(var(--shadow-color) / 0.06);
   --shadow-md: 0 4px 12px hsl(var(--shadow-color) / 0.14), 0 1px 3px hsl(var(--shadow-color) / 0.1);
   --shadow-lg: 0 18px 48px hsl(var(--shadow-color) / 0.3), 0 4px 12px hsl(var(--shadow-color) / 0.16);
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
   /* [0.3.0 P1] The focus ring's colour (FOCUS_RING in components/ui/styles.ts): each theme's
      focus colour at 80 %, 3:1 or more over white, the page and the grey in both themes (the
      accent at 40 % was 1.8:1 in light, 2.1:1 in dark). */
@@ -231,6 +231,10 @@ input[type="search"]::-webkit-search-cancel-button:hover {
   background-color: var(--fg);
 }
 
+.no-native-clear::-webkit-search-cancel-button {
+  display: none;
+}
+
 /* Thin scrollbars in the theme's colours, instead of the system's wide grey ones. */
 * {
   scrollbar-width: thin;
@@ -239,7 +243,7 @@ input[type="search"]::-webkit-search-cancel-button:hover {
 
 /* ---- Motion ---------------------------------------------------------------------
    Everything that reacts to the pointer eases; everything that appears eases in.
-   Short (120 to 220 ms) so the app feels quick, and switched off just below for
+   Short (120 to 240 ms) so the app feels quick, and switched off just below for
    people who asked their system for less motion. */
 button,
 a,
@@ -248,8 +252,10 @@ textarea,
 select,
 summary,
 [role="menuitem"],
+[role="option"],
 [role="tab"],
 [role="radio"],
+[role="checkbox"],
 [role="switch"] {
   transition:
     background-color 140ms ease,
@@ -257,7 +263,7 @@ summary,
     color 140ms ease,
     box-shadow 160ms ease,
     opacity 140ms ease,
-    transform 120ms var(--ease-out);
+    transform 130ms var(--ease-out);
 }
 
 button:not(:disabled):active {
@@ -279,7 +285,14 @@ button:not(:disabled):active {
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(7px);
+  }
+}
+
+@keyframes tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
   }
 }
 
@@ -287,6 +300,20 @@ button:not(:disabled):active {
   from {
     opacity: 0;
     transform: scale(0.96) translateY(-4px);
+  }
+}
+
+@keyframes menu-up-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98) translateY(6px);
+  }
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
   }
 }
 
@@ -301,6 +328,36 @@ button:not(:disabled):active {
   to {
     opacity: 0;
     scale: 0.98;
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0.4;
+    transform: translateX(100%);
+  }
+}
+
+@keyframes slide-out-right {
+  to {
+    opacity: 0.4;
+    transform: translateX(100%);
+  }
+}
+
+@keyframes workbench-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
   }
 }
 
@@ -340,12 +397,33 @@ button:not(:disabled):active {
    `translate` property, so `scale` and `opacity` can animate without moving them. */
 [role="dialog"][data-state="open"],
 [role="alertdialog"][data-state="open"] {
-  animation: dialog-in 200ms var(--ease-out);
+  animation: dialog-in 210ms var(--ease-out);
 }
 
 [role="dialog"][data-state="closed"],
 [role="alertdialog"][data-state="closed"] {
   animation: dialog-out 130ms ease-in forwards;
+}
+
+/* Slide-over sheets (SlideOver.tsx) glide cleanly from the right edge. */
+[data-slide-over][data-state="open"] {
+  animation: slide-in-right 240ms var(--ease-out);
+}
+
+[data-slide-over][data-state="closed"] {
+  animation: slide-out-right 160ms ease-in forwards;
+}
+
+/* Radix Popovers (ToolsPanel, Studio/Voice ModelSheet, RuntimeIndicator, ComposerTip):
+   anchored to their trigger rather than zooming from screen centre. Animate in only so focus
+   handoff on close is immediate. */
+[data-radix-popper-content-wrapper] [role="dialog"][data-state="open"] {
+  animation: pop-in 170ms var(--ease-out);
+  transform-origin: var(--radix-popover-content-transform-origin, top left);
+}
+
+[data-radix-popper-content-wrapper] [role="dialog"][data-state="closed"] {
+  animation: none;
 }
 
 /* [0.5.0 E1.1] A dialog the app centres on the page (Radix's, which carry `fixed`) is never taller than
@@ -375,11 +453,11 @@ button:not(:disabled):active {
 
 .dialog-overlay {
   background: hsl(var(--shadow-color) / 0.5);
-  backdrop-filter: blur(3px);
+  backdrop-filter: blur(4px);
 }
 
 .dialog-overlay[data-state="open"] {
-  animation: fade-in 180ms ease-out;
+  animation: fade-in 190ms var(--ease-out);
 }
 
 .dialog-overlay[data-state="closed"] {
@@ -391,8 +469,20 @@ button:not(:disabled):active {
    after choosing an item went to that button (and Space opened the menu again). Found by
    an end-to-end test that types straight after picking a model. */
 [role="menu"][data-state="open"] {
-  animation: pop-in 150ms var(--ease-out);
+  animation: pop-in 160ms var(--ease-out);
   transform-origin: var(--radix-dropdown-menu-content-transform-origin, top left);
+}
+
+/* Radix Select popups and Tooltips animate in smoothly from their trigger. */
+[data-radix-popper-content-wrapper] [role="listbox"][data-state="open"] {
+  animation: pop-in 160ms var(--ease-out);
+  transform-origin: var(--radix-select-content-transform-origin, top left);
+}
+
+[data-radix-popper-content-wrapper] [data-side][data-state="delayed-open"],
+[data-radix-popper-content-wrapper] [data-side][data-state="instant-open"] {
+  animation: tip-in 120ms var(--ease-out);
+  transform-origin: var(--radix-tooltip-content-transform-origin, center);
 }
 
 /* Something new in the conversation: a message, a tool card, a notice. */
@@ -402,6 +492,30 @@ button:not(:disabled):active {
 
 .enter-fade {
   animation: fade-in 200ms ease-out both;
+}
+
+.tab-enter {
+  animation: tab-in 170ms var(--ease-out) both;
+}
+
+.menu-up-in {
+  animation: menu-up-in 150ms var(--ease-out) both;
+}
+
+.workbench-enter {
+  animation: workbench-in 220ms var(--ease-out) both;
+}
+
+/* Subtle shimmering placeholder for cards and rows while remote data loads. */
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-muted) 25%,
+    color-mix(in srgb, var(--surface) 75%, var(--bg-muted)) 50%,
+    var(--bg-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
 }
 
 /* The model is working and has not written anything yet. */

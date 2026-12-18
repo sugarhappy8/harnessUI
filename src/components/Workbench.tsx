@@ -80,7 +80,7 @@ export function Workbench() {
     // lib/layout.ts) there is no room beside the chat: it covers the chat, and Close shows the chat
     // again. That is a small window at a big zoom (720 px at 150% is 480), never one at 100%.
     <aside
-      className="@container enter-fade relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0"
+      className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0"
       aria-label="Workbench"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
@@ -121,9 +121,11 @@ export function Workbench() {
       <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" aria-label={current.label}>
         {/* A tab that fails to draw shows a notice here; the tab list and Close stay, and
             another tab, another chat or opening the panel on a tab draws it again. */}
-        <PanelBoundary where="workbench" fill resetKeys={[current.id, chatId]}>
-          <View key={chatId} chatId={chatId} />
-        </PanelBoundary>
+        <div key={current.id} className="tab-enter h-full">
+          <PanelBoundary where="workbench" fill resetKeys={[current.id, chatId]}>
+            <View key={chatId} chatId={chatId} />
+          </PanelBoundary>
+        </div>
       </div>
     </aside>
   );

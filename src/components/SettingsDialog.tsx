@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Tabs } from "radix-ui";
-import { X, RefreshCw } from "lucide-react";
+import { Search, X, RefreshCw } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { applyTheme, loadTheme, type ThemeChoice } from "../lib/theme";
 import { applyTextSize, loadTextSize, TEXT_SIZES, type TextSize } from "../lib/textSize";
@@ -821,22 +821,35 @@ function SettingsBody(props: {
     >
       <div className="flex min-h-0 w-48 shrink-0 flex-col border-r border-border max-[800px]:w-auto max-[800px]:flex-row max-[800px]:flex-wrap max-[800px]:items-center max-[800px]:gap-2 max-[800px]:border-r-0 max-[800px]:border-b max-[800px]:px-3 max-[800px]:py-2">
         <div className="p-3 pb-2 max-[800px]:min-w-0 max-[800px]:flex-1 max-[800px]:p-0">
-          <input
-            type="search"
-            aria-label={SETTINGS_NAV_WORDS.search}
-            aria-controls={tablistId}
-            data-settings-search
-            placeholder={SETTINGS_NAV_WORDS.search}
-            value={props.query}
-            onChange={(e) => props.onQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && matches.length > 0) {
-                e.preventDefault();
-                setSection(matches[0]!);
-              }
-            }}
-            className={`w-full rounded-md border border-border bg-bg px-2.5 py-1.5 text-sm placeholder:text-fg-muted ${FOCUS_RING}`}
-          />
+          <div className="relative flex items-center">
+            <Search size={13} className="pointer-events-none absolute left-2 text-fg-muted" aria-hidden />
+            <input
+              type="search"
+              aria-label={SETTINGS_NAV_WORDS.search}
+              aria-controls={tablistId}
+              data-settings-search
+              placeholder={SETTINGS_NAV_WORDS.search}
+              value={props.query}
+              onChange={(e) => props.onQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && matches.length > 0) {
+                  e.preventDefault();
+                  setSection(matches[0]!);
+                }
+              }}
+              className={`no-native-clear w-full rounded-lg border border-border bg-bg py-1.5 pr-6 pl-7 text-xs placeholder:text-fg-muted ${FOCUS_RING}`}
+            />
+            {props.query !== "" && (
+              <button
+                type="button"
+                aria-label="Clear settings search"
+                onClick={() => props.onQuery("")}
+                className={`absolute right-1.5 grid size-5 place-items-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+              >
+                <X size={12} aria-hidden />
+              </button>
+            )}
+          </div>
         </div>
         <div data-settings-picker className="min-w-0 flex-1 min-[800px]:hidden">
           <SelectField<SettingsSection>
@@ -880,27 +893,27 @@ function SettingsBody(props: {
         </Tabs.List>
       </div>
       <div className="min-w-0 flex-1 overflow-y-auto p-5">
-        <Tabs.Content value="general"><Page section="general"><General /></Page></Tabs.Content>
-        <Tabs.Content value="prompts"><Page section="prompts"><SavedPrompts /></Page></Tabs.Content>
-        <Tabs.Content value="runtime"><Page section="runtime"><LocalModels /><ModelCheck /></Page></Tabs.Content>
-        <Tabs.Content value="endpoints"><Page section="endpoints"><Endpoints /></Page></Tabs.Content>
-        <Tabs.Content value="huggingface"><Page section="huggingface"><HuggingFace /></Page></Tabs.Content>
-        <Tabs.Content value="studio"><Page section="studio"><StudioSettings /></Page></Tabs.Content>
-        <Tabs.Content value="voice"><Page section="voice"><VoiceSettings /></Page></Tabs.Content>
-        <Tabs.Content value="permissions"><Page section="permissions"><PermissionsSettings /></Page></Tabs.Content>
-        <Tabs.Content value="browser"><Page section="browser"><BrowserSettings /></Page></Tabs.Content>
-        <Tabs.Content value="computer"><Page section="computer"><ComputerSettings /></Page></Tabs.Content>
-        <Tabs.Content value="git"><Page section="git"><GitSettings /></Page></Tabs.Content>
-        <Tabs.Content value="search"><Page section="search"><SearchSettings /></Page></Tabs.Content>
-        <Tabs.Content value="library"><Page section="library"><LibrarySettings /></Page></Tabs.Content>
-        <Tabs.Content value="mcp"><Page section="mcp"><McpSettings /></Page></Tabs.Content>
-        <Tabs.Content value="skills"><Page section="skills"><SkillsSettings /></Page></Tabs.Content>
-        <Tabs.Content value="reverse"><Page section="reverse"><Reverse /></Page></Tabs.Content>
-        <Tabs.Content value="otherApps"><Page section="otherApps"><OtherApps /></Page></Tabs.Content>
-        <Tabs.Content value="myComputers"><Page section="myComputers"><MyComputers /></Page></Tabs.Content>
-        <Tabs.Content value="audit"><Page section="audit"><AuditLogView /></Page></Tabs.Content>
-        <Tabs.Content value="network"><Page section="network"><NetworkContacts /></Page></Tabs.Content>
-        <Tabs.Content value="diagnostics"><Page section="diagnostics"><Diagnostics /><Benchmarks /></Page></Tabs.Content>
+        <Tabs.Content value="general" className="tab-enter"><Page section="general"><General /></Page></Tabs.Content>
+        <Tabs.Content value="prompts" className="tab-enter"><Page section="prompts"><SavedPrompts /></Page></Tabs.Content>
+        <Tabs.Content value="runtime" className="tab-enter"><Page section="runtime"><LocalModels /><ModelCheck /></Page></Tabs.Content>
+        <Tabs.Content value="endpoints" className="tab-enter"><Page section="endpoints"><Endpoints /></Page></Tabs.Content>
+        <Tabs.Content value="huggingface" className="tab-enter"><Page section="huggingface"><HuggingFace /></Page></Tabs.Content>
+        <Tabs.Content value="studio" className="tab-enter"><Page section="studio"><StudioSettings /></Page></Tabs.Content>
+        <Tabs.Content value="voice" className="tab-enter"><Page section="voice"><VoiceSettings /></Page></Tabs.Content>
+        <Tabs.Content value="permissions" className="tab-enter"><Page section="permissions"><PermissionsSettings /></Page></Tabs.Content>
+        <Tabs.Content value="browser" className="tab-enter"><Page section="browser"><BrowserSettings /></Page></Tabs.Content>
+        <Tabs.Content value="computer" className="tab-enter"><Page section="computer"><ComputerSettings /></Page></Tabs.Content>
+        <Tabs.Content value="git" className="tab-enter"><Page section="git"><GitSettings /></Page></Tabs.Content>
+        <Tabs.Content value="search" className="tab-enter"><Page section="search"><SearchSettings /></Page></Tabs.Content>
+        <Tabs.Content value="library" className="tab-enter"><Page section="library"><LibrarySettings /></Page></Tabs.Content>
+        <Tabs.Content value="mcp" className="tab-enter"><Page section="mcp"><McpSettings /></Page></Tabs.Content>
+        <Tabs.Content value="skills" className="tab-enter"><Page section="skills"><SkillsSettings /></Page></Tabs.Content>
+        <Tabs.Content value="reverse" className="tab-enter"><Page section="reverse"><Reverse /></Page></Tabs.Content>
+        <Tabs.Content value="otherApps" className="tab-enter"><Page section="otherApps"><OtherApps /></Page></Tabs.Content>
+        <Tabs.Content value="myComputers" className="tab-enter"><Page section="myComputers"><MyComputers /></Page></Tabs.Content>
+        <Tabs.Content value="audit" className="tab-enter"><Page section="audit"><AuditLogView /></Page></Tabs.Content>
+        <Tabs.Content value="network" className="tab-enter"><Page section="network"><NetworkContacts /></Page></Tabs.Content>
+        <Tabs.Content value="diagnostics" className="tab-enter"><Page section="diagnostics"><Diagnostics /><Benchmarks /></Page></Tabs.Content>
       </div>
     </Tabs.Root>
   );

@@ -45,13 +45,20 @@ export function RecommendedCard(props: {
   }
 
   return (
-    <li data-recommended={c.id} className={`${MODEL_CARD} justify-between text-sm`}>
+    <li
+      data-recommended={c.id}
+      className={`${MODEL_CARD} enter justify-between text-sm transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-float`}
+    >
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="font-medium">
+          <p className="font-semibold text-fg">
             <Outside text={c.name} cap={80} />
           </p>
-          {entry.topPick && <Badge>{BROWSE.topPick}</Badge>}
+          {entry.topPick && (
+            <span className="inline-flex items-center rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
+              {BROWSE.topPick}
+            </span>
+          )}
         </div>
         {c.publisher && (
           <p className="text-xs text-fg-muted">

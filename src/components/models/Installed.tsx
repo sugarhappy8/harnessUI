@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import clsx from "clsx";
-import { Check, FolderOpen, Plus, Settings2, Trash2 } from "lucide-react";
+import { Check, FolderOpen, Plus, Search, Settings2, Sparkles, Trash2, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
@@ -8,6 +8,7 @@ import { localModelName } from "../../lib/modelName";
 import type { DiskUsage, ErrorInfo, InstalledModel, ModelLoadInfo, Verdict } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import {
+  BROWSE,
   CANT_OPEN,
   FIT_WORDS,
   INSTALLED_STUDIO_LINE,
@@ -23,6 +24,7 @@ import { askTooLarge, isLoadedNow, unloadModel } from "../../store/modelChange";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { ModelSettings } from "../ModelSettings";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { Badge } from "./Badge";
@@ -68,8 +70,9 @@ function deleteQuestion(m: InstalledModel, shown: string): string {
 /** Models → Installed: the models on this computer, with Use, their settings, Add to comparison and Delete.
  *  0.1.0 Studio: picture and video models are not on this list (nothing here can Use them); one
  *  line counts them and opens Studio's Get models. */
-export function Installed(props: { onClose: () => void }) {
+export function Installed(props: { onClose: () => void; onBrowse?: () => void }) {
   const [models, setModels] = useState<InstalledModel[] | null>(null);
+  const [filter, setFilter] = useState("");
   // How many picture and video models are installed, and the disk they take; `null` until read,
   // or when Studio's list could not be read (the line is left out).
   const [pictureModels, setPictureModels] = useState<{ count: number; bytes: number } | null>(null);
@@ -81,11 +84,22 @@ export function Installed(props: { onClose: () => void }) {
   const [infos, setInfos] = useState<Record<string, ModelLoadInfo>>({});
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const pickModel = useApp((s) => s.pickModel);
+  const modelOptions = useApp((s) => s.modelOptions);
   const compared = useCompare((s) => s.entries);
   // The comparison is full while a model here is not in it: said once, as visible text.
   const compareFull =
     compared.length >= COMPARE_LIMIT &&
     (models ?? []).some((m) => !compared.some((e) => sameEntry(e, { installedPath: m.path })));
+  const visibleModels = useMemo(() => {
+    const list = models ?? [];
+    const terms = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return list;
+    return list.filter((m) => {
+      const friendly = localModelName(m.path, m.fileName, modelOptions)?.text ?? m.fileName;
+      const hay = [friendly, m.fileName, m.summary?.architecture, m.repo, m.path].filter(Boolean).join(" ").toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
+  }, [models, filter, modelOptions]);
 
   async function use(m: InstalledModel) {
     if (markedTooLarge(infos[m.path]) && !(await askTooLarge())) return;
@@ -240,8 +254,38 @@ export function Installed(props: { onClose: () => void }) {
         </div>
       </div>
       {compareFull && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
+      {(models?.length ?? 0) >= 5 && (
+        <label className="flex h-9 items-center gap-2 rounded-xl border border-border bg-bg px-3 focus-within:border-accent/60 focus-within:bg-surface focus-within:ring-2 focus-within:ring-focus-ring">
+          <Search size={14} className="shrink-0 text-fg-muted" aria-hidden />
+          <span className="sr-only">{BROWSE.filterInstalledLabel}</span>
+          <input
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && filter !== "") {
+                e.preventDefault();
+                e.stopPropagation();
+                setFilter("");
+              }
+            }}
+            placeholder={BROWSE.filterInstalledPlaceholder}
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted"
+          />
+          {filter !== "" && (
+            <button
+              type="button"
+              aria-label={BROWSE.clearSearch}
+              onClick={() => setFilter("")}
+              className={`grid size-5 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+            >
+              <X size={12} aria-hidden />
+            </button>
+          )}
+        </label>
+      )}
       <ul className="space-y-2">
-        {(models ?? []).map((m) => (
+        {visibleModels.map((m) => (
           <Row
             key={m.id}
             model={m}
@@ -252,9 +296,42 @@ export function Installed(props: { onClose: () => void }) {
             onChanged={load}
           />
         ))}
+        {models !== null && models.length > 0 && visibleModels.length === 0 && (
+          <li className="rounded-xl border border-border bg-bg-subtle/60 px-4 py-5 text-center text-sm text-fg-muted">
+            No installed models match “{filter.trim()}”.
+          </li>
+        )}
         {models?.length === 0 && (
-          <li className="text-sm text-fg-muted">
-            No models yet. Find one under Browse, or import a GGUF file you already have.
+          <li className="enter flex flex-col items-center gap-3 rounded-2xl border border-border bg-bg-subtle/60 px-5 py-7 text-center">
+            <span className="grid size-10 place-items-center rounded-xl bg-accent/10 text-accent" aria-hidden>
+              <Sparkles size={20} />
+            </span>
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-fg">{BROWSE.emptyInstalledTitle}</p>
+              <p className="text-xs text-fg-muted">
+                No models yet. Find one under Browse, or import a GGUF file you already have.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+              {props.onBrowse && (
+                <button
+                  type="button"
+                  onClick={props.onBrowse}
+                  className={`${PRIMARY_BUTTON} inline-flex items-center gap-1.5`}
+                >
+                  <Search size={14} aria-hidden />
+                  {BROWSE.browseCta}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void importFile()}
+                className={`inline-flex items-center gap-1.5 ${SECONDARY_BUTTON}`}
+              >
+                <FolderOpen size={14} aria-hidden />
+                {INSTALLED_WORDS.addFile}
+              </button>
+            </div>
           </li>
         )}
       </ul>
@@ -307,7 +384,7 @@ function Row(props: {
   const title = visiblePath(localModelName(m.path, m.fileName, options)?.text ?? m.fileName);
   const contextLength = m.summary?.contextLength || null;
   return (
-    <li className="flex items-center gap-3 rounded-md border border-border px-3 py-2 text-sm">
+    <li className="flex items-center gap-3 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm shadow-soft transition-colors hover:border-border-strong">
       <div className="min-w-0 flex-1">
         <p data-model-name className="truncate font-medium">
           <bdi dir="ltr">{title}</bdi>
