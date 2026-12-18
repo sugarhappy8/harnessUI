@@ -2,6 +2,14 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.6.8 (2026-12-18)
+
+Fixes the machine-readable codebase index and architectural validator so every registered Tauri IPC command and mixed test/production Rust source file is tracked accurately.
+
+### Fixed
+- **Complete Tauri IPC command indexing (`scripts/gen_codebase_index.py`).** Replaced naive regex scanning with Rust-aware comment/string/char masking, bracket-balanced `tauri::generate_handler![...]` extraction (so `]` inside comments no longer truncates handler discovery after 60 commands), and item-scoped `#[cfg(test)]` / `#[cfg(all(test, ...))]` stripping (so production `#[tauri::command]` definitions and production line counts appearing after top-of-file `#[cfg(test)] mod tests;` or mid-file test helpers are no longer dropped). All **368** registered IPC commands are now discovered and marked registered in `docs/architecture/codebase-index.json`, and direct `.tsx` `invoke(...)` bindings (such as `src/overlay/indicator.tsx`) are included.
+- **Automated CI IPC completeness guard and synced architecture docs.** Added a blocking check in `scripts/check_architecture.py` verifying that every handler registered in `src-tauri/src/lib.rs` is present and marked registered in `docs/architecture/codebase-index.json`, expanded `scripts/check_architecture_test.py` with regression tests, and synced the exact `368` command totals across `NAVIGATING_CODE.md`, `docs/architecture/ARCHITECTURE.md`, and `docs/architecture/IPC_MAP.md`.
+
 ## 0.6.7 (2026-12-18)
 
 Upgrades **Reverse engineering (`rea`)** so local models actually know how to use `rea` effectively out of the box, with an automatic step-by-step playbook, live post-tool coaching hints, smarter adaptive tool selection, one-click tool activation on binary drop, and built-in `/` reverse-engineering workflows.

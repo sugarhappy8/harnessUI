@@ -10,7 +10,7 @@ HarnessUI is a local-first desktop AI workbench built on **Tauri v2**, a **16-cr
 flowchart TB
     UI["React 19 Frontend (src/components, src/store)"]
     IPC["Typed IPC Boundary (src/lib/ipc.ts + Tauri Channel/Events)"]
-    HOST["Tauri Desktop Host (src-tauri / app crate, 367 IPC commands)"]
+    HOST["Tauri Desktop Host (src-tauri / app crate, 368 IPC commands)"]
 
     subgraph L3["Layer 2–3: Agent, Tools & Feature Crates"]
         AGENT["crates/agent"]

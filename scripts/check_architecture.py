@@ -145,6 +145,28 @@ def check_index_and_features(root: Path = ROOT) -> list[str]:
                 "docs/architecture/codebase-index.json is stale — regenerate with `python3 -I scripts/gen_codebase_index.py`"
             )
 
+    lib_rs = root / "src-tauri" / "src" / "lib.rs"
+    if lib_rs.is_file():
+        registered_handlers = indexer.extract_registered_handlers(lib_rs.read_text(encoding="utf-8"))
+        registered_names = {entry.split("::")[-1] for entry in registered_handlers}
+        indexed_cmds = {c["name"]: c for c in current.get("tauriCommands", [])}
+        missing = sorted(registered_names - set(indexed_cmds))
+        if missing:
+            errors.append(
+                f"IPC index is missing {len(missing)} registered Tauri command(s) from src-tauri/src/lib.rs: "
+                + ", ".join(missing[:10])
+                + ("..." if len(missing) > 10 else "")
+            )
+        wrongly_unregistered = sorted(
+            name for name in registered_names if name in indexed_cmds and not indexed_cmds[name].get("registered")
+        )
+        if wrongly_unregistered:
+            errors.append(
+                f"IPC index marks {len(wrongly_unregistered)} registered Tauri command(s) as unregistered: "
+                + ", ".join(wrongly_unregistered[:10])
+                + ("..." if len(wrongly_unregistered) > 10 else "")
+            )
+
     crate_names = {c["name"] for c in current.get("crates", [])}
     for feat in current.get("features", []):
         fid = feat.get("id", "<unknown>")

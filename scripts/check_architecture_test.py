@@ -50,18 +50,147 @@ class ArchitectureChecksTest(unittest.TestCase):
             self.assertIn("UI primitive `src/components/ui/Bad.tsx`", joined)
             self.assertIn("Type module `src/lib/types/bad.ts`", joined)
 
+    def test_extract_registered_handlers_ignores_comment_brackets_and_cfg_attrs(self) -> None:
+        lib_src = """
+        #[cfg(test)]
+        fn fake_test_setup() {
+            let _ = tauri::generate_handler![should_not::appear];
+        }
+
+        pub fn run() {
+            tauri::Builder::default()
+                .invoke_handler(tauri::generate_handler![
+                    chat::first_cmd,
+                    // [0.0.7 P2] A comment with closing brackets ] and [extra]
+                    /* nested /* ] */ block comment [still comment] */
+                    hub::second_cmd,
+                    #[cfg(target_os = "macos")]
+                    platform::third_cmd,
+                    // Final entry without a trailing comma
+                    last::fourth_cmd
+                ]);
+        }
+        """
+        self.assertEqual(
+            indexer.extract_registered_handlers(lib_src),
+            [
+                "chat::first_cmd",
+                "hub::second_cmd",
+                "platform::third_cmd",
+                "last::fourth_cmd",
+            ],
+        )
+
+    def test_collect_tauri_commands_survives_mid_file_cfg_test_and_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src-tauri" / "src"
+            src.mkdir(parents=True)
+            (src / "lib.rs").write_text(
+                """
+                pub fn run() {
+                    let _ = tauri::generate_handler![
+                        sample::top_cmd,
+                        // [0.6.7] bracket in comment must not stop handler scan
+                        sample::after_mod_decl,
+                        sample::after_inline_tests,
+                    ];
+                }
+                """,
+                encoding="utf-8",
+            )
+            (src / "sample.rs").write_text(
+                """
+#[tauri::command]
+pub fn top_cmd() {}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+pub(crate) fn test_only_helper() {
+    let fake = "#[tauri::command]\\npub fn not_a_command() {}";
+    let _ = fake;
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn after_mod_decl() {}
+
+#[cfg(test)]
+mod inline_tests {
+    #[tauri::command]
+    pub fn test_only_cmd() {}
+
+    #[test]
+    fn checks_command_string() {
+        let s = r#"#[tauri::command]\npub fn inside_raw_string() {}"#;
+        assert!(!s.is_empty());
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn after_inline_tests() {}
+
+#[tauri::command]
+pub fn unregistered_cmd() {}
+                """.lstrip(),
+                encoding="utf-8",
+            )
+
+            cmds = indexer.collect_tauri_commands(root)
+            by_name = {c["name"]: c for c in cmds}
+            self.assertEqual(
+                set(by_name),
+                {"top_cmd", "after_mod_decl", "after_inline_tests", "unregistered_cmd"},
+            )
+            self.assertTrue(by_name["top_cmd"]["registered"])
+            self.assertTrue(by_name["after_mod_decl"]["registered"])
+            self.assertTrue(by_name["after_inline_tests"]["registered"])
+            self.assertFalse(by_name["unregistered_cmd"]["registered"])
+
+            prod, test = indexer.split_rust_lines(src / "sample.rs")
+            self.assertGreater(prod, 10)
+            self.assertGreater(test, 10)
+            self.assertEqual(prod + test, len((src / "sample.rs").read_text(encoding="utf-8").splitlines()))
+
+    def test_check_index_detects_missing_or_unregistered_ipc_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src-tauri" / "src").mkdir(parents=True)
+            (root / "docs" / "architecture").mkdir(parents=True)
+            (root / "src-tauri" / "src" / "lib.rs").write_text(
+                "pub fn run() { tauri::generate_handler![a::one, a::two,]; }\n",
+                encoding="utf-8",
+            )
+            (root / "docs" / "architecture" / "codebase-index.json").write_text(
+                '{"crates": [], "features": [], "tauriCommands": [{"name": "one", "registered": false}]}\n',
+                encoding="utf-8",
+            )
+            errs = arch.check_index_and_features(root)
+            joined = "\n".join(errs)
+            self.assertIn("missing 1 registered Tauri command(s)", joined)
+            self.assertIn("two", joined)
+            self.assertIn("marks 1 registered Tauri command(s) as unregistered", joined)
+            self.assertIn("one", joined)
+
     def test_live_repository_passes_all_checks(self) -> None:
         self.assertEqual(arch.check_markdown_docs(ROOT), [])
         self.assertEqual(arch.check_index_and_features(ROOT), [])
         self.assertEqual(arch.check_rust_crate_boundaries(ROOT), [])
         self.assertEqual(arch.check_frontend_boundaries(ROOT), [])
 
-    def test_codebase_index_is_deterministic(self) -> None:
+    def test_codebase_index_is_deterministic_and_complete(self) -> None:
         first = indexer.build_index()
         second = indexer.build_index()
         self.assertEqual(first, second)
         self.assertGreaterEqual(len(first["crates"]), 16)
-        self.assertGreaterEqual(len(first["tauriCommands"]), 300)
+        registered = indexer.extract_registered_handlers(
+            (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
+        )
+        self.assertGreaterEqual(len(registered), 368)
+        self.assertEqual(first["summary"]["registeredTauriCommandCount"], len(registered))
+        self.assertEqual(first["summary"]["tauriCommandCount"], len(registered))
 
 
 if __name__ == "__main__":

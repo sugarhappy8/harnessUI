@@ -146,23 +146,223 @@ SUBSYSTEM_FEATURES: list[dict[str, object]] = [
 ]
 
 
-def rel_posix(path: Path) -> str:
-    return path.relative_to(ROOT).as_posix()
+def rel_posix(path: Path, root: Path = ROOT) -> str:
+    return path.relative_to(root).as_posix()
 
 
-def split_rust_lines(path: Path) -> tuple[int, int]:
-    """Return (production_lines, test_lines) for a Rust source file."""
-    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    total = len(lines)
-    if (
+def is_rust_test_file(path: Path) -> bool:
+    return (
         "tests" in path.parts
         or path.name == "tests.rs"
         or path.name.endswith("_tests.rs")
         or path.name.endswith("_test.rs")
-    ):
+    )
+
+
+_RUST_TOKEN_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*"
+    r'|(?<![A-Za-z0-9_])[bc]?r(#*)"'
+    r"|(?<![A-Za-z0-9_])b?'(?:\\[^'\n]+|[^'\\\n])'"
+    r'|(?<![A-Za-z0-9_])[bc]?"(?:[^"\\]|\\[\s\S])*"'
+)
+_NON_NEWLINE_RE = re.compile(r"[^\n]")
+
+
+def _blank_preserving_newlines(segment: str) -> str:
+    return _NON_NEWLINE_RE.sub(" ", segment)
+
+
+def mask_rust_non_code(src: str) -> str:
+    """Replace Rust comments and string/char literal interiors with spaces, preserving newlines."""
+    parts: list[str] = []
+    pos = 0
+    n = len(src)
+    while pos < n:
+        m = _RUST_TOKEN_RE.search(src, pos)
+        if not m:
+            parts.append(src[pos:])
+            break
+        start, end = m.span()
+        if start > pos:
+            parts.append(src[pos:start])
+        tok = m.group(0)
+        if tok == "/*":
+            depth = 1
+            j = end
+            while j < n and depth > 0:
+                if src[j] == "/" and j + 1 < n and src[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif src[j] == "*" and j + 1 < n and src[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            parts.append(_blank_preserving_newlines(src[start:j]))
+            pos = j
+        elif m.group(1) is not None:
+            close = '"' + m.group(1)
+            end_idx = src.find(close, end)
+            j = n if end_idx == -1 else end_idx + len(close)
+            parts.append(_blank_preserving_newlines(src[start:j]))
+            pos = j
+        else:
+            parts.append(_blank_preserving_newlines(tok))
+            pos = end
+    return "".join(parts)
+
+
+CFG_TEST_ATTR_RE = re.compile(
+    r"#\[\s*cfg\s*\(\s*(?:test|all\s*\([^)]*\btest\b[^)]*\))\s*\)\s*\]"
+)
+
+
+_BALANCED_RE: dict[tuple[str, str], re.Pattern[str]] = {
+    ("{", "}"): re.compile(r"[{}]"),
+    ("[", "]"): re.compile(r"[\[\]]"),
+}
+
+
+def _skip_balanced(src: str, start: int, open_ch: str, close_ch: str) -> int:
+    """Given src[start] == open_ch, return index right after the matching close_ch."""
+    pat = _BALANCED_RE.get((open_ch, close_ch)) or re.compile(f"[{re.escape(open_ch)}{re.escape(close_ch)}]")
+    depth = 0
+    for m in pat.finditer(src, start):
+        if m.group(0) == open_ch:
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 0:
+                return m.end()
+    return len(src)
+
+
+def cfg_test_spans(masked: str) -> list[tuple[int, int]]:
+    """Return (start, end) char spans of every #[cfg(test)] / #[cfg(all(test, ...))] item."""
+    spans: list[tuple[int, int]] = []
+    n = len(masked)
+    cursor = 0
+    while cursor < n:
+        m = CFG_TEST_ATTR_RE.search(masked, cursor)
+        if not m:
+            break
+        item_start = m.start()
+        i = m.end()
+
+        # Skip any stacked attributes attached to the same test-only item.
+        while i < n:
+            while i < n and masked[i].isspace():
+                i += 1
+            if i + 1 < n and masked[i] == "#" and masked[i + 1] == "[":
+                i = _skip_balanced(masked, i + 1, "[", "]")
+                continue
+            break
+
+        # Walk to the end of the single annotated item (statement, decl, block, field, or variant).
+        paren_depth = 0
+        bracket_depth = 0
+        saw_eq = False
+        while i < n:
+            ch = masked[i]
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth = max(0, paren_depth - 1)
+            elif ch == "[":
+                bracket_depth += 1
+            elif ch == "]":
+                bracket_depth = max(0, bracket_depth - 1)
+            elif paren_depth == 0 and bracket_depth == 0:
+                if ch == ";":
+                    i += 1
+                    break
+                if ch == ",":
+                    i += 1
+                    break
+                if ch == "}":
+                    # Reached end of enclosing struct/enum/block without trailing comma.
+                    break
+                if ch == "=":
+                    saw_eq = True
+                elif ch == "{":
+                    i = _skip_balanced(masked, i, "{", "}")
+                    if not saw_eq:
+                        break
+                    continue
+            i += 1
+
+        spans.append((item_start, i))
+        cursor = i
+    return spans
+
+
+def strip_cfg_test_items(src: str) -> str:
+    """Mask Rust comments, strings, and #[cfg(test)] items while preserving line numbers."""
+    masked = mask_rust_non_code(src)
+    spans = cfg_test_spans(masked)
+    if not spans:
+        return masked
+    parts: list[str] = []
+    prev = 0
+    for start, end in spans:
+        if start > prev:
+            parts.append(masked[prev:start])
+        parts.append(_blank_preserving_newlines(masked[start:end]))
+        prev = end
+    if prev < len(masked):
+        parts.append(masked[prev:])
+    return "".join(parts)
+
+
+def extract_registered_handlers(lib_text: str) -> list[str]:
+    """Extract every handler path inside tauri::generate_handler![...] in lib.rs."""
+    clean = strip_cfg_test_items(lib_text)
+    entries: list[str] = []
+    for m in re.finditer(r"tauri::generate_handler!\s*\[", clean):
+        open_idx = m.end() - 1
+        close_end = _skip_balanced(clean, open_idx, "[", "]")
+        body = clean[open_idx + 1 : close_end - 1]
+        # Strip any #[...] attributes (e.g. #[cfg(...)]) attached to individual entries.
+        out: list[str] = []
+        i = 0
+        nb = len(body)
+        while i < nb:
+            if body[i] == "#" and i + 1 < nb and body[i + 1] == "[":
+                i = _skip_balanced(body, i + 1, "[", "]")
+                continue
+            out.append(body[i])
+            i += 1
+        for part in "".join(out).split(","):
+            token = re.sub(r"\s+", "", part)
+            if token:
+                entries.append(token)
+    return entries
+
+
+def split_rust_lines(path: Path) -> tuple[int, int]:
+    """Return (production_lines, test_lines) for a Rust source file."""
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    total = len(text.splitlines())
+    if is_rust_test_file(path):
         return (0, total)
-    test_start = next((i for i, line in enumerate(lines) if re.match(r"^\s*#\[cfg\(test\)\]", line)), total)
-    return (test_start, total - test_start)
+    if "cfg(" not in text:
+        return (total, 0)
+    masked = mask_rust_non_code(text)
+    spans = cfg_test_spans(masked)
+    if not spans:
+        return (total, 0)
+    test_line_indices: set[int] = set()
+    line_at_prev = 0
+    prev_pos = 0
+    for start, end in spans:
+        line_start = line_at_prev + masked.count("\n", prev_pos, start)
+        line_end = line_start + masked.count("\n", start, end)
+        test_line_indices.update(range(line_start, line_end + 1))
+        line_at_prev = line_end
+        prev_pos = end
+    test_lines = min(len(test_line_indices), total)
+    return (total - test_lines, test_lines)
 
 
 def parse_crate_deps(cargo_toml: Path) -> list[str]:
@@ -221,30 +421,24 @@ def collect_crates() -> list[dict[str, object]]:
     return out
 
 
-def collect_tauri_commands() -> list[dict[str, object]]:
-    lib_text = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-    handler_match = re.search(r"tauri::generate_handler!\[(.*?)\]", lib_text, re.DOTALL)
-    registered: set[str] = set()
-    if handler_match:
-        for entry in re.findall(r"([a-zA-Z0-9_:]+)\s*,", handler_match.group(1)):
-            registered.add(entry.split("::")[-1])
+def collect_tauri_commands(root: Path = ROOT) -> list[dict[str, object]]:
+    lib_path = root / "src-tauri" / "src" / "lib.rs"
+    registered_paths = extract_registered_handlers(lib_path.read_text(encoding="utf-8")) if lib_path.is_file() else []
+    registered = {entry.split("::")[-1] for entry in registered_paths}
 
     commands: list[dict[str, object]] = []
-    cmd_re = re.compile(r"^\s*#\[tauri::command(?:\([^)]*\))?\]\s*$")
+    cmd_re = re.compile(r"#\[\s*tauri::command(?:\s*\([^)]*\))?\s*\]")
     fn_re = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*[(<]")
-    for rs in sorted((ROOT / "src-tauri" / "src").rglob("*.rs")):
-        rel = rel_posix(rs)
-        if rs.name.endswith("_tests.rs") or rs.name == "tests.rs":
+    src_root = root / "src-tauri" / "src"
+    for rs in sorted(src_root.rglob("*.rs")):
+        if is_rust_test_file(rs):
             continue
-        lines = rs.read_text(encoding="utf-8", errors="ignore").splitlines()
-        in_cfg_test = False
+        rel = rel_posix(rs, root)
+        clean = strip_cfg_test_items(rs.read_text(encoding="utf-8", errors="ignore"))
+        lines = clean.splitlines()
         for i, line in enumerate(lines):
-            if re.match(r"^\s*#\[cfg\(test\)\]", line):
-                in_cfg_test = True
-            if in_cfg_test:
-                break
-            if cmd_re.match(line):
-                for j in range(i + 1, min(i + 8, len(lines))):
+            if cmd_re.search(line):
+                for j in range(i, min(i + 16, len(lines))):
                     m = fn_re.match(lines[j])
                     if m:
                         name = m.group(1)
@@ -275,7 +469,7 @@ def collect_frontend() -> dict[str, object]:
 
     ipc_bindings: list[dict[str, object]] = []
     invoke_re = re.compile(r"""invoke(?:<[^>]*>)?\(\s*["']([a-zA-Z0-9_]+)["']""")
-    for f in sorted(src.rglob("*.ts")):
+    for f in sorted(src.rglob("*.ts*")):
         if ".test." in f.name or "testing" in f.parts:
             continue
         text = f.read_text(encoding="utf-8", errors="ignore")

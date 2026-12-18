@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.6.7",
+  "appVersion": "0.6.8",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
-    "tauriCommandCount": 311,
-    "registeredTauriCommandCount": 60,
+    "tauriCommandCount": 368,
+    "registeredTauriCommandCount": 368,
     "storeCount": 17,
     "componentFileCount": 191,
     "frontendTestFiles": 242,
-    "oversizedOver1000": 59,
-    "oversizedOver2000": 7
+    "oversizedOver1000": 72,
+    "oversizedOver2000": 13
   },
   "crates": [
     {
@@ -19,8 +19,8 @@
       "purpose": "Turn loop runner, streaming OpenAI/Anthropic/Ollama/llama.cpp HTTP clients, tool-call parsing, prompt assembly, and media providers.",
       "internalDeps": [],
       "fileCount": 34,
-      "prodLines": 19493,
-      "testLines": 11550,
+      "prodLines": 20145,
+      "testLines": 10898,
       "topModules": [
         {
           "path": "crates/agent/src/client.rs",
@@ -270,8 +270,8 @@
       "purpose": "My computers: SPAKE2 pairing, encrypted QUIC/TLS 1.3 tunnels (iroh), blinded mDNS, and opt-in relay transport.",
       "internalDeps": [],
       "fileCount": 16,
-      "prodLines": 4783,
-      "testLines": 3941,
+      "prodLines": 5869,
+      "testLines": 2855,
       "topModules": [
         {
           "path": "crates/connect/src/code.rs",
@@ -285,8 +285,8 @@
         },
         {
           "path": "crates/connect/src/endpoint.rs",
-          "prodLines": 427,
-          "testLines": 376
+          "prodLines": 511,
+          "testLines": 292
         },
         {
           "path": "crates/connect/src/identity.rs",
@@ -295,8 +295,8 @@
         },
         {
           "path": "crates/connect/src/lib.rs",
-          "prodLines": 545,
-          "testLines": 87
+          "prodLines": 609,
+          "testLines": 23
         },
         {
           "path": "crates/connect/src/limits.rs",
@@ -310,8 +310,8 @@
         },
         {
           "path": "crates/connect/src/pairing.rs",
-          "prodLines": 500,
-          "testLines": 1060
+          "prodLines": 1112,
+          "testLines": 448
         },
         {
           "path": "crates/connect/src/pake.rs",
@@ -320,8 +320,8 @@
         },
         {
           "path": "crates/connect/src/payload.rs",
-          "prodLines": 222,
-          "testLines": 372
+          "prodLines": 361,
+          "testLines": 233
         },
         {
           "path": "crates/connect/src/protocol.rs",
@@ -335,8 +335,8 @@
         },
         {
           "path": "crates/connect/src/relay.rs",
-          "prodLines": 306,
-          "testLines": 307
+          "prodLines": 493,
+          "testLines": 120
         },
         {
           "path": "crates/connect/src/relay_tests.rs",
@@ -369,8 +369,8 @@
         "runtime"
       ],
       "fileCount": 17,
-      "prodLines": 6494,
-      "testLines": 3775,
+      "prodLines": 7335,
+      "testLines": 2934,
       "topModules": [
         {
           "path": "crates/mcp-host/src/builtin.rs",
@@ -384,8 +384,8 @@
         },
         {
           "path": "crates/mcp-host/src/connection.rs",
-          "prodLines": 145,
-          "testLines": 765
+          "prodLines": 753,
+          "testLines": 157
         },
         {
           "path": "crates/mcp-host/src/describe.rs",
@@ -399,8 +399,8 @@
         },
         {
           "path": "crates/mcp-host/src/host.rs",
-          "prodLines": 1191,
-          "testLines": 935
+          "prodLines": 1424,
+          "testLines": 702
         },
         {
           "path": "crates/mcp-host/src/http.rs",
@@ -606,13 +606,13 @@
       "purpose": "Permission evaluation, path sandbox, command rules, Allow-all/Full-access policy, and coding-app rules.",
       "internalDeps": [],
       "fileCount": 11,
-      "prodLines": 5701,
-      "testLines": 5868,
+      "prodLines": 5702,
+      "testLines": 5867,
       "topModules": [
         {
           "path": "crates/policy/src/allow_all.rs",
-          "prodLines": 1405,
-          "testLines": 58
+          "prodLines": 1406,
+          "testLines": 57
         },
         {
           "path": "crates/policy/src/command.rs",
@@ -659,8 +659,8 @@
         "runtime"
       ],
       "fileCount": 19,
-      "prodLines": 8821,
-      "testLines": 9972,
+      "prodLines": 9783,
+      "testLines": 9010,
       "topModules": [
         {
           "path": "crates/reverse/src/allow.rs",
@@ -724,8 +724,8 @@
         },
         {
           "path": "crates/reverse/src/process.rs",
-          "prodLines": 175,
-          "testLines": 2918
+          "prodLines": 1136,
+          "testLines": 1957
         },
         {
           "path": "crates/reverse/src/results.rs",
@@ -744,8 +744,8 @@
         },
         {
           "path": "crates/reverse/src/walk.rs",
-          "prodLines": 684,
-          "testLines": 1212
+          "prodLines": 685,
+          "testLines": 1211
         },
         {
           "path": "crates/reverse/src/warmup.rs",
@@ -765,8 +765,8 @@
       "purpose": "Local inference process supervision (llama-server, sd-cli), GPU/hardware probing, macOS Seatbelt spawn confinement, and audio/ASR runtime.",
       "internalDeps": [],
       "fileCount": 37,
-      "prodLines": 14839,
-      "testLines": 14796,
+      "prodLines": 14207,
+      "testLines": 15428,
       "topModules": [
         {
           "path": "crates/runtime/src/lib.rs",
@@ -775,13 +775,13 @@
         },
         {
           "path": "crates/runtime/src/packs.rs",
-          "prodLines": 166,
-          "testLines": 920
+          "prodLines": 707,
+          "testLines": 379
         },
         {
           "path": "crates/runtime/src/reaper.rs",
-          "prodLines": 526,
-          "testLines": 102
+          "prodLines": 528,
+          "testLines": 100
         },
         {
           "path": "crates/runtime/src/registry.rs",
@@ -880,8 +880,8 @@
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
       "fileCount": 25,
-      "prodLines": 13942,
-      "testLines": 12769,
+      "prodLines": 14550,
+      "testLines": 12161,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -970,8 +970,8 @@
         },
         {
           "path": "crates/store/src/restore.rs",
-          "prodLines": 65,
-          "testLines": 1023
+          "prodLines": 673,
+          "testLines": 415
         },
         {
           "path": "crates/store/src/restore_check.rs",
@@ -1023,8 +1023,8 @@
         "runtime"
       ],
       "fileCount": 30,
-      "prodLines": 13953,
-      "testLines": 12399,
+      "prodLines": 15192,
+      "testLines": 11160,
       "topModules": [
         {
           "path": "crates/tools/src/checkpoint.rs",
@@ -1043,13 +1043,13 @@
         },
         {
           "path": "crates/tools/src/files.rs",
-          "prodLines": 107,
-          "testLines": 3802
+          "prodLines": 1799,
+          "testLines": 2110
         },
         {
           "path": "crates/tools/src/git.rs",
-          "prodLines": 2686,
-          "testLines": 2
+          "prodLines": 1716,
+          "testLines": 972
         },
         {
           "path": "crates/tools/src/git_fallback.rs",
@@ -1093,8 +1093,8 @@
         },
         {
           "path": "crates/tools/src/terminal.rs",
-          "prodLines": 2192,
-          "testLines": 660
+          "prodLines": 1409,
+          "testLines": 1443
         }
       ],
       "integrationTests": [
@@ -1196,13 +1196,13 @@
         "voice"
       ],
       "fileCount": 233,
-      "prodLines": 84476,
-      "testLines": 133744,
+      "prodLines": 110202,
+      "testLines": 108018,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
-          "prodLines": 96,
-          "testLines": 767
+          "prodLines": 477,
+          "testLines": 386
         },
         {
           "path": "src-tauri/src/artifacts.rs",
@@ -1211,8 +1211,8 @@
         },
         {
           "path": "src-tauri/src/attachments.rs",
-          "prodLines": 887,
-          "testLines": 2538
+          "prodLines": 1569,
+          "testLines": 1856
         },
         {
           "path": "src-tauri/src/attention.rs",
@@ -1226,8 +1226,8 @@
         },
         {
           "path": "src-tauri/src/carry_over.rs",
-          "prodLines": 26,
-          "testLines": 222
+          "prodLines": 246,
+          "testLines": 2
         },
         {
           "path": "src-tauri/src/chat.rs",
@@ -1281,8 +1281,8 @@
         },
         {
           "path": "src-tauri/src/downloads.rs",
-          "prodLines": 749,
-          "testLines": 1994
+          "prodLines": 2641,
+          "testLines": 102
         },
         {
           "path": "src-tauri/src/dto.rs",
@@ -1291,8 +1291,8 @@
         },
         {
           "path": "src-tauri/src/engine_speed.rs",
-          "prodLines": 176,
-          "testLines": 521
+          "prodLines": 444,
+          "testLines": 253
         },
         {
           "path": "src-tauri/src/error.rs",
@@ -1326,8 +1326,8 @@
         },
         {
           "path": "src-tauri/src/hub.rs",
-          "prodLines": 1726,
-          "testLines": 2029
+          "prodLines": 2380,
+          "testLines": 1375
         },
         {
           "path": "src-tauri/src/idle.rs",
@@ -1346,13 +1346,13 @@
         },
         {
           "path": "src-tauri/src/load_settings.rs",
-          "prodLines": 215,
-          "testLines": 4296
+          "prodLines": 2299,
+          "testLines": 2212
         },
         {
           "path": "src-tauri/src/load_tracker.rs",
-          "prodLines": 346,
-          "testLines": 461
+          "prodLines": 348,
+          "testLines": 459
         },
         {
           "path": "src-tauri/src/logging.rs",
@@ -1361,8 +1361,8 @@
         },
         {
           "path": "src-tauri/src/mcp_cmd.rs",
-          "prodLines": 51,
-          "testLines": 3971
+          "prodLines": 2164,
+          "testLines": 1858
         },
         {
           "path": "src-tauri/src/mcp_prompts.rs",
@@ -1386,8 +1386,8 @@
         },
         {
           "path": "src-tauri/src/model_speed.rs",
-          "prodLines": 190,
-          "testLines": 353
+          "prodLines": 295,
+          "testLines": 248
         },
         {
           "path": "src-tauri/src/models_cmd.rs",
@@ -1406,13 +1406,13 @@
         },
         {
           "path": "src-tauri/src/outputs.rs",
-          "prodLines": 60,
-          "testLines": 518
+          "prodLines": 565,
+          "testLines": 13
         },
         {
           "path": "src-tauri/src/outside_agent.rs",
-          "prodLines": 91,
-          "testLines": 1747
+          "prodLines": 1808,
+          "testLines": 30
         },
         {
           "path": "src-tauri/src/overlay.rs",
@@ -1431,8 +1431,8 @@
         },
         {
           "path": "src-tauri/src/pinned.rs",
-          "prodLines": 161,
-          "testLines": 259
+          "prodLines": 406,
+          "testLines": 14
         },
         {
           "path": "src-tauri/src/projects.rs",
@@ -1536,8 +1536,8 @@
         },
         {
           "path": "src-tauri/src/turns.rs",
-          "prodLines": 34,
-          "testLines": 2411
+          "prodLines": 2441,
+          "testLines": 4
         },
         {
           "path": "src-tauri/src/updates.rs",
@@ -1546,13 +1546,13 @@
         },
         {
           "path": "src-tauri/src/usage_cmd.rs",
-          "prodLines": 138,
-          "testLines": 212
+          "prodLines": 344,
+          "testLines": 6
         },
         {
           "path": "src-tauri/src/webview_net.rs",
-          "prodLines": 136,
-          "testLines": 486
+          "prodLines": 378,
+          "testLines": 244
         }
       ],
       "integrationTests": []
@@ -1852,179 +1852,249 @@
   ],
   "tauriCommands": [
     {
+      "name": "get_allow_all_default",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 406,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
+      "name": "get_approval_mode",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 361,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
+      "name": "get_chat_approval_mode",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 384,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
+      "name": "get_default_approval_mode",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 431,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
+      "name": "set_allow_all_default",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 412,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
+      "name": "set_approval_mode",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 368,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
+      "name": "set_chat_approval_mode",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 390,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
+      "name": "set_default_approval_mode",
+      "file": "src-tauri/src/approvals.rs",
+      "line": 437,
+      "subsystem": "approvals",
+      "registered": true
+    },
+    {
       "name": "allow_artifact_scripts",
       "file": "src-tauri/src/artifacts.rs",
       "line": 506,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "artifact_canary",
       "file": "src-tauri/src/artifacts.rs",
       "line": 767,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "artifact_frame",
       "file": "src-tauri/src/artifacts.rs",
       "line": 463,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "artifact_isolation",
       "file": "src-tauri/src/artifacts.rs",
       "line": 734,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "begin_artifact_check",
       "file": "src-tauri/src/artifacts.rs",
       "line": 740,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "delete_artifact",
       "file": "src-tauri/src/artifacts.rs",
       "line": 604,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "export_artifact",
       "file": "src-tauri/src/artifacts.rs",
       "line": 670,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "finish_artifact_check",
       "file": "src-tauri/src/artifacts.rs",
       "line": 750,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_artifact",
       "file": "src-tauri/src/artifacts.rs",
       "line": 419,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_artifacts",
       "file": "src-tauri/src/artifacts.rs",
       "line": 408,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "rename_artifact",
       "file": "src-tauri/src/artifacts.rs",
       "line": 581,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "report_artifact_render",
       "file": "src-tauri/src/artifacts.rs",
       "line": 714,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "save_artifact_version",
       "file": "src-tauri/src/artifacts.rs",
       "line": 532,
       "subsystem": "artifacts",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "get_attachment",
+      "file": "src-tauri/src/attachments.rs",
+      "line": 1566,
+      "subsystem": "attachments",
+      "registered": true
     },
     {
       "name": "backup_create",
       "file": "src-tauri/src/backup/write.rs",
       "line": 527,
       "subsystem": "backup",
-      "registered": false
+      "registered": true
     },
     {
       "name": "backup_inspect",
       "file": "src-tauri/src/backup/format.rs",
       "line": 559,
       "subsystem": "backup",
-      "registered": false
+      "registered": true
     },
     {
       "name": "backup_overview",
       "file": "src-tauri/src/backup/write.rs",
       "line": 506,
       "subsystem": "backup",
-      "registered": false
+      "registered": true
     },
     {
       "name": "backup_restore",
       "file": "src-tauri/src/backup/restore.rs",
       "line": 421,
       "subsystem": "backup",
-      "registered": false
+      "registered": true
     },
     {
       "name": "browser_status",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 219,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "cancel_agent_browser_download",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 408,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "choose_browser_path",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 471,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "clear_browser_signins",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 542,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "download_agent_browser",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 341,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "remove_agent_browser",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 420,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_browser_settings",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 448,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_chat_browser_keep_signins",
       "file": "src-tauri/src/browser_cmd.rs",
       "line": 521,
       "subsystem": "browser_cmd",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "continue_in_new_chat",
+      "file": "src-tauri/src/carry_over.rs",
+      "line": 173,
+      "subsystem": "carry_over",
+      "registered": true
     },
     {
       "name": "count_chats",
@@ -2059,7 +2129,7 @@
       "file": "src-tauri/src/chat.rs",
       "line": 629,
       "subsystem": "chat",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_chats",
@@ -2108,7 +2178,7 @@
       "file": "src-tauri/src/chat.rs",
       "line": 536,
       "subsystem": "chat",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_system_prompt",
@@ -2136,42 +2206,42 @@
       "file": "src-tauri/src/chat_export.rs",
       "line": 1801,
       "subsystem": "chat_export",
-      "registered": false
+      "registered": true
     },
     {
       "name": "export_chat",
       "file": "src-tauri/src/chat_export.rs",
       "line": 1735,
       "subsystem": "chat_export",
-      "registered": false
+      "registered": true
     },
     {
       "name": "export_chat_html",
       "file": "src-tauri/src/chat_export.rs",
       "line": 1766,
       "subsystem": "chat_export",
-      "registered": false
+      "registered": true
     },
     {
       "name": "open_export_in_browser",
       "file": "src-tauri/src/chat_export.rs",
       "line": 1843,
       "subsystem": "chat_export",
-      "registered": false
+      "registered": true
     },
     {
       "name": "redo_reply_changes",
       "file": "src-tauri/src/checkpoints.rs",
       "line": 91,
       "subsystem": "checkpoints",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reply_change_diff",
       "file": "src-tauri/src/checkpoints.rs",
       "line": 121,
       "subsystem": "checkpoints",
-      "registered": false
+      "registered": true
     },
     {
       "name": "undo_reply_changes",
@@ -2192,327 +2262,369 @@
       "file": "src-tauri/src/commands.rs",
       "line": 75,
       "subsystem": "commands",
-      "registered": false
+      "registered": true
     },
     {
       "name": "computer_status",
       "file": "src-tauri/src/computer_cmd.rs",
       "line": 425,
       "subsystem": "computer_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_computer_profile",
       "file": "src-tauri/src/computer_cmd.rs",
       "line": 454,
       "subsystem": "computer_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "test_clicks",
       "file": "src-tauri/src/computer_cmd.rs",
       "line": 583,
       "subsystem": "computer_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_load_on",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 209,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_pair_answer",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 98,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_pair_cancel",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 88,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_pair_list_nearby",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 109,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_pair_open",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 79,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_pair_with_code",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 118,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_pair_with_qr",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 129,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_remove",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 176,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_scan_begin",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 139,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_scan_end",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 166,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_scan_frame",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 151,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_set_device_allowed",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 186,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_status",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 18,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "connect_stop_now",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 200,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_connect_name",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 37,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_connect_options",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 47,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_connect_relay",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 65,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_connect_sharing",
       "file": "src-tauri/src/connect/commands.rs",
       "line": 27,
       "subsystem": "connect",
-      "registered": false
+      "registered": true
     },
     {
       "name": "inspect_context",
       "file": "src-tauri/src/context_cmd.rs",
       "line": 156,
       "subsystem": "context_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_cancel",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 130,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_download",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 41,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_live_append",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 178,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_live_cancel",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 208,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_live_commit",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 193,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_live_start",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 160,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_remove",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 66,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_status",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 27,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
     },
     {
       "name": "dictate_transcribe",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 81,
       "subsystem": "dictate",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "stop_engine_speed_test",
+      "file": "src-tauri/src/engine_speed.rs",
+      "line": 447,
+      "subsystem": "engine_speed",
+      "registered": true
+    },
+    {
+      "name": "test_engine_speeds",
+      "file": "src-tauri/src/engine_speed.rs",
+      "line": 304,
+      "subsystem": "engine_speed",
+      "registered": true
     },
     {
       "name": "cancel_eval",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 439,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "forget_model_profile",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 336,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_bench_run",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 618,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_model_profile",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 306,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_bench_runs",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 605,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_bench_tasks",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 485,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "start_benchmark",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 511,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "start_capability_check",
       "file": "src-tauri/src/evals/commands.rs",
       "line": 360,
       "subsystem": "evals",
-      "registered": false
+      "registered": true
     },
     {
       "name": "git_info",
       "file": "src-tauri/src/git_cmd.rs",
       "line": 92,
       "subsystem": "git_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "remove_git_token",
       "file": "src-tauri/src/git_cmd.rs",
       "line": 145,
       "subsystem": "git_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_git_identity",
       "file": "src-tauri/src/git_cmd.rs",
       "line": 159,
       "subsystem": "git_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_git_token",
       "file": "src-tauri/src/git_cmd.rs",
       "line": 112,
       "subsystem": "git_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_stop_hotkey",
       "file": "src-tauri/src/hotkey.rs",
       "line": 128,
       "subsystem": "hotkey",
-      "registered": false
+      "registered": true
     },
     {
       "name": "stop_hotkey_status",
       "file": "src-tauri/src/hotkey.rs",
       "line": 121,
       "subsystem": "hotkey",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "catalog_list",
+      "file": "src-tauri/src/hub.rs",
+      "line": 2342,
+      "subsystem": "hub",
+      "registered": true
+    },
+    {
+      "name": "compare_facts",
+      "file": "src-tauri/src/hub.rs",
+      "line": 2359,
+      "subsystem": "hub",
+      "registered": true
+    },
+    {
+      "name": "complete_first_run",
+      "file": "src-tauri/src/hub.rs",
+      "line": 2171,
+      "subsystem": "hub",
+      "registered": true
     },
     {
       "name": "delete_model",
       "file": "src-tauri/src/hub.rs",
       "line": 1502,
+      "subsystem": "hub",
+      "registered": true
+    },
+    {
+      "name": "disk_usage",
+      "file": "src-tauri/src/hub.rs",
+      "line": 1997,
       "subsystem": "hub",
       "registered": true
     },
@@ -2535,7 +2647,7 @@
       "file": "src-tauri/src/hub/image_file.rs",
       "line": 698,
       "subsystem": "hub",
-      "registered": false
+      "registered": true
     },
     {
       "name": "download_pause",
@@ -2556,7 +2668,7 @@
       "file": "src-tauri/src/hub/speedup_file.rs",
       "line": 331,
       "subsystem": "hub",
-      "registered": false
+      "registered": true
     },
     {
       "name": "download_start",
@@ -2566,18 +2678,25 @@
       "registered": true
     },
     {
+      "name": "first_run_info",
+      "file": "src-tauri/src/hub.rs",
+      "line": 2131,
+      "subsystem": "hub",
+      "registered": true
+    },
+    {
       "name": "forget_unreadable_image_file",
       "file": "src-tauri/src/hub/image_file.rs",
       "line": 678,
       "subsystem": "hub",
-      "registered": false
+      "registered": true
     },
     {
       "name": "forget_unreadable_speedup_file",
       "file": "src-tauri/src/hub/speedup_file.rs",
       "line": 411,
       "subsystem": "hub",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_hf_endpoint",
@@ -2647,7 +2766,7 @@
       "file": "src-tauri/src/hub/image_file.rs",
       "line": 655,
       "subsystem": "hub",
-      "registered": false
+      "registered": true
     },
     {
       "name": "import_model",
@@ -2671,9 +2790,23 @@
       "registered": true
     },
     {
+      "name": "refresh_catalog",
+      "file": "src-tauri/src/hub.rs",
+      "line": 2194,
+      "subsystem": "hub",
+      "registered": true
+    },
+    {
       "name": "set_hf_endpoint",
       "file": "src-tauri/src/hub.rs",
       "line": 617,
+      "subsystem": "hub",
+      "registered": true
+    },
+    {
+      "name": "set_models_dir",
+      "file": "src-tauri/src/hub.rs",
+      "line": 2010,
       "subsystem": "hub",
       "registered": true
     },
@@ -2689,91 +2822,91 @@
       "file": "src-tauri/src/library/folders.rs",
       "line": 60,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_create",
       "file": "src-tauri/src/library/libraries.rs",
       "line": 54,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_delete",
       "file": "src-tauri/src/library/libraries.rs",
       "line": 74,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_delete_index",
       "file": "src-tauri/src/library/folders.rs",
       "line": 175,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_files",
       "file": "src-tauri/src/library/folders.rs",
       "line": 120,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_model_download",
       "file": "src-tauri/src/library/open.rs",
       "line": 171,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_model_remove",
       "file": "src-tauri/src/library/open.rs",
       "line": 222,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_open_file",
       "file": "src-tauri/src/library/open.rs",
       "line": 130,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_remove_folder",
       "file": "src-tauri/src/library/folders.rs",
       "line": 101,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_rescan",
       "file": "src-tauri/src/library/commands.rs",
       "line": 170,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_set_paused",
       "file": "src-tauri/src/library/commands.rs",
       "line": 192,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_show_in_folder",
       "file": "src-tauri/src/library/open.rs",
       "line": 150,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "library_status",
       "file": "src-tauri/src/library/commands.rs",
       "line": 153,
       "subsystem": "library",
-      "registered": false
+      "registered": true
     },
     {
       "name": "open_logs_folder",
@@ -2783,32 +2916,151 @@
       "registered": true
     },
     {
+      "name": "add_mcp_servers",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1083,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "clear_chat_grants",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 2144,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "list_chat_tools",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1788,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "list_mcp_servers",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 959,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "list_project_tools",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 2005,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "list_server_tools",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1880,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "list_tool_titles",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1916,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "mcp_server_log",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 2156,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "preview_mcp_config",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1016,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "remove_mcp_server",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1175,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "restart_mcp_server",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1289,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "set_chat_thinking",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1806,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "set_chat_thinking_level",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1862,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "set_chat_tools",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 2057,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "set_mcp_server_enabled",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 1250,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "set_mcp_tool_pref",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 2088,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "set_project_tools",
+      "file": "src-tauri/src/mcp_cmd.rs",
+      "line": 2041,
+      "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
       "name": "list_mcp_prompts",
       "file": "src-tauri/src/mcp_prompts.rs",
       "line": 225,
       "subsystem": "mcp_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_mcp_resources",
       "file": "src-tauri/src/mcp_prompts.rs",
       "line": 275,
       "subsystem": "mcp_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "preview_mcp_prompt",
       "file": "src-tauri/src/mcp_prompts.rs",
       "line": 234,
       "subsystem": "mcp_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "preview_mcp_resource",
       "file": "src-tauri/src/mcp_prompts.rs",
       "line": 287,
       "subsystem": "mcp_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "resolve_mentions",
@@ -2829,7 +3081,7 @@
       "file": "src-tauri/src/models_cmd.rs",
       "line": 590,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_local_model_settings",
@@ -2850,7 +3102,7 @@
       "file": "src-tauri/src/models_cmd.rs",
       "line": 648,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_backends",
@@ -2878,35 +3130,35 @@
       "file": "src-tauri/src/models_cmd.rs",
       "line": 601,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "model_load_info",
       "file": "src-tauri/src/models_cmd.rs",
       "line": 259,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "offload_measure",
       "file": "src-tauri/src/models_cmd.rs",
       "line": 292,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reload_local_model",
       "file": "src-tauri/src/models_cmd.rs",
       "line": 547,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reset_model_load_settings",
       "file": "src-tauri/src/models_cmd.rs",
       "line": 520,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "run_diagnostics",
@@ -2934,7 +3186,7 @@
       "file": "src-tauri/src/models_cmd.rs",
       "line": 499,
       "subsystem": "models_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_setting",
@@ -2951,137 +3203,214 @@
       "registered": true
     },
     {
+      "name": "get_tool_output",
+      "file": "src-tauri/src/outputs.rs",
+      "line": 552,
+      "subsystem": "outputs",
+      "registered": true
+    },
+    {
+      "name": "tool_output_for_call",
+      "file": "src-tauri/src/outputs.rs",
+      "line": 536,
+      "subsystem": "outputs",
+      "registered": true
+    },
+    {
+      "name": "coding_apps_status",
+      "file": "src-tauri/src/outside_agent.rs",
+      "line": 1784,
+      "subsystem": "outside_agent",
+      "registered": true
+    },
+    {
+      "name": "find_coding_apps",
+      "file": "src-tauri/src/outside_agent.rs",
+      "line": 1795,
+      "subsystem": "outside_agent",
+      "registered": true
+    },
+    {
       "name": "minimize_main_window",
       "file": "src-tauri/src/overlay.rs",
       "line": 82,
       "subsystem": "overlay",
-      "registered": false
+      "registered": true
     },
     {
       "name": "overlay_stop",
       "file": "src-tauri/src/overlay.rs",
       "line": 17,
       "subsystem": "overlay",
-      "registered": false
+      "registered": true
     },
     {
       "name": "cancel_pack_download",
       "file": "src-tauri/src/packs_cmd.rs",
       "line": 282,
       "subsystem": "packs_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "download_pack",
       "file": "src-tauri/src/packs_cmd.rs",
       "line": 208,
       "subsystem": "packs_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_packs",
       "file": "src-tauri/src/packs_cmd.rs",
       "line": 128,
       "subsystem": "packs_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "remove_pack",
       "file": "src-tauri/src/packs_cmd.rs",
       "line": 295,
       "subsystem": "packs_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "approve_folder",
       "file": "src-tauri/src/permissions.rs",
       "line": 241,
       "subsystem": "permissions",
-      "registered": false
+      "registered": true
     },
     {
       "name": "export_audit",
       "file": "src-tauri/src/permissions.rs",
       "line": 371,
       "subsystem": "permissions",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_approved_folders",
       "file": "src-tauri/src/permissions.rs",
       "line": 30,
       "subsystem": "permissions",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_audit",
       "file": "src-tauri/src/permissions.rs",
       "line": 362,
       "subsystem": "permissions",
-      "registered": false
+      "registered": true
     },
     {
       "name": "remove_approved_folder",
       "file": "src-tauri/src/permissions.rs",
       "line": 305,
       "subsystem": "permissions",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_chat_working_folder",
       "file": "src-tauri/src/permissions.rs",
       "line": 271,
       "subsystem": "permissions",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "add_pin",
+      "file": "src-tauri/src/pinned.rs",
+      "line": 240,
+      "subsystem": "pinned",
+      "registered": true
+    },
+    {
+      "name": "edit_pin",
+      "file": "src-tauri/src/pinned.rs",
+      "line": 314,
+      "subsystem": "pinned",
+      "registered": true
+    },
+    {
+      "name": "list_pins",
+      "file": "src-tauri/src/pinned.rs",
+      "line": 227,
+      "subsystem": "pinned",
+      "registered": true
+    },
+    {
+      "name": "move_pin",
+      "file": "src-tauri/src/pinned.rs",
+      "line": 372,
+      "subsystem": "pinned",
+      "registered": true
+    },
+    {
+      "name": "pin_message",
+      "file": "src-tauri/src/pinned.rs",
+      "line": 294,
+      "subsystem": "pinned",
+      "registered": true
+    },
+    {
+      "name": "remove_pin",
+      "file": "src-tauri/src/pinned.rs",
+      "line": 343,
+      "subsystem": "pinned",
+      "registered": true
+    },
+    {
+      "name": "set_pin_scope",
+      "file": "src-tauri/src/pinned.rs",
+      "line": 401,
+      "subsystem": "pinned",
+      "registered": true
     },
     {
       "name": "approve_project_folder",
       "file": "src-tauri/src/projects.rs",
       "line": 234,
       "subsystem": "projects",
-      "registered": false
+      "registered": true
     },
     {
       "name": "create_project",
       "file": "src-tauri/src/projects.rs",
       "line": 88,
       "subsystem": "projects",
-      "registered": false
+      "registered": true
     },
     {
       "name": "delete_project",
       "file": "src-tauri/src/projects.rs",
       "line": 183,
       "subsystem": "projects",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_projects",
       "file": "src-tauri/src/projects.rs",
       "line": 78,
       "subsystem": "projects",
-      "registered": false
+      "registered": true
     },
     {
       "name": "remove_project_folder",
       "file": "src-tauri/src/projects.rs",
       "line": 265,
       "subsystem": "projects",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_chat_project",
       "file": "src-tauri/src/projects.rs",
       "line": 210,
       "subsystem": "projects",
-      "registered": false
+      "registered": true
     },
     {
       "name": "update_project",
       "file": "src-tauri/src/projects.rs",
       "line": 105,
       "subsystem": "projects",
-      "registered": false
+      "registered": true
     },
     {
       "name": "delete_provider",
@@ -3116,105 +3445,105 @@
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 851,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_clear_cache",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 916,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_discard_partial",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 865,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_download",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 776,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_install_apple_tools",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 930,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_remove",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 884,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_set_decompiler",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 900,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_status",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 749,
       "subsystem": "reverse_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "reverse_dropped",
       "file": "src-tauri/src/reverse_drop.rs",
       "line": 428,
       "subsystem": "reverse_drop",
-      "registered": false
+      "registered": true
     },
     {
       "name": "delete_saved_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
       "line": 522,
       "subsystem": "saved_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_prompt_tools",
       "file": "src-tauri/src/saved_prompts.rs",
       "line": 541,
       "subsystem": "saved_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_saved_prompts",
       "file": "src-tauri/src/saved_prompts.rs",
       "line": 492,
       "subsystem": "saved_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "restore_starter_prompts",
       "file": "src-tauri/src/saved_prompts.rs",
       "line": 532,
       "subsystem": "saved_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "save_saved_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
       "line": 501,
       "subsystem": "saved_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "start_chat_with_prompt",
       "file": "src-tauri/src/saved_prompts.rs",
       "line": 550,
       "subsystem": "saved_prompts",
-      "registered": false
+      "registered": true
     },
     {
       "name": "clear_search_key",
@@ -3259,487 +3588,529 @@
       "registered": true
     },
     {
+      "name": "new_share_key",
+      "file": "src-tauri/src/share/mod.rs",
+      "line": 689,
+      "subsystem": "share",
+      "registered": true
+    },
+    {
+      "name": "reveal_share_key",
+      "file": "src-tauri/src/share/mod.rs",
+      "line": 678,
+      "subsystem": "share",
+      "registered": true
+    },
+    {
+      "name": "set_share_enabled",
+      "file": "src-tauri/src/share/mod.rs",
+      "line": 654,
+      "subsystem": "share",
+      "registered": true
+    },
+    {
+      "name": "set_share_port",
+      "file": "src-tauri/src/share/mod.rs",
+      "line": 666,
+      "subsystem": "share",
+      "registered": true
+    },
+    {
+      "name": "share_setup",
+      "file": "src-tauri/src/share/mod.rs",
+      "line": 700,
+      "subsystem": "share",
+      "registered": true
+    },
+    {
+      "name": "share_status",
+      "file": "src-tauri/src/share/mod.rs",
+      "line": 643,
+      "subsystem": "share",
+      "registered": true
+    },
+    {
       "name": "delete_skill",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 311,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_skill_source",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 330,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "import_skill",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 261,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "list_skills",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 77,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "loaded_skills",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 408,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "open_skills_folder",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 397,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "save_skill",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 345,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_shared_skills",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 385,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_skill_enabled",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 277,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "unload_skill",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 418,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "validate_skill",
       "file": "src-tauri/src/skills_cmd.rs",
       "line": 337,
       "subsystem": "skills_cmd",
-      "registered": false
+      "registered": true
     },
     {
       "name": "take_start_notices",
       "file": "src-tauri/src/start_notice.rs",
       "line": 211,
       "subsystem": "start_notice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_accept_local_notice",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1302,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_add_dropped",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 347,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_add_ref",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 332,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_answer_unload",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 401,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_cancel",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 207,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_delete",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 254,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_delete_unfinished",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 265,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_engine_cancel",
       "file": "src-tauri/src/studio/engine_cmd.rs",
       "line": 447,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_engine_download",
       "file": "src-tauri/src/studio/engine_cmd.rs",
       "line": 435,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_engine_remove",
       "file": "src-tauri/src/studio/engine_cmd.rs",
       "line": 455,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_engine_status",
       "file": "src-tauri/src/studio/engine_cmd.rs",
       "line": 423,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_estimate",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 102,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_export",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 276,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_fetch_anyway",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 219,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_get_prefs",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 184,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_import_inspect",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1274,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_import_model",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1289,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_live",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 138,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_local_delete",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1261,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_local_download",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1236,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_local_download_file",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1248,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_local_fit",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1202,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_local_models",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1147,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_local_repo",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1188,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_local_search",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1174,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_lora_delete",
       "file": "src-tauri/src/studio/loras.rs",
       "line": 675,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_lora_download",
       "file": "src-tauri/src/studio/loras.rs",
       "line": 636,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_lora_import",
       "file": "src-tauri/src/studio/loras.rs",
       "line": 657,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_loras",
       "file": "src-tauri/src/studio/loras.rs",
       "line": 627,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_model_files",
       "file": "src-tauri/src/studio/setup_cmd.rs",
       "line": 285,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_model_price",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 90,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_models",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 62,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_open_folder",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 314,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_output_bytes",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 149,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_output_for_chat",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 379,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_preview",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 114,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_quit_now",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 414,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_ref_bytes",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 162,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_ref_from_output",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 368,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_refresh_models",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 74,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_runs",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 125,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_save_thumb",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 230,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_set_model_files",
       "file": "src-tauri/src/studio/setup_cmd.rs",
       "line": 302,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_set_prefs",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 390,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_setup_plan",
       "file": "src-tauri/src/studio/setup_cmd.rs",
       "line": 271,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_show_in_folder",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 293,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_star",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 242,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_start",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 195,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "studio_usage",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 174,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "this_computer",
       "file": "src-tauri/src/studio/local_cmd.rs",
       "line": 1159,
       "subsystem": "studio",
-      "registered": false
+      "registered": true
     },
     {
       "name": "clear_task",
       "file": "src-tauri/src/task.rs",
       "line": 630,
       "subsystem": "task",
-      "registered": false
+      "registered": true
     },
     {
       "name": "edit_task",
       "file": "src-tauri/src/task.rs",
       "line": 590,
       "subsystem": "task",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_task",
       "file": "src-tauri/src/task.rs",
       "line": 573,
       "subsystem": "task",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_task_status",
       "file": "src-tauri/src/task.rs",
       "line": 611,
       "subsystem": "task",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_tool_selection",
       "file": "src-tauri/src/tool_select.rs",
       "line": 132,
       "subsystem": "tool_select",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_tool_selection",
       "file": "src-tauri/src/tool_select.rs",
       "line": 139,
       "subsystem": "tool_select",
-      "registered": false
+      "registered": true
     },
     {
       "name": "tool_catalog_problems",
       "file": "src-tauri/src/tool_select.rs",
       "line": 154,
       "subsystem": "tool_select",
-      "registered": false
+      "registered": true
     },
     {
       "name": "tools_refusal_forget",
@@ -3760,273 +4131,301 @@
       "file": "src-tauri/src/toolset.rs",
       "line": 169,
       "subsystem": "toolset",
-      "registered": false
+      "registered": true
     },
     {
       "name": "get_terminal_pass_through",
       "file": "src-tauri/src/toolset.rs",
       "line": 227,
       "subsystem": "toolset",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_terminal_pass_through",
       "file": "src-tauri/src/toolset.rs",
       "line": 239,
       "subsystem": "toolset",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_terminal_unconfined",
       "file": "src-tauri/src/toolset.rs",
       "line": 189,
       "subsystem": "toolset",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "pending_approvals",
+      "file": "src-tauri/src/turns.rs",
+      "line": 189,
+      "subsystem": "turns",
+      "registered": true
+    },
+    {
+      "name": "resolve_approval",
+      "file": "src-tauri/src/turns.rs",
+      "line": 257,
+      "subsystem": "turns",
+      "registered": true
     },
     {
       "name": "check_for_update",
       "file": "src-tauri/src/updates.rs",
       "line": 534,
       "subsystem": "updates",
-      "registered": false
+      "registered": true
     },
     {
       "name": "install_update",
       "file": "src-tauri/src/updates.rs",
       "line": 713,
       "subsystem": "updates",
-      "registered": false
+      "registered": true
     },
     {
       "name": "set_update_auto_check",
       "file": "src-tauri/src/updates.rs",
       "line": 345,
       "subsystem": "updates",
-      "registered": false
+      "registered": true
     },
     {
       "name": "update_status",
       "file": "src-tauri/src/updates.rs",
       "line": 332,
       "subsystem": "updates",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "usage_now",
+      "file": "src-tauri/src/usage_cmd.rs",
+      "line": 335,
+      "subsystem": "usage_cmd",
+      "registered": true
     },
     {
       "name": "voice_add_files",
       "file": "src-tauri/src/voice/import.rs",
       "line": 67,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_clip_bytes",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 141,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_clip_cancel",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 108,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_clip_delete",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 130,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_clip_save_as",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 153,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_clip_start",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 95,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_clips",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 119,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_consent",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 125,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_create_voice",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 186,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_delete_voice",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 218,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_download_repo",
       "file": "src-tauri/src/voice/search.rs",
       "line": 103,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_download_suggested",
       "file": "src-tauri/src/voice/models.rs",
       "line": 98,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_engine_status",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 25,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_engine_stop",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 36,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_inspect_files",
       "file": "src-tauri/src/voice/import.rs",
       "line": 53,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_model_delete",
       "file": "src-tauri/src/voice/models.rs",
       "line": 154,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_model_prepare",
       "file": "src-tauri/src/voice/models.rs",
       "line": 137,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_models",
       "file": "src-tauri/src/voice/models.rs",
       "line": 83,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_prefs",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 47,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_reference_analyze",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 143,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_reference_forget",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 178,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_reference_measure",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 166,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_reference_preview",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 154,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_rename_voice",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 205,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_repo",
       "file": "src-tauri/src/voice/search.rs",
       "line": 78,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_search",
       "file": "src-tauri/src/voice/search.rs",
       "line": 63,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_set_prefs",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 58,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_speak",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 172,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_speak_cancel",
       "file": "src-tauri/src/voice/commands.rs",
       "line": 190,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_voice_reference",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 234,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
     },
     {
       "name": "voice_voices",
       "file": "src-tauri/src/voice/voices.rs",
       "line": 132,
       "subsystem": "voice",
-      "registered": false
+      "registered": true
+    },
+    {
+      "name": "preview_network_status",
+      "file": "src-tauri/src/webview_net.rs",
+      "line": 193,
+      "subsystem": "webview_net",
+      "registered": true
     }
   ],
   "frontend": {
@@ -4688,6 +5087,12 @@
           "update_status",
           "usage_now",
           "validate_skill"
+        ]
+      },
+      {
+        "file": "src/overlay/indicator.tsx",
+        "commands": [
+          "overlay_stop"
         ]
       }
     ],
@@ -6685,17 +7090,17 @@
   },
   "oversizedAdvisory": [
     {
-      "path": "crates/tools/src/git.rs",
-      "language": "rust",
-      "prodLines": 2686,
-      "testLines": 2,
-      "tier": "over_2000"
-    },
-    {
       "path": "crates/browser/src/session.rs",
       "language": "rust",
       "prodLines": 2657,
       "testLines": 255,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/downloads.rs",
+      "language": "rust",
+      "prodLines": 2641,
+      "testLines": 102,
       "tier": "over_2000"
     },
     {
@@ -6706,6 +7111,20 @@
       "tier": "over_2000"
     },
     {
+      "path": "src-tauri/src/turns.rs",
+      "language": "rust",
+      "prodLines": 2441,
+      "testLines": 4,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/share/proxy.rs",
+      "language": "rust",
+      "prodLines": 2436,
+      "testLines": 1209,
+      "tier": "over_2000"
+    },
+    {
       "path": "crates/agent/src/turn/runner.rs",
       "language": "rust",
       "prodLines": 2399,
@@ -6713,10 +7132,38 @@
       "tier": "over_2000"
     },
     {
-      "path": "crates/tools/src/terminal.rs",
+      "path": "src-tauri/src/hub.rs",
       "language": "rust",
-      "prodLines": 2192,
-      "testLines": 660,
+      "prodLines": 2380,
+      "testLines": 1375,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/studio/local.rs",
+      "language": "rust",
+      "prodLines": 2349,
+      "testLines": 2715,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/load_settings.rs",
+      "language": "rust",
+      "prodLines": 2299,
+      "testLines": 2212,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/mcp_cmd.rs",
+      "language": "rust",
+      "prodLines": 2164,
+      "testLines": 1858,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/connect/mod.rs",
+      "language": "rust",
+      "prodLines": 2078,
+      "testLines": 404,
       "tier": "over_2000"
     },
     {
@@ -6755,10 +7202,24 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/outside_agent.rs",
+      "language": "rust",
+      "prodLines": 1808,
+      "testLines": 30,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/browser/src/capture/run.rs",
       "language": "rust",
       "prodLines": 1806,
       "testLines": 124,
+      "tier": "over_1000"
+    },
+    {
+      "path": "crates/tools/src/files.rs",
+      "language": "rust",
+      "prodLines": 1799,
+      "testLines": 2110,
       "tier": "over_1000"
     },
     {
@@ -6783,10 +7244,10 @@
       "tier": "over_1000"
     },
     {
-      "path": "src-tauri/src/hub.rs",
+      "path": "crates/tools/src/git.rs",
       "language": "rust",
-      "prodLines": 1726,
-      "testLines": 2029,
+      "prodLines": 1716,
+      "testLines": 972,
       "tier": "over_1000"
     },
     {
@@ -6804,6 +7265,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/voice/clips.rs",
+      "language": "rust",
+      "prodLines": 1606,
+      "testLines": 27,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/browser/src/page.rs",
       "language": "rust",
       "prodLines": 1590,
@@ -6811,10 +7279,10 @@
       "tier": "over_1000"
     },
     {
-      "path": "crates/runtime/src/spawn_confine/macos.rs",
+      "path": "src-tauri/src/attachments.rs",
       "language": "rust",
-      "prodLines": 1578,
-      "testLines": 0,
+      "prodLines": 1569,
+      "testLines": 1856,
       "tier": "over_1000"
     },
     {
@@ -6839,6 +7307,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/mcp-host/src/host.rs",
+      "language": "rust",
+      "prodLines": 1424,
+      "testLines": 702,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/reverse/src/install.rs",
       "language": "rust",
       "prodLines": 1419,
@@ -6860,10 +7335,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/tools/src/terminal.rs",
+      "language": "rust",
+      "prodLines": 1409,
+      "testLines": 1443,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/policy/src/allow_all.rs",
       "language": "rust",
-      "prodLines": 1405,
-      "testLines": 58,
+      "prodLines": 1406,
+      "testLines": 57,
       "tier": "over_1000"
     },
     {
@@ -6958,17 +7440,17 @@
       "tier": "over_1000"
     },
     {
-      "path": "crates/mcp-host/src/host.rs",
-      "language": "rust",
-      "prodLines": 1191,
-      "testLines": 935,
-      "tier": "over_1000"
-    },
-    {
       "path": "src/components/ChatView.tsx",
       "language": "typescript",
       "prodLines": 1184,
       "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src-tauri/src/voice/voices.rs",
+      "language": "rust",
+      "prodLines": 1178,
+      "testLines": 11,
       "tier": "over_1000"
     },
     {
@@ -7007,6 +7489,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/reverse/src/process.rs",
+      "language": "rust",
+      "prodLines": 1136,
+      "testLines": 1957,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/computer/src/platform/macos.rs",
       "language": "rust",
       "prodLines": 1128,
@@ -7018,6 +7507,13 @@
       "language": "rust",
       "prodLines": 1128,
       "testLines": 2,
+      "tier": "over_1000"
+    },
+    {
+      "path": "crates/connect/src/pairing.rs",
+      "language": "rust",
+      "prodLines": 1112,
+      "testLines": 448,
       "tier": "over_1000"
     },
     {
