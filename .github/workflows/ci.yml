@@ -113,6 +113,9 @@ jobs:
       # ARCHITECTURE.md's sentences about rea's tests and CI against the workflows and test
       # files they describe, and no TODO(lead) marker left in it.
       - run: python3 -I scripts/docs_test.py
+      # Automated architecture, doc link, generated index, and crate/frontend boundary checks.
+      - run: python3 -I scripts/check_architecture.py
+      - run: python3 -I scripts/check_architecture_test.py
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Cache llama.cpp, the Studio engine and the test models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

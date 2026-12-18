@@ -1,0 +1,43 @@
+# Tauri IPC & Event Contract Map
+
+All frontend-to-backend calls pass through the single typed wrapper [src/lib/ipc.ts](../../src/lib/ipc.ts) and execute `#[tauri::command]` handlers registered in [src-tauri/src/lib.rs](../../src-tauri/src/lib.rs).
+The exact live catalog of all **367 commands** is auto-extracted into [codebase-index.json](codebase-index.json).
+
+## 1. Command Groups by Domain
+
+| Domain | Rust Host Modules | Command Count | Representative Commands |
+| --- | --- | ---: | --- |
+| **Chat, Turns & Artifacts** | `chat.rs`, `turns.rs`, `attachments.rs`, `carry_over.rs`, `chat_export.rs`, `checkpoints.rs`, `pinned.rs`, `saved_prompts.rs`, `context_cmd.rs`, `mentions.rs`, `artifacts.rs`, `outputs.rs`, `task.rs` | 57 | `list_chats`, `create_chat`, `get_chat`, `get_messages_after`, `send_message`, `pending_approvals`, `resolve_approval`, `undo_reply_changes`, `export_chat_html`, `list_artifacts` |
+| **Local Models, Hub & Runtime** | `models_cmd.rs`, `hub.rs`, `hub/{image_file,speedup_file}.rs`, `packs_cmd.rs`, `engine_speed.rs`, `evals/commands.rs`, `usage_cmd.rs` | 64 | `runtime_status`, `load_local_model`, `unload_model`, `offload_measure`, `hub_search`, `hub_repo`, `hardware_info`, `start_download`, `list_packs`, `usage_now` |
+| **Providers & Local Share** | `providers.rs`, `share/mod.rs` | 10 | `list_providers`, `save_provider`, `test_provider`, `share_status`, `set_share_enabled` |
+| **Tools, Permissions, MCP & Skills** | `approvals.rs`, `permissions.rs`, `tool_select.rs`, `toolset.rs`, `tools_refused.rs`, `mcp_cmd.rs`, `mcp_prompts.rs`, `skills_cmd.rs`, `git_cmd.rs`, `outside_agent.rs`, `kill.rs` | 61 | `get_approval_mode`, `approve_folder`, `list_audit`, `list_mcp_servers`, `list_skills`, `git_info`, `get_terminal_confinement`, `kill_command` |
+| **Studio (Pictures & Video)** | `studio/{commands,engine_cmd,local_cmd,loras,setup_cmd}.rs` | 50 | `studio_models`, `studio_runs`, `studio_start_run`, `studio_engine_status`, `studio_local_search`, `studio_local_download`, `studio_loras`, `studio_setup_plan` |
+| **Voice & Dictation** | `voice/{commands,import,models,search,voices}.rs`, `dictate/commands.rs`, `hotkey.rs` | 42 | `voice_engine_status`, `voice_clip_start`, `voice_models`, `voice_consent`, `dictate_status`, `dictate_live_start`, `set_stop_hotkey` |
+| **My Computers (Connect)** | `connect/commands.rs` | 18 | `connect_status`, `set_connect_sharing`, `connect_pair_open`, `connect_pair_join`, `set_connect_relay` |
+| **Projects & Library** | `projects.rs`, `library/{commands,folders,libraries,open}.rs` | 20 | `list_projects`, `create_project`, `library_status`, `library_add_folder`, `library_rescan` |
+| **Specialist Tools** | `browser_cmd.rs`, `computer_cmd.rs`, `overlay.rs`, `search_cmd.rs`, `reverse_cmd.rs`, `reverse_drop.rs` | 28 | `browser_status`, `computer_status`, `test_clicks`, `get_search_settings`, `reverse_status`, `overlay_stop` |
+| **Settings, Backup & System** | `commands.rs`, `settings.rs`, `backup/{format,restore,write}.rs`, `logging.rs`, `start_notice.rs`, `updates.rs`, `webview_net.rs` | 17 | `app_info`, `list_network_contacts`, `backup_overview`, `backup_create`, `backup_inspect`, `backup_restore`, `take_start_notices`, `check_for_update`, `open_logs_folder` |
+
+## 2. Streaming Channels & Window Events
+
+- **Tauri `Channel<TurnStreamEvent>`** (`src-tauri/src/turns.rs`): Per-turn ordered stream for text deltas, reasoning deltas, tool-call start/status/results, token usage, and final completion/error frames.
+- **Window Events** (subscribed via `src/lib/listen.ts`):
+  - `runtime-status` / `runtime-load-stage` — local inference engine lifecycle & load progress
+  - `download-progress` — download group bytes, speed, ETA, and terminal state
+  - `approval-needed` — pending tool approval card with Rust-generated random `approvalId`
+  - `studio-*` — local/cloud Studio generation progress, outputs, and engine downloads
+  - `voice-*` / `dictate-*` — TTS clip progress, live dictation partial/final transcripts
+  - `connect-*` — LAN discovery updates, peer online/offline state, pairing events
+  - `library-*` — background folder scan & chunk indexing progress
+
+## 3. Wire DTO Organization
+
+Rust DTOs live under [src-tauri/src/dto.rs](../../src-tauri/src/dto.rs) (facade) and its cohesive submodules:
+- `src-tauri/src/dto/chat.rs` — chats, messages, tool calls, reply-change diffs
+- `src-tauri/src/dto/runtime.rs` — runtime status, unload reasons, backends, devices, providers, load settings
+- `src-tauri/src/dto/compare.rs` — compare runs, layer placement, offload previews
+- `src-tauri/src/dto/studio_runs.rs` — Studio runs, outputs, ETAs, engine status
+- `src-tauri/src/dto/studio_models.rs` — Studio hardware strip, licences, local recipes, LoRAs, setup plans
+- `src-tauri/src/dto/tests.rs` — backwards-compatibility deserialization tests (0.0.4 / 0.0.5 / 0.4.1 JSON shapes)
+
+Matching TypeScript definitions live under [src/lib/types.ts](../../src/lib/types.ts) → `src/lib/types/{common,chat,runtime,models,tools,connect,library}.ts`.

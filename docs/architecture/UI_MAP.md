@@ -1,0 +1,47 @@
+# Frontend UI & State Ownership Map
+
+Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Zustand state stores (`src/`).
+
+## 1. Top-Level Application Shell
+
+- **Entry point:** `src/main.tsx` → `src/App.tsx` (wrapped in `src/components/ErrorBoundary.tsx`).
+- **Global styling & motion:** `src/styles.css` (Light & Dark CSS tokens, `--ease-out`, `--ease-spring`, `.enter`, `.tab-enter`, `.workbench-enter`, `.menu-up-in`, `.skeleton`, `[data-slide-over]`, Radix popover/select/tooltip animations, reduced-motion overrides).
+- **Primary Sections** (switched in `src/components/Sidebar.tsx`):
+  1. **Chat:** `src/components/Welcome.tsx` (no active chat) or `src/components/ChatView.tsx` + `src/components/chat/ChatParts.tsx` + `src/components/Composer.tsx` + `src/components/composer/attachments.ts` + `src/components/MessageItem.tsx` + `src/components/Workbench.tsx`.
+  2. **Studio:** `src/components/studio/StudioView.tsx` (`StudioComposer`, `StudioGallery`, `StudioViewer`, `GetModels`, `ModelDetail`, `ModelSheet`).
+  3. **Voice:** `src/components/voice/VoiceView.tsx` (`VoiceComposer`, `VoiceGallery`, `VoicePicker`, `VoiceGetModels`).
+
+## 2. Primary Dialogs & Slide-Overs
+
+| Dialog / Panel | Component | Trigger / Purpose |
+| --- | --- | --- |
+| **Model Picker (Chat Header)** | `src/components/ModelPicker.tsx` | Fast inline model filter (when `>= 4` options), active checkmark, empty-state Browse CTA, zero-match Hugging Face search handoff (`app:open-models` `{ tab: "browse", query }`). |
+| **Models Dialog** | `src/components/ModelsDialog.tsx` | 4-tab segmented pill modal: `Installed` (`models/Installed.tsx`), `Browse` (`models/Browse.tsx` + `RecommendedCard.tsx` + `RepoDetail.tsx`), `Compare` (`models/Compare.tsx`), `Downloads` (`models/Downloads.tsx`) with live active-downloads badge. |
+| **Settings Dialog** | `src/components/SettingsDialog.tsx` | 21-section searchable dialog covering General, Models, Endpoints, Permissions, Tools, MCP, Skills, Studio, Voice, Connect, Library, Saved Prompts, Browser, Computer, Search, Reverse, Share, Backup, Audit Log, Network Contacts, and Updates. |
+| **Model Load Settings** | `src/components/ModelSettings.tsx` | Context length, GPU offload preview, fine placement controls, thinking limit, sampling ("How it answers"). |
+| **Tools Panel & Approvals** | `src/components/ToolsPanel.tsx`, `src/components/ApprovalCard.tsx`, `src/components/AllowAllButton.tsx` | Per-chat tool toggles, approved folders, working folder, Allow-all mode, and live approval cards. |
+| **Projects & Library** | `src/components/ProjectDialog.tsx`, `src/components/settings/LibrarySettings.tsx` | Project management and Ask My Folder indexing/status. |
+| **Shortcuts & Diagnostics** | `src/components/ShortcutsDialog.tsx`, `src/components/AppNotices.tsx` | Keyboard shortcuts reference, crash recovery & startup notices. |
+
+## 3. Shared UI Primitives (`src/components/ui/`)
+
+Pure, accessible Radix UI + Tailwind primitives (must not import domain stores or `ipc.ts`):
+- `Dialog.tsx`, `SlideOver.tsx` (`data-slide-over` spring slide-in/out + backdrop blur)
+- `MenuButton.tsx`, `SelectField.tsx` (rotating chevron), `SwitchField.tsx` (spring thumb), `Tip.tsx`
+- `styles.ts` (`PRIMARY_BUTTON`, `SECONDARY_BUTTON`, `FOCUS_RING`, shared form/surface tokens)
+
+## 4. Zustand State Store Ownership (`src/store/`)
+
+| Store | Owns |
+| --- | --- |
+| `src/store/app.ts` | Active chat, message list, streaming turn state, model list, runtime status, pending approvals, global error notices, settings cache. |
+| `src/store/drafts.ts` | Per-chat unsent composer text, attached images/documents/audio/MCP items, and draft hold/release across chat switches. |
+| `src/store/downloads.ts` | Live model/pack/Studio/Voice download groups, progress, pause/resume/cancel, and active-download counts. |
+| `src/store/modelChange.ts` | Queued model reload/switch/unload states when a turn is busy. |
+| `src/store/compare.ts` | Side-by-side model comparison runs and metrics. |
+| `src/store/header.ts` | Transient chat header popovers and Tools panel open requests. |
+| `src/store/projects.ts` | Project list, active project filter, and project folder metadata. |
+| `src/store/terminalConfinement.ts` | Terminal Seatbelt/confinement status and user override flag. |
+| `src/store/studio.ts`, `studioLocal.ts`, `studioResults.ts`, `studioRun.ts` | Studio composer state, local model catalog/setup, gallery results, and active generation jobs. |
+| `src/store/voice.ts`, `dictate.ts`, `readAloud.ts`, `talk.ts` | Voice studio state, microphone dictation/live transcript, chat Read Aloud queue, and Talk mode state machine. |
+| `src/store/connect.ts` | My computers pairing code, discovered LAN peers, paired computers, and sharing status. |

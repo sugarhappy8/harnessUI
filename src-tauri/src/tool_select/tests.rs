@@ -695,6 +695,10 @@ fn reverse_engineering_matches_by_its_own_words_only() {
         "show me the pseudo-code of main",
         "find the xrefs to main",
         "what is in this .pyc file",
+        "use rea to inspect this elf",
+        "check the hardening of this file",
+        "inspect resources/app.asar",
+        "build a call graph from main",
     ] {
         assert!(groups(&all, text).contains("reverse"), "{text}");
     }

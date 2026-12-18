@@ -1,5 +1,5 @@
 // [0.6.5 B14/C5] The "/" listbox shown above the message box.
-import { FolderPlus, MessageSquareText, Paperclip, Plug, Sparkles, Terminal, Wrench } from "lucide-react";
+import { Binary, FolderPlus, MessageSquareText, Paperclip, Plug, Sparkles, Terminal, Wrench } from "lucide-react";
 import type { ComposerActionRow } from "./composerActions";
 import { COMPOSER_ACTION_WORDS } from "../lib/words";
 
@@ -18,6 +18,8 @@ function iconFor(row: ComposerActionRow) {
       return <Terminal size={13} className="shrink-0 text-fg-muted" aria-hidden />;
     case "skill":
       return <Sparkles size={13} className="shrink-0 text-accent" aria-hidden />;
+    case "reverseWorkflow":
+      return <Binary size={13} className="shrink-0 text-accent" aria-hidden />;
     case "prompt":
       return <MessageSquareText size={13} className="shrink-0 text-fg-muted" aria-hidden />;
     case "mcp":
@@ -37,7 +39,7 @@ export function SlashMenu(props: {
     return (
       <div
         role="status"
-        className="absolute right-0 bottom-full left-0 z-20 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-soft"
+        className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-float"
       >
         {COMPOSER_ACTION_WORDS.noMatches}
       </div>
@@ -49,7 +51,7 @@ export function SlashMenu(props: {
       id={props.id}
       role="listbox"
       aria-label={COMPOSER_ACTION_WORDS.slashLabel}
-      className="absolute right-0 bottom-full left-0 z-20 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-soft"
+      className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-float"
     >
       {props.rows.map((row, index) => {
         const showHeader = index === 0 || props.rows[index - 1]?.group !== row.group;

@@ -1220,4 +1220,14 @@ describe("older chats and the chat total", () => {
     show({ chats: [], chatTotal: null });
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Search chats (⌘K)");
   });
+
+  it("0.6.6: clears chat search with the Clear search button and Escape key", () => {
+    const setSearch = vi.fn();
+    show({ chats: [], search: "hello", setSearch });
+    fireEvent.click(screen.getByRole("button", { name: "Clear chat search" }));
+    expect(setSearch).toHaveBeenCalledWith("");
+    setSearch.mockClear();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    expect(setSearch).toHaveBeenCalledWith("");
+  });
 });

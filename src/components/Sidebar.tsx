@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Boxes, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil } from "lucide-react";
+import { Boxes, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil, X } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
+import { useDownloads } from "../store/downloads";
 import { useProjects } from "../store/projects";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
@@ -186,6 +187,9 @@ export function Sidebar(props: {
   const showVoice = useStudio((s) => s.showVoice);
   const voiceShown = useStudio((s) => s.view === "voice");
   const working = useStudio(runningCount);
+  const activeDownloads = useDownloads(
+    (s) => s.groups.filter((g) => g.status === "downloading" || g.status === "verifying").length,
+  );
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
@@ -449,6 +453,12 @@ export function Sidebar(props: {
               onClick={props.onOpenModels}
             >
               <Boxes size={16} aria-hidden />
+              {activeDownloads > 0 && (
+                <span
+                  aria-hidden
+                  className="pulse absolute top-1 right-1 size-2 rounded-full bg-accent ring-2 ring-bg-subtle"
+                />
+              )}
             </button>
           </Tip>
           <Tip content={SIDEBAR_WORDS.settings(isMac)}>
@@ -546,16 +556,36 @@ export function Sidebar(props: {
             </button>
           </Tip>
         </div>
-        <label className="flex items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-1.5 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
-          <Search size={14} className="text-fg-muted" aria-hidden />
+        <label className="flex items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-1.5 focus-within:border-border-strong focus-within:bg-surface focus-within:ring-2 focus-within:ring-focus-ring">
+          <Search size={14} className="shrink-0 text-fg-muted" aria-hidden />
           <span className="sr-only">Search chats</span>
           <input
             ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && search !== "") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearch("");
+              }
+            }}
             placeholder={SIDEBAR_WORDS.search(chatTotal, isMac)}
-            className="w-full bg-transparent text-sm outline-none"
+            className="min-w-0 w-full bg-transparent text-sm outline-none placeholder:text-fg-muted"
           />
+          {search !== "" && (
+            <button
+              type="button"
+              aria-label="Clear chat search"
+              onClick={() => {
+                setSearch("");
+                searchRef.current?.focus();
+              }}
+              className={`grid size-5 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+            >
+              <X size={12} aria-hidden />
+            </button>
+          )}
         </label>
       </div>
       <nav

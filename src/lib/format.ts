@@ -1,4 +1,4 @@
-import { CHAT_GROUP_WORDS } from "./words";
+import { CHAT_GROUP_WORDS } from "./words/chat";
 
 /** Decimal gigabytes / megabytes, the units Hugging Face shows file sizes in. */
 export function formatBytes(bytes: number | null | undefined): string {

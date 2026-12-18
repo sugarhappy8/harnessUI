@@ -23,8 +23,9 @@ export function SlideOver(props: {
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange} modal={modal}>
       <Dialog.Portal>
-        {modal && <Dialog.Overlay className="fixed inset-0 z-40 bg-fg/30" />}
+        {modal && <Dialog.Overlay className="dialog-overlay fixed inset-0 z-40" />}
         <Dialog.Content
+          data-slide-over=""
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {
             opener.current = document.activeElement;

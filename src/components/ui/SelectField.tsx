@@ -57,11 +57,14 @@ export function SelectField<const T extends string>(props: {
           data-fine={props.dataFine ? "" : undefined}
           data-value={props.value ?? ""}
           aria-labelledby={props.labelledBy ?? id}
-          className={FIELD}
+          className={`group ${FIELD}`}
         >
           <Select.Value placeholder={props.placeholder} />
           <Select.Icon>
-            <ChevronDown className="size-4 text-fg-muted" aria-hidden />
+            <ChevronDown
+              className="size-4 text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180"
+              aria-hidden
+            />
           </Select.Icon>
         </Select.Trigger>
         <Select.Portal>

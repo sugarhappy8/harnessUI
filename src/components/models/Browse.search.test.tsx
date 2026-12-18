@@ -424,3 +424,31 @@ describe("a search row's estimate (0.4.0)", () => {
     expect(alpha.querySelector("button svg.lucide-chevron-right")).not.toBeNull();
   });
 });
+
+describe("Browse search ergonomics (0.6.6)", () => {
+  it("offers quick search pills when empty and clears the query with the clear button", async () => {
+    await open();
+    ipcMock.hubSearch.mockResolvedValueOnce(page(ALPHA));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Qwen" }));
+    });
+    expect(box().value).toBe("Qwen");
+    await wait();
+    expect(ipcMock.hubSearch).toHaveBeenLastCalledWith("Qwen", "downloads", false);
+    ipcMock.hubSearch.mockResolvedValueOnce(page(BETA));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    });
+    expect(box().value).toBe("");
+    await wait();
+    expect(ipcMock.hubSearch).toHaveBeenLastCalledWith("", "downloads", false);
+  });
+
+  it("prefills and searches initialQuery when handed off from the chat model picker", async () => {
+    ipcMock.hubSearch.mockResolvedValueOnce(page(ALPHA));
+    render(<Browse onStarted={() => undefined} initialQuery="deepseek" />);
+    expect(box().value).toBe("deepseek");
+    await wait();
+    expect(ipcMock.hubSearch).toHaveBeenCalledWith("deepseek", "downloads", false);
+  });
+});

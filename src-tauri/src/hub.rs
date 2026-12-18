@@ -2630,12 +2630,22 @@ mod tests {
     /// The string values of the block `export const <name> = { … }` in the webview's words,
     /// by key.
     fn words_block(name: &str) -> Vec<(&'static str, &'static str)> {
-        const WORDS: &str = include_str!("../../src/lib/words.ts");
+        const WORDS_FILES: &[&str] = &[
+            include_str!("../../src/lib/words.ts"),
+            include_str!("../../src/lib/words/runtime.ts"),
+            include_str!("../../src/lib/words/hardware.ts"),
+            include_str!("../../src/lib/words/studio.ts"),
+            include_str!("../../src/lib/words/models.ts"),
+            include_str!("../../src/lib/words/voice.ts"),
+            include_str!("../../src/lib/words/chat.ts"),
+            include_str!("../../src/lib/words/connect.ts"),
+            include_str!("../../src/lib/words/settings.ts"),
+        ];
         let start = format!("export const {name} = {{");
-        let block = WORDS
-            .split_once(&start)
-            .unwrap_or_else(|| panic!("words.ts has no {name}"))
-            .1;
+        let block = WORDS_FILES
+            .iter()
+            .find_map(|src| src.split_once(&start).map(|(_, rest)| rest))
+            .unwrap_or_else(|| panic!("words.ts modules have no {name}"));
         let block = block.split_once("\n}").expect("the block's end").0;
         block
             .lines()

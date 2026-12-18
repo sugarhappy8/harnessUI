@@ -100,7 +100,7 @@ export function MentionPicker(props: {
     return (
       <div
         role="status"
-        className="absolute right-0 bottom-full left-0 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-soft"
+        className="menu-up-in absolute right-0 bottom-full left-0 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-float"
       >
         {props.indexing ? "Looking through the folders…" : "No matching files or definitions in the approved folders."}
       </div>
@@ -111,7 +111,7 @@ export function MentionPicker(props: {
       id={props.id}
       role="listbox"
       aria-label="Files and definitions"
-      className="absolute right-0 bottom-full left-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-soft"
+      className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-float"
     >
       {props.hits.map((hit, i) => {
         const isSymbol = hit.kind !== "file";

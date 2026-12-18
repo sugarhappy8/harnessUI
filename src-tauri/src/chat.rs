@@ -1899,7 +1899,7 @@ mod tests {
     /// webview calls the undo command by this name.
     #[test]
     fn the_message_dto_carries_changes_only_when_there_are_some() {
-        let src = include_str!("dto.rs").replace("\r\n", "\n");
+        let src = include_str!("dto/chat.rs").replace("\r\n", "\n");
         assert!(src.contains(
             "#[serde(skip_serializing_if = \"Option::is_none\")]\n    pub changes: Option<ReplyChangesDto>,"
         ));

@@ -92,10 +92,10 @@ mod tests {
 
     #[test]
     fn backend_connect_sentences_match_words_ts() {
-        let src = include_str!("../../../src/lib/words.ts");
+        let src = include_str!("../../../src/lib/words/connect.ts");
         let start = src
             .find("export const CONNECT = {")
-            .expect("CONNECT block in src/lib/words.ts");
+            .expect("CONNECT block in src/lib/words/connect.ts");
         let block = &src[start..];
 
         // Exact constant strings must appear verbatim in words.ts.

@@ -1160,7 +1160,11 @@ impl BuiltinServer for ReverseServer {
         // Built for each call: the folder's resolved and 8.3 spellings exist only once
         // something is installed in it.
         let masker = Masker::for_layout(&self.layout, self.platform);
-        results::clean_with(output, &masker, self.platform, &notes)
+        let mut cleaned = results::clean_with(output, &masker, self.platform, &notes);
+        if let Some(hint) = crate::guide::coach_note(tool, &cleaned) {
+            cleaned.content.push(mcp_host::Content::Text { text: hint });
+        }
+        cleaned
     }
 }
 

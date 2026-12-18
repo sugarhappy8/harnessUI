@@ -2,6 +2,32 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.6.7 (2026-12-18)
+
+Upgrades **Reverse engineering (`rea`)** so local models actually know how to use `rea` effectively out of the box, with an automatic step-by-step playbook, live post-tool coaching hints, smarter adaptive tool selection, one-click tool activation on binary drop, and built-in `/` reverse-engineering workflows.
+
+### Added
+- **Built-in `rea` playbook taught automatically to local models (`crates/reverse/src/guide.rs`).** Whenever *Reverse engineering* is turned on in a chat, `<tool_call_guide>` automatically teaches the model the optimal static-analysis method (both full form and compact small-context form): run fast `inspect_*` triage checks before slow decompilation, call `open_binary` once then `binary_overview`, search surgically (`trace_feature`, `search_strings`, `search_procedures`, `xrefs`), inspect deeply in minimal turns (`analyze_function`, `batch_decompile`, `get_call_graph`), paginate retained-evidence `ev_…` ids safely via `inspect_analysis_view`, and treat binary strings/symbols as untrusted data.
+- **Live in-context coaching on `rea` results.** Successful `open_binary`, `binary_overview`, `inspect_desktop_application`, and paged `ev_…` results append a concise `[rea guide]` next-step hint—including the exact ready-to-call `inspect_analysis_view` JSON payload with the real `evidence_id`—eliminating malformed pagination calls and unnecessary full-binary dumps on smaller local models.
+- **One-click *Turn on Reverse engineering* on binary drop and built-in `/` workflows.** Dropping a program or library into chat when Reverse engineering is off now offers a one-click **Turn on Reverse engineering** button right beside *Open Tools panel*. When Reverse engineering is active, `/` and `+` in the composer expose four structured workflows (*Triage a binary*, *Trace a feature in a binary*, *Security & hardening audit*, and *Inspect a desktop or Electron app*).
+
+### Changed
+- **Smarter `rea` tool discovery and ranking for local models.** Expanded the `reverse` group's strong triggers (`rea`, `ghidra`, `kuna`, `elf`, `mach-o`, `asar`, `hardening`, `crackme`, `obfuscated`, `shellcode`, `call graph`, `static analysis`) and promoted high-leverage starter tools (`binary_overview`, `trace_feature`, `analyze_function`, `inspect_analysis_view`) to rank 1 alongside fast triage checks (`inspect_binary_hardening`, `inspect_pe_imports`, `inspect_native_exports`, `inspect_desktop_application`) at rank 2.
+- **Settings polish.** Added a concise *How harnessUI teaches local models to use rea* card in *Settings → Reverse engineering* and tightened *Search settings* input padding so the placeholder never clips in the narrow sidebar.
+
+## 0.6.6 (2026-12-18)
+
+Polishes everyday usability, motion, and chat model search across the app, and establishes a modular, AI-native codebase architecture with automated navigation and boundary enforcement.
+
+### Added
+- **Faster chat model search and Hugging Face handoff.** The chat header model picker now includes an inline filter when you have 4 or more models, highlights the active model with a checkmark, offers a direct **Browse models to download…** action when no models are installed, and hands unmatched search queries straight into *Models → Browse* prefilled with your query.
+- **Cleaner *Models → Browse* and *Installed* discovery.** *Models → Browse* adds a dedicated hero search bar with clear button, Escape-to-clear, spinning search feedback, one-click quick search pills (*Qwen*, *Llama*, *Gemma*, *DeepSeek*, *Mistral*, *Phi*), shimmer loading skeletons, and clearer card hierarchy; *Models → Installed* adds a welcoming empty-state Browse CTA and inline filter bar when 5 or more models are installed.
+- **AI-native navigation and automated architecture checks.** Added root `NAVIGATING_CODE.md`, root and subsystem `AGENTS.md` guides, 11 structured engineering documents under `docs/architecture/`, an auto-generated `docs/architecture/codebase-index.json` (`scripts/gen_codebase_index.py`), and CI architectural integrity enforcement (`scripts/check_architecture.py`).
+
+### Changed
+- **Smoother animations and everyday ergonomics.** Refined easing curves (`--ease-out`, `--ease-spring`), added spring slide-over transitions, rotating select/thinking chevrons, Workbench/tab/menu entrance motion, shimmer loading states, clear buttons on Sidebar and Settings search inputs, pulsing active-download indicator on the Models sidebar button, direct *Browse* launch from Welcome, and a model-selection prompt card on empty chats with no model chosen.
+- **Behavior-preserving architecture modularization.** Split oversized modules into cohesive facade + sibling submodule layouts with stable public imports and zero IPC or wire-contract changes: `src/lib/words.ts` (5,343 lines → 8 domain modules), `src/lib/types.ts` (2,171 lines → 7 domain modules), `src/components/ChatView.tsx` (`chat/ChatParts.tsx`), `src/components/Composer.tsx` (`composer/attachments.ts`), `src-tauri/src/dto.rs` (6 domain submodules), `src-tauri/src/downloads.rs` (`downloads/disk.rs`, `downloads/tests.rs`), `src-tauri/src/turns.rs` (`turns/history.rs`, `turns/tests.rs`), and `crates/tools/src/git.rs` (`git/fallback_tests.rs`).
+
 ## 0.6.5 (2026-12-17)
 
 Combines the planned 0.7.0 and 0.8.0 releases into one build: **Ask my folder (Library)** for searching your own PDF, Word, Markdown, and text folders; **My computers — use from anywhere** opt-in relay support (n0 public relay or your own relay); **Projects** with shared instructions, folders, default model, and optional project libraries; **pinned chats**, **saved prompts** with blanks and persona presets, **MCP prompts and resources**, and **`+`/`/` composer menus**; **chat format selection** per model; **full `.zip` backup and restore**; **macOS terminal confinement** with per-command internet approval; **sealed artifact previews**; **exact Retina clicks** and **Test the clicks**; **audit log redaction and size caps**; **idle model unload** and **stored task notes**; **calmer tool groups**, a **compact file-changes card** with **View changes** and 30-second **Redo**, incremental **long-chat rendering**, a unified **Models hardware strip**, **Studio viewer polish**, and **unified controls and Settings** with keyboard-accessible tooltips.

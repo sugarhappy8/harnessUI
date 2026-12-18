@@ -64,11 +64,19 @@ function aliasShape(type: ts.TypeNode, file: ts.SourceFile): unknown {
   throw new Error(`a type the contract has no shape for: ${type.getText(file)}`);
 }
 
-/** Every type a file declares (or only the one named `only`), as the contract writes them. */
+/** Every type a file declares or re-exports via `export *` (or only the one named `only`), as the contract writes them. */
 function typesOf(path: string, only?: string): Record<string, unknown> {
   const file = parse(path);
   const out: Record<string, unknown> = {};
   for (const s of file.statements) {
+    if (ts.isExportDeclaration(s) && !s.exportClause && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier)) {
+      const spec = s.moduleSpecifier.text;
+      if (spec.startsWith(".")) {
+        const sub = join(dirname(path), spec.endsWith(".ts") ? spec : `${spec}.ts`);
+        Object.assign(out, typesOf(sub, only));
+      }
+      continue;
+    }
     if ((!ts.isInterfaceDeclaration(s) && !ts.isTypeAliasDeclaration(s)) || (only && s.name.text !== only)) continue;
     out[s.name.text] = ts.isInterfaceDeclaration(s) ? { fields: fieldsOf(s.members, file) } : aliasShape(s.type, file);
   }

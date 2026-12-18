@@ -1027,4 +1027,20 @@ describe("Models → Installed: a model this version can't open yet", () => {
     expect(row.textContent).toContain("with Vulkan");
     expect(row.textContent).toContain("Measured before a settings change");
   });
+
+  it("0.6.6: offers a Browse models to download CTA in the empty state", async () => {
+    ipcMock.listInstalledModels.mockResolvedValue([]);
+    const onBrowse = vi.fn();
+    await act(async () => {
+      render(
+        <>
+          <Installed onClose={() => undefined} onBrowse={onBrowse} />
+          <QuestionHost />
+        </>,
+      );
+    });
+    const cta = screen.getByRole("button", { name: "Browse models to download" });
+    await click(cta);
+    expect(onBrowse).toHaveBeenCalledTimes(1);
+  });
 });
