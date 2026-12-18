@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import contract from "./contract.json";
 import ipcSource from "../../lib/ipc.ts?raw";
-import typesSource from "../../lib/types.ts?raw";
+import typesBarrel from "../../lib/types.ts?raw";
+import typesSource from "../../lib/types/connect.ts?raw";
 import commandsList from "../../../src-tauri/commands.list?raw";
 
 describe("Connect Parts 1 & 2 wire contract (webview half, CN1.9 + CN2.1)", () => {
@@ -29,6 +30,7 @@ describe("Connect Parts 1 & 2 wire contract (webview half, CN1.9 + CN2.1)", () =
   });
 
   it("declares every contract enum and its exact union members in src/lib/types.ts", () => {
+    expect(typesBarrel).toContain('export * from "./types/connect"');
     for (const [enumName, values] of Object.entries(contract.enums)) {
       expect(typesSource, `missing type ${enumName}`).toContain(`export type ${enumName}`);
       for (const value of values) {
