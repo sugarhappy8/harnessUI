@@ -1197,7 +1197,7 @@
       ],
       "fileCount": 233,
       "prodLines": 84476,
-      "testLines": 133734,
+      "testLines": 133744,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1327,7 +1327,7 @@
         {
           "path": "src-tauri/src/hub.rs",
           "prodLines": 1726,
-          "testLines": 2019
+          "testLines": 2029
         },
         {
           "path": "src-tauri/src/idle.rs",
@@ -6786,7 +6786,7 @@
       "path": "src-tauri/src/hub.rs",
       "language": "rust",
       "prodLines": 1726,
-      "testLines": 2019,
+      "testLines": 2029,
       "tier": "over_1000"
     },
     {

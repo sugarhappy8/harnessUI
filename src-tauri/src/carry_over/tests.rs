@@ -232,7 +232,7 @@ async fn the_new_chats_first_message_says_where_it_comes_from() {
 #[test]
 fn the_note_is_worded_the_same_in_the_chat_screen() {
     // The chat shows `CHAT_WORDS.carriedNote(title)`; the stored sentence is its twin.
-    let words = include_str!("../../../src/lib/words.ts").replace("\r\n", "\n");
+    let words = include_str!("../../../src/lib/words/chat.ts").replace("\r\n", "\n");
     let stored = continued_note("TITLE");
     let template = stored.replace("TITLE", "${title}");
     assert!(words.contains(&template), "{template}");

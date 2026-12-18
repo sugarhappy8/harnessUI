@@ -2564,7 +2564,7 @@ mod tests {
     /// one for every version.
     #[test]
     fn version_names_are_the_webviews() {
-        let words = include_str!("../../../src/lib/words.ts");
+        let words = include_str!("../../../src/lib/words/models.ts");
         let start = words.find("export const VERSION_NAME").unwrap();
         let list = &words[start..start + words[start..].find("};").unwrap()];
         for version in SdVersion::ALL {
