@@ -125,6 +125,17 @@ pub async fn voice_clips(
     clips.page(before.as_deref()).await
 }
 
+/// One clip by id (0.7.0 C6: used by chat MediaRunCard after restart).
+#[tauri::command]
+pub async fn voice_clip(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    id: String,
+) -> AppResult<Option<VoiceClip>> {
+    only_main_window(window.label())?;
+    clips.get(&id).await
+}
+
 /// Deletes clip `id` and the file the app made for it, and says what became of that file.
 #[tauri::command]
 pub async fn voice_clip_delete(
@@ -225,6 +236,7 @@ pub(crate) mod tests {
         "voice_clip_start",
         "voice_clip_cancel",
         "voice_clips",
+        "voice_clip",
         "voice_clip_delete",
         "voice_clip_bytes",
         "voice_clip_save_as",

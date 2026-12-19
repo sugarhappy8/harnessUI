@@ -791,6 +791,7 @@ pub async fn download_weight_file(
         generator: None,
         lora: None,
         voice: None,
+        upscaler: None,
     };
     app.state::<Arc<DownloadManager>>()
         .inner()
@@ -935,6 +936,7 @@ pub(crate) fn prepared_download(
         generator: Some(gen_group(&plan.entry, catalog_id, origin, &plan.present)),
         lora: None,
         voice: None,
+        upscaler: None,
     };
     Ok(PreparedDownload {
         meta,

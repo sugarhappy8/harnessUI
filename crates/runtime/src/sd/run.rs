@@ -20,7 +20,8 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::args::{
-    PartRole, SdJob, build_args, negative_file_text, prompt_file_text, prompt_files,
+    PartRole, SdJob, UpscaleJob, build_args, build_upscale_args, negative_file_text,
+    prompt_file_text, prompt_files,
 };
 use super::devices::{SdDevice, parse_list_devices};
 use super::engine::Engine;
@@ -148,6 +149,44 @@ pub async fn run_job(
         Ok((files, retried)) => Ok(RunOutput {
             files,
             retried,
+            elapsed_ms: millis_since(started),
+        }),
+        Err(failure) => {
+            remove_run_dir(&job.out_dir).await;
+            Err(failure)
+        }
+    }
+}
+
+/// Runs one ESRGAN upscaler job (`-M upscale --upscale-model ...`) with no out-of-memory retry
+/// (the upscaler does not accept `--offload-to-cpu`, 0.7.0 C9.4b).
+pub async fn run_upscale(
+    engine: &Engine,
+    job: &UpscaleJob,
+    limits: RunLimits,
+    cancel: CancellationToken,
+    on_event: &(dyn Fn(RunEvent) + Send + Sync),
+) -> Result<RunOutput, SdFailure> {
+    let started = Instant::now();
+    let args = build_upscale_args(job).map_err(refused)?;
+    if cancel.is_cancelled() {
+        return Err(SdFailure::Cancelled);
+    }
+    tokio::fs::create_dir_all(&job.out_dir)
+        .await
+        .map_err(|error| SdFailure::Io(format!("creating the run's folder: {error}")))?;
+    let run = Run {
+        engine,
+        env: engine_env(engine, &[], std::env::var_os("PATH").as_deref()),
+        limits,
+        cancel: &cancel,
+        on_event,
+        started,
+    };
+    match run.start_upscale(job, args).await {
+        Ok(files) => Ok(RunOutput {
+            files,
+            retried: false,
             elapsed_ms: millis_since(started),
         }),
         Err(failure) => {
@@ -305,6 +344,77 @@ impl Run<'_> {
         let failure = classify(&tail, status.code());
         tracing::warn!(?failure, code = ?status.code(), "the Studio engine failed");
         tracing::debug!(?tail, "the Studio engine's last lines");
+        Err(failure)
+    }
+
+    /// One upscaler engine process, from start to end: returns the PNG it wrote in `job.out_dir`.
+    async fn start_upscale(
+        &self,
+        job: &UpscaleJob,
+        args: Vec<OsString>,
+    ) -> Result<Vec<PathBuf>, SdFailure> {
+        if self.cancel.is_cancelled() {
+            return Err(SdFailure::Cancelled);
+        }
+        let spec = command(self.engine, args, self.env.clone());
+        let mut child = spawn::spawn(spec).map_err(not_started)?;
+        let (sender, mut lines) = mpsc::channel(LINE_QUEUE);
+        let stdout = child.take_stdout();
+        let stderr = child.take_stderr();
+        let readers =
+            async move { tokio::join!(forward(stdout, sender.clone()), forward(stderr, sender)) };
+        tokio::pin!(readers);
+        let mut readers_done = false;
+        let mut parser = ProgressParser::new(1, 1);
+        let mut tail = Tail::new(TAIL_LINES);
+        let stall = tokio::time::sleep_until(deadline(self.limits.stall_after));
+        tokio::pin!(stall);
+        let mut stalled = false;
+        loop {
+            tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => {
+                    stop(&mut child).await;
+                    return Err(SdFailure::Cancelled);
+                }
+                line = lines.recv() => {
+                    let Some(line) = line else { break };
+                    if let Some(progress) = parser.feed(&line, millis_since(self.started)) {
+                        stall.as_mut().reset(deadline(self.limits.stall_after));
+                        stalled = false;
+                        (self.on_event)(RunEvent::Progress(progress));
+                    }
+                    tail.push(line);
+                }
+                ((), ()) = &mut readers, if !readers_done => readers_done = true,
+                () = &mut stall, if !stalled => {
+                    stalled = true;
+                    (self.on_event)(RunEvent::Stalled);
+                }
+            }
+        }
+        let status = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => None,
+            status = child.wait() => Some(status),
+        };
+        let Some(status) = status else {
+            stop(&mut child).await;
+            return Err(SdFailure::Cancelled);
+        };
+        let tail = tail.to_vec();
+        let status = status.map_err(|error| {
+            tracing::warn!(%error, "could not wait for the Studio engine");
+            SdFailure::Crashed { code: None }
+        })?;
+        if status.success() {
+            let expected = job.out_dir.join(format!("{}.png", job.out_stem));
+            if tokio::fs::try_exists(&expected).await.unwrap_or(false) {
+                return Ok(vec![expected]);
+            }
+        }
+        let failure = classify(&tail, status.code());
+        tracing::warn!(?failure, code = ?status.code(), "the Studio upscaler failed");
         Err(failure)
     }
 }
@@ -604,6 +714,7 @@ mod tests {
             tiling_allowed: true,
             processor_only: false,
             threads: None,
+            preview: None,
             out_dir: out_dir.to_path_buf(),
             out_stem: "r1".into(),
             format: OutputFormat::Png,

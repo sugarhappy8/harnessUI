@@ -391,6 +391,57 @@ impl OutputFormat {
 /// One local run, in typed fields only. The numbers come checked against the catalog's or
 /// the recipe's ranges (the engine reads them as 32-bit integers, the seed as a 64-bit one);
 /// [`build_args`] still refuses one the engine cannot read.
+/// Preview image written by `sd-cli` inside `out_dir` while a picture forms (0.7.0 C9.1).
+pub const PREVIEW_FILE: &str = "preview.png";
+
+/// How `sd-cli` previews a forming picture (no `vae`: decoding the whole picture each step is too slow).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewMethod {
+    /// Linear latent-to-RGB projection preview (`--preview proj`).
+    Proj,
+    /// Tiny AutoEncoder preview (`--preview tae`).
+    Tae,
+}
+
+impl PreviewMethod {
+    /// CLI flag value passed to `--preview`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Proj => "proj",
+            Self::Tae => "tae",
+        }
+    }
+}
+
+/// Live preview configuration for a picture job (0.7.0 C9.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preview {
+    /// Projection or TAE preview method.
+    pub method: PreviewMethod,
+    /// Write a preview frame every `every` denoising steps.
+    pub every: u32,
+}
+
+/// A standalone ESRGAN upscaler job (`-M upscale --upscale-model ...`, 0.7.0 C9.4b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpscaleJob {
+    /// Path to the ESRGAN weights file.
+    pub model: PathBuf,
+    /// Path to the source picture to enlarge.
+    pub input: PathBuf,
+    /// Directory where the upscaled PNG is written.
+    pub out_dir: PathBuf,
+    /// Output filename stem (without `.png`).
+    pub out_stem: String,
+    /// Optional graphics backend name (`vulkan0`, `mtl0`, …).
+    pub backend: Option<String>,
+    /// Run on CPU only (`--backend cpu`).
+    pub processor_only: bool,
+    /// Optional CPU thread count when `processor_only` is true.
+    pub threads: Option<u32>,
+}
+
+/// Everything the Studio engine needs for one run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SdJob {
     /// The model's files, each with its role, in the catalog's order.
@@ -478,6 +529,8 @@ pub struct SdJob {
     pub processor_only: bool,
     /// Processor threads ([`processor_threads`]); `None` lets the engine choose.
     pub threads: Option<u32>,
+    /// Live preview while a picture forms (refused on video jobs, 0.7.0 C9.1).
+    pub preview: Option<Preview>,
     /// The run's folder (`<gallery>/.partial/<run>`): the prompt files and the output go in it.
     pub out_dir: PathBuf,
     /// The output's file name without its extension: one plain name, so the output stays in
@@ -547,10 +600,13 @@ pub enum ArgsError {
     /// `=` as `slot=FILE` assignments split at `,`, so no value names that file.
     #[error("the tokenizer's path holds both = and ,")]
     TokenizerPath,
+    /// Preview is refused on video jobs (`sd-cli` writes an AVI preview instead of a PNG).
+    #[error("live previews are not used for video jobs")]
+    PreviewOnVideo,
 }
 
-/// Every flag [`build_args`] can emit, in its order. The contract tests check each against the
-/// pinned `sd-cli -h`.
+/// Every flag [`build_args`] or [`build_upscale_args`] can emit, in order. The contract tests
+/// check each against the pinned `sd-cli -h`.
 pub const FLAGS: &[&str] = &[
     "--diffusion-model",
     "--high-noise-diffusion-model",
@@ -569,6 +625,7 @@ pub const FLAGS: &[&str] = &[
     "--embeddings-connectors",
     "-m",
     "-M",
+    "--upscale-model",
     "--prompt-file",
     "--negative-prompt-file",
     "-W",
@@ -600,6 +657,9 @@ pub const FLAGS: &[&str] = &[
     "--threads",
     "--vae-tiling",
     "--offload-to-cpu",
+    "--preview",
+    "--preview-path",
+    "--preview-interval",
     "-o",
     "--disable-image-metadata",
     "--log-level",
@@ -658,9 +718,12 @@ pub fn build_args(job: &SdJob) -> Result<Vec<OsString>, ArgsError> {
     if job.mask_image.is_some() && job.init_image.is_none() {
         return Err(ArgsError::MaskWithoutPicture);
     }
+    if job.preview.is_some() && job.frames.is_some() {
+        return Err(ArgsError::PreviewOnVideo);
+    }
     checked_loras(job)?;
     unicode(&job.out_dir)?;
-    if !is_one_name(&job.out_stem) {
+    if !is_one_name(&job.out_stem) || job.out_stem.eq_ignore_ascii_case("preview") {
         return Err(ArgsError::BadOutputStem);
     }
     let output = job
@@ -670,6 +733,16 @@ pub fn build_args(job: &SdJob) -> Result<Vec<OsString>, ArgsError> {
     if is_numbering_template(&output) {
         return Err(ArgsError::PercentInOutputPath);
     }
+    let preview_path = if job.preview.is_some() {
+        let p = job.out_dir.join(PREVIEW_FILE);
+        let s = unicode(&p)?.to_owned();
+        if is_numbering_template(&s) {
+            return Err(ArgsError::PercentInOutputPath);
+        }
+        Some(s)
+    } else {
+        None
+    };
     let (prompt_file, negative_file) = prompt_files(job);
 
     let mut args: Vec<String> = Vec::new();
@@ -770,6 +843,72 @@ pub fn build_args(job: &SdJob) -> Result<Vec<OsString>, ArgsError> {
     }
     if job.offload_to_cpu {
         args.push("--offload-to-cpu".to_owned());
+    }
+    if let (Some(preview), Some(path)) = (job.preview, preview_path) {
+        let every = preview.every.max(1);
+        if i32::try_from(every).is_err() {
+            return Err(ArgsError::NumberOutOfRange("preview interval"));
+        }
+        args.extend([
+            "--preview".to_owned(),
+            preview.method.as_str().to_owned(),
+            "--preview-path".to_owned(),
+            path,
+            "--preview-interval".to_owned(),
+            every.to_string(),
+        ]);
+    }
+    args.extend(
+        [
+            "-o",
+            &output,
+            "--disable-image-metadata",
+            "--log-level",
+            "info",
+        ]
+        .map(str::to_owned),
+    );
+    Ok(args.into_iter().map(OsString::from).collect())
+}
+
+/// Builds the exact `sd-cli` argument list for an ESRGAN [`UpscaleJob`] (0.7.0 C9.4b):
+/// `-M upscale --upscale-model <file> -i <picture> [--backend <dev>] [--threads <n>]
+/// -o <out_dir>/<stem>.png --disable-image-metadata --log-level info`.
+pub fn build_upscale_args(job: &UpscaleJob) -> Result<Vec<OsString>, ArgsError> {
+    let model = unicode(&job.model)?.to_owned();
+    let input = unicode(&job.input)?.to_owned();
+    unicode(&job.out_dir)?;
+    if !is_one_name(&job.out_stem) || job.out_stem.eq_ignore_ascii_case("preview") {
+        return Err(ArgsError::BadOutputStem);
+    }
+    if let Some(threads) = job.threads
+        && i32::try_from(threads).is_err()
+    {
+        return Err(ArgsError::NumberOutOfRange("threads"));
+    }
+    let output = job.out_dir.join(format!("{}.png", job.out_stem));
+    let output = unicode(&output)?.to_owned();
+    if is_numbering_template(&output) {
+        return Err(ArgsError::PercentInOutputPath);
+    }
+    let mut args = vec![
+        "-M".to_owned(),
+        "upscale".to_owned(),
+        "--upscale-model".to_owned(),
+        model,
+        "-i".to_owned(),
+        input,
+    ];
+    let device = if job.processor_only {
+        Some("cpu")
+    } else {
+        job.backend.as_deref()
+    };
+    if let Some(device) = device {
+        args.extend(["--backend".to_owned(), device.to_owned()]);
+    }
+    if let Some(threads) = job.threads {
+        args.extend(["--threads".to_owned(), threads.to_string()]);
     }
     args.extend(
         [
@@ -1111,6 +1250,7 @@ mod tests {
             tiling_allowed: true,
             processor_only: false,
             threads: None,
+            preview: None,
             out_dir: p("/g/.partial/r1"),
             out_stem: "r1".into(),
             format: OutputFormat::Png,
@@ -1937,12 +2077,119 @@ mod tests {
         flags
     }
 
-    /// `FLAGS` is exactly what `build_args` can emit, in its order: a job with every field set
-    /// gives each flag in turn, and nothing outside the list.
+    /// `FLAGS` is exactly what `build_args` and `build_upscale_args` can emit: every flag they
+    /// emit is in `FLAGS`, and every flag in `FLAGS` is emitted by at least one valid job.
     #[test]
     fn flags_lists_every_flag_build_args_emits() {
-        let a = strings(build_args(&everything()).unwrap());
-        assert_eq!(flags_of(&a), FLAGS);
+        let mut emitted = std::collections::BTreeSet::new();
+        for flag in flags_of(&strings(build_args(&everything()).unwrap())) {
+            emitted.insert(flag.to_owned());
+        }
+        let preview_job = SdJob {
+            preview: Some(Preview {
+                method: PreviewMethod::Proj,
+                every: 2,
+            }),
+            ..klein_job()
+        };
+        for flag in flags_of(&strings(build_args(&preview_job).unwrap())) {
+            emitted.insert(flag.to_owned());
+        }
+        let upscale_job = UpscaleJob {
+            model: p("/m/esrgan.safetensors"),
+            input: p("/g/in.png"),
+            out_dir: p("/g/.partial/u1"),
+            out_stem: "u1".into(),
+            backend: Some("vulkan0".into()),
+            processor_only: false,
+            threads: Some(4),
+        };
+        for flag in flags_of(&strings(build_upscale_args(&upscale_job).unwrap())) {
+            emitted.insert(flag.to_owned());
+        }
+        let listed: std::collections::BTreeSet<String> =
+            FLAGS.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(listed.len(), FLAGS.len(), "a flag is listed twice");
+        assert_eq!(emitted, listed);
+    }
+
+    #[test]
+    fn a_preview_adds_its_three_flags_last() {
+        let job = SdJob {
+            preview: Some(Preview {
+                method: PreviewMethod::Proj,
+                every: 2,
+            }),
+            ..klein_job()
+        };
+        let a = strings(build_args(&job).unwrap());
+        let o_pos = index(&a, "-o");
+        assert_eq!(
+            &a[o_pos - 6..o_pos],
+            [
+                "--preview",
+                "proj",
+                "--preview-path",
+                "/g/.partial/r1/preview.png",
+                "--preview-interval",
+                "2"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_video_job_never_previews() {
+        let job = SdJob {
+            preview: Some(Preview {
+                method: PreviewMethod::Tae,
+                every: 2,
+            }),
+            ..video()
+        };
+        assert_eq!(build_args(&job), Err(ArgsError::PreviewOnVideo));
+    }
+
+    #[test]
+    fn the_output_stem_is_never_the_preview_name() {
+        let job = SdJob {
+            out_stem: "preview".into(),
+            ..klein_job()
+        };
+        assert_eq!(build_args(&job), Err(ArgsError::BadOutputStem));
+    }
+
+    #[test]
+    fn an_upscale_job_sends_only_its_flags() {
+        let job = UpscaleJob {
+            model: p("/m/esrgan.safetensors"),
+            input: p("/g/photo.png"),
+            out_dir: p("/g/.partial/u1"),
+            out_stem: "u1".into(),
+            backend: Some("vulkan0".into()),
+            processor_only: false,
+            threads: Some(6),
+        };
+        let a = strings(build_upscale_args(&job).unwrap());
+        assert_eq!(
+            a,
+            vec![
+                "-M",
+                "upscale",
+                "--upscale-model",
+                "/m/esrgan.safetensors",
+                "-i",
+                "/g/photo.png",
+                "--backend",
+                "vulkan0",
+                "--threads",
+                "6",
+                "-o",
+                "/g/.partial/u1/u1.png",
+                "--disable-image-metadata",
+                "--log-level",
+                "info",
+            ]
+        );
     }
 
     #[test]

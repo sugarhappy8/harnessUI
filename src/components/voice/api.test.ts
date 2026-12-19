@@ -52,6 +52,7 @@ const COMMANDS: [name: string, send: () => Promise<unknown>, args: Record<string
   ["voice_clip_start", () => api.voiceClipStart("Hello.", "catalog:kokoro-82m", OWN), { text: "Hello.", modelId: "catalog:kokoro-82m", voice: OWN }],
   ["voice_clip_cancel", () => api.voiceClipCancel("clip-1"), { id: "clip-1" }],
   ["voice_clips", () => api.voiceClips(null), { before: null }],
+  ["voice_clip", () => api.voiceClip("clip-1"), { id: "clip-1" }],
   ["voice_clip_delete", () => api.voiceClipDelete("clip-1"), { id: "clip-1" }],
   ["voice_clip_bytes", () => api.voiceClipBytes("clip-1"), { id: "clip-1" }],
   ["voice_clip_save_as", () => api.voiceClipSaveAs("clip-1", "/home/me/hello.wav"), { id: "clip-1", path: "/home/me/hello.wav" }],
@@ -107,7 +108,7 @@ describe("the wrapper file", () => {
     const source = voiceSources()["api.ts"] ?? "";
     const sent = [...source.matchAll(/invoke(?:<[^>]*>)?\(\s*"([a-z_]+)"/g)].map((m) => m[1]);
     expect(sent.sort()).toEqual(COMMANDS.map(([name]) => name).sort());
-    expect(sent).toHaveLength(31);
+    expect(sent).toHaveLength(32);
   });
 
   it("is the only Voice file that reaches the backend", () => {

@@ -267,6 +267,7 @@ pub fn plan_download(
         generator: None,
         lora: None,
         voice: None,
+        upscaler: None,
     };
     Ok((meta, files))
 }

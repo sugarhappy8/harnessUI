@@ -1,0 +1,11 @@
+model.0.weight 64,3,3,3
+model.0.bias 64
+model.1.sub.0.RDB1.conv1.0.weight 32,64,3,3
+model.1.sub.0.RDB1.conv5.0.weight 64,192,3,3
+model.1.sub.23.weight 64,64,3,3
+model.3.weight 64,64,3,3
+model.3.bias 64
+model.6.weight 64,64,3,3
+model.6.bias 64
+model.8.weight 3,64,3,3
+model.8.bias 3

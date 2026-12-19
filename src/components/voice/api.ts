@@ -83,6 +83,8 @@ export const voiceClipStart = (text: string, modelId: string, voice: VoiceChoice
 export const voiceClipCancel = (id: string) => invoke<void>("voice_clip_cancel", { id });
 /** One page of clips, newest first, 30 a page, after `before` (the page before's `next`). */
 export const voiceClips = (before: string | null) => invoke<VoiceClipsPage>("voice_clips", { before });
+/** One clip by ID (0.7.0 C6), or null if deleted. */
+export const voiceClip = (id: string) => invoke<VoiceClip | null>("voice_clip", { id });
 /** Deletes a clip's row and its sound file in the Voice folder, and says what became of the file. */
 export const voiceClipDelete = (id: string) => invoke<VoiceClipDeleted>("voice_clip_delete", { id });
 /** A clip's sound, as a WAV, for a `blob:` URL. */

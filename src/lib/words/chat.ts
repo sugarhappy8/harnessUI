@@ -216,6 +216,7 @@ export type ToolKind =
   | "artifacts"
   | "search"
   | "library"
+  | "media"
   | "task"
   | "reverse"
   | "mcp"
@@ -276,6 +277,9 @@ export const TOOL_NAMES: Readonly<Record<string, { kind: ToolKind; name: string 
   read_source: { kind: "search", name: "Read a search result" },
   search_library: { kind: "library", name: "Search your library" },
   read_passage: { kind: "library", name: "Read more of a passage" },
+  make_picture: { kind: "media", name: "Make a picture" },
+  make_clip: { kind: "media", name: "Make a video clip" },
+  make_voice_clip: { kind: "media", name: "Make a voice clip" },
   update_task: { kind: "task", name: "Update the task" },
   open_binary: { kind: "reverse", name: "Open a program file" },
   close_binary: { kind: "reverse", name: "Close the program file" },

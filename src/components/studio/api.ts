@@ -39,6 +39,7 @@ import type {
   StudioEndpoint,
   StudioPrefs,
   StudioPrefsPatch,
+  Upscaler,
   Usage,
 } from "./types";
 
@@ -173,6 +174,23 @@ export const studioLoraDownload = (repo: string, commit: string, file: string) =
 export const studioLoraImport = (path: string) => invoke<Lora>("studio_lora_import", { path });
 /** Deletes a LoRA and its file, unless a run on this computer uses it. */
 export const studioLoraDelete = (id: string) => invoke<void>("studio_lora_delete", { id });
+
+// ---- Live preview, single-run lookup, and upscalers (0.7.0 C6 & C9) -----------------------
+
+/** One run by ID (live or persisted); null if missing. */
+export const studioRun = (runId: string) => invoke<Run | null>("studio_run", { runId });
+/** Current forming preview PNG bytes for a running local picture job. */
+export const studioRunPreview = (runId: string) => invoke<ArrayBuffer>("studio_run_preview", { runId });
+/** Installed ESRGAN upscalers, newest first. */
+export const studioUpscalers = () => invoke<Upscaler[]>("studio_upscalers");
+/** Downloads an upscaler file from a searched Hugging Face repository. */
+export const studioUpscalerDownload = (repo: string, commit: string, file: string) =>
+  invoke<string>("studio_upscaler_download", { repo, commit, file });
+/** Deletes an installed upscaler and its file. */
+export const studioUpscalerDelete = (id: string) => invoke<void>("studio_upscaler_delete", { id });
+/** Starts a local Make bigger (upscale) run for an existing picture output. */
+export const studioUpscale = (outputId: string, scale: 2 | 4, upscalerId?: string | null) =>
+  invoke<Run>("studio_upscale", { outputId, scale, upscalerId: upscalerId ?? null });
 
 // ---- events -------------------------------------------------------------------------------
 

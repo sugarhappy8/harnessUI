@@ -167,7 +167,7 @@ export function ApprovalCard(props: {
           aria-disabled={!armed}
           className={PRIMARY_ANSWER}
         >
-          {needsInternet ? CONFINE.allowNoInternet : "Allow once"}
+          {needsInternet ? CONFINE.allowNoInternet : request.server === "media" ? "Make it" : "Allow once"}
         </button>
         {needsInternet && (
           <button
@@ -220,7 +220,7 @@ export function ApprovalCard(props: {
           aria-disabled={!armed}
           className={`${ANSWER} font-medium text-danger hover:border-danger/50`}
         >
-          Deny
+          {request.server === "media" ? "Don't" : "Deny"}
         </button>
         {!showNote && (
           <button type="button" className={GHOST_BUTTON} onClick={() => setShowNote(true)}>

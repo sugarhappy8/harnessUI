@@ -86,6 +86,8 @@ pub async fn build_host(
     )));
     // The "Search" group (0.0.4): web search with numbered sources an answer can cite.
     host.add_builtin(Arc::new(crate::search_cmd::SearchServer::new(app.clone())));
+    // The "Pictures and speech" group (0.7.0 C6, off by default): local pictures, clips & voice.
+    host.add_builtin(Arc::new(crate::media_tools::MediaServer::new(app.clone())));
     // Lists `find_tools` and `call_tool` (0.0.4, adaptive tool selection); the turn runs them.
     host.add_builtin(Arc::new(crate::tool_select::ToolFinderServer));
     // `read_output` (0.0.4): more of a shortened result, offered with any other tool.

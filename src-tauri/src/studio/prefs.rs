@@ -149,6 +149,13 @@ pub struct StudioPrefs {
     /// `studio_import_model`, never by a patch.
     #[serde(default)]
     pub last_import_mode: Option<ImportMode>,
+    /// [0.7.0 C9.1] Show the picture forming every few steps during local picture runs.
+    #[serde(default = "default_show_preview")]
+    pub show_preview: bool,
+}
+
+fn default_show_preview() -> bool {
+    true
 }
 
 impl Default for StudioPrefs {
@@ -169,6 +176,7 @@ impl Default for StudioPrefs {
             suggestion_dismissed: false,
             local_notice_accepted_at: None,
             last_import_mode: None,
+            show_preview: true,
         }
     }
 }
@@ -206,6 +214,8 @@ pub struct StudioPrefsPatch {
     pub reload_chat_after: Option<bool>,
     /// See [`StudioPrefs::suggestion_dismissed`].
     pub suggestion_dismissed: Option<bool>,
+    /// See [`StudioPrefs::show_preview`].
+    pub show_preview: Option<bool>,
 }
 
 impl StudioPrefs {
@@ -258,6 +268,7 @@ impl StudioPrefs {
             gpu_policy,
             reload_chat_after,
             suggestion_dismissed,
+            show_preview,
         } = patch;
         let next = StudioPrefs {
             prefs_version: self.prefs_version,
@@ -275,6 +286,7 @@ impl StudioPrefs {
             suggestion_dismissed: suggestion_dismissed.unwrap_or(self.suggestion_dismissed),
             local_notice_accepted_at: self.local_notice_accepted_at,
             last_import_mode: self.last_import_mode,
+            show_preview: show_preview.unwrap_or(self.show_preview),
         };
         next.validate()?;
         Ok(next)

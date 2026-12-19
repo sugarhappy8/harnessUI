@@ -166,6 +166,9 @@ pub struct GroupMeta {
     /// Absent in every other group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lora: Option<LoraGroup>,
+    /// 0.7.0 (C9.4s): the ESRGAN upscaler this group downloads (`register_upscaler`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upscaler: Option<crate::studio::upscalers::UpscalerGroup>,
     /// 0.3.0 (Voice): the voice model this group downloads (`model_files` is empty, and `repo`
     /// and `commit` are its two files'). When it is done it joins Voice's models
     /// ([`register_voice_model`]), never the chat's or Studio's. Absent in every other group.
@@ -313,6 +316,7 @@ pub(crate) fn check_main_file(entry: &GenEntry, path: &Path) -> AppResult<()> {
             version, embeds, ..
         } => (*version, embeds),
         FileKind::Lora { .. } => return Err(refused("the file is a LoRA".into())),
+        FileKind::Upscaler { .. } => return Err(refused("the file is an upscaler".into())),
         FileKind::Extra { .. } => {
             return Err(refused(
                 "the file is a part of a model, not the model itself".into(),
@@ -678,6 +682,67 @@ pub(crate) async fn register_lora(
     Ok(())
 }
 
+/// 0.7.0 (C9.4s): checks a downloaded upscaler's header again and records it in `gen_upscalers`.
+/// If the file is no longer an ESRGAN of the expected scale, deletes it (if written by this group)
+/// and refuses the download.
+pub(crate) async fn register_upscaler(
+    store: &store::Store,
+    models_dir: &Path,
+    group: &str,
+    meta: &GroupMeta,
+) -> AppResult<()> {
+    let Some(upscaler) = &meta.upscaler else {
+        return Err(AppError::internal("a download without an upscaler"));
+    };
+    let rows = store.list_downloads(Some(group.to_string())).await?;
+    let row = rows
+        .iter()
+        .find(|r| r.repo == upscaler.repo && r.file == upscaler.path)
+        .filter(|r| {
+            matches!(
+                r.status,
+                DownloadStatus::Verifying | DownloadStatus::Completed
+            )
+        })
+        .filter(|r| r.sha256.eq_ignore_ascii_case(&upscaler.sha256) && r.size_bytes == upscaler.size)
+        .ok_or_else(|| AppError::internal("an upscaler's file is not checked"))?;
+    let path = PathBuf::from(&row.dest_path);
+    match crate::studio::upscalers::read_upscaler_scale(&path).await {
+        Ok(scale) if scale == upscaler.scale => {}
+        Ok(_) | Err(_) => {
+            if written_by(store, group).await.contains(&row.dest_path) {
+                let writing = files_being_written(store, Some(group)).await?;
+                let busy = |p: &Path| writing.contains(&p.display().to_string());
+                crate::studio::local_models::remove_unused_files(store, models_dir, &[path], &busy)
+                    .await?;
+            }
+            return Err(studio_errors::not_supported_yet(
+                studio_errors::NOT_A_RUNNABLE_FILE,
+            ));
+        }
+    }
+    let rel = Path::new(&row.dest_path)
+        .strip_prefix(models_dir)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| row.dest_path.clone());
+    store
+        .insert_gen_upscaler(store::NewGenUpscaler {
+            id: upscaler.id.clone(),
+            name: upscaler.name.clone(),
+            file: rel,
+            scale: upscaler.scale,
+            repo: Some(upscaler.repo.clone()),
+            revision: Some(upscaler.revision.clone()),
+            path: Some(upscaler.path.clone()),
+            size_bytes: upscaler.size,
+            sha256: upscaler.sha256.clone(),
+            source: store::UpscalerSource::Search,
+        })
+        .await?;
+    tracing::info!(upscaler = %upscaler.id, "upscaler downloaded");
+    Ok(())
+}
+
 /// 0.3.0 (Voice): adds the voice model `group` downloaded ([`GroupMeta::voice`]) to Voice's
 /// models once both its files are checked (each row `Verifying` or done, with its pinned
 /// SHA-256 and size): both headers are read from disk and the verdict must be "works"
@@ -787,6 +852,8 @@ pub(crate) async fn finish_gen_group_while(
         register_voice_model(store, models_dir, group, &meta).await?;
     } else if meta.lora.is_some() {
         register_lora(store, models_dir, group, &meta, in_use).await?;
+    } else if meta.upscaler.is_some() {
+        register_upscaler(store, models_dir, group, &meta).await?;
     } else {
         register_gen_model(store, models_dir, group, &meta, in_use).await?;
     }
@@ -2148,7 +2215,7 @@ impl DownloadManager {
             .await?
             .ok_or_else(|| AppError::internal("download group without metadata"))?;
         let catalog = crate::hub::current_catalog(app).await;
-        let reason = if meta.generator.is_some() || meta.lora.is_some() {
+        let reason = if meta.generator.is_some() || meta.lora.is_some() || meta.upscaler.is_some() {
             net::Reason::StudioOnThisComputer
         } else if meta.voice.is_some() {
             net::Reason::Voice
@@ -2378,6 +2445,10 @@ impl DownloadManager {
                 .map(|s| s.inner().clone());
             let in_use = move |id: &str| studio.as_ref().is_some_and(|s| s.local_uses_lora(id));
             return register_lora(&state.store, &models_dir, group, meta, &in_use).await;
+        }
+        if meta.upscaler.is_some() {
+            let models_dir = crate::hub::models_dir(app).await;
+            return register_upscaler(&state.store, &models_dir, group, meta).await;
         }
         if meta.generator.is_some() {
             let models_dir = crate::hub::models_dir(app).await;

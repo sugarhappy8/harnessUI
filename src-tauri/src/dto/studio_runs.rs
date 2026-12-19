@@ -240,6 +240,13 @@ pub struct LocalRunDto {
     pub alongside: bool,
     /// It runs on the processor.
     pub on_processor: bool,
+    /// Monotonic counter bumped whenever a whole preview PNG is ready for this run (0.7.0 C9.1).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub preview_version: u32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 /// The daily limit as it stands for a run.

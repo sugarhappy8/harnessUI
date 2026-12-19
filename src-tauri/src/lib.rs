@@ -47,6 +47,8 @@ mod mcp_cmd;
 // 0.7.0 C19: OAuth 2.1 sign-in for hosted MCP servers.
 mod mcp_oauth;
 mod mcp_prompts;
+// 0.7.0 C6: built-in chat tools for making pictures, video clips, and voice clips locally.
+mod media_tools;
 mod mentions;
 mod mic_permission;
 mod model_options;
@@ -680,6 +682,14 @@ pub fn run() {
             mcp_oauth::mcp_sign_in,
             mcp_oauth::mcp_cancel_sign_in,
             mcp_oauth::mcp_sign_out,
+            // 0.7.0 C6 & C9: Studio live preview, upscalers, and chat media lookup.
+            studio::commands::studio_run,
+            studio::commands::studio_run_preview,
+            studio::upscalers::studio_upscalers,
+            studio::upscalers::studio_upscaler_download,
+            studio::upscalers::studio_upscaler_delete,
+            studio::upscalers::studio_upscale,
+            voice::commands::voice_clip,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

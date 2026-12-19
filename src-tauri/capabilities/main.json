@@ -423,6 +423,13 @@
     "allow-clear-chat-memory",
     "allow-mcp-sign-in",
     "allow-mcp-cancel-sign-in",
-    "allow-mcp-sign-out"
+    "allow-mcp-sign-out",
+    "allow-studio-run",
+    "allow-studio-run-preview",
+    "allow-studio-upscalers",
+    "allow-studio-upscaler-download",
+    "allow-studio-upscaler-delete",
+    "allow-studio-upscale",
+    "allow-voice-clip"
   ]
 }

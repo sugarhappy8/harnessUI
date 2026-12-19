@@ -143,6 +143,29 @@ pub async fn studio_live(
     studio.live().await
 }
 
+/// One run by id (0.7.0 C6: used by chat MediaRunCard after restart).
+#[tauri::command]
+pub async fn studio_run(
+    window: tauri::WebviewWindow,
+    studio: State<'_, Arc<StudioManager>>,
+    run_id: String,
+) -> AppResult<Option<RunDto>> {
+    only_main_window(window.label())?;
+    studio.get_run(&run_id).await
+}
+
+/// The latest whole forming preview PNG of a running local picture job (0.7.0 C9.1).
+#[tauri::command]
+pub async fn studio_run_preview(
+    window: tauri::WebviewWindow,
+    studio: State<'_, Arc<StudioManager>>,
+    run_id: String,
+) -> AppResult<tauri::ipc::Response> {
+    only_main_window(window.label())?;
+    let bytes = studio.run_preview(&run_id)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// The bytes of output `output_id`, or of its thumbnail, for a `blob:` URL; a result over
 /// [`SHOW_CAP`] is refused (`studio_too_big_to_show`).
 #[tauri::command]
@@ -1525,11 +1548,23 @@ pub(crate) mod tests {
         "studio_lora_download",
         "studio_lora_import",
         "studio_lora_delete",
+        "studio_run",
+        "studio_run_preview",
+        "studio_upscalers",
+        "studio_upscaler_download",
+        "studio_upscaler_delete",
+        "studio_upscale",
     ];
 
     /// The modules Studio's commands live in.
-    const STUDIO_COMMAND_MODULES: &[&str] =
-        &["commands", "engine_cmd", "local_cmd", "setup_cmd", "loras"];
+    const STUDIO_COMMAND_MODULES: &[&str] = &[
+        "commands",
+        "engine_cmd",
+        "local_cmd",
+        "setup_cmd",
+        "loras",
+        "upscalers",
+    ];
 
     #[test]
     fn every_studio_command_is_listed_granted_and_registered() {

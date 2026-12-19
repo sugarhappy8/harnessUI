@@ -134,7 +134,7 @@ export function DiskSettings() {
         if (item.lora) {
           await studioApi.studioLoraDelete(item.id);
         } else if (item.upscaler) {
-          await studioApi.studioLocalDelete(item.id);
+          await studioApi.studioUpscalerDelete(item.id);
         } else {
           await studioApi.studioLocalDelete(item.id);
         }

@@ -2,7 +2,14 @@ import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
-import { DISK_WORDS, STUDIO_ACTIONS, STUDIO_DELETE, STUDIO_SETTINGS, STUDIO_TOPBAR } from "../../lib/words";
+import {
+  DISK_WORDS,
+  STUDIO_ACTIONS,
+  STUDIO_DELETE,
+  STUDIO_FORMING,
+  STUDIO_SETTINGS,
+  STUDIO_TOPBAR,
+} from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
@@ -157,6 +164,12 @@ function OnThisComputer(props: { local: LocalModels | null; prefs: StudioPrefs |
             description={STUDIO_SETTINGS.reloadHelp}
             checked={prefs.reloadChatAfter}
             onChange={(checked) => changePrefs({ reloadChatAfter: checked }, setError)}
+          />
+          <SwitchField
+            label={STUDIO_FORMING.setting}
+            description={STUDIO_FORMING.settingHint}
+            checked={prefs.showPreview ?? true}
+            onChange={(checked) => changePrefs({ showPreview: checked }, setError)}
           />
         </fieldset>
       )}

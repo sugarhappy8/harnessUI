@@ -405,6 +405,12 @@
       },
       "returns": "VoiceClipsPage"
     },
+    "voice_clip": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "VoiceClip | null"
+    },
     "voice_clip_delete": {
       "args": {
         "id": "string"

@@ -18,7 +18,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::sd::detect::{
-    FolderPart, LoadedFile, SdVersion, detect_folder, detect_version, slot_prefix,
+    FolderPart, LoadedFile, SdVersion, detect_folder, detect_version, esrgan_scale, slot_prefix,
 };
 use crate::sd::index::{FileFormat, IndexError, TensorIndex, engine_ne, read_local};
 use crate::sd::lora;
@@ -56,6 +56,8 @@ pub enum FileKind {
         format: LoraFormat,
         base: Option<SdVersion>,
     },
+    /// An ESRGAN upscaler network (2x or 4x) used by Make bigger (0.7.0 C9.4).
+    Upscaler { scale: u8 },
     /// A part a recipe's slot takes: a text encoder, a VAE, …
     Extra { slot: SlotId },
     /// A file Studio does not run, with the version the engine named, if any.
@@ -134,28 +136,29 @@ const DIT_PREFIXES: [&str; 4] = [
 /// What the file `index` was read from is.
 pub fn inspect(index: &TensorIndex) -> FileFacts {
     let layout = layout(index);
-    let kind = match lora::format(index) {
-        Some(format) => FileKind::Lora {
+    let kind = if let Some(format) = lora::format(index) {
+        FileKind::Lora {
             format,
             base: lora::base(index),
-        },
-        None => {
-            // The engine's own split: `-m` loads with the prefix "", `--diffusion-model` with
-            // `model.diffusion_model.`, which would wrongly prefix a checkpoint's encoders.
-            let (slot, embeds) = match layout {
-                Layout::Checkpoint => (SlotId::Model, embeds(index)),
-                _ => (SlotId::DiffusionModel, Vec::new()),
-            };
-            match detect_version(&[LoadedFile { slot, index }]) {
-                Some(version) => model(version, layout, embeds, |name| dit(index, layout, name)),
-                None => match extra_slot(index) {
-                    Some(slot) => FileKind::Extra { slot },
-                    None => FileKind::CannotRun {
-                        reason: CannotRunReason::UnknownWeights,
-                        version: None,
-                    },
+        }
+    } else if let Some(scale) = esrgan_scale(index) {
+        FileKind::Upscaler { scale }
+    } else {
+        // The engine's own split: `-m` loads with the prefix "", `--diffusion-model` with
+        // `model.diffusion_model.`, which would wrongly prefix a checkpoint's encoders.
+        let (slot, embeds) = match layout {
+            Layout::Checkpoint => (SlotId::Model, embeds(index)),
+            _ => (SlotId::DiffusionModel, Vec::new()),
+        };
+        match detect_version(&[LoadedFile { slot, index }]) {
+            Some(version) => model(version, layout, embeds, |name| dit(index, layout, name)),
+            None => match extra_slot(index) {
+                Some(slot) => FileKind::Extra { slot },
+                None => FileKind::CannotRun {
+                    reason: CannotRunReason::UnknownWeights,
+                    version: None,
                 },
-            }
+            },
         }
     };
     // A file packed in a format made for another program is never one that works, however

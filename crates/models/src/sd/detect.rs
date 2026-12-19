@@ -882,11 +882,128 @@ fn signatures(c: &Catalog) -> Option<SdVersion> {
     None
 }
 
+/// Detects an ESRGAN RRDB upscaler network and returns its scale factor (`Some(4)` or `Some(2)`),
+/// mirroring `stable-diffusion.cpp`'s `src/model/upscaler/esrgan.hpp` and `src/name_conversion.cpp`
+/// (`conv_first.*` / `body.<n>.rdb*` / `conv_up1.*` / `conv_up2.*` / `conv_hr.*` / `conv_last.*`,
+/// as well as original ESRGAN `model.0.*` / `model.1.sub.<n>.RDB*` / `model.3.*` / `model.6.*` /
+/// `model.8.*` / `model.10.*`). Scale 1 and non-ESRGAN files return `None`.
+pub fn esrgan_scale(index: &TensorIndex) -> Option<u8> {
+    let mut has_conv_first = false;
+    let mut has_rdb = false;
+    let mut has_conv_hr = false;
+    let mut has_conv_last = false;
+    let mut has_up1 = false;
+    let mut has_up2 = false;
+
+    let mut has_orig_first = false;
+    let mut has_orig_rdb = false;
+    let mut has_orig_up1 = false;
+    let mut has_orig_up2 = false;
+    let mut has_orig_hr = false;
+    let mut has_orig_last_2x = false;
+    let mut has_orig_last_4x = false;
+
+    for t in &index.tensors {
+        let name = t.name.as_str();
+        // Converted / Real-ESRGAN naming.
+        if name.starts_with("conv_first.") {
+            has_conv_first = true;
+        } else if name.starts_with("body.") && name.contains(".rdb") {
+            has_rdb = true;
+        } else if name.starts_with("conv_up1.") {
+            has_up1 = true;
+        } else if name.starts_with("conv_up2.") {
+            has_up2 = true;
+        } else if name.starts_with("conv_hr.") {
+            has_conv_hr = true;
+        } else if name.starts_with("conv_last.") {
+            has_conv_last = true;
+        }
+        // Original ESRGAN `model.N.*` naming (converted by `name_conversion.cpp:1556-1580`).
+        if name.starts_with("model.0.") {
+            has_orig_first = true;
+        } else if name.starts_with("model.1.sub.") && name.contains(".RDB") {
+            has_orig_rdb = true;
+        } else if name.starts_with("model.3.") {
+            has_orig_up1 = true;
+        } else if name.starts_with("model.6.") {
+            // In 4x ESRGAN, model.6 is conv_up2 and model.8 is conv_hr and model.10 is conv_last.
+            // In 2x ESRGAN, model.6 is conv_hr and model.8 is conv_last.
+            has_orig_up2 = true;
+            has_orig_hr = true;
+        } else if name.starts_with("model.8.") {
+            has_orig_last_2x = true;
+        } else if name.starts_with("model.10.") {
+            has_orig_last_4x = true;
+        }
+    }
+
+    if has_conv_first && has_rdb && has_conv_hr && has_conv_last {
+        if has_up2 {
+            return Some(4);
+        }
+        if has_up1 {
+            return Some(2);
+        }
+    }
+    if has_orig_first && has_orig_rdb && has_orig_up1 {
+        if has_orig_up2 && has_orig_last_4x {
+            return Some(4);
+        }
+        if has_orig_hr && has_orig_last_2x && !has_orig_last_4x {
+            return Some(2);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sd::index::{FileFormat, TensorInfo};
     use crate::sd::testing::{fixture, gguf_txt_fixture};
+
+    fn parse_tensor_list_fixture(raw: &str) -> TensorIndex {
+        let tensors = raw
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|line| {
+                let mut parts = line.split_whitespace();
+                let name = parts.next().expect("tensor name").to_owned();
+                let shape: Vec<u64> = parts
+                    .next()
+                    .expect("shape")
+                    .split(',')
+                    .map(|n| n.parse::<u64>().expect("dim"))
+                    .collect();
+                TensorInfo {
+                    name,
+                    shape,
+                    dtype: "F16".into(),
+                }
+            })
+            .collect();
+        TensorIndex {
+            format: FileFormat::Safetensors,
+            tensors,
+            metadata: Default::default(),
+            parameters_hint: None,
+        }
+    }
+
+    #[test]
+    fn an_esrgan_file_is_an_upscaler() {
+        let x4 = parse_tensor_list_fixture(include_str!("../../tests/fixtures/esrgan_x4_tensors.txt"));
+        assert_eq!(esrgan_scale(&x4), Some(4));
+        let x2 = parse_tensor_list_fixture(include_str!("../../tests/fixtures/esrgan_x2_tensors.txt"));
+        assert_eq!(esrgan_scale(&x2), Some(2));
+    }
+
+    #[test]
+    fn a_diffusion_file_is_not_an_upscaler() {
+        let flux = fixture("flux2-klein-4b");
+        assert_eq!(esrgan_scale(&flux), None);
+    }
 
     fn as_diffusion(name: &str) -> Option<SdVersion> {
         let ix = fixture(name);

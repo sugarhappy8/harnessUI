@@ -393,3 +393,10 @@ clear_chat_memory
 mcp_sign_in
 mcp_cancel_sign_in
 mcp_sign_out
+studio_run
+studio_run_preview
+studio_upscalers
+studio_upscaler_download
+studio_upscaler_delete
+studio_upscale
+voice_clip

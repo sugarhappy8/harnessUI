@@ -1,24 +1,27 @@
 import { useId, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { CircleCheck, ExternalLink, LockKeyhole } from "lucide-react";
+import { CircleCheck, Download, ExternalLink, LockKeyhole } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import type { ErrorInfo } from "../../lib/types";
 import {
   DOWNLOAD_LOCAL,
   engineSizeWords,
+  IDEOGRAM_SECOND_FILE,
   licenceWord,
   MODEL_DETAIL,
   REGIONAL_USE,
   revenueLimit,
   SLOT_LABEL,
 } from "../../lib/words";
+import { useDownloads } from "../../store/downloads";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { FOCUS_RING } from "../ui/styles";
 import { BrowserLink, modelPage } from "./BrowserLink";
+import { DownloadState } from "./DownloadState";
 import { fitWarnings, licenceBadge, TONE_DOT } from "./ModelCard";
 import { CARD_BUTTON } from "./styles";
-import type { Gate, Licence, LocalFit, MediaKind, PartRole, PlannedSlot } from "./types";
+import type { Gate, Licence, LocalFit, MediaKind, OfferedFile, PartRole, PlannedSlot } from "./types";
 
 // A set-up plan's parts and licences as the review before a download shows them (0.2.0 Task U6;
 // shared since Task U8's fix round 1): *Extra files Studio adds* (PlanParts), each part's role in
@@ -119,12 +122,13 @@ export function Section(props: { title: string; note?: ReactNode; children: Reac
 
 /** *Extra files Studio adds*: each part of the set-up other than the main file, with its role,
  *  size and licence, marked when it is already on this computer; a needed part with no file
- *  says so and offers *Choose a file* (while a new plan is asked for, `busy`). Nothing when the
- *  main file needs nothing else. */
+ *  says so and offers *Choose a file* (and a Download button when `slot.offer` is present,
+ *  0.7.0 D9.2b). Nothing when the main file needs nothing else. */
 export function PlanParts(props: {
   slots: PlannedSlot[];
   licences: Licence[];
   onChoose?(role: PartRole): void;
+  onDownloadOffer?(role: PartRole, offer: OfferedFile): void;
   busy?: boolean;
 }) {
   const rows = extraSlots(props.slots);
@@ -150,6 +154,7 @@ export function PlanParts(props: {
             slot={s}
             licence={s.part ? (licenceOf.get(s.part.licenceId)?.name ?? null) : null}
             onChoose={props.onChoose}
+            onDownloadOffer={props.onDownloadOffer}
             busy={props.busy ?? false}
           />
         ))}
@@ -159,43 +164,96 @@ export function PlanParts(props: {
 }
 
 /** One extra part: what it does, its licence (or the file chosen for it), its size and whether
- *  it is here; with no file, *Choose a file*. */
-function PartRow(props: { slot: PlannedSlot; licence: string | null; onChoose?(role: PartRole): void; busy: boolean }) {
+ *  it is here; with no file, Download (when offered) and *Choose a file*. */
+function PartRow(props: {
+  slot: PlannedSlot;
+  licence: string | null;
+  onChoose?(role: PartRole): void;
+  onDownloadOffer?(role: PartRole, offer: OfferedFile): void;
+  busy: boolean;
+}) {
   const { slot: s } = props;
   const labelId = useId();
   const p = s.part;
-  const detail = p === null ? (s.why ?? MODEL_DETAIL.noFile) : p.local ? MODEL_DETAIL.chosen(visiblePath(nameOf(p.path))) : props.licence;
+  const offer = p === null ? (s.offer ?? null) : null;
+  const offerGroup = useDownloads((st) =>
+    offer
+      ? (st.groups.find(
+          (g) => g.repo === offer.repo && g.savedFile?.commit === offer.commit && g.label === offer.path,
+        ) ?? null)
+      : null,
+  );
+  // [0.7.0 D9.2b] Hide the catalog's "can't pick it for you yet" `why` line while an offer is set.
+  const detail =
+    p === null
+      ? offer !== null
+        ? `${IDEOGRAM_SECOND_FILE.help} ${IDEOGRAM_SECOND_FILE.pickHint}`
+        : (s.why ?? MODEL_DETAIL.noFile)
+      : p.local
+        ? MODEL_DETAIL.chosen(visiblePath(nameOf(p.path)))
+        : props.licence;
+  const title = offer !== null ? IDEOGRAM_SECOND_FILE.title : SLOT_LABEL[s.role];
   return (
-    <li data-part={s.role} className="flex items-center gap-3 px-3 py-2.5">
-      <div className="min-w-0 flex-1">
-        <p id={labelId} className="text-sm font-medium">
-          {SLOT_LABEL[s.role]}
-        </p>
-        {/* A part with no file says why in a whole sentence: it wraps instead of being cut off. */}
-        {detail && <p className={clsx("text-xs", p === null ? "text-warning" : "truncate text-fg-muted")}>{detail}</p>}
-      </div>
-      {p === null ? (
-        props.onChoose && (
-          <button
-            type="button"
-            aria-describedby={labelId}
-            disabled={props.busy}
-            className={`${CARD_BUTTON} shrink-0 ${FOCUS_RING}`}
-            onClick={() => props.onChoose?.(s.role)}
-          >
-            {MODEL_DETAIL.chooseFile}
-          </button>
-        )
-      ) : (
-        <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
-          <span className="text-sm tabular-nums">{formatBytes(p.sizeBytes)}</span>
-          {p.alreadyHere && (
-            <span className="inline-flex items-center gap-1 text-xs text-success">
-              <CircleCheck size={12} aria-hidden />
-              {MODEL_DETAIL.alreadyHere}
-            </span>
+    <li data-part={s.role} className="flex flex-col gap-2 px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p id={labelId} className="text-sm font-medium">
+            {title}
+          </p>
+          {/* A part with no file says why in a whole sentence: it wraps instead of being cut off. */}
+          {detail && (
+            <p className={clsx("text-xs", p === null && offer === null ? "text-warning" : p === null ? "text-fg-muted" : "truncate text-fg-muted")}>
+              {detail}
+            </p>
           )}
         </div>
+        {p === null ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {offer !== null &&
+              props.onDownloadOffer &&
+              (!offerGroup || offerGroup.status === "cancelled") && (
+                <button
+                  type="button"
+                  aria-describedby={labelId}
+                  disabled={props.busy}
+                  className={`${CARD_BUTTON} inline-flex shrink-0 items-center gap-1.5 ${FOCUS_RING}`}
+                  onClick={() => props.onDownloadOffer?.(s.role, offer)}
+                >
+                  <Download size={13} aria-hidden className="text-accent" />
+                  {IDEOGRAM_SECOND_FILE.download(visiblePath(nameOf(offer.path)), formatBytes(offer.sizeBytes))}
+                </button>
+              )}
+            {props.onChoose && (
+              <button
+                type="button"
+                aria-describedby={labelId}
+                disabled={props.busy}
+                className={`${CARD_BUTTON} shrink-0 ${FOCUS_RING}`}
+                onClick={() => props.onChoose?.(s.role)}
+              >
+                {MODEL_DETAIL.chooseFile}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+            <span className="text-sm tabular-nums">{formatBytes(p.sizeBytes)}</span>
+            {p.alreadyHere && (
+              <span className="inline-flex items-center gap-1 text-xs text-success">
+                <CircleCheck size={12} aria-hidden />
+                {MODEL_DETAIL.alreadyHere}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+      {offer && offerGroup && offerGroup.status !== "cancelled" && offerGroup.status !== "done" && (
+        <DownloadState group={offerGroup} name={visiblePath(nameOf(offer.path))} />
+      )}
+      {offer && offerGroup?.status === "done" && offerGroup.savedFile && (
+        <p className="truncate text-xs text-success">
+          <bdi dir="ltr">{visiblePath(offerGroup.savedFile.path)}</bdi>
+        </p>
       )}
     </li>
   );

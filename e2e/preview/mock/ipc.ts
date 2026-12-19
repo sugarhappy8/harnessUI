@@ -3153,6 +3153,24 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "mcp_cancel_sign_in":
     case "mcp_sign_out":
       return null;
+    case "studio_run": {
+      const id = String(a.runId ?? "");
+      return studio.runs.find((r) => r.id === id) ?? null;
+    }
+    case "studio_run_preview":
+      return new ArrayBuffer(0);
+    case "studio_upscalers":
+      return [];
+    case "studio_upscaler_download":
+      return "dl-upscaler-1";
+    case "studio_upscaler_delete":
+      return null;
+    case "studio_upscale":
+      throw { code: "studio_no_upscaler", message: "Make bigger needs an upscaler.", nextStep: "", details: "" };
+    case "voice_clip": {
+      const id = String(a.id ?? "");
+      return voice.clips.find((c) => c.id === id) ?? null;
+    }
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

@@ -714,6 +714,7 @@ async fn start_group(
         file_only: false,
         lora: None,
         voice: None,
+        upscaler: None,
     };
     let manager = app.state::<Arc<DownloadManager>>().inner().clone();
     manager.start(app, meta, files).await

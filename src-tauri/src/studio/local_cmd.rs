@@ -648,7 +648,10 @@ pub async fn local_repo(deps: &LocalCmdDeps, repo: &str) -> AppResult<LocalRepoD
 /// choice, or part of one; one that needs a token or the model's terms is not listed.
 fn listed_under_the_choices(label: &FileLabel) -> bool {
     match label {
-        FileLabel::Lora { .. } | FileLabel::Extra { .. } | FileLabel::CannotRun { .. } => true,
+        FileLabel::Lora { .. }
+        | FileLabel::Upscaler { .. }
+        | FileLabel::Extra { .. }
+        | FileLabel::CannotRun { .. } => true,
         FileLabel::NotRead { reason } => matches!(
             reason,
             models::sd::NotRead::Budget | models::sd::NotRead::Failed

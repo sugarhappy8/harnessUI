@@ -315,6 +315,7 @@ pub(crate) fn plan_group(
         file_only: false,
         lora: None,
         voice: Some(voice),
+        upscaler: None,
     };
     Ok(PlannedDownload { meta, files })
 }

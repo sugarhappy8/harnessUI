@@ -5098,6 +5098,7 @@ async fn a_local_preview_lists_the_engines_devices_before_it_shows_the_command()
             memory: MemoryChoice::Automatic,
             threads: None,
             device_description: Some(RX_7600.into()),
+            show_preview: false,
         }]
     );
     assert_eq!(h.local.starts(), 0);

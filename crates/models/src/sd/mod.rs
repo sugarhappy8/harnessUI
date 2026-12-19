@@ -102,6 +102,10 @@ pub enum FileLabel {
     Lora {
         base: Option<SdVersion>,
     },
+    /// An ESRGAN upscaler file (2x or 4x) used by Make bigger (0.7.0 C9.4).
+    Upscaler {
+        scale: u8,
+    },
     /// A part a recipe's slot takes.
     Extra {
         role: GenRole,
@@ -141,6 +145,9 @@ pub enum Verdict {
     },
     Lora {
         base: Option<SdVersion>,
+    },
+    Upscaler {
+        scale: u8,
     },
     CannotRun {
         reason: CannotRunReason,
@@ -183,6 +190,7 @@ pub fn label_for(facts: &FileFacts, name: &str) -> FileLabel {
             }
         }
         FileKind::Lora { base, .. } => FileLabel::Lora { base: *base },
+        FileKind::Upscaler { scale } => FileLabel::Upscaler { scale: *scale },
         FileKind::Extra { slot } => match GenRole::from_slot(*slot) {
             Some(role) => FileLabel::Extra { role },
             None => FileLabel::CannotRun {
@@ -198,7 +206,8 @@ pub fn label_for(facts: &FileFacts, name: &str) -> FileLabel {
 }
 
 /// A repo's verdict from its files' labels: the `Works` label with the most parameters (the
-/// first of equals); else the first LoRA; else the first `CannotRun`; else `Unknown`.
+/// first of equals); else the first LoRA; else the first upscaler; else the first `CannotRun`;
+/// else `Unknown`.
 pub fn verdict_of(labels: &[FileLabel]) -> Verdict {
     let mut best: Option<(u64, Verdict)> = None;
     for label in labels {
@@ -228,6 +237,12 @@ pub fn verdict_of(labels: &[FileLabel]) -> Verdict {
         FileLabel::Lora { base } => Some(Verdict::Lora { base: *base }),
         _ => None,
     });
+    let upscaler = || {
+        labels.iter().find_map(|l| match l {
+            FileLabel::Upscaler { scale } => Some(Verdict::Upscaler { scale: *scale }),
+            _ => None,
+        })
+    };
     let cannot_run = || {
         labels.iter().find_map(|l| match l {
             FileLabel::CannotRun { reason, version } => Some(Verdict::CannotRun {
@@ -237,5 +252,34 @@ pub fn verdict_of(labels: &[FileLabel]) -> Verdict {
             _ => None,
         })
     };
-    lora.or_else(cannot_run).unwrap_or(Verdict::Unknown)
+    lora.or_else(upscaler)
+        .or_else(cannot_run)
+        .unwrap_or(Verdict::Unknown)
+}
+
+#[cfg(test)]
+mod upscaler_tests {
+    use super::*;
+
+    #[test]
+    fn an_upscaler_file_is_labelled_upscaler() {
+        let facts = FileFacts {
+            kind: FileKind::Upscaler { scale: 4 },
+            facts: MatchFacts::default(),
+            parameters: 16_000_000,
+            format: FileFormat::Safetensors,
+        };
+        assert_eq!(
+            label_for(&facts, "org/esrgan/RealESRGAN_x4plus.safetensors"),
+            FileLabel::Upscaler { scale: 4 }
+        );
+    }
+
+    #[test]
+    fn a_repo_of_one_upscaler_has_the_upscaler_verdict() {
+        assert_eq!(
+            verdict_of(&[FileLabel::Upscaler { scale: 4 }]),
+            Verdict::Upscaler { scale: 4 }
+        );
+    }
 }

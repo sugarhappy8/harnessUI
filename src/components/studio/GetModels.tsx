@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, FilePlus2, HardDrive, Layers, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
+import { ArrowLeft, FilePlus2, HardDrive, Layers, Sparkles, Trash2, TrendingUp, type LucideIcon } from "lucide-react";
+import { formatBytes } from "../../lib/format";
 import type { ErrorInfo } from "../../lib/types";
-import { GET_MODELS, LOCAL_MODELS } from "../../lib/words";
+import { GET_MODELS, LOCAL_MODELS, MAKE_BIGGER } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
@@ -90,9 +91,11 @@ export function GetModelsView() {
   const openDetail = useStudio((s) => s.openDetail);
   const noticeOpen = useStudio((s) => s.noticeOpen);
   const setNoticeOpen = useStudio((s) => s.setNoticeOpen);
+  const pendingSearch = useStudio((s) => s.pendingSearch);
+  const clearPendingSearch = useStudio((s) => s.clearPendingSearch);
   const titleId = useId();
   // The words asked for ("" without a query) and what asking them gave.
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => pendingSearch ?? "");
   const [queryError, setQueryError] = useState<ErrorInfo | null>(null);
   // The Popular list of each filter, as asked while the view is open, and the filters whose
   // request is on its way (so one is never asked twice at once).
@@ -104,6 +107,14 @@ export function GetModelsView() {
   const kind = KIND_OF[filter];
   const gated = local !== null && [...local.recommended, ...local.notHere].some((e) => e.gate.mode !== "none" && !e.installed);
   const tokenSaved = useTokenSaved(gated);
+
+  // Run any prefilled search (e.g. *Find an upscaler* -> "esrgan") once on mount.
+  useEffect(() => {
+    if (!pendingSearch) return;
+    const initial = pendingSearch;
+    clearPendingSearch();
+    search(initial, filter).catch((e: unknown) => setQueryError(toErrorInfo(e)));
+  }, [pendingSearch, clearPendingSearch, search, filter]);
 
   // The Popular list of the filter, once per filter while the view is open (each opening mounts
   // it). Each filter keeps its own list or failure. An answer the store dropped (a search was
@@ -346,26 +357,67 @@ function Results(props: { hits: LocalSearchHit[]; empty: string; onOpen(repo: st
   );
 }
 
-/** The models of the filter's kind on this computer (none under LoRAs), then the LoRAs. */
+/** The models of the filter's kind on this computer (none under LoRAs), then the LoRAs and upscalers. */
 function OnThisComputer(props: { local: LocalModels; kind: MediaKind | null; onError(e: unknown): void }) {
   const { local, kind } = props;
+  const upscalers = useStudio((s) => s.upscalers);
+  const deleteUpscaler = useStudio((s) => s.deleteUpscaler);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const models = kind === null ? [] : local.installed.filter((m) => m.kind === kind);
   // Two installed models of one name each say what tells them apart.
   const apart = installedApart(local.installed);
-  const empty = models.length === 0 && local.loras.length === 0;
+  const empty = models.length === 0 && local.loras.length === 0 && upscalers.length === 0;
   return (
     <Section title={GET_MODELS.here} icon={HardDrive}>
       {empty ? (
         <Quiet>{kind === null ? GET_MODELS.noLorasHere : GET_MODELS.nothingHere}</Quiet>
       ) : (
-        <div className={MODEL_GRID}>
-          {models.map((row) => {
-            const said = apart.get(row.id);
-            return <InstalledCard key={row.id} row={row} apart={said ? apartWords(said) : null} onError={props.onError} />;
-          })}
-          {local.loras.map((lora) => (
-            <LoraCard key={lora.id} lora={lora} onError={props.onError} />
-          ))}
+        <div className="flex flex-col gap-4">
+          {(models.length > 0 || local.loras.length > 0) && (
+            <div className={MODEL_GRID}>
+              {models.map((row) => {
+                const said = apart.get(row.id);
+                return <InstalledCard key={row.id} row={row} apart={said ? apartWords(said) : null} onError={props.onError} />;
+              })}
+              {local.loras.map((lora) => (
+                <LoraCard key={lora.id} lora={lora} onError={props.onError} />
+              ))}
+            </div>
+          )}
+          {upscalers.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h4 className="text-sm font-medium text-fg-muted">{MAKE_BIGGER.upscalers}</h4>
+              <div className={MODEL_GRID}>
+                {upscalers.map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 shadow-soft"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{u.name}</p>
+                      <p className="mt-0.5 text-xs text-fg-muted">
+                        {MAKE_BIGGER.upscalerLine(u.scale)} · {formatBytes(u.sizeBytes)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={removingId === u.id}
+                      onClick={() => {
+                        setRemovingId(u.id);
+                        deleteUpscaler(u.id)
+                          .catch(props.onError)
+                          .finally(() => setRemovingId(null));
+                      }}
+                      className={`${SECONDARY_BUTTON} inline-flex shrink-0 items-center gap-1 text-danger ${FOCUS_RING}`}
+                    >
+                      <Trash2 size={13} aria-hidden />
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </Section>

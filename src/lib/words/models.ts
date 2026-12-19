@@ -268,6 +268,7 @@ export function fileLabelWords(label: FileLabel, path: string): string {
     return FILE_LABEL.works(typeName(w.version, w.recipe), w.kind, w.part, w.parameters);
   }
   if ("lora" in label) return FILE_LABEL.lora(label.lora.base === null ? null : typeName(label.lora.base, null));
+  if ("upscaler" in label) return `Upscaler (${label.upscaler.scale}×)`;
   if ("extra" in label) return FILE_LABEL.extra(label.extra.role);
   if ("cannotRun" in label) return FILE_LABEL.cannotRun(label.cannotRun.reason, extensionOf(path));
   return FILE_LABEL.notRead(label.notRead.reason);
@@ -280,6 +281,7 @@ export function verdictWords(verdict: StudioVerdict): string | null {
     return FILE_LABEL.works(typeName(verdict.works.version, verdict.works.recipe), verdict.works.kind, null, 0);
   if ("needsFiles" in verdict) return VERDICT.needsFiles(typeName(verdict.needsFiles.version, verdict.needsFiles.recipe));
   if ("lora" in verdict) return FILE_LABEL.lora(verdict.lora.base === null ? null : typeName(verdict.lora.base, null));
+  if ("upscaler" in verdict) return `Upscaler (${verdict.upscaler.scale}×)`;
   return FILE_LABEL.cannotRun(verdict.cannotRun.reason);
 }
 
@@ -747,6 +749,7 @@ export function verdictBadgeWords(verdict: StudioVerdict, exact: boolean): strin
   if ("works" in verdict) return VERDICT.works(typeName(verdict.works.version, verdict.works.recipe));
   if ("needsFiles" in verdict) return VERDICT.needsFiles(typeName(verdict.needsFiles.version, verdict.needsFiles.recipe));
   if ("lora" in verdict) return VERDICT.lora(verdict.lora.base === null ? null : typeName(verdict.lora.base, null));
+  if ("upscaler" in verdict) return `Upscaler (${verdict.upscaler.scale}×)`;
   return VERDICT.cantRun(verdict.cannotRun.reason);
 }
 

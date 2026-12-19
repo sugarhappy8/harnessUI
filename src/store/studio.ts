@@ -116,6 +116,16 @@ export type { StudioLocalState } from "./studioLocal";
 /** Studio's tabs: Pictures and Video. */
 export type StudioTab = MediaKind;
 
+/** Painted mask strokes kept per tab so reopening the mask painter continues from them (0.7.0 C8). */
+export interface MaskStrokesState {
+  sourceSha256: string;
+  strokes: import("../components/studio/mask").Stroke[];
+  inverted: boolean;
+  base?: Uint8Array | null;
+  baseWidth?: number;
+  baseHeight?: number;
+}
+
 /** A tab's draft: the model it is set to and what Create would send. */
 export interface Draft {
   /** Where a run goes; `null` until there is a model to use. */
@@ -127,6 +137,8 @@ export interface Draft {
   /** Extra fields (JSON), for a company that takes them. */
   extra: Record<string, unknown>;
   refs: RefItem[];
+  /** Painted mask strokes for the current source picture, cleared when source/mask changes. */
+  maskStrokes?: MaskStrokesState | null;
   /** The seed stays as it is for the next run. */
   seedLocked: boolean;
   /** Which companies may run an OpenRouter picture. */
@@ -297,6 +309,8 @@ export interface StudioState extends StudioRunState, StudioResultsState, StudioL
   /** Moves added picture `index` to `role`; returns why not (the model takes no more of that
    *  role), or `null`. */
   setRefRole(tab: StudioTab, index: number, role: RefRole): string | null;
+  /** Stores or clears painted mask strokes for `tab`'s current source picture (0.7.0 C8). */
+  setMaskStrokes(tab: StudioTab, strokes: MaskStrokesState | null): void;
   /** Puts away the note of what changed. */
   dismissNote(tab: StudioTab): void;
   /** What each tab's fields hold that cannot be sent, by field key (a custom size typed that
@@ -843,6 +857,9 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
     refreshLocal: async () => {
       const local = await api.studioLocalModels();
       set({ local, loras: local.loras });
+      void get()
+        .loadUpscalers()
+        .catch(() => {});
       forgetFits();
       fillDrafts();
     },
@@ -995,13 +1012,36 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
       const placed = placeRef(draftModel(s, tab), draft.refs, ref.role);
       if ("refused" in placed) return placed.refused;
       const refs = [...draft.refs, { ...ref, role: placed.role }];
-      set((st) => ({ drafts: { ...st.drafts, [tab]: { ...st.drafts[tab], refs } } }));
+      const clearMask =
+        placed.role === "source" && draft.maskStrokes?.sourceSha256 !== ref.sha256;
+      set((st) => ({
+        drafts: {
+          ...st.drafts,
+          [tab]: {
+            ...st.drafts[tab],
+            refs,
+            maskStrokes: clearMask ? null : st.drafts[tab].maskStrokes,
+          },
+        },
+      }));
       return null;
     },
     removeRef: (tab, index) =>
       set((s) => {
         const draft = s.drafts[tab];
-        return { drafts: { ...s.drafts, [tab]: { ...draft, refs: draft.refs.filter((_, i) => i !== index) } } };
+        const removed = draft.refs[index];
+        const removedRole = removed?.role ?? "reference";
+        const clearMask = removedRole === "source" || removedRole === "mask";
+        return {
+          drafts: {
+            ...s.drafts,
+            [tab]: {
+              ...draft,
+              refs: draft.refs.filter((_, i) => i !== index),
+              maskStrokes: clearMask ? null : draft.maskStrokes,
+            },
+          },
+        };
       }),
     setRefRole: (tab, index, role) => {
       const s = get();
@@ -1010,10 +1050,25 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
       if (!ref || (ref.role ?? "reference") === role) return null;
       const placed = placeRef(draftModel(s, tab), draft.refs.filter((_, i) => i !== index), role);
       if ("refused" in placed) return placed.refused;
+      const prevRole = ref.role ?? "reference";
+      const clearMask = prevRole === "source" || prevRole === "mask" || role === "source" || role === "mask";
       const refs = draft.refs.map((r, i) => (i === index ? { ...r, role } : r));
-      set((st) => ({ drafts: { ...st.drafts, [tab]: { ...st.drafts[tab], refs } } }));
+      set((st) => ({
+        drafts: {
+          ...st.drafts,
+          [tab]: {
+            ...st.drafts[tab],
+            refs,
+            maskStrokes: clearMask ? null : st.drafts[tab].maskStrokes,
+          },
+        },
+      }));
       return null;
     },
+    setMaskStrokes: (tab, maskStrokes) =>
+      set((s) => ({
+        drafts: { ...s.drafts, [tab]: { ...s.drafts[tab], maskStrokes } },
+      })),
     dismissNote: (tab) => set((s) => ({ drafts: { ...s.drafts, [tab]: { ...s.drafts[tab], note: null } } })),
     invalid: { image: {}, video: {} },
     setInvalid: (tab, key, problem) =>
@@ -1443,6 +1498,7 @@ export function followStudioDownloads(): () => void {
       s.refreshLocal().catch((e: unknown) => console.warn("Studio: the local models could not be read again", e));
     }
     if (group.loraId) s.loadLoras().catch((e: unknown) => console.warn("Studio: the LoRAs could not be read again", e));
+    if (s.loaded) s.loadUpscalers().catch(() => {});
   });
 }
 

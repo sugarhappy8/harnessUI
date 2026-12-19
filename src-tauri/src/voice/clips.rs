@@ -884,6 +884,15 @@ impl Clips {
         Ok(dto)
     }
 
+    /// Reads one voice clip by id (0.7.0 C6).
+    pub async fn get(&self, id: &str) -> AppResult<Option<VoiceClip>> {
+        let Some(row) = self.deps.store.voice_clip(id).await? else {
+            return Ok(None);
+        };
+        let known = self.known_voice_ids().await?;
+        Ok(Some(clip_dto(&row, &known)))
+    }
+
     /// Makes the clips that wait, one at a time, in the order they were started. A fault in
     /// the app while one is made fails that clip, and the next is made all the same.
     async fn drain(self: Arc<Self>) {

@@ -415,7 +415,20 @@ function RepoReview(props: { repo: LocalRepo; local: LocalModels }) {
               )}
             </div>
           )}
-          <PlanParts slots={plan.slots} licences={plan.licences} onChoose={(role) => void onChoose(role)} busy={planning} />
+          <PlanParts
+            slots={plan.slots}
+            licences={plan.licences}
+            onChoose={(role) => void onChoose(role)}
+            onDownloadOffer={(_role, offer) =>
+              run(() => {
+                setProblem(null);
+                void api
+                  .studioLocalDownloadFile(offer.repo, offer.commit, offer.path)
+                  .catch((e: unknown) => setProblem(toErrorInfo(e)));
+              })
+            }
+            busy={planning}
+          />
           <Licences
             licences={licences}
             kind={kind}
@@ -1063,19 +1076,24 @@ function listed(v: RepoFileView): boolean {
   return "notRead" in v.label && (v.label.notRead.reason === "budget" || v.label.notRead.reason === "failed");
 }
 
-/** The repository's other files: the LoRAs, each with *Download LoRA* (after the note about
- *  local models, as a model's download), then the files Studio can't run or only adds, each
- *  with what it is and a quiet *Download file anyway*. Nothing when there are none. */
+/** The repository's other files: the LoRAs, upscalers, then the files Studio can't run or only
+ *  adds, each with what it is and a quiet *Download file anyway*. Nothing when there are none. */
 export function OtherFiles(props: { repo: LocalRepo; run(action: () => void): void; onSetUp?(file: string): void }) {
   const { repo } = props;
   const [error, setError] = useState<ErrorInfo | null>(null);
   const loraPaths = new Set(repo.loras.map((l) => l.path));
   const loras = [...repo.loras, ...repo.fileViews.filter((v) => "lora" in v.label && !loraPaths.has(v.path))];
-  const files = repo.fileViews.filter((v) => !("lora" in v.label) && !loraPaths.has(v.path) && listed(v));
-  if (loras.length + files.length === 0) return null;
+  const upscalers = repo.fileViews.filter((v) => "upscaler" in v.label);
+  const files = repo.fileViews.filter(
+    (v) => !("lora" in v.label) && !("upscaler" in v.label) && !loraPaths.has(v.path) && listed(v),
+  );
+  if (loras.length + upscalers.length + files.length === 0) return null;
   return (
     <Section title={MODEL_DETAIL.otherFiles}>
       <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border">
+        {upscalers.map((v) => (
+          <UpscalerRow key={v.path} repo={repo} file={v} run={props.run} onError={setError} />
+        ))}
         {loras.map((v) => (
           <LoraRow key={v.path} repo={repo} file={v} run={props.run} onError={setError} />
         ))}
@@ -1091,6 +1109,51 @@ export function OtherFiles(props: { repo: LocalRepo; run(action: () => void): vo
       </ul>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
     </Section>
+  );
+}
+
+/** One upscaler file (0.7.0 C9.4), with Download or progress. */
+function UpscalerRow(props: { repo: LocalRepo; file: RepoFileView; run(action: () => void): void; onError(e: ErrorInfo): void }) {
+  const { repo, file: f } = props;
+  const nameId = useId();
+  const downloadUpscaler = useStudio((s) => s.downloadUpscaler);
+  const installed = useStudio((s) => s.upscalers.some((u) => u.id === `hf:${repo.repo}:${f.path}`));
+  const [starting, setStarting] = useState(false);
+  const group = useDownloads(
+    (s) => s.groups.find((g) => g.repo === repo.repo && g.label === nameOf(f.path).replace(/\.[^.]+$/, "") && g.status !== "cancelled") ?? null,
+  );
+  return (
+    <li className="flex items-center gap-3 px-3 py-2.5">
+      <FileWords file={f} nameId={nameId} />
+      {group && group.status !== "done" ? (
+        <div className="w-52 shrink-0">
+          <DownloadState group={group} name={visiblePath(nameOf(f.path))} />
+        </div>
+      ) : installed || group?.status === "done" ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-sm text-success">
+          <CircleCheck size={14} aria-hidden />
+          {MODEL_DETAIL.installed}
+        </span>
+      ) : (
+        <button
+          type="button"
+          aria-describedby={nameId}
+          disabled={starting}
+          className={`${CARD_BUTTON} inline-flex shrink-0 items-center gap-1.5 ${FOCUS_RING}`}
+          onClick={() =>
+            props.run(() => {
+              setStarting(true);
+              downloadUpscaler(repo.repo, repo.commit, f.path)
+                .catch((e: unknown) => props.onError(toErrorInfo(e)))
+                .finally(() => setStarting(false));
+            })
+          }
+        >
+          <Download size={14} aria-hidden className="text-fg-muted" />
+          {MODEL_DETAIL.download}
+        </button>
+      )}
+    </li>
   );
 }
 

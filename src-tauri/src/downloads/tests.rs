@@ -497,6 +497,7 @@ fn group_meta(image_file_for: Option<&Path>) -> GroupMeta {
         file_only: false,
         lora: None,
         voice: None,
+        upscaler: None,
     }
 }
 
