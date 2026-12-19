@@ -1,0 +1,260 @@
+// [0.7.0 C10] State store for comparing 2–3 model answers side by side on a user message.
+import { create } from "zustand";
+import * as ipc from "../lib/ipc";
+import type { ErrorInfo } from "../lib/types";
+import { toErrorInfo, useApp } from "./app";
+
+export type CompareColumnStatus = "idle" | "queued" | "loading" | "streaming" | "done" | "error";
+
+export interface CompareColumn {
+  modelRef: string;
+  label: string;
+  status: CompareColumnStatus;
+  text: string;
+  reasoning: string;
+  messageId: number | null;
+  error: ErrorInfo | null;
+}
+
+interface CompareAnswersState {
+  open: boolean;
+  chatId: number | null;
+  userMessageId: number | null;
+  userText: string;
+  selectedRefs: string[];
+  blind: boolean;
+  revealed: boolean;
+  running: boolean;
+  columns: CompareColumn[];
+  diffText: string;
+  diffRunning: boolean;
+  diffError: ErrorInfo | null;
+  chosenMessageId: number | null;
+  openFor: (chatId: number, userMessageId: number, userText: string, currentModelRef: string | null) => void;
+  close: () => void;
+  toggleModel: (modelRef: string) => void;
+  setBlind: (blind: boolean) => void;
+  reveal: () => void;
+  run: () => Promise<void>;
+  stop: () => Promise<void>;
+  askDifferences: () => Promise<void>;
+  useAnswer: (col: CompareColumn) => Promise<void>;
+}
+
+let activeRunToken = 0;
+
+function labelForRef(modelRef: string): string {
+  const opt = useApp.getState().modelOptions.find((o) => o.ref === modelRef);
+  if (opt) return opt.label;
+  if (modelRef.startsWith("local:")) {
+    const file = modelRef.slice("local:".length).split(/[/\\]/).pop();
+    return file ?? modelRef;
+  }
+  const parts = modelRef.split(":");
+  return parts.length >= 3 ? parts.slice(2).join(":") : modelRef;
+}
+
+export const useCompareAnswers = create<CompareAnswersState>((set, get) => ({
+  open: false,
+  chatId: null,
+  userMessageId: null,
+  userText: "",
+  selectedRefs: [],
+  blind: false,
+  revealed: false,
+  running: false,
+  columns: [],
+  diffText: "",
+  diffRunning: false,
+  diffError: null,
+  chosenMessageId: null,
+
+  openFor(chatId, userMessageId, userText, currentModelRef) {
+    const opts = useApp.getState().modelOptions;
+    const defaults: string[] = [];
+    if (currentModelRef && opts.some((o) => o.ref === currentModelRef)) {
+      defaults.push(currentModelRef);
+    }
+    for (const o of opts) {
+      if (defaults.length >= 2) break;
+      if (!defaults.includes(o.ref)) defaults.push(o.ref);
+    }
+    set({
+      open: true,
+      chatId,
+      userMessageId,
+      userText,
+      selectedRefs: defaults,
+      blind: false,
+      revealed: false,
+      running: false,
+      columns: [],
+      diffText: "",
+      diffRunning: false,
+      diffError: null,
+      chosenMessageId: null,
+    });
+  },
+
+  close() {
+    activeRunToken += 1;
+    if (get().running || get().diffRunning) {
+      const chatId = get().chatId;
+      void ipc.stopGeneration(chatId).catch(() => undefined);
+    }
+    set({ open: false, running: false, diffRunning: false });
+  },
+
+  toggleModel(modelRef) {
+    const cur = get().selectedRefs;
+    if (cur.includes(modelRef)) {
+      set({ selectedRefs: cur.filter((r) => r !== modelRef) });
+    } else if (cur.length < 3) {
+      set({ selectedRefs: [...cur, modelRef] });
+    }
+  },
+
+  setBlind(blind) {
+    set({ blind, revealed: !blind });
+  },
+
+  reveal() {
+    set({ revealed: true });
+  },
+
+  async run() {
+    const { chatId, userMessageId, selectedRefs, blind } = get();
+    if (chatId === null || userMessageId === null || selectedRefs.length < 2) return;
+    const token = ++activeRunToken;
+    const initial: CompareColumn[] = selectedRefs.map((ref) => ({
+      modelRef: ref,
+      label: labelForRef(ref),
+      status: "queued",
+      text: "",
+      reasoning: "",
+      messageId: null,
+      error: null,
+    }));
+    set({
+      running: true,
+      revealed: !blind,
+      columns: initial,
+      diffText: "",
+      diffError: null,
+      chosenMessageId: null,
+    });
+
+    const patchCol = (index: number, fn: (col: CompareColumn) => CompareColumn) => {
+      set((s) => ({
+        columns: s.columns.map((c, i) => (i === index ? fn(c) : c)),
+      }));
+    };
+
+    // Run each model sequentially because the backend holds one TurnSlot at a time.
+    for (let i = 0; i < selectedRefs.length; i += 1) {
+      if (token !== activeRunToken) break;
+      const ref = selectedRefs[i]!;
+      try {
+        if (ref.startsWith("local:")) {
+          const path = ref.slice("local:".length);
+          const rt = useApp.getState().runtime;
+          if (rt?.state !== "ready" || rt.modelPath !== path) {
+            patchCol(i, (c) => ({ ...c, status: "loading" }));
+            const ok = await ipc.loadLocalModel(path);
+            if (!ok || token !== activeRunToken) break;
+          }
+        }
+        patchCol(i, (c) => ({ ...c, status: "streaming" }));
+        await ipc.answerWith(chatId, userMessageId, ref, (ev) => {
+          if (token !== activeRunToken) return;
+          if (ev.type === "content") {
+            patchCol(i, (c) => ({ ...c, text: c.text + ev.text }));
+          } else if (ev.type === "reasoning") {
+            patchCol(i, (c) => ({ ...c, reasoning: c.reasoning + ev.text }));
+          } else if (ev.type === "messageSaved" && ev.role === "assistant") {
+            patchCol(i, (c) => ({ ...c, messageId: ev.messageId }));
+          } else if (ev.type === "finished" && ev.status === "error" && ev.message) {
+            patchCol(i, (c) => ({
+              ...c,
+              status: "error",
+              error: { code: "error", message: ev.message ?? "Failed", nextStep: "", details: "" },
+            }));
+          }
+        });
+        if (token !== activeRunToken) break;
+        patchCol(i, (c) => (c.status === "error" ? c : { ...c, status: "done" }));
+      } catch (err) {
+        if (token !== activeRunToken) break;
+        patchCol(i, (c) => ({ ...c, status: "error", error: toErrorInfo(err) }));
+      }
+    }
+
+    if (token === activeRunToken) {
+      set({ running: false });
+      // Refresh chat so siblingIds reflect the newly saved alternate answers.
+      await useApp.getState().openChat(chatId).catch(() => undefined);
+    }
+  },
+
+  async stop() {
+    activeRunToken += 1;
+    const chatId = get().chatId;
+    await ipc.stopGeneration(chatId).catch(() => undefined);
+    set((s) => ({
+      running: false,
+      diffRunning: false,
+      columns: s.columns.map((c) =>
+        c.status === "queued" || c.status === "loading" || c.status === "streaming"
+          ? { ...c, status: "done" }
+          : c,
+      ),
+    }));
+  },
+
+  async askDifferences() {
+    const { chatId, userMessageId, columns, running, diffRunning } = get();
+    if (chatId === null || userMessageId === null || running || diffRunning) return;
+    const finished = columns.filter((c) => c.messageId !== null && c.text.trim() !== "");
+    if (finished.length < 2) return;
+    // Prefer the currently loaded local model or the first finished column's model.
+    const rt = useApp.getState().runtime;
+    const preferredRef =
+      rt?.state === "ready" && rt.modelPath
+        ? `local:${rt.modelPath}`
+        : finished[0]!.modelRef;
+    const token = ++activeRunToken;
+    set({ diffRunning: true, diffText: "", diffError: null });
+    try {
+      await ipc.compareDifferences(
+        chatId,
+        userMessageId,
+        finished.map((c) => c.messageId!),
+        preferredRef,
+        (ev) => {
+          if (token !== activeRunToken) return;
+          if (ev.type === "content") {
+            set((s) => ({ diffText: s.diffText + ev.text }));
+          } else if (ev.type === "finished" && ev.status === "error" && ev.message) {
+            set({
+              diffError: { code: "error", message: ev.message, nextStep: "", details: "" },
+            });
+          }
+        },
+      );
+    } catch (err) {
+      if (token === activeRunToken) set({ diffError: toErrorInfo(err) });
+    } finally {
+      if (token === activeRunToken) set({ diffRunning: false });
+    }
+  },
+
+  async useAnswer(col) {
+    const { chatId } = get();
+    if (chatId === null || col.messageId === null) return;
+    set({ revealed: true, chosenMessageId: col.messageId });
+    await ipc.switchBranch(chatId, col.messageId);
+    await ipc.setChatModel(chatId, col.modelRef);
+    await useApp.getState().openChat(chatId);
+    set({ open: false });
+  },
+}));

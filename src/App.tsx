@@ -325,6 +325,27 @@ export default function App() {
     return followProjects();
   }, []);
 
+  // [0.7.0 C14/C15] Open chat requested by Quick ask and refresh list when schedules run.
+  useEffect(() => {
+    if (!ipc.isTauri()) return;
+    const stopOpen = listenInEffect(() =>
+      ipc.onOpenChat((chatId) => {
+        useStudio.getState().showChat();
+        void useApp.getState().refreshChats();
+        void useApp.getState().openChat(chatId);
+      }),
+    );
+    const stopSched = listenInEffect(() =>
+      ipc.onSchedulesChanged(() => {
+        void useApp.getState().refreshChats();
+      }),
+    );
+    return () => {
+      stopOpen();
+      stopSched();
+    };
+  }, []);
+
   useEffect(() => {
     if (!ipc.isTauri()) return;
     const unlisten = listenInEffect(() => ipc.onRuntimeStatus(setRuntime));

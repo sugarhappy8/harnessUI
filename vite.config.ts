@@ -33,6 +33,7 @@ export default defineConfig({
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         overlay: fileURLToPath(new URL("./overlay.html", import.meta.url)),
         indicator: fileURLToPath(new URL("./indicator.html", import.meta.url)),
+        quickask: fileURLToPath(new URL("./quickask.html", import.meta.url)),
       },
     },
   },

@@ -12,6 +12,8 @@ export interface ChatSummary {
   pinnedAt?: number | null;
   /** [0.6.5 C3] The project this chat belongs to; null/absent for standalone chats. */
   projectId?: number | null;
+  /** [0.7.0 C14/C15] Origin badge when created by `"schedule"` or `"quickAsk"`. */
+  startedBy?: string | null;
 }
 
 /** [0.6.0 C18] Per-chat thinking menu value sent to `set_chat_thinking_level`. */
@@ -383,4 +385,61 @@ export interface MessagesAfter {
   messages: MessageDto[];
   parentSiblingIds: number[];
 }
+
+// ---- Scheduled tasks (0.7.0 C14) --------------------------------------------
+
+export type ScheduleRuleKind = "daily" | "weekdays" | "weekly";
+
+export interface ScheduleRule {
+  kind: ScheduleRuleKind;
+  /** 0 = Monday .. 6 = Sunday (used when kind === "weekly"). */
+  weekday?: number | null;
+  /** 0..23 */
+  hour: number;
+  /** 0..59 */
+  minute: number;
+}
+
+export interface ScheduleRun {
+  id: number;
+  scheduleId: number;
+  kind: "scheduled" | "manual";
+  dueAt: string;
+  chatId: number | null;
+  state: "running" | "done" | "missed" | "skipped" | "interrupted";
+  reason: string | null;
+  unloadedOther: boolean;
+  createdAt: number;
+}
+
+export interface ScheduleSummary {
+  id: number;
+  name: string;
+  sourceChatId: number | null;
+  prompt: string;
+  modelRef: string;
+  workingFolder: string | null;
+  rule: ScheduleRule;
+  paused: boolean;
+  lastRunAt: string | null;
+  createdAt: number;
+  lastRun: ScheduleRun | null;
+  missedRun: ScheduleRun | null;
+}
+
+export interface ScheduleSaveInput {
+  id?: number | null;
+  sourceChatId?: number | null;
+  name: string;
+  prompt: string;
+  rule: ScheduleRule;
+}
+
+// ---- Quick ask (0.7.0 C15) --------------------------------------------------
+
+export interface QuickAskSettings {
+  shortcut: string | null;
+  includeCopied: boolean;
+}
+
 

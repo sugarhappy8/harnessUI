@@ -119,6 +119,8 @@ pub struct ChatSummary {
     pub pinned_at: Option<i64>,
     /// The project this chat belongs to, if any.
     pub project_id: Option<ProjectId>,
+    /// Optional origin tag from `tool_prefs.startedBy` (`"schedule"` or `"quickAsk"`).
+    pub started_by: Option<String>,
 }
 
 /// Result of [`Store::messages_after_on_path`] (0.6.5 D6.2).
@@ -355,7 +357,8 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
 
     let Some(query) = query else {
         let mut stmt = conn.prepare_cached(
-            "SELECT id, title, updated_at, pinned_at, project_id FROM chats \
+            "SELECT id, title, updated_at, pinned_at, project_id, \
+             json_extract(tool_prefs, '$.startedBy') FROM chats \
              WHERE (:all OR archived = 0) \
              ORDER BY (pinned_at IS NULL), pinned_at DESC, updated_at DESC, id DESC \
              LIMIT :limit OFFSET :offset",
@@ -370,6 +373,7 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
                     snippet: None,
                     pinned_at: r.get(3)?,
                     project_id: r.get(4)?,
+                    started_by: r.get(5)?,
                 })
             },
         )?;
@@ -393,7 +397,8 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
     };
     let sql = format!(
         "WITH hits AS ({hits}) \
-         SELECT c.id, c.title, c.updated_at, hm.search_text, c.pinned_at, c.project_id \
+         SELECT c.id, c.title, c.updated_at, hm.search_text, c.pinned_at, c.project_id, \
+         json_extract(c.tool_prefs, '$.startedBy') \
          FROM chats c \
          LEFT JOIN hits h ON h.chat_id = c.id \
          LEFT JOIN messages hm ON hm.id = h.message_id \
@@ -419,6 +424,7 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
                 snippet: text.map(|t| snippet(&t, &query)),
                 pinned_at: r.get(4)?,
                 project_id: r.get(5)?,
+                started_by: r.get(6)?,
             })
         },
     )?;

@@ -517,12 +517,12 @@ export function AddToComparison(props: {
   return props.full ? <Tip content={COMPARE_FULL}>{btn}</Tip> : btn;
 }
 
-/** The Compare tab's label, with how many models are chosen. */
+/** The Compare models tab's label, with how many models are chosen (renamed from Compare in 0.7.0 C10). */
 export function CompareTabLabel() {
   const n = useCompare((s) => s.entries.length);
   return (
     <>
-      Compare
+      Compare models
       {n > 0 && (
         <>
           <span aria-hidden className="ml-1.5 rounded-full bg-accent px-1.5 text-xs text-accent-fg tabular-nums">

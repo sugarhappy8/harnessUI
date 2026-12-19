@@ -77,7 +77,7 @@ pub fn offered(catalog: &Catalog) -> Option<DictateEntry> {
 }
 
 /// The recorded model, whatever state its files are in.
-async fn recorded(store: &store::Store) -> AppResult<Option<InstalledModel>> {
+pub(crate) async fn recorded(store: &store::Store) -> AppResult<Option<InstalledModel>> {
     Ok(store
         .get_setting::<InstalledModel>(INSTALLED_KEY)
         .await

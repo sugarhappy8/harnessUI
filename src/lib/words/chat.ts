@@ -883,3 +883,146 @@ export const BROWSE_SHOW_WORDS = {
 /** [0.5.0 B17] The strip's name for screen readers. */
 export const HARDWARE_STRIP_WORDS = { label: "This computer" } as const;
 
+/** [0.7.0 B10] Unified welcome / empty-chat page copy. */
+export const EMPTY = {
+  greeting: "What should harnessUI work on?",
+  lead: "Start a new chat or pick one from the list. The model runs on this computer.",
+  needsFolder: "Needs a folder",
+  moreBelow: "More below",
+  promiseAsks: "It asks before it changes anything, unless you choose Allow all or Full access.",
+  promiseOffline: "Works offline, no account",
+} as const;
+
+/** [0.7.0 B10] Starter chips shown under the message box on the welcome / empty-chat page. */
+export const STARTERS = [
+  {
+    id: "understand-project",
+    title: "Understand a project",
+    text: "Look through my project folder and explain what it does and how it is organised.",
+    needsFolder: true,
+  },
+  {
+    id: "run-and-fix",
+    title: "Run and fix",
+    text: "Run the tests in my project folder and fix whatever fails.",
+    needsFolder: true,
+  },
+  {
+    id: "research-web",
+    title: "Research on the web",
+    text: "Search the web for the latest on this topic and summarise it with sources: ",
+    needsFolder: false,
+  },
+  {
+    id: "summarise-doc",
+    title: "Summarise a document",
+    text: "Summarise the document I attach in ten short points.",
+    needsFolder: false,
+  },
+] as const;
+
+/** [0.7.0 C10] Compare answers side by side from two or three models. */
+export const COMPARE_ANSWERS = {
+  button: "Compare",
+  buttonTip: "Ask two or three models the same question side by side.",
+  title: "Compare answers",
+  lead: "Pick two or three models to answer this message side by side. Tools stay off while comparing.",
+  pickModels: "Models to compare (2 or 3)",
+  blindLabel: "Hide model names until I pick",
+  blindHint: "Answers are labelled Model A, Model B, Model C until you reveal or choose one.",
+  blindName: (index: number) => `Model ${String.fromCharCode(65 + index)}`,
+  run: "Compare answers",
+  running: "Answering…",
+  stop: "Stop",
+  reveal: "Reveal model names",
+  useThis: "Use this answer",
+  using: "Using this answer",
+  whatsDifferent: "What's different?",
+  whatsDifferentLoading: "Comparing the answers…",
+  whatsDifferentTitle: "What's different",
+  noModels: "Add another local model or endpoint to compare two models side by side.",
+  alreadyQueued: "Waiting its turn…",
+  failed: "This model could not answer.",
+  compareModelsTab: "Compare models",
+} as const;
+
+/** [0.7.0 C14] Scheduled tasks (while harnessUI is open). */
+export const SCHEDULES = {
+  menuItem: "Repeat on a schedule…",
+  title: "Scheduled tasks",
+  dialogTitle: "Repeat on a schedule",
+  dialogEditTitle: "Edit schedule",
+  badge: "Scheduled",
+  onlyWhileOpen: "Scheduled tasks run while harnessUI is open. If your computer was asleep or the app was closed, the run is marked missed instead of running late.",
+  readOnlyNote: "Scheduled tasks can read local files and search without asking. Any action that changes files, runs a write command, or reaches the internet waits for your approval.",
+  nameLabel: "Task name",
+  namePlaceholder: "Morning repo check",
+  promptLabel: "Prompt to send",
+  whenLabel: "When",
+  kinds: {
+    daily: "Every day",
+    weekdays: "Weekdays (Mon–Fri)",
+    weekly: "Once a week",
+  },
+  weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const,
+  timeLabel: "Time",
+  save: "Save schedule",
+  saving: "Saving…",
+  cancel: "Cancel",
+  empty: "No scheduled tasks yet. Open any chat's menu and choose Repeat on a schedule.",
+  runNow: "Run now",
+  pause: "Pause",
+  resume: "Resume",
+  paused: "Paused",
+  edit: "Edit",
+  delete: "Delete",
+  deleteTitle: "Delete this scheduled task?",
+  deleteBody: "Future runs will stop. Chats this task already created stay in your history.",
+  deleteConfirm: "Delete task",
+  openChat: "Open chat",
+  lastRun: "Last run",
+  missed: (dueAt: string) => `Missed (${dueAt.replace("T", " ")})`,
+  runMissedNow: "Run missed task now",
+  historyTitle: "Recent runs",
+  noRuns: "Has not run yet.",
+  states: {
+    running: "Running",
+    done: "Finished",
+    missed: "Missed",
+    skipped: "Skipped",
+    interrupted: "Interrupted",
+  },
+  approvalReason: "Started by a scheduled task — actions outside read-only access wait for your approval.",
+  noModelYet: "Choose a model in this chat first before repeating it on a schedule.",
+} as const;
+
+/** [0.7.0 C15] Quick ask floating box and Settings -> Quick ask. */
+export const QUICK_ASK = {
+  title: "Quick ask",
+  badge: "Quick ask",
+  placeholder: "Ask a quick question…",
+  includeCopied: "Include what I copied",
+  copiedChip: (chars: number) => `Using copied text (${chars.toLocaleString()} chars).`,
+  startsWith: "Starts with:",
+  noModel: "No local chat model is loaded right now.",
+  openApp: "Open harnessUI",
+  answering: "Thinking…",
+  hint: "Press Enter to ask the loaded local model. Tools stay off.",
+  noTools: "Local model · tools off",
+  continueInChat: "Continue in chat",
+  tooLong: "Keep quick questions under 20,000 characters.",
+  settingsHeading: "Global shortcut",
+  settingsHelp: "Open a small floating box over any app to ask your loaded local model a quick question. Off until you set a key.",
+  shortcutLabel: "Open Quick ask",
+  shortcutOff: "Off (no shortcut)",
+  shortcutRecord: "Set shortcut",
+  shortcutRecording: "Press keys…",
+  shortcutClear: "Turn off",
+  defaultCopiedLabel: "Include what I copied by default",
+  defaultCopiedHelp: "When turned on, opening Quick ask previews what is on your clipboard so you can ask about it immediately.",
+  tryIt: "Open Quick ask now",
+  conflictWithStop: "That shortcut is already used as the Stop key.",
+} as const;
+
+
+

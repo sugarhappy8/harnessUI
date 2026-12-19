@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowDown, Brain, Check, ChevronDown, ChevronRight, Download, PanelLeft } from "lucide-react";
+import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, PanelLeft } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import {
   CANT_OPEN,
   CHAT_WORDS,
   COMPOSER_WORDS,
+  EMPTY,
   EXPORT_WORDS,
   IDLE_UNLOAD_WORDS,
   PROJECT_WORDS,
+  SCHEDULES,
   THINKING_HEADER,
   retryCanWork,
   switchWaitingReason,
 } from "../lib/words";
 import { NO_REPLY, useApp, toErrorInfo, turnChatId } from "../store/app";
+import { useCompareAnswers } from "../store/compareAnswers";
 import { useProjects } from "../store/projects";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
@@ -31,6 +34,8 @@ import { ModelGate, gateShows } from "./ModelGate";
 import { ToolsRefusedLine } from "./ToolsRefusedLine";
 import { SystemPromptDialog } from "./SystemPromptDialog";
 import { ExportChatDialog } from "./ExportChatDialog";
+import { CompareAnswers } from "./CompareAnswers";
+import { RepeatDialog } from "./RepeatDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 import { ToolGroup } from "./ToolGroup";
@@ -39,7 +44,8 @@ import { ApprovalModeMenu } from "./AllowAllButton";
 import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
 import { LiveReadAloud } from "./ReadAloudButton";
-import { EmptyChat, Welcome } from "./Welcome";
+import { EmptyState } from "./EmptyState";
+import { Starters } from "./Starters";
 import { CARD_BUTTON } from "./studio/styles";
 import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
 import { Tip } from "./ui/Tip";
@@ -149,6 +155,7 @@ export function ChatView(
   const visible = usePageVisible();
   const [promptOpen, setPromptOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [repeatOpen, setRepeatOpen] = useState(false);
   const projects = useProjects((s) => s.projects);
   const activeProject =
     detail?.chat.projectId != null ? (projects.find((p) => p.id === detail.chat.projectId) ?? null) : null;
@@ -524,6 +531,14 @@ export function ChatView(
     window.dispatchEvent(new Event("app:focus-input"));
     void continueTurn(chatKey);
   }, [chatKey, continueTurn]);
+  const chatModelRef = detail?.chat.modelRef ?? null;
+  const onCompare = useCallback(
+    (msg: MessageDto) => {
+      if (chatKey === null) return;
+      useCompareAnswers.getState().openFor(chatKey, msg.id, msg.text, chatModelRef);
+    },
+    [chatKey, chatModelRef],
+  );
 
   const headerRef = useRef<HTMLElement>(null);
   // [0.5.0 B1.1] Wide at 56rem (896 px) and wider, or while unmeasured (jsdom); compact below.
@@ -574,6 +589,26 @@ export function ChatView(
       </button>
     </Tip>
   );
+
+  // [0.7.0 B10] Unified empty view (no chat or empty chat) and "More below" sentinel.
+  const empty = !detail || (messages.length === 0 && !live);
+  const emptyEndRef = useRef<HTMLDivElement | null>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  useEffect(() => {
+    if (!empty) return;
+    const target = emptyEndRef.current;
+    const root = scrollerRef.current;
+    if (!target || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setMoreBelow(!entry.isIntersecting);
+      },
+      { root, threshold: 0.1 },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [empty]);
 
   // [0.6.5 B7.1] Group 2+ consecutive tool calls with no drawn message between them under one row.
   const waitingIds = new Set(chatApprovals.map((a) => a.callId));
@@ -659,6 +694,10 @@ export function ChatView(
                     <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => setExportOpen(true)}>
                       <Download size={14} aria-hidden className="shrink-0 text-fg-muted" />
                       <span className="min-w-0 truncate">{EXPORT_WORDS.menuItem}</span>
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => setRepeatOpen(true)}>
+                      <CalendarClock size={14} aria-hidden className="shrink-0 text-fg-muted" />
+                      <span className="min-w-0 truncate">{SCHEDULES.menuItem}</span>
                     </DropdownMenu.Item>
                   </HeaderMoreMenu>
                   <ToolsPanel
@@ -838,6 +877,10 @@ export function ChatView(
                 <Download size={14} aria-hidden className="shrink-0 text-fg-muted" />
                 <span className="min-w-0 truncate">{EXPORT_WORDS.menuItem}</span>
               </DropdownMenu.Item>
+              <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => setRepeatOpen(true)}>
+                <CalendarClock size={14} aria-hidden className="shrink-0 text-fg-muted" />
+                <span className="min-w-0 truncate">{SCHEDULES.menuItem}</span>
+              </DropdownMenu.Item>
             </HeaderMoreMenu>
           </div>
         )}
@@ -851,12 +894,38 @@ export function ChatView(
         data-chat-scroller
         className="app-backdrop h-full overflow-y-auto"
       >
-        {!detail && <Welcome />}
-        {detail && messages.length === 0 && !live && <EmptyChat />}
+        {empty && (
+          <div data-empty-center className="flex min-h-full flex-col justify-center py-4">
+            <EmptyState />
+            {error && (
+              <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
+                <ErrorBanner error={error} onDismiss={() => showError(null)} />
+              </div>
+            )}
+            {detail && <ModelGate modelRef={modelRef} cantOpen={cantOpen} switching={switching} />}
+            {detail && <ToolsRefusedLine modelRef={modelRef} />}
+            <Composer
+              busy={busyHere}
+              disabledReason={disabledReason}
+              holdReason={holdReason}
+              talkChatFix={talkChatFix}
+              idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
+              onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
+              picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
+              chatId={detail?.chat.id ?? null}
+              onSend={(t, images, documents, mentions, mcpItems) =>
+                send(t, undefined, images, documents, mentions, undefined, mcpItems)
+              }
+              onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
+              below={<Starters />}
+            />
+            <div ref={emptyEndRef} className="h-px w-full" aria-hidden />
+          </div>
+        )}
         <div
           ref={columnRef}
           data-chat-column
-          className={`mx-auto ${CHAT_COLUMN} space-y-5 px-4 py-6` + (detail ? "" : " hidden")}
+          className={`mx-auto ${CHAT_COLUMN} space-y-5 px-4 py-6` + (empty ? " hidden" : "")}
         >
           {hidden > 0 && (
             <div className="text-center">
@@ -889,6 +958,7 @@ export function ChatView(
                   onEditResend={editResend}
                   onSwitchBranch={onSwitchBranch}
                   onContinue={continueHere}
+                  onCompare={detail ? onCompare : undefined}
                   // [0.5.0 B3] A chat that no longer fits the model's memory: its choices are in
                   // the notice under the reply, the newest reply's with Summarise as the main step.
                   errorActions={
@@ -1065,6 +1135,18 @@ export function ChatView(
             </button>
           </Tip>
         )}
+        {empty && moreBelow && (
+          <div
+            data-more-below
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center bg-gradient-to-t from-bg via-bg/80 to-transparent pt-6 pb-2 text-xs text-fg-muted"
+          >
+            <span className="inline-flex items-center gap-1">
+              <ChevronDown size={14} aria-hidden />
+              {EMPTY.moreBelow}
+            </span>
+          </div>
+        )}
       </div>
       {/* [WW2 R2-18] A reply that waits for an answer is said here, politely, without moving
           anyone's focus: its cards are at the end of the chat, and nothing else says they came.
@@ -1119,7 +1201,7 @@ export function ChatView(
           )}
         </div>
       )}
-      {error && (
+      {!empty && error && (
         <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
           <ErrorBanner error={error} onDismiss={() => showError(null)} />
         </div>
@@ -1145,24 +1227,26 @@ export function ChatView(
           </p>
         </div>
       )}
-      {detail && <ModelGate modelRef={modelRef} cantOpen={cantOpen} switching={switching} />}
+      {!empty && detail && <ModelGate modelRef={modelRef} cantOpen={cantOpen} switching={switching} />}
       {/* [0.5.0 A7] The server of this chat's model turned the tools of connected servers down: said
           with the notices above the message box, with Try tools again. */}
-      {detail && <ToolsRefusedLine modelRef={modelRef} />}
-      <Composer
-        busy={busyHere}
-        disabledReason={disabledReason}
-        holdReason={holdReason}
-        talkChatFix={talkChatFix}
-        idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
-        onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
-        picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
-        chatId={detail?.chat.id ?? null}
-        onSend={(t, images, documents, mentions, mcpItems) =>
-          send(t, undefined, images, documents, mentions, undefined, mcpItems)
-        }
-        onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
-      />
+      {!empty && detail && <ToolsRefusedLine modelRef={modelRef} />}
+      {!empty && (
+        <Composer
+          busy={busyHere}
+          disabledReason={disabledReason}
+          holdReason={holdReason}
+          talkChatFix={talkChatFix}
+          idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
+          onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
+          picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
+          chatId={detail?.chat.id ?? null}
+          onSend={(t, images, documents, mentions, mcpItems) =>
+            send(t, undefined, images, documents, mentions, undefined, mcpItems)
+          }
+          onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
+        />
+      )}
       <SystemPromptDialog
         open={promptOpen}
         initial={detail?.chat.systemPrompt ?? ""}
@@ -1178,6 +1262,16 @@ export function ChatView(
           chatTitle={detail.chat.title}
         />
       )}
+      {detail && (
+        <RepeatDialog
+          open={repeatOpen}
+          onOpenChange={setRepeatOpen}
+          sourceChatId={detail.chat.id}
+          defaultName={detail.chat.title}
+          defaultPrompt={[...messages].reverse().find((m) => m.role === "user")?.text ?? ""}
+        />
+      )}
+      <CompareAnswers />
       {again && <AgainDialog kind={again.kind} files={again.files} others={again.others} commands={again.commands} onAnswer={again.answer} />}
     </main>
   );

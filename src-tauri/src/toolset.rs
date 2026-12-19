@@ -28,6 +28,7 @@ pub const SHARED_SKILLS: &str = "sharedSkillsFolder";
 /// Builds the host with the built-in servers registered.
 pub async fn build_host(
     app: &AppHandle,
+    store: store::Store,
     secrets: Arc<dyn store::secrets::SecretStore>,
     skills: Arc<tools::SkillsServer>,
     pass_through: Vec<String>,
@@ -38,6 +39,11 @@ pub async fn build_host(
     let resolver_secrets = secrets.clone();
     let captured = captured_env().await;
     let _ = CAPTURED.set(captured.clone());
+    let ua = format!(
+        "{}/{}",
+        app.package_info().name,
+        app.package_info().version
+    );
     let opts = HostOptions {
         captured_env: captured.clone(),
         stderr_log_dir: app.path().app_log_dir().ok(),
@@ -47,6 +53,11 @@ pub async fn build_host(
         default_cwd: app.path().home_dir().ok(),
         client_name: app.package_info().name.clone(),
         client_version: app.package_info().version.to_string(),
+        oauth_token_provider: Some(Arc::new(crate::mcp_oauth::AppOAuthProvider::new(
+            store,
+            secrets.clone(),
+            ua,
+        ))),
         ..HostOptions::default()
     };
     let host = Host::new(opts);

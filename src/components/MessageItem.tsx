@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Check, Sparkles, X } from "lucide-react";
+import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Scale, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
-import { CHAT_WORDS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD } from "../lib/words";
+import { CHAT_WORDS, COMPARE_ANSWERS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
@@ -118,6 +118,10 @@ interface Props {
   /** [0.5.0 A3.2] Continue under the newest reply that was cut off part-way: asks the model for
    *  the rest (ChatView passes `continueTurn`). */
   onContinue?: () => void;
+  /** [0.7.0 C10] Open the side-by-side Compare answers sheet for a user message. */
+  onCompare?: (message: MessageDto) => void;
+  /** [0.7.0 C10] Hide edit/branch/regenerate actions when rendering a read-only copy. */
+  readOnly?: boolean;
   /** [0.5.0 B3] The buttons that go with a memory error (MemoryErrorActions), drawn inside its
    *  notice, under its two lines. ChatView, which knows the chat, its model and its newest reply,
    *  makes them; a message with no memory error is given none, so `memo` still skips it. */
@@ -403,32 +407,48 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             )}
           </div>
         )}
-        {/* [0.3.0 P1] In the order they are drawn, so Tab goes Edit, Pin, then the versions. */}
-        <div className="mb-2.5 flex shrink-0 items-center gap-1">
-          {!editing && (
-            <div className={ACTIONS}>
-              <Tip content="Edit and resend">
-                <button
-                  ref={editButton}
-                  type="button"
-                  aria-label="Edit and resend"
-                  disabled={props.busy}
-                  onClick={() => {
-                    setDraft(m.text);
-                    setKept([...images, ...documents.map((d) => d.id), ...mentions.map((x) => x.attachmentId)]);
-                    setEditing(true);
-                  }}
-                  className={ACTION}
-                >
-                  <Pencil size={14} aria-hidden />
-                </button>
-              </Tip>
-              {/* [0.0.4 pinned] Pins this message's stored text for the chat. */}
-              {m.text && <PinMessageButton messageId={m.id} />}
-            </div>
-          )}
-          <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
-        </div>
+        {/* [0.3.0 P1] In the order they are drawn, so Tab goes Edit, Pin, Compare, then the versions. */}
+        {!props.readOnly && (
+          <div className="mb-2.5 flex shrink-0 items-center gap-1">
+            {!editing && (
+              <div className={ACTIONS}>
+                <Tip content="Edit and resend">
+                  <button
+                    ref={editButton}
+                    type="button"
+                    aria-label="Edit and resend"
+                    disabled={props.busy}
+                    onClick={() => {
+                      setDraft(m.text);
+                      setKept([...images, ...documents.map((d) => d.id), ...mentions.map((x) => x.attachmentId)]);
+                      setEditing(true);
+                    }}
+                    className={ACTION}
+                  >
+                    <Pencil size={14} aria-hidden />
+                  </button>
+                </Tip>
+                {/* [0.0.4 pinned] Pins this message's stored text for the chat. */}
+                {m.text && <PinMessageButton messageId={m.id} />}
+                {/* [0.7.0 C10] Compare 2–3 models side by side on this user message. */}
+                {props.onCompare && (
+                  <Tip content={COMPARE_ANSWERS.buttonTip}>
+                    <button
+                      type="button"
+                      aria-label={COMPARE_ANSWERS.button}
+                      disabled={props.busy}
+                      onClick={() => props.onCompare?.(m)}
+                      className={ACTION}
+                    >
+                      <Scale size={14} aria-hidden />
+                    </button>
+                  </Tip>
+                )}
+              </div>
+            )}
+            <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
+          </div>
+        )}
       </div>
     );
   }

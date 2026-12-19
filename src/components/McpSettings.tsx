@@ -4,13 +4,15 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import { listenInEffect } from "../lib/listen";
-import type { McpImportPreview, McpServerDto, ToolDto } from "../lib/types";
+import type { McpImportPreview, McpServerDto, McpSignInEvent, ToolDto } from "../lib/types";
+import { MCP_SIGN_IN } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
 import { CheckboxField } from "./ui/CheckboxField";
 import { SwitchField } from "./ui/SwitchField";
 import { Tip } from "./ui/Tip";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import type { ErrorInfo } from "../lib/types";
 
 /** What to install when a server's runtime is missing (section 15). */
@@ -24,13 +26,15 @@ function missingRuntimeHint(reason: string): { label: string; url: string } | nu
 function stateText(s: McpServerDto): { text: string; tone: string } {
   switch (s.state.type) {
     case "ready":
-      return { text: "Running", tone: "text-success" };
+      return { text: s.signedIn ? MCP_SIGN_IN.signedIn : MCP_SIGN_IN.running, tone: "text-success" };
     case "starting":
-      return { text: "Starting…", tone: "text-fg-muted" };
+      return { text: MCP_SIGN_IN.starting, tone: "text-fg-muted" };
+    case "needsSignIn":
+      return { text: MCP_SIGN_IN.needsSignIn, tone: "text-warning" };
     case "failed":
-      return { text: "Failed", tone: "text-danger" };
+      return { text: MCP_SIGN_IN.failed, tone: "text-danger" };
     default:
-      return { text: s.enabled ? "Stopped" : "Off", tone: "text-fg-muted" };
+      return { text: s.enabled ? MCP_SIGN_IN.stopped : MCP_SIGN_IN.off, tone: "text-fg-muted" };
   }
 }
 
@@ -84,10 +88,17 @@ function ToolRow(props: { tool: ToolDto; onChange: () => void; onError: (e: Erro
   );
 }
 
-function ServerRow(props: { server: McpServerDto; onChange: () => void; onError: (e: ErrorInfo) => void }) {
+function ServerRow(props: {
+  server: McpServerDto;
+  signInEvent?: McpSignInEvent | null;
+  onChange: () => void;
+  onError: (e: ErrorInfo) => void;
+}) {
   const s = props.server;
+  const ev = props.signInEvent ?? null;
   const [open, setOpen] = useState(false);
   const [tools, setTools] = useState<ToolDto[]>([]);
+  const [authBusy, setAuthBusy] = useState(false);
   const st = stateText(s);
   const loadTools = useCallback(() => {
     if (!s.builtin) void ipc.listServerTools(s.name).then(setTools).catch(() => setTools([]));
@@ -101,9 +112,13 @@ function ServerRow(props: { server: McpServerDto; onChange: () => void; onError:
       .then(props.onChange)
       .catch((e) => props.onError(toErrorInfo(e)));
 
+  const waiting = ev?.state === "waiting";
+  const showSignIn = !s.builtin && s.kind === "http" && s.id !== null && s.state.type === "needsSignIn" && !waiting;
+  const showSignOut = !s.builtin && s.kind === "http" && s.id !== null && Boolean(s.signedIn) && !waiting;
+
   return (
     <li className="rounded-lg border border-border">
-      <div className="flex items-center gap-2 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <button type="button" aria-expanded={open} aria-label="Show details" onClick={() => setOpen(!open)}>
           {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
         </button>
@@ -121,6 +136,50 @@ function ServerRow(props: { server: McpServerDto; onChange: () => void; onError:
         </div>
         <span className={`text-xs ${st.tone}`}>{st.text}</span>
         <span className="text-xs text-fg-muted">{s.toolCount} tools</span>
+        {showSignIn && (
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => {
+              if (s.id === null) return;
+              setAuthBusy(true);
+              void ipc
+                .mcpSignIn(s.id)
+                .catch((e) => props.onError(toErrorInfo(e)))
+                .finally(() => setAuthBusy(false));
+            }}
+            className={`${PRIMARY_BUTTON} text-xs`}
+          >
+            {MCP_SIGN_IN.signIn}
+          </button>
+        )}
+        {waiting && s.id !== null && (
+          <button
+            type="button"
+            onClick={() => void ipc.mcpCancelSignIn(s.id!).catch((e) => props.onError(toErrorInfo(e)))}
+            className={`${SECONDARY_BUTTON} text-xs`}
+          >
+            {MCP_SIGN_IN.cancel}
+          </button>
+        )}
+        {showSignOut && (
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => {
+              if (s.id === null) return;
+              setAuthBusy(true);
+              void ipc
+                .mcpSignOut(s.id)
+                .then(props.onChange)
+                .catch((e) => props.onError(toErrorInfo(e)))
+                .finally(() => setAuthBusy(false));
+            }}
+            className={`${SECONDARY_BUTTON} text-xs`}
+          >
+            {MCP_SIGN_IN.signOut}
+          </button>
+        )}
         {!s.builtin && (
           <>
             <SwitchField
@@ -148,6 +207,21 @@ function ServerRow(props: { server: McpServerDto; onChange: () => void; onError:
           </>
         )}
       </div>
+      {waiting && (
+        <div role="status" className="border-t border-border/70 bg-bg-subtle/60 px-3 py-2 text-xs text-fg-muted">
+          {ev?.host ? `${MCP_SIGN_IN.signInAt(ev.host)} ${MCP_SIGN_IN.waiting}` : MCP_SIGN_IN.waiting}
+        </div>
+      )}
+      {ev && ev.state === "timedOut" && (
+        <div role="status" className="border-t border-border/70 bg-warning/10 px-3 py-2 text-xs text-warning">
+          {MCP_SIGN_IN.timedOut}
+        </div>
+      )}
+      {ev && ev.state === "failed" && ev.error && (
+        <div role="alert" className="border-t border-border/70 bg-danger/10 px-3 py-2 text-xs text-danger">
+          {ev.error}
+        </div>
+      )}
       {open && (
         <div className="space-y-2 border-t border-border px-3 py-2 text-sm">
           {s.state.type === "failed" && (
@@ -369,6 +443,7 @@ export function McpSettings() {
   const [servers, setServers] = useState<McpServerDto[]>([]);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  const [signInByServer, setSignInByServer] = useState<Record<number, McpSignInEvent>>({});
 
   const refresh = useCallback(() => {
     void ipc
@@ -380,7 +455,20 @@ export function McpSettings() {
   useEffect(() => {
     refresh();
     // [0.0.7 P6] Stopped even when it starts after this cleanup ran.
-    return listenInEffect(() => ipc.onMcpChanged(refresh));
+    const stopMcp = listenInEffect(() => ipc.onMcpChanged(refresh));
+    const stopSignIn =
+      typeof ipc.onMcpSignIn === "function"
+        ? listenInEffect(() =>
+            ipc.onMcpSignIn((ev) => {
+              setSignInByServer((prev) => ({ ...prev, [ev.serverId]: ev }));
+              if (ev.state === "signedIn") refresh();
+            }),
+          )
+        : () => undefined;
+    return () => {
+      stopMcp();
+      stopSignIn();
+    };
   }, [refresh]);
 
   return (
@@ -409,7 +497,13 @@ export function McpSettings() {
       )}
       <ul className="space-y-2">
         {servers.map((s) => (
-          <ServerRow key={s.name} server={s} onChange={refresh} onError={setError} />
+          <ServerRow
+            key={s.name}
+            server={s}
+            signInEvent={s.id !== null ? (signInByServer[s.id] ?? null) : null}
+            onChange={refresh}
+            onError={setError}
+          />
         ))}
       </ul>
     </div>

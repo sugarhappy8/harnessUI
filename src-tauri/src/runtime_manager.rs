@@ -13,7 +13,7 @@ use runtime::{
     Backend, BackendKind, Device, GpuUse, LaunchConfig, LoadFailure, LoadStage, MemoryReport,
     ProbeResult, RuntimeLayout, ServerEvent, ServerState, StartSpec,
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -1031,7 +1031,7 @@ impl RuntimeManager {
             runtime::Speculation::Mtp { file: Some(path) } => Some(path.clone()),
             _ => None,
         };
-        let launch = launch_config(
+        let mut launch = launch_config(
             &settings,
             &first,
             model.clone(),
@@ -1039,6 +1039,10 @@ impl RuntimeManager {
             port,
             runtime::random_api_key(),
         );
+        if let Some(st) = self.app.try_state::<crate::state::AppState>() {
+            launch.slot_save_path =
+                crate::chat_memory::slot_dir_if_enabled(&self.app, &st.store).await;
+        }
         let spec = StartSpec {
             backend: first.backend.clone(),
             launch,
@@ -1133,6 +1137,37 @@ impl RuntimeManager {
                             api_key: server.api_key().to_string(),
                             model: running.launch.model.clone(),
                             n_ctx: props.n_ctx,
+                        });
+                    }
+                    if let Some(mem) = me2.app.try_state::<crate::chat_memory::ChatMemoryState>() {
+                        let model_name = running
+                            .launch
+                            .model
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let model_size_bytes = std::fs::metadata(&running.launch.model)
+                            .map(|m| m.len())
+                            .unwrap_or(0);
+                        let speculation = match &running.launch.speculation {
+                            runtime::Speculation::None => "none".to_string(),
+                            runtime::Speculation::Ngram => "ngram".to_string(),
+                            runtime::Speculation::Mtp { file } => format!(
+                                "mtp:{}",
+                                file.as_ref()
+                                    .and_then(|p| p.file_name())
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_default()
+                            ),
+                        };
+                        mem.on_model_loaded(crate::chat_memory::SnapshotKey {
+                            model_name,
+                            model_size_bytes,
+                            engine_build: running.backend.build.clone(),
+                            ctx: props.n_ctx,
+                            save_memory: running.launch.save_memory,
+                            device_kind: kind_name(running.backend.kind).to_string(),
+                            speculation,
                         });
                     }
                     me2.keep_awake();
@@ -1425,6 +1460,9 @@ impl RuntimeManager {
     /// through [`Self::before_change`] (a load, "Unload to free memory", the backend check):
     /// the change that waits, if one does, is newer and stays.
     pub async fn stop_server(&self) {
+        if let Some(st) = self.app.try_state::<crate::state::AppState>() {
+            crate::chat_memory::save_active_before_unload(&self.app, &st).await;
+        }
         let taken = self.session.lock().await.take();
         if let Some(session) = taken {
             self.update(|s| s.state = RuntimeStateDto::Stopping);
@@ -1438,16 +1476,25 @@ impl RuntimeManager {
         if let Ok(mut c) = self.current.lock() {
             *c = None;
         }
+        if let Some(mem) = self.app.try_state::<crate::chat_memory::ChatMemoryState>() {
+            mem.on_model_unloaded();
+        }
         self.forget_report();
         self.update(|s| *s = RuntimeStatusDto::default());
     }
 
     /// Stops the server on app exit.
     pub async fn shutdown(&self) {
+        if let Some(st) = self.app.try_state::<crate::state::AppState>() {
+            crate::chat_memory::save_active_before_unload(&self.app, &st).await;
+        }
         let taken = self.session.lock().await.take();
         if let Some(session) = taken {
             session.cancel.cancel();
             let _ = tokio::time::timeout(Duration::from_secs(5), session.task).await;
+        }
+        if let Some(mem) = self.app.try_state::<crate::chat_memory::ChatMemoryState>() {
+            mem.on_model_unloaded();
         }
     }
 }

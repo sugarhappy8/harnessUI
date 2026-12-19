@@ -3642,4 +3642,19 @@ mod tests {
                 .ends_with("Send a PNG or JPEG instead.")
         );
     }
+
+    /// [0.7.0 D3.4] The sharing proxy forwards only the four exact public API paths;
+    /// llama-server's `/slots` endpoints are never reachable through it.
+    #[test]
+    fn slots_endpoint_is_never_forwarded() {
+        for path in [
+            "/slots",
+            "/slots/0",
+            "/slots/0?action=save",
+            "/slots/0?action=restore",
+            "/v1/slots",
+        ] {
+            assert!(Api::from_path(path).is_none(), "{path} must be refused");
+        }
+    }
 }

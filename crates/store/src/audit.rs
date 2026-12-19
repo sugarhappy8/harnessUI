@@ -586,13 +586,21 @@ impl Store {
     /// (0.7.0 E2.6). Rows referenced as `parent_audit_id` by newer rows are kept until their
     /// children also age out. Returns the number of deleted rows.
     pub async fn prune_audit_older_than(&self, cutoff_ms: i64) -> Result<u64, StoreError> {
-        self.call(move |c| prune_audit_older_than(c, cutoff_ms)).await
+        let deleted = self.call(move |c| prune_audit_older_than(c, cutoff_ms)).await?;
+        if deleted > 0 {
+            self.compact_after_delete().await;
+        }
+        Ok(deleted)
     }
 
     /// Permanently erases all audit rows at the user's explicit request using the one-row
     /// erase ticket (0.7.0 E2.6). Returns the number of deleted rows.
     pub async fn erase_audit_history(&self) -> Result<u64, StoreError> {
-        self.call(erase_audit_history).await
+        let deleted = self.call(erase_audit_history).await?;
+        if deleted > 0 {
+            self.compact_after_delete().await;
+        }
+        Ok(deleted)
     }
 }
 

@@ -49,11 +49,16 @@ pub fn app_info(app: tauri::AppHandle) -> AppInfo {
 /// commands to the main window alone; 0.0.5's commands check the label again where they
 /// run, like their neighbours (approvals, outputs).
 pub fn only_main_window(label: &str) -> crate::error::AppResult<()> {
-    if label == crate::MAIN_WINDOW {
+    only_windows(label, &[crate::MAIN_WINDOW])
+}
+
+/// Refuses a call whose window label is not in `allowed` (0.7.0 C15.2a).
+pub fn only_windows(label: &str, allowed: &[&str]) -> crate::error::AppResult<()> {
+    if allowed.contains(&label) {
         Ok(())
     } else {
         Err(crate::error::AppError::bad_request(
-            "Only the main window can do this.",
+            "This window is not allowed to do that.",
         ))
     }
 }
@@ -94,9 +99,23 @@ mod tests {
     #[test]
     fn only_the_main_window_passes() {
         assert!(super::only_main_window(crate::MAIN_WINDOW).is_ok());
-        for other in ["overlay", "indicator", "", "Main", "main "] {
+        for other in ["overlay", "indicator", "quickask", "", "Main", "main "] {
             assert!(super::only_main_window(other).is_err(), "{other:?}");
         }
+        assert!(
+            super::only_windows(
+                crate::quickask::QUICKASK_WINDOW,
+                &[crate::MAIN_WINDOW, crate::quickask::QUICKASK_WINDOW],
+            )
+            .is_ok()
+        );
+        assert!(
+            super::only_windows(
+                "overlay",
+                &[crate::MAIN_WINDOW, crate::quickask::QUICKASK_WINDOW],
+            )
+            .is_err()
+        );
     }
 
     /// `Object.prototype` is frozen in every page of the app, by the first thing the page
@@ -122,8 +141,8 @@ mod tests {
             "src/lib/freeze.ts no longer freezes the prototype"
         );
         // Every page of the app (the HTML files next to package.json) starts one module.
-        // index.html also runs, before it, the classic script that sets the theme chosen in
-        // the app before the first paint (R3-27). No other script runs in any page.
+        // index.html and quickask.html also run, before it, the classic script that sets
+        // the theme chosen in the app before the first paint (R3-27). No other script runs.
         let theme_boot = (
             "<script src=\"/theme-boot.js\"></script>",
             include_str!("../../public/theme-boot.js"),
@@ -149,6 +168,13 @@ mod tests {
                 include_str!("../../src/overlay/indicator.tsx"),
                 "import \"../lib/freeze\";",
                 None,
+            ),
+            (
+                include_str!("../../quickask.html"),
+                "/src/quickask/main.tsx",
+                include_str!("../../src/quickask/main.tsx"),
+                "import \"../lib/freeze\";",
+                Some(theme_boot),
             ),
         ] {
             let scripts = 1 + usize::from(classic.is_some());
@@ -177,7 +203,8 @@ mod tests {
         }
     }
 
-    /// Every command in `commands.list` is granted to the main window and to no other.
+    /// Every command in `commands.list` is granted to the main window and to no other
+    /// (except `overlay_stop` for `indicator` and the five `quickask_*` box commands for `quickask`).
     #[test]
     fn commands_list_matches_capabilities() {
         let list = include_str!("../commands.list");
@@ -198,6 +225,16 @@ mod tests {
         let indicator: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/indicator.json")).unwrap();
         let indicator_perms = perms(&indicator);
+        let quickask: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/quickask.json")).unwrap();
+        let quickask_perms = perms(&quickask);
+        const QUICKASK_ALLOWED: &[&str] = &[
+            "quickask_peek",
+            "quickask_ask",
+            "quickask_stop",
+            "quickask_continue",
+            "quickask_hide",
+        ];
         for command in list
             .lines()
             .map(str::trim)
@@ -217,6 +254,12 @@ mod tests {
                 indicator_perms.contains(&permission),
                 command == "overlay_stop",
                 "the indicator window may only be granted allow-overlay-stop ({permission})"
+            );
+            // The Quick ask window may call exactly its five commands.
+            assert_eq!(
+                quickask_perms.contains(&permission),
+                QUICKASK_ALLOWED.contains(&command),
+                "capabilities/quickask.json must grant only the five quickask commands ({permission})"
             );
         }
     }
@@ -266,7 +309,10 @@ mod tests {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let caps = &conf["app"]["security"]["capabilities"];
-        assert_eq!(caps, &serde_json::json!(["main", "overlay", "indicator"]));
+        assert_eq!(
+            caps,
+            &serde_json::json!(["main", "overlay", "indicator", "quickask"])
+        );
         let csp = conf["app"]["security"]["csp"].as_str().unwrap();
         assert!(csp.contains("script-src 'self';"));
         assert!(!csp.contains("unsafe-eval"));

@@ -86,9 +86,39 @@ struct Inner {
     /// Whether untrusted content had entered the turn when the chat's latest call was
     /// decided (for navigations the browser holds while that call runs).
     untrusted: HashMap<i64, bool>,
+    /// [0.7.0 C14] Chats currently executing a scheduled turn; held browser navigations
+    /// never auto-release while a chat is in this set.
+    scheduled_chats: std::collections::HashSet<i64>,
+}
+
+/// RAII guard marking a chat as running a scheduled turn.
+pub struct ScheduledGuard(i64);
+
+impl Drop for ScheduledGuard {
+    fn drop(&mut self) {
+        if let Ok(mut m) = modes().0.lock() {
+            m.scheduled_chats.remove(&self.0);
+        }
+    }
+}
+
+/// Marks `chat_id` as running a scheduled turn until the returned guard is dropped.
+pub fn begin_scheduled(chat_id: i64) -> ScheduledGuard {
+    if let Ok(mut m) = modes().0.lock() {
+        m.scheduled_chats.insert(chat_id);
+    }
+    ScheduledGuard(chat_id)
 }
 
 impl ApprovalModes {
+    /// True when `chat` is currently executing a scheduled turn.
+    pub fn is_scheduled(&self, chat: i64) -> bool {
+        self.0
+            .lock()
+            .map(|m| m.scheduled_chats.contains(&chat))
+            .unwrap_or(false)
+    }
+
     /// The chat's mode. A state that cannot be read counts as Ask.
     pub fn mode(&self, chat: i64) -> ApprovalMode {
         self.0
@@ -236,6 +266,9 @@ pub fn for_decision(chat_id: i64, untrusted_in_turn: bool) -> ApprovalMode {
 /// another site during a call, while no untrusted content had entered the turn. Otherwise
 /// a held submission, a background send and anything held outside a call keep their card.
 fn releases(modes: &ApprovalModes, chat_id: i64, held: &browser::HeldNavigation) -> bool {
+    if modes.is_scheduled(chat_id) {
+        return false;
+    }
     match modes.mode(chat_id) {
         ApprovalMode::FullAccess => held.during_tool.is_some(),
         ApprovalMode::AllowAll => {

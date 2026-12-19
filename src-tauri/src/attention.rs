@@ -25,6 +25,10 @@ pub const NOTICE_TITLE_APPROVAL: &str = "Waiting for your approval";
 pub const NOTICE_BODY_OPEN: &str = "Open harnessUI to see it.";
 /// The text under the approval notice.
 pub const NOTICE_BODY_APPROVAL: &str = "Open harnessUI to allow or deny it.";
+/// [0.7.0 C14] Title for a finished scheduled task notice (never names the task or chat).
+pub const NOTICE_TITLE_SCHEDULED: &str = "A scheduled task finished";
+/// [0.7.0 C21] Title for a finished audiobook notice (never names the book).
+pub const NOTICE_TITLE_AUDIOBOOK: &str = "Your audiobook is ready";
 
 /// A notice. No payload, by design: nothing the user wrote can reach a lock screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +37,8 @@ pub enum Notice {
     Video,
     Download,
     Approval,
+    Scheduled,
+    Audiobook,
 }
 
 impl Notice {
@@ -42,6 +48,8 @@ impl Notice {
             Notice::Video => NOTICE_TITLE_VIDEO,
             Notice::Download => NOTICE_TITLE_DOWNLOAD,
             Notice::Approval => NOTICE_TITLE_APPROVAL,
+            Notice::Scheduled => NOTICE_TITLE_SCHEDULED,
+            Notice::Audiobook => NOTICE_TITLE_AUDIOBOOK,
         }
     }
 
@@ -256,6 +264,15 @@ pub fn approvals_changed(app: &AppHandle) {
         return;
     };
     update(app, |t| t.approvals(pending.cards().len()));
+}
+
+/// Shows a one-off notice (e.g. scheduled task or audiobook finished) when notifications
+/// are enabled and the main window is not in front.
+pub fn notify(app: &AppHandle, notice: Notice) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        show_notice(&app, notice).await;
+    });
 }
 
 fn apply(app: &AppHandle, effects: Effects, (bar_changed, badge_changed): (bool, bool)) {

@@ -216,6 +216,8 @@ pub struct McpServerDto {
     pub protocol_version: Option<String>,
     pub stderr_tail: Vec<String>,
     pub tool_count: usize,
+    /// [0.7.0 C19] True when this server has an OAuth sign-in stored in the keychain.
+    pub signed_in: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -983,6 +985,7 @@ pub async fn list_mcp_servers(state: State<'_, AppState>) -> AppResult<Vec<McpSe
             protocol_version: s.protocol_version.clone(),
             stderr_tail: s.stderr_tail.clone(),
             tool_count: s.tool_count,
+            signed_in: row.is_some_and(|r| crate::mcp_oauth::is_signed_in(state.secrets.as_ref(), r.id.0)),
         });
     }
     // Saved but switched off: not in the host.
@@ -1007,6 +1010,7 @@ pub async fn list_mcp_servers(state: State<'_, AppState>) -> AppResult<Vec<McpSe
             protocol_version: None,
             stderr_tail: Vec::new(),
             tool_count: 0,
+            signed_in: crate::mcp_oauth::is_signed_in(state.secrets.as_ref(), r.id.0),
         });
     }
     Ok(out)
@@ -1172,7 +1176,11 @@ pub async fn add_mcp_servers(
 }
 
 #[tauri::command]
-pub async fn remove_mcp_server(state: State<'_, AppState>, name: String) -> AppResult<()> {
+pub async fn remove_mcp_server(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> AppResult<()> {
     let row = state
         .store
         .list_mcp_servers()
@@ -1184,6 +1192,15 @@ pub async fn remove_mcp_server(state: State<'_, AppState>, name: String) -> AppR
         return Err(AppError::bad_request(
             "Built-in tools cannot be removed; switch them off per chat instead.",
         ));
+    }
+    // [0.7.0 C19 M14] Sign out OAuth credentials before deleting the server.
+    if let Some(ref r) = row {
+        let ua = format!(
+            "{}/{}",
+            app.package_info().name,
+            app.package_info().version
+        );
+        crate::mcp_oauth::sign_out_server(state.secrets.as_ref(), r.id.0, &ua).await;
     }
     // Only an outside server is stopped; a saved row that has a built-in server's name
     // (from before that server existed) is removed from the list alone.

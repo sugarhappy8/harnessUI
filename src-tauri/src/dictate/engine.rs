@@ -383,6 +383,15 @@ impl DictateEngine {
         }
     }
 
+    /// True when the dictation server is currently running or starting.
+    pub fn is_loaded(&self) -> bool {
+        let state = self.shared.state();
+        state
+            .slot
+            .as_ref()
+            .is_some_and(|s| !s.stop.is_cancelled() && !s.died.is_cancelled())
+    }
+
     /// The server for `model`: the one that runs, or a new one.
     async fn ensure(&self, model: &ModelFiles) -> AppResult<Live> {
         let old_ended = {

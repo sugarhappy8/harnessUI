@@ -193,6 +193,7 @@ pub async fn continue_in_new_chat(
         model_ref: target.model_ref,
         caps,
         template,
+        options: Default::default(),
     };
     let assembled = crate::turns::assemble(&app, &req, Assembly::Preview).await?;
     let mut input = assembled.input;

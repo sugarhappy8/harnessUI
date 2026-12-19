@@ -15,6 +15,8 @@ pub struct ChatSummaryDto {
     pub snippet: Option<String>,
     pub pinned_at: Option<i64>,
     pub project_id: Option<ProjectId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

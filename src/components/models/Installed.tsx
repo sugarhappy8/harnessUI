@@ -10,6 +10,7 @@ import { formatBytes } from "../../lib/format";
 import {
   BROWSE,
   CANT_OPEN,
+  DISK_WORDS,
   FIT_WORDS,
   INSTALLED_STUDIO_LINE,
   INSTALLED_WORDS,
@@ -34,6 +35,23 @@ import { ImageFileLine, seesImages } from "./ImageFile";
 import * as studioApi from "../studio/api";
 
 const DOT: Record<Verdict, string> = { green: "bg-success", yellow: "bg-warning", red: "bg-danger" };
+
+/** [0.7.0 B19] Shared chat-model removal flow used by both Installed and Settings -> Models and disk. */
+export async function askAndRemoveChatModel(
+  m: InstalledModel,
+): Promise<{ removed: boolean; note: string | null }> {
+  const files = m.source === "download";
+  const shown = visiblePath(m.fileName);
+  const question = files
+    ? deleteQuestion(m, shown)
+    : `Remove ${shown} from the list? The file itself stays where it is.`;
+  if (!(await confirmBox(question))) return { removed: false, note: null };
+  const runtime = useApp.getState().runtime;
+  const loaded = isLoadedNow(runtime, m.path) || (!!m.loadedAs && isLoadedNow(runtime, m.loadedAs));
+  if (loaded && !(await unloadModel(runtime))) return { removed: false, note: null };
+  const note = (await ipc.deleteModel(m.id, files)) ?? null;
+  return { removed: true, note };
+}
 
 /** Whether Use should ask "Load it anyway?" first. */
 function markedTooLarge(info: ModelLoadInfo | undefined): boolean {
@@ -194,20 +212,11 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
   }
 
   async function remove(m: InstalledModel) {
-    const files = m.source === "download";
-    const shown = visiblePath(m.fileName);
-    const question = files ? deleteQuestion(m, shown) : `Remove ${shown} from the list? The file itself stays where it is.`;
-    if (!(await confirmBox(question))) return;
     setNote(null);
     try {
-      // The loaded model is unloaded first, the way Unload does it: when something uses it,
-      // the D3 question comes first, and with Restart when it ends the delete waits for it
-      // (a cancelled wait deletes nothing). Removing it never cuts a reply off unasked.
-      // [0.0.6 item 8] The same file loaded through a link or a mapped drive counts too.
-      const runtime = useApp.getState().runtime;
-      const loaded = isLoadedNow(runtime, m.path) || (!!m.loadedAs && isLoadedNow(runtime, m.loadedAs));
-      if (loaded && !(await unloadModel(runtime))) return;
-      setNote((await ipc.deleteModel(m.id, files)) ?? null);
+      const result = await askAndRemoveChatModel(m);
+      if (!result.removed) return;
+      setNote(result.note);
       await load();
     } catch (err) {
       setError(toErrorInfo(err));
@@ -225,6 +234,11 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
     }
   }
 
+  function openDiskSettings() {
+    window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "disk" }));
+    props.onClose();
+  }
+
   return (
     <div className="space-y-3">
       {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
@@ -233,7 +247,7 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
           {note}
         </p>
       )}
-      <div className="flex items-center justify-between text-xs text-fg-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
         <span
           className="truncate"
           title={usage ? visiblePath(usage.modelsDir) : undefined} // title: shows the whole cut-off name
@@ -244,7 +258,10 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
             </>
           )}
         </span>
-        <div className="flex shrink-0 gap-3">
+        <div className="flex shrink-0 flex-wrap gap-3">
+          <button type="button" className="underline hover:text-fg" onClick={openDiskSettings}>
+            {DISK_WORDS.seeAll}
+          </button>
           <button type="button" className="flex items-center gap-1 underline" onClick={() => void chooseFolder()}>
             <FolderOpen size={12} aria-hidden /> Change folder
           </button>

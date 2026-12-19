@@ -1,5 +1,6 @@
 import {
   type Dispatch,
+  type ReactNode,
   type SetStateAction,
   useCallback,
   useEffect,
@@ -192,6 +193,8 @@ export function Composer(props: {
   /** [0.4.1 T5] What the talk panel offers for the chat model while Talk needs one, as the
    *  reason this box cannot send says (see `ChatFix`). */
   talkChatFix?: ChatFix;
+  /** [0.7.0 B10] Content drawn directly below the hint line (e.g., starter chips on empty page). */
+  below?: ReactNode;
 }) {
   const chatId = props.chatId ?? null;
   // [0.0.6 item 7] The placeholder names the working folder when there is one.
@@ -1444,6 +1447,7 @@ export function Composer(props: {
           )}
         </p>
         <ComposerTip target={micRef} box={ref} quiet={boxHasSomething} />
+        {props.below}
       </div>
       {pendingFill && (
         <FillBlanks

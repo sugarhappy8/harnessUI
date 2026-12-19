@@ -196,6 +196,7 @@ pub async fn inspect_context(
         model_ref,
         caps,
         template,
+        options: Default::default(),
     };
     let assembled = crate::turns::assemble(&app, &req, Assembly::Preview).await?;
     let task_status = crate::task::note_status_for_turn(&state, chat_id).await;

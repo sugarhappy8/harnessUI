@@ -33,6 +33,7 @@ export const NETWORK_CONTACTS = {
     AgentBrowserDownload: "Downloading the agent's browser",
     MyComputers: "My computers (paired on the same network)",
     MyComputersRelay: "My computers relay (use from anywhere)",
+    McpSignIn: "Signing in to an MCP server",
   } as Record<string, string>,
   relative: (atMs: number, nowMs: number = Date.now()): string => {
     const diffSec = Math.max(0, Math.round((nowMs - atMs) / 1000));

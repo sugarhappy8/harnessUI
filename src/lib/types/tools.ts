@@ -22,7 +22,8 @@ export interface ApprovalRequest {
     | "recoveredFromText"
     | "untrustedContentThenOutbound"
     | "stillAsksInAllowAll"
-    | "needsInternet";
+    | "needsInternet"
+    | "scheduled";
   /** Why the action asks whatever the chat's approval mode; null when Allow all would let it through. */
   keepAsking?: KeepAsking | null;
 }
@@ -122,6 +123,7 @@ export interface ToolSelection {
 export type ServerState =
   | { type: "starting" }
   | { type: "ready" }
+  | { type: "needsSignIn" }
   | { type: "failed"; reason: string }
   | { type: "stopped" };
 
@@ -136,6 +138,16 @@ export interface McpServerDto {
   protocolVersion: string | null;
   stderrTail: string[];
   toolCount: number;
+  /** [0.7.0 C19] True when this server has OAuth credentials stored in the keychain. */
+  signedIn?: boolean;
+}
+
+/** [0.7.0 C19] Live OAuth sign-in state event (never carries tokens or codes). */
+export interface McpSignInEvent {
+  serverId: number;
+  state: "waiting" | "signedIn" | "failed" | "cancelled" | "timedOut";
+  host: string | null;
+  error: string | null;
 }
 
 export interface McpImportPreview {

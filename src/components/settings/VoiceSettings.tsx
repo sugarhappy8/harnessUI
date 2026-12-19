@@ -3,7 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Cpu, Plus } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
-import { VOICE_SETTINGS } from "../../lib/words";
+import { DISK_WORDS, VOICE_SETTINGS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { processorNote, useVoice, voiceProblem, voiceToUse } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
@@ -246,6 +246,13 @@ export function VoiceSettings() {
                   {VOICE_SETTINGS.useDefault}
                 </button>
               )}
+              <button
+                type="button"
+                className="text-xs text-fg-muted underline hover:text-fg"
+                onClick={() => window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "disk" }))}
+              >
+                {DISK_WORDS.seeAll}
+              </button>
             </div>
             {/* Said as the folder changes; always here, so it is a live region before the words come. */}
             <div aria-live="polite">{folderChanged && <p className={HELP}>{VOICE_SETTINGS.folderChanged}</p>}</div>

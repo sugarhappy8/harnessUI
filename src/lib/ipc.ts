@@ -370,6 +370,7 @@ export const forgetUnreadableImageFile = (path: string) =>
 export const deleteModel = (id: number, deleteFiles: boolean) =>
   invoke<string | null>("delete_model", { id, deleteFiles });
 export const diskUsage = () => invoke<DiskUsage>("disk_usage");
+export const diskOverview = () => invoke<import("./types").DiskOverview>("disk_overview");
 export const setModelsDir = (path: string) => invoke<void>("set_models_dir", { path });
 export const hardwareInfo = () => invoke<HardwareInfo>("hardware_info");
 
@@ -405,6 +406,10 @@ export const removeApprovedFolder = (id: number) => invoke<void>("remove_approve
 export const listAudit = (filter: AuditFilter) => invoke<AuditRow[]>("list_audit", { filter });
 export const exportAudit = (filter: AuditFilter, format: "jsonl" | "csv") =>
   invoke<string | null>("export_audit", { filter, format });
+export const getAuditKeepDays = () => invoke<number | null>("get_audit_keep_days");
+export const setAuditKeepDays = (days: number | null) =>
+  invoke<number | null>("set_audit_keep_days", { days });
+export const eraseAuditHistory = () => invoke<number>("erase_audit_history");
 export const stopHotkeyStatus = () => invoke<HotkeyStatus>("stop_hotkey_status");
 export const setStopHotkey = (accelerator: string) => invoke<HotkeyStatus>("set_stop_hotkey", { accelerator });
 /** Sent when the hotkey is registered at start and whenever it changes. */
@@ -851,6 +856,87 @@ export const testClicks = (modelRef: string, round: number, confirmedRemote: boo
 
 // 0.6.5 (B17.1): shared "This computer" hardware strip.
 export const thisComputer = () => invoke<import("./types").HardwareLine>("this_computer");
+
+// 0.7.0 (C10): compare answers side by side from 2–3 models.
+export function answerWith(
+  chatId: number,
+  userMessageId: number,
+  modelRef: string,
+  onEvent: (e: TurnStreamEvent) => void,
+) {
+  const channel = new Channel<TurnStreamEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("answer_with", { chatId, userMessageId, modelRef, onEvent: channel });
+}
+
+export function compareDifferences(
+  chatId: number,
+  userMessageId: number,
+  answerIds: number[],
+  modelRef: string,
+  onEvent: (e: TurnStreamEvent) => void,
+) {
+  const channel = new Channel<TurnStreamEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("compare_differences", {
+    chatId,
+    userMessageId,
+    answerIds,
+    modelRef,
+    onEvent: channel,
+  });
+}
+
+// 0.7.0 (C14): scheduled tasks.
+export const schedulesList = () => invoke<import("./types").ScheduleSummary[]>("schedules_list");
+export const scheduleSave = (input: import("./types").ScheduleSaveInput) =>
+  invoke<import("./types").ScheduleSummary>("schedule_save", { input });
+export const scheduleDelete = (id: number) => invoke<boolean>("schedule_delete", { id });
+export const scheduleSetPaused = (id: number, paused: boolean) =>
+  invoke<void>("schedule_set_paused", { id, paused });
+export const scheduleRuns = (scheduleId: number, limit?: number) =>
+  invoke<import("./types").ScheduleRun[]>("schedule_runs", { scheduleId, limit: limit ?? 20 });
+export const scheduleRunNow = (id: number) => invoke<{ chatId: number }>("schedule_run_now", { id });
+export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen<void>("schedules-changed", () => handler());
+}
+
+// 0.7.0 (C15): Quick ask floating window settings and open-chat listener.
+export const quickaskSettings = () =>
+  invoke<import("./types").QuickAskSettings>("quickask_settings");
+export const setQuickaskHotkey = (combo: string | null) =>
+  invoke<import("./types").QuickAskSettings>("set_quickask_hotkey", { combo });
+export const setQuickaskIncludeCopied = (on: boolean) =>
+  invoke<import("./types").QuickAskSettings>("set_quickask_include_copied", { on });
+export const quickaskOpen = () => invoke<void>("quickask_open");
+export function onOpenChat(handler: (chatId: number) => void): Promise<UnlistenFn> {
+  return listen<number>("open-chat", (e) => handler(e.payload));
+}
+
+// 0.7.0 (D3.3-D3.5): saved chat KV cache snapshots on disk.
+export interface ChatMemoryStatus {
+  enabled: boolean;
+  usedBytes: number;
+  snapshotCount: number;
+  maxBytes: number;
+}
+export const chatMemoryStatus = () => invoke<ChatMemoryStatus>("chat_memory_status");
+export const setChatMemoryEnabled = (enabled: boolean) =>
+  invoke<ChatMemoryStatus>("set_chat_memory_enabled", { enabled });
+export const clearChatMemory = () => invoke<ChatMemoryStatus>("clear_chat_memory");
+
+// 0.7.0 (C19): MCP OAuth 2.1 sign-in.
+export const mcpSignIn = (serverId: number) => invoke<string>("mcp_sign_in", { serverId });
+export const mcpCancelSignIn = (serverId: number) => invoke<void>("mcp_cancel_sign_in", { serverId });
+export const mcpSignOut = (serverId: number) => invoke<void>("mcp_sign_out", { serverId });
+export function onMcpSignIn(
+  handler: (event: import("./types").McpSignInEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").McpSignInEvent>("mcp-sign-in", (e) => handler(e.payload));
+}
+
+
+
 
 
 

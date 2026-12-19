@@ -248,11 +248,14 @@ export const SETTINGS_PLAIN_WORDS = {
   leads: {
     general: "How the app looks, its limits for each reply, updates and your data.",
     prompts: "Reusable prompts and personas you can start from the message box.",
+    schedules: "Tasks that run on a schedule while harnessUI is open.",
+    quickAsk: "Open a small floating box over any app to ask your local model a quick question.",
     runtime: "How models run on this computer: the engine, the graphics card and the first model.",
     endpoints: "Model servers, on this computer or online, that chats can use.",
     huggingface: "Your Hugging Face access, for gated models and quicker downloads.",
     studio: "Where pictures and videos are made, what they may cost, and where they are kept.",
     voice: "Voices, reading aloud, dictation and Talk.",
+    disk: "What each model takes up on this computer, and when you last used it.",
     permissions: "What the model may do without asking, which folders it may use, and the stop key.",
     browser: "The browser the model uses to read web pages.",
     computer: "Whether the model may look at the screen and use the mouse and keyboard.",
@@ -284,6 +287,103 @@ export const SETTINGS_PLAIN_WORDS = {
     field: "Variables passed through",
   },
 } as const;
+
+/** [0.7.0 E2.6] Audit log retention limit and manual Erase audit history. */
+export const AUDIT_RETENTION = {
+  keepLabel: "Keep the audit log for",
+  forever: "Forever",
+  days: (n: number) => `${n} days`,
+  eraseButton: "Erase audit history",
+  eraseTitle: "Erase the entire audit log?",
+  eraseBody:
+    "This permanently removes every recorded tool call from this computer. Your chats and files are not affected.",
+  eraseConfirm: "Erase audit history",
+  erased: (n: number) => (n === 1 ? "Erased 1 audit entry." : `Erased ${n} audit entries.`),
+  scheduledDecision: "allowed by a scheduled task",
+} as const;
+
+/** [0.7.0 B19] Settings -> Models and disk. */
+export const DISK_WORDS = {
+  title: "Models and disk",
+  lead: "What each model takes up on this computer, and when you last used it.",
+  total: (size: string, folder: string, free: string | null) =>
+    free === null ? `${size} in ${folder}` : `${size} in ${folder} · ${free} free`,
+  groups: { chat: "Chat", pictures: "Pictures and video", voice: "Voice", speech: "Speech to text" },
+  lora: (name: string) => `LoRA: ${name}`,
+  upscaler: (name: string) => `Upscaler: ${name}`,
+  shared: "shared",
+  sharedTip: "Another model uses a file of this one too; the total counts that file once.",
+  elsewhere: "in another folder",
+  elsewhereTip: "Its files are outside the models folder, so they are not in the total.",
+  inUse: "in use",
+  other: "Other files: unfinished downloads and leftovers",
+  lastUsedLabel: "Last used",
+  lastUsed: {
+    today: "Today",
+    yesterday: "Yesterday",
+    days: (n: number) => `${n} days ago`,
+    weeks: (n: number) => `${n} weeks ago`,
+    months: (n: number) => `${n} months ago`,
+    overAYear: "Over a year ago",
+    never: "Never",
+    notRecorded: "Not recorded",
+  },
+  remove: "Remove",
+  groupEmpty: "None",
+  empty: "No models on this computer yet.",
+  loading: "Adding up the models folder…",
+  seeAll: "See everything on this computer",
+} as const;
+
+/** Plain-words relative date for Settings -> Models and disk (0.7.0 B19). */
+export function lastUsedWords(at: number | null, recorded: boolean, now: number = Date.now()): string {
+  if (!recorded) return DISK_WORDS.lastUsed.notRecorded;
+  if (at === null) return DISK_WORDS.lastUsed.never;
+  const startOfDay = (ms: number) => {
+    const d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+  const diffDays = Math.max(0, Math.round((startOfDay(now) - startOfDay(at)) / 86_400_000));
+  if (diffDays === 0) return DISK_WORDS.lastUsed.today;
+  if (diffDays === 1) return DISK_WORDS.lastUsed.yesterday;
+  if (diffDays <= 13) return DISK_WORDS.lastUsed.days(diffDays);
+  if (diffDays <= 59) return DISK_WORDS.lastUsed.weeks(Math.floor(diffDays / 7));
+  if (diffDays <= 364) return DISK_WORDS.lastUsed.months(Math.floor(diffDays / 30));
+  return DISK_WORDS.lastUsed.overAYear;
+}
+
+/** [0.7.0 D3.5] Saved long-chat working memory on disk in Settings -> Local models. */
+export const CHAT_MEMORY_WORDS = {
+  label: "Keep long chats ready after a restart",
+  help: "For your longest chats, stores what the model has already read, so after a restart such a chat opens without the model reading it all again. These copies contain your chats' words, live in this app's folder, go when the chat is deleted, and never take more than 4 GB.",
+  used: (size: string) => `${size} used`,
+  removeButton: "Remove all saved copies",
+  confirmTitle: "Remove every saved copy?",
+  confirmBody: "No chat is deleted, but a long chat takes longer to open the next time.",
+  confirmAction: "Remove all saved copies",
+  cancel: "Cancel",
+} as const;
+
+/** [0.7.0 C19] Settings -> MCP servers OAuth 2.1 sign-in copy. */
+export const MCP_SIGN_IN = {
+  running: "Running",
+  starting: "Starting…",
+  needsSignIn: "Needs sign-in",
+  signedIn: "Signed in",
+  failed: "Failed",
+  stopped: "Stopped",
+  off: "Off",
+  signIn: "Sign in",
+  signOut: "Sign out",
+  cancel: "Cancel",
+  signInAt: (host: string) => `You'll sign in at ${host} in your browser.`,
+  waiting: "Finish signing in in your browser.",
+  timedOut: "Sign-in took longer than 5 minutes and was stopped. Try again.",
+  cancelled: "Sign-in was cancelled.",
+} as const;
+
+
+
 
 
 

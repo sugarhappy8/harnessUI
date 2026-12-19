@@ -4,7 +4,7 @@ import type { ApprovalDecision, ApprovalRequest, KeepAsking } from "../lib/types
 import { useApprovalMode, useChatMode } from "../lib/approvalMode";
 import { toErrorInfo, useApp } from "../store/app";
 import { useInputDelay } from "../lib/useInputDelay";
-import { APPROVAL_CHOICES, CHAT_WORDS, CONFINE, LIBRARY_SOURCE_WORDS } from "../lib/words";
+import { APPROVAL_CHOICES, CHAT_WORDS, CONFINE, LIBRARY_SOURCE_WORDS, SCHEDULES } from "../lib/words";
 import { BOX, GHOST_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -24,6 +24,7 @@ const REASON_TEXT: Record<ApprovalRequest["reason"], string | null> = {
   // Completed below with the kind of action it is.
   stillAsksInAllowAll: "Allow all is on in this chat, but this kind of action always asks.",
   needsInternet: CONFINE.cardNote,
+  scheduled: SCHEDULES.approvalReason,
 };
 
 /** Why an action asks although the chat is in Allow all, by its kind. */

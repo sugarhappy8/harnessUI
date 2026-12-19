@@ -408,6 +408,87 @@ pub async fn export_audit(
     Ok(Some(dest.display().to_string()))
 }
 
+/// Settings key for audit log retention in days (`None` = keep forever; 30, 90, or 365).
+pub const AUDIT_KEEP_DAYS: &str = "auditKeepDays";
+
+const ALLOWED_AUDIT_KEEP_DAYS: &[u32] = &[30, 90, 365];
+const MS_PER_DAY: i64 = 86_400_000;
+
+/// Validates the user's audit retention choice (`None` = forever, or 30/90/365 days).
+pub(crate) fn validate_audit_keep_days(days: Option<u32>) -> AppResult<Option<u32>> {
+    match days {
+        None => Ok(None),
+        Some(d) if ALLOWED_AUDIT_KEEP_DAYS.contains(&d) => Ok(Some(d)),
+        Some(_) => Err(AppError::bad_request(
+            "Audit log retention must be forever, 30, 90, or 365 days.",
+        )),
+    }
+}
+
+/// Prunes audit rows older than the configured retention period, if any.
+pub(crate) async fn prune_audit_by_setting(store: &store::Store) -> AppResult<u64> {
+    let keep: Option<u32> = store.get_setting(AUDIT_KEEP_DAYS).await?.flatten();
+    let Some(days) = keep.filter(|d| ALLOWED_AUDIT_KEEP_DAYS.contains(d)) else {
+        return Ok(0);
+    };
+    let cutoff = jiff::Timestamp::now()
+        .as_millisecond()
+        .saturating_sub(i64::from(days) * MS_PER_DAY);
+    Ok(store.prune_audit_older_than(cutoff).await?)
+}
+
+/// Starts the background audit retention task: prunes at startup and once every 24 hours.
+pub fn start_audit_retention_task(store: store::Store) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = prune_audit_by_setting(&store).await {
+            tracing::warn!("audit retention prune failed: {err:?}");
+        }
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 60 * 60));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if let Err(err) = prune_audit_by_setting(&store).await {
+                tracing::warn!("daily audit retention prune failed: {err:?}");
+            }
+        }
+    });
+}
+
+/// Returns the saved audit retention limit in days (`None` means keep forever).
+#[tauri::command]
+pub async fn get_audit_keep_days(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<Option<u32>> {
+    crate::commands::only_main_window(window.label())?;
+    let keep: Option<u32> = state.store.get_setting(AUDIT_KEEP_DAYS).await?.flatten();
+    Ok(keep.filter(|d| ALLOWED_AUDIT_KEEP_DAYS.contains(d)))
+}
+
+/// Updates the audit retention limit (`None` = forever, or 30, 90, 365 days) and prunes immediately.
+#[tauri::command]
+pub async fn set_audit_keep_days(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    days: Option<u32>,
+) -> AppResult<Option<u32>> {
+    crate::commands::only_main_window(window.label())?;
+    let valid = validate_audit_keep_days(days)?;
+    state.store.set_setting(AUDIT_KEEP_DAYS, &valid).await?;
+    let _ = prune_audit_by_setting(&state.store).await?;
+    Ok(valid)
+}
+
+/// Permanently erases all rows from the audit log at the user's explicit request (0.7.0 E2.6).
+#[tauri::command]
+pub async fn erase_audit_history(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<u64> {
+    crate::commands::only_main_window(window.label())?;
+    Ok(state.store.erase_audit_history().await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

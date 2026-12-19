@@ -25,6 +25,7 @@ mod http;
 // WP9b).
 pub mod managed;
 pub mod names;
+pub mod oauth;
 pub mod prompts;
 mod result;
 pub mod schema;

@@ -1,8 +1,11 @@
 // [0.6.0 B15] Single list of Settings pages, their groups, display order, and search keywords.
 import {
+  DISK_WORDS,
   LIBRARY_WORDS,
   NETWORK_CONTACTS,
+  QUICK_ASK,
   SAVED_PROMPT_WORDS,
+  SCHEDULES,
   SETTINGS_NAV_WORDS,
   STUDIO_NAV,
   VOICE_NAV,
@@ -13,11 +16,14 @@ export type SettingsGroup = "basics" | "models" | "agent" | "advanced";
 export type SettingsSection =
   | "general"
   | "prompts"
+  | "schedules"
+  | "quickAsk"
   | "runtime"
   | "endpoints"
   | "huggingface"
   | "studio"
   | "voice"
+  | "disk"
   | "permissions"
   | "browser"
   | "computer"
@@ -84,6 +90,18 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
     keywords: ["saved prompts", "prompts", "templates", "blanks", "persona", "slash", "starters"],
   },
   {
+    value: "schedules",
+    label: SCHEDULES.title,
+    group: "basics",
+    keywords: ["schedule", "scheduled", "repeat", "daily", "weekly", "weekdays", "automation", "tasks"],
+  },
+  {
+    value: "quickAsk",
+    label: QUICK_ASK.title,
+    group: "basics",
+    keywords: ["quick ask", "floating", "shortcut", "global shortcut", "clipboard", "popup"],
+  },
+  {
     value: "runtime",
     label: "Local models",
     group: "models",
@@ -125,6 +143,12 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
     label: VOICE_NAV.name,
     group: "models",
     keywords: ["microphone", "mic", "talk", "dictate", "speech", "read aloud", "voices", "pause"],
+  },
+  {
+    value: "disk",
+    label: DISK_WORDS.title,
+    group: "models",
+    keywords: ["disk", "space", "storage", "size", "remove", "delete", "folder", "free"],
   },
   {
     value: "permissions",

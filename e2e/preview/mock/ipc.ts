@@ -2134,6 +2134,53 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return null;
     case "disk_usage":
       return { modelsDir: "/home/me/models", totalBytes: 12_327_783_488 };
+    case "disk_overview":
+      return {
+        modelsDir: "/home/me/models",
+        freeBytes: 84_000_000_000,
+        totalBytes: 12_327_783_488,
+        otherBytes: 150_000_000,
+        groups: [
+          {
+            kind: "chat",
+            bytes: 4_800_000_000,
+            items: [
+              {
+                id: "1",
+                name: "Qwen/Qwen3-8B · Q4_K_M.gguf",
+                sizeBytes: 4_800_000_000,
+                shared: false,
+                outside: false,
+                lastUsedAt: Date.now(),
+                lastUseRecorded: true,
+                inUse: true,
+                lora: false,
+                upscaler: false,
+              },
+            ],
+          },
+          {
+            kind: "pictures",
+            bytes: 6_200_000_000,
+            items: [
+              {
+                id: "flux-schnell",
+                name: "FLUX.1 schnell",
+                sizeBytes: 6_200_000_000,
+                shared: true,
+                outside: false,
+                lastUsedAt: Date.now() - 86_400_000,
+                lastUseRecorded: true,
+                inUse: false,
+                lora: false,
+                upscaler: false,
+              },
+            ],
+          },
+          { kind: "voice", bytes: 900_000_000, items: [] },
+          { kind: "speech", bytes: 277_783_488, items: [] },
+        ],
+      };
     case "set_setting":
       return null;
     case "get_setting":
@@ -2487,6 +2534,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return [];
     case "list_audit":
       return [];
+    case "get_audit_keep_days":
+      return null;
+    case "set_audit_keep_days":
+      return a.days ?? null;
+    case "erase_audit_history":
+      return 0;
     case "get_chat_approval_mode":
       return state.approval[Number(a.chatId)] ?? approval;
     case "set_chat_approval_mode":
@@ -3054,6 +3107,52 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         },
       };
     }
+    // [0.7.0 C10/C14/C15] Compare answers, schedules, Quick ask preview mocks.
+    case "answer_with":
+    case "compare_differences":
+    case "quickask_open":
+      return null;
+    case "schedules_list":
+    case "schedule_runs":
+      return [];
+    case "schedule_save":
+      return {
+        id: 1,
+        name: String(a.input?.name ?? "Task"),
+        sourceChatId: a.input?.sourceChatId ?? null,
+        prompt: String(a.input?.prompt ?? ""),
+        modelRef: "local:preview",
+        workingFolder: null,
+        rule: a.input?.rule ?? { kind: "daily", weekday: null, hour: 9, minute: 0 },
+        paused: false,
+        lastRunAt: null,
+        createdAt: Date.now(),
+        lastRun: null,
+        missedRun: null,
+      };
+    case "schedule_delete":
+      return true;
+    case "schedule_set_paused":
+      return null;
+    case "schedule_run_now":
+      return { chatId: 1 };
+    case "quickask_settings":
+      return { shortcut: null, includeCopied: false };
+    case "set_quickask_hotkey":
+      return { shortcut: (a.combo as string | null) ?? null, includeCopied: false };
+    case "set_quickask_include_copied":
+      return { shortcut: null, includeCopied: Boolean(a.on) };
+    case "chat_memory_status":
+      return { enabled: false, usedBytes: 0, snapshotCount: 0, maxBytes: 4 * 1024 * 1024 * 1024 };
+    case "set_chat_memory_enabled":
+      return { enabled: Boolean(a.enabled), usedBytes: 0, snapshotCount: 0, maxBytes: 4 * 1024 * 1024 * 1024 };
+    case "clear_chat_memory":
+      return { enabled: false, usedBytes: 0, snapshotCount: 0, maxBytes: 4 * 1024 * 1024 * 1024 };
+    case "mcp_sign_in":
+      return "auth.example.com";
+    case "mcp_cancel_sign_in":
+    case "mcp_sign_out":
+      return null;
     case "plugin:event|listen":
     case "plugin:event|unlisten":
     case "plugin:event|emit":

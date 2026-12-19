@@ -399,6 +399,11 @@ pub struct LaunchConfig {
     /// Which server role to run (0.6.5 C1.4). Defaults to [`ServerRole::Chat`].
     #[serde(default)]
     pub role: ServerRole,
+    /// Optional folder for saving/restoring chat KV cache snapshots (`--slot-save-path <dir>`
+    /// and `--cache-reuse 256`, 0.7.0 D3.4). Only emitted when `role == ServerRole::Chat`;
+    /// `--no-slots` stays enabled.
+    #[serde(default)]
+    pub slot_save_path: Option<PathBuf>,
 }
 
 fn default_alias() -> String {
@@ -434,6 +439,7 @@ impl Default for LaunchConfig {
             speculation: Speculation::None,
             chat_template: None,
             role: ServerRole::Chat,
+            slot_save_path: None,
         }
     }
 }
@@ -496,6 +502,7 @@ impl std::fmt::Debug for LaunchConfig {
             .field("speculation", &self.speculation)
             .field("chat_template", &self.chat_template)
             .field("role", &self.role)
+            .field("slot_save_path", &self.slot_save_path)
             .finish()
     }
 }
@@ -584,6 +591,8 @@ pub const LLAMA_FLAGS: &[&str] = &[
     "--reranking",
     "--batch-size",
     "--ubatch-size",
+    "--slot-save-path",
+    "--cache-reuse",
 ];
 
 /// The exact argument list for `cfg`:
@@ -717,6 +726,14 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
     if let Some(budget) = cfg.reasoning_budget {
         args.push("--reasoning-budget".to_owned());
         args.push(budget.to_string());
+    }
+    if cfg.role == ServerRole::Chat
+        && let Some(dir) = &cfg.slot_save_path
+    {
+        args.push("--slot-save-path".to_owned());
+        args.push(dir.to_string_lossy().into_owned());
+        args.push("--cache-reuse".to_owned());
+        args.push("256".to_owned());
     }
     args.extend(cfg.speculation.args());
     args
@@ -1505,6 +1522,10 @@ mod tests {
         ] {
             configs.push(LaunchConfig { role, ..config() });
         }
+        configs.push(LaunchConfig {
+            slot_save_path: Some(PathBuf::from("/tmp/slots")),
+            ..config()
+        });
         configs
     }
 
@@ -2616,5 +2637,28 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--embedding"));
         assert!(args.windows(2).any(|w| w == ["--batch-size", "2048"]));
         assert!(args.windows(2).any(|w| w == ["--ubatch-size", "2048"]));
+    }
+
+    #[test]
+    fn slot_save_path_emits_cache_reuse_and_keeps_no_slots() {
+        let mut cfg = config();
+        let plain = build_args(&cfg);
+        assert!(!plain.iter().any(|a| a == "--slot-save-path"));
+        assert!(!plain.iter().any(|a| a == "--cache-reuse"));
+
+        cfg.slot_save_path = Some(PathBuf::from("/tmp/chat-memory"));
+        let args = build_args(&cfg);
+        assert!(args.iter().any(|a| a == "--no-slots"));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--slot-save-path", "/tmp/chat-memory"])
+        );
+        assert!(args.windows(2).any(|w| w == ["--cache-reuse", "256"]));
+
+        // Non-chat server roles never emit slot-save-path.
+        cfg.role = ServerRole::Embed { pooling: None };
+        let emb = build_args(&cfg);
+        assert!(!emb.iter().any(|a| a == "--slot-save-path"));
+        assert!(!emb.iter().any(|a| a == "--cache-reuse"));
     }
 }

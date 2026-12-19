@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
-import { STUDIO_ACTIONS, STUDIO_DELETE, STUDIO_SETTINGS, STUDIO_TOPBAR } from "../../lib/words";
+import { DISK_WORDS, STUDIO_ACTIONS, STUDIO_DELETE, STUDIO_SETTINGS, STUDIO_TOPBAR } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
@@ -124,11 +124,18 @@ function OnThisComputer(props: { local: LocalModels | null; prefs: StudioPrefs |
           <EngineLine engine={local.engine} hasModel={local.installed.length > 0} removable />
         </>
       )}
-      <p>
+      <div className="flex flex-wrap items-center gap-3">
         <button type="button" className="text-fg-muted underline hover:text-fg" onClick={() => setNotice(true)}>
           {STUDIO_SETTINGS.whatLocalMeans}
         </button>
-      </p>
+        <button
+          type="button"
+          className="text-fg-muted underline hover:text-fg"
+          onClick={() => window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "disk" }))}
+        >
+          {DISK_WORDS.seeAll}
+        </button>
+      </div>
       {/* Read only: it is accepted before the first local download. */}
       <LocalNotice open={notice} readOnly onAccepted={() => setNotice(false)} onClose={() => setNotice(false)} />
       {prefs && (
