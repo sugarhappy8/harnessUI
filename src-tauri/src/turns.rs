@@ -583,6 +583,7 @@ impl PolicyGate for AppPolicy {
             // same chat) is in the same mode.
             allow_all: mode == crate::approvals::ApprovalMode::AllowAll,
             full_access: mode == crate::approvals::ApprovalMode::FullAccess,
+            scheduled: false,
         };
         let grants = self.grants.of_chat(self.chat_id);
         policy::evaluate(action, &turn, &grants)
@@ -1156,6 +1157,11 @@ fn decision_name(d: &CallDecision) -> (&'static str, store::AuditDecision, Optio
             store::AuditDecision::AllowedByMode,
             Some(crate::approvals::FULL_ACCESS_NOTE.to_string()),
         ),
+        CallDecision::AllowedBySchedule => (
+            "allowed by a scheduled task",
+            store::AuditDecision::AllowedWithoutPrompt,
+            Some(crate::approvals::SCHEDULE_NOTE.to_string()),
+        ),
         CallDecision::Denied { note } => ("denied", store::AuditDecision::Denied, note.clone()),
         CallDecision::Cancelled => ("cancelled", store::AuditDecision::Cancelled, None),
         CallDecision::Refused { reason } => (
@@ -1222,6 +1228,7 @@ pub(crate) fn audit_entry(
             CallDecision::AllowedByGrant
             | CallDecision::AllowedByMode
             | CallDecision::AllowedByFullAccess
+            | CallDecision::AllowedBySchedule
             | CallDecision::Refused { .. }
             | CallDecision::NotEvaluated => "policy".into(),
             CallDecision::Cancelled => "stop".into(),

@@ -452,6 +452,7 @@ mod tests {
                 untrusted_in_turn: untrusted,
                 allow_all,
                 full_access: false,
+                scheduled: false,
             };
             assert_eq!(
                 policy::evaluate(&action, &turn, &grants),

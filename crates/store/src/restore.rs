@@ -84,10 +84,15 @@ const CLASSIFIED_TABLES: &[&str] = &[
     "projects",
     "libraries",
     "library_folders",
+    "schedule_runs",
+    "voice_books",
+    "voice_book_chapters",
+    "voice_book_parts",
     // Rebuilt locally (cleared on restore; re-indexed from folders):
     "library_docs",
     "library_chunks",
     "library_chunks_fts",
+    "audit_erase_ticket",
     // Reconciled between backup and this computer:
     "creation_runs",
     "pinned_instructions",
@@ -96,11 +101,13 @@ const CLASSIFIED_TABLES: &[&str] = &[
     "mcp_tool_prefs",
     "approved_folders",
     "settings",
+    "schedules",
     // Kept from this computer:
     "models",
     "downloads",
     "gen_models",
     "gen_loras",
+    "gen_upscalers",
     "license_acceptances",
     "voice_models",
     "skills",
@@ -163,9 +170,12 @@ pub fn reconcile(
         let tx = conn.transaction()?;
         let mut report = ReconcileReport::default();
 
-        // 1. Library index rows are rebuilt locally from library_folders.
+        // 1. Library index rows are rebuilt locally from library_folders; erase tickets never
+        //    persist across a restore; restored schedules start paused until re-enabled.
         tx.execute("DELETE FROM main.library_chunks", [])?;
         tx.execute("DELETE FROM main.library_docs", [])?;
+        tx.execute("DELETE FROM main.audit_erase_ticket", [])?;
+        tx.execute("UPDATE main.schedules SET paused = 1", [])?;
 
         // 2. Keep this computer's local-only tables.
         for table in [
@@ -173,6 +183,7 @@ pub fn reconcile(
             "downloads",
             "gen_models",
             "gen_loras",
+            "gen_upscalers",
             "license_acceptances",
             "skills",
         ] {
@@ -184,8 +195,8 @@ pub fn reconcile(
         }
 
         // 3. voice_models: delete backup rows absent on this computer (voice_clips.model_id
-        //    becomes NULL via ON DELETE SET NULL), then upsert this computer's rows via
-        //    ON CONFLICT DO UPDATE (never INSERT OR REPLACE) so matching clips keep their model_id.
+        //    and voice_books.model_id become NULL via ON DELETE SET NULL), then upsert this
+        //    computer's rows via ON CONFLICT DO UPDATE (never INSERT OR REPLACE).
         tx.execute(
             "DELETE FROM main.voice_models WHERE id NOT IN (SELECT id FROM cur.voice_models)",
             [],

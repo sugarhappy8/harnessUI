@@ -852,6 +852,27 @@ impl Store {
         .await
     }
 
+    /// Most recent `created_at` (Unix ms) per local Studio `gen_model_id` (0.7.0 B19).
+    pub async fn gen_model_last_used(
+        &self,
+    ) -> Result<std::collections::HashMap<String, i64>, StoreError> {
+        self.call(|c| {
+            let mut stmt = c.prepare(
+                "SELECT gen_model_id, MAX(created_at) FROM creation_runs \
+                 WHERE gen_model_id IS NOT NULL AND gen_model_id != '' GROUP BY gen_model_id",
+            )?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+            let mut out = std::collections::HashMap::new();
+            for row in rows {
+                let (id, ts) = row?;
+                out.insert(id, ts);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Records a file run `out.run_id` made. A run that does not exist, or a spending stub,
     /// is [`StoreError::InvalidInput`]; an id that is taken is [`StoreError::Conflict`].
     pub async fn insert_creation_output(&self, out: NewCreationOutput) -> Result<(), StoreError> {

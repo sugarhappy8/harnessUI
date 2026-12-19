@@ -192,6 +192,7 @@ fn turn_in(
         recovered_from_text: recovered,
         allow_all,
         full_access,
+        scheduled: false,
     }
 }
 
@@ -1382,6 +1383,7 @@ async fn it_always_asks_in_ask_first_and_allow_all_and_after_a_grant() {
                         recovered_from_text: recovered,
                         allow_all,
                         full_access: false,
+                        scheduled: false,
                     };
                     for grants in [&BTreeSet::new(), &granted] {
                         assert!(

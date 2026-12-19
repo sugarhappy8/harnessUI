@@ -581,6 +581,56 @@ impl Store {
         let rows = self.list_audit(query).await?;
         audit_rows_to_csv(&rows)
     }
+
+    /// Removes audit rows strictly older than `cutoff_ms` using the one-row erase ticket
+    /// (0.7.0 E2.6). Rows referenced as `parent_audit_id` by newer rows are kept until their
+    /// children also age out. Returns the number of deleted rows.
+    pub async fn prune_audit_older_than(&self, cutoff_ms: i64) -> Result<u64, StoreError> {
+        self.call(move |c| prune_audit_older_than(c, cutoff_ms)).await
+    }
+
+    /// Permanently erases all audit rows at the user's explicit request using the one-row
+    /// erase ticket (0.7.0 E2.6). Returns the number of deleted rows.
+    pub async fn erase_audit_history(&self) -> Result<u64, StoreError> {
+        self.call(erase_audit_history).await
+    }
+}
+
+fn prune_audit_older_than(conn: &mut Connection, cutoff_ms: i64) -> Result<u64, StoreError> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT OR REPLACE INTO audit_erase_ticket (id, allowed_before) VALUES (1, ?1)",
+        [cutoff_ms],
+    )?;
+    // Delete child rows first so self-referencing parent_audit_id FKs stay valid.
+    let children = tx.execute(
+        "DELETE FROM audit_log WHERE ts < ?1 AND parent_audit_id IS NOT NULL",
+        [cutoff_ms],
+    )?;
+    let parents = tx.execute(
+        "DELETE FROM audit_log WHERE ts < ?1 \
+         AND id NOT IN (SELECT parent_audit_id FROM audit_log WHERE parent_audit_id IS NOT NULL)",
+        [cutoff_ms],
+    )?;
+    tx.execute("DELETE FROM audit_erase_ticket", [])?;
+    tx.commit()?;
+    Ok((children + parents) as u64)
+}
+
+fn erase_audit_history(conn: &mut Connection) -> Result<u64, StoreError> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT OR REPLACE INTO audit_erase_ticket (id, allowed_before) VALUES (1, NULL)",
+        [],
+    )?;
+    let children = tx.execute(
+        "DELETE FROM audit_log WHERE parent_audit_id IS NOT NULL",
+        [],
+    )?;
+    let parents = tx.execute("DELETE FROM audit_log", [])?;
+    tx.execute("DELETE FROM audit_erase_ticket", [])?;
+    tx.commit()?;
+    Ok((children + parents) as u64)
 }
 
 #[cfg(test)]
@@ -1060,5 +1110,45 @@ mod tests {
         let s = row.arguments["content"].as_str().expect("string");
         assert!(s.contains("more characters"), "{s}");
         assert!(s.chars().count() < 600);
+    }
+
+    #[tokio::test]
+    async fn prune_and_erase_use_ticket_and_keep_direct_deletes_blocked() {
+        let store = open_with_chat().await;
+        let mut old = entry("read_file", AuditDecision::AllowOnce);
+        old.ts = Some(1_000);
+        let old_id = store.append_audit(old).await.expect("old");
+
+        let mut old_parent = entry("browser_click", AuditDecision::AllowOnce);
+        old_parent.ts = Some(1_500);
+        let old_parent_id = store.append_audit(old_parent).await.expect("old parent");
+
+        let mut recent_child = entry("navigation", AuditDecision::RefusedByPolicy);
+        recent_child.ts = Some(5_000);
+        recent_child.parent_audit_id = Some(old_parent_id);
+        let recent_child_id = store.append_audit(recent_child).await.expect("child");
+
+        let mut recent = entry("write_file", AuditDecision::Denied);
+        recent.ts = Some(6_000);
+        let recent_id = store.append_audit(recent).await.expect("recent");
+
+        let pruned = store.prune_audit_older_than(2_000).await.expect("prune");
+        assert_eq!(pruned, 1, "only unreferenced old row should be pruned");
+        assert!(store.get_audit(old_id).await.expect("get").is_none());
+        assert!(store.get_audit(old_parent_id).await.expect("get").is_some());
+        assert!(store.get_audit(recent_child_id).await.expect("get").is_some());
+        assert!(store.get_audit(recent_id).await.expect("get").is_some());
+
+        // Direct delete must still fail after pruning cleared the ticket.
+        let blocked = store
+            .call(move |c| Ok(c.execute("DELETE FROM audit_log WHERE id = ?1", [recent_id]).is_err()))
+            .await
+            .expect("raw sql");
+        assert!(blocked, "direct delete must still be rejected by trigger");
+
+        let erased = store.erase_audit_history().await.expect("erase");
+        assert_eq!(erased, 3);
+        let rows = store.list_audit(AuditQuery::default()).await.expect("list");
+        assert!(rows.is_empty());
     }
 }

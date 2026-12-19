@@ -17,6 +17,7 @@
 mod actor;
 mod artifacts;
 mod audit;
+mod books;
 mod chats;
 mod config;
 pub mod copy;
@@ -24,6 +25,7 @@ mod creations;
 mod error;
 mod gen_loras;
 mod gen_models;
+mod gen_upscalers;
 mod ids;
 mod library;
 mod models;
@@ -32,6 +34,7 @@ mod pinned;
 mod projects;
 pub mod restore;
 pub mod restore_check;
+mod schedules;
 mod schema;
 pub mod secrets;
 mod sources;
@@ -50,6 +53,10 @@ pub use audit::{
     KEEP_FINGERPRINT, MAX_AUDIT_ARGS_BYTES, MAX_AUDIT_STRING_CHARS, audit_rows_to_csv,
     audit_rows_to_jsonl,
 };
+pub use books::{
+    BookState, ChapterState, PartState, PronunciationRule, VoiceBookChapterRow, VoiceBookFull,
+    VoiceBookPartRow, VoiceBookRow,
+};
 pub use chats::{
     Chat, ChatPatch, ChatSummary, ListChats, Message, MessagePatch, MessageStatus, MessagesAfter,
     NewChat, NewMessage, Role,
@@ -66,6 +73,7 @@ pub use creations::{
 pub use error::{ParseEnumError, StoreError};
 pub use gen_loras::{GenLora, LoraFileFormat, LoraSource, NewGenLora};
 pub use gen_models::{GenModel, GenSource, LicenseAcceptance, NewGenModel};
+pub use gen_upscalers::{GenUpscaler, NewGenUpscaler, UpscalerSource};
 pub use ids::{
     AttachmentId, AuditId, ChatId, DownloadId, FolderId, McpServerId, MessageId, ModelId,
     ProjectId, ProviderId, SkillId, SummaryId, ToolCallId, double_option,
@@ -84,6 +92,11 @@ pub use outputs::{
 };
 pub use pinned::{MAX_PIN_CHARS, MAX_PINS_PER_CHAT, Pin, PinScope, clean_pin_text};
 pub use projects::{MAX_PROJECT_NAME_CHARS, MAX_PROJECTS, Project, ProjectPatch};
+pub use schedules::{
+    MAX_RUNS_PER_SCHEDULE, MAX_SCHEDULE_NAME_CHARS, MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES,
+    NewSchedule, RecordRunOutcome, Schedule, SchedulePatch, ScheduleRule, ScheduleRuleKind,
+    ScheduleRun, ScheduleRunKind, ScheduleRunState, parse_hm, validate_schedule,
+};
 pub use schema::{MIGRATIONS, MigrationError};
 pub use secrets::{
     ChunkedSecretStore, KeychainSecretStore, MemorySecretStore, SecretError, SecretRef,

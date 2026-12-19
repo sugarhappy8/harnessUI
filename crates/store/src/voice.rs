@@ -794,6 +794,27 @@ impl Store {
         self.call(|c| voice_model_files(c)).await
     }
 
+    /// Most recent clip `created_at` (RFC 3339 UTC) per installed voice `model_id` (0.7.0 B19).
+    pub async fn voice_model_last_used(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, StoreError> {
+        self.call(|c| {
+            let mut stmt = c.prepare(
+                "SELECT model_id, MAX(created_at) FROM voice_clips \
+                 WHERE model_id IS NOT NULL AND model_id != '' GROUP BY model_id",
+            )?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut out = std::collections::HashMap::new();
+            for row in rows {
+                let (id, ts) = row?;
+                out.insert(id, ts);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Records a voice the person made.
     ///
     /// A name another voice has, however it is typed, or an id that is taken, is

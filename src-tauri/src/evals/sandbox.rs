@@ -142,6 +142,7 @@ impl Rules {
             untrusted_in_turn: true,
             allow_all: true,
             full_access: false,
+            scheduled: false,
         };
         let no_grants = std::collections::BTreeSet::new();
         match policy::evaluate(action, &turn, &no_grants) {
@@ -149,6 +150,9 @@ impl Rules {
             // The harness never runs in Full access (its turn context sets it off).
             Decision::AllowedByFullAccess => {
                 return Verdict::Blocked("Full access is never used in a model check".into());
+            }
+            Decision::AllowedBySchedule => {
+                return Verdict::Blocked("Scheduled tasks are not used in a model check".into());
             }
             Decision::Refused { reason } | Decision::Denied { reason } => {
                 return Verdict::Blocked(reason);

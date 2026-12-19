@@ -865,6 +865,119 @@ const PROJECTS_LIBRARY: &str = r#"
 ALTER TABLE projects ADD COLUMN library_id INTEGER REFERENCES libraries(id) ON DELETE SET NULL;
 "#;
 
+/// 0.7.0 (E2.6): one-row erase ticket allowing explicit retention pruning or user-confirmed
+/// audit history erasure while keeping ordinary deletes strictly blocked.
+const AUDIT_ERASE_TICKET: &str = r#"
+CREATE TABLE audit_erase_ticket (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    allowed_before INTEGER
+);
+
+DROP TRIGGER audit_log_no_delete;
+CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+WHEN NOT EXISTS (
+    SELECT 1 FROM audit_erase_ticket
+    WHERE id = 1 AND (allowed_before IS NULL OR OLD.ts < allowed_before)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+"#;
+
+/// 0.7.0 (C14): repeating scheduled prompts and their run history.
+const SCHEDULES: &str = r#"
+CREATE TABLE schedules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+    source_chat_id  INTEGER REFERENCES chats(id) ON DELETE SET NULL,
+    prompt          TEXT    NOT NULL CHECK (length(prompt) BETWEEN 1 AND 20000),
+    model_ref       TEXT    NOT NULL,
+    tool_prefs      TEXT    NOT NULL DEFAULT '{}' CHECK (json_valid(tool_prefs)),
+    working_folder  TEXT,
+    system_prompt   TEXT,
+    rule            TEXT    NOT NULL CHECK (json_valid(rule)),
+    paused          INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    last_run_at     TEXT,
+    created_at      INTEGER NOT NULL
+);
+CREATE TABLE schedule_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id     INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+    kind            TEXT    NOT NULL DEFAULT 'scheduled' CHECK (kind IN ('scheduled', 'manual')),
+    due_at          TEXT    NOT NULL,
+    chat_id         INTEGER REFERENCES chats(id) ON DELETE SET NULL,
+    state           TEXT    NOT NULL CHECK (state IN ('started', 'done', 'missed', 'skipped')),
+    reason          TEXT,
+    unloaded_other  INTEGER NOT NULL DEFAULT 0 CHECK (unloaded_other IN (0, 1)),
+    created_at      INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX schedule_runs_once ON schedule_runs(schedule_id, due_at) WHERE kind = 'scheduled';
+CREATE INDEX schedule_runs_by_schedule ON schedule_runs(schedule_id, id DESC);
+"#;
+
+/// 0.7.0 (C9.4): installed ESRGAN picture upscaler weights for Studio's Make bigger action.
+const GEN_UPSCALERS: &str = r#"
+CREATE TABLE gen_upscalers (
+    id          TEXT    PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    file        TEXT    NOT NULL,
+    scale       INTEGER NOT NULL CHECK (scale IN (2, 4)),
+    repo        TEXT,
+    revision    TEXT,
+    path        TEXT,
+    size_bytes  INTEGER NOT NULL CHECK (size_bytes >= 0),
+    sha256      TEXT    NOT NULL,
+    source      TEXT    NOT NULL CHECK (source IN ('search', 'import')),
+    added_at    INTEGER NOT NULL
+);
+"#;
+
+/// 0.7.0 (C21.3): long documents read aloud (audiobooks), chapters, and resumable parts.
+const VOICE_BOOKS: &str = r#"
+CREATE TABLE voice_books (
+    id                  TEXT    NOT NULL PRIMARY KEY,
+    title               TEXT    NOT NULL,
+    source_name         TEXT    NOT NULL,
+    model_id            TEXT    REFERENCES voice_models(id) ON DELETE SET NULL,
+    model_name          TEXT    NOT NULL,
+    voice_label         TEXT    NOT NULL,
+    voice_ids_json      TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(voice_ids_json)),
+    pronunciations_json TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(pronunciations_json)),
+    state               TEXT    NOT NULL CHECK (state IN ('draft', 'working', 'paused', 'done', 'stopped', 'failed')),
+    rate                INTEGER NOT NULL DEFAULT 0 CHECK (rate >= 0),
+    error_json          TEXT    CHECK (error_json IS NULL OR json_valid(error_json)),
+    created_at          TEXT    NOT NULL,
+    updated_at          TEXT    NOT NULL
+);
+CREATE INDEX voice_books_created ON voice_books(created_at DESC, id DESC);
+
+CREATE TABLE voice_book_chapters (
+    id          TEXT    NOT NULL PRIMARY KEY,
+    book_id     TEXT    NOT NULL REFERENCES voice_books(id) ON DELETE CASCADE,
+    idx         INTEGER NOT NULL CHECK (idx >= 0),
+    title       TEXT    NOT NULL,
+    text        TEXT    NOT NULL,
+    skipped     INTEGER NOT NULL DEFAULT 0 CHECK (skipped IN (0, 1)),
+    state       TEXT    NOT NULL CHECK (state IN ('pending', 'working', 'done', 'failed')),
+    file        TEXT,
+    seconds     REAL    NOT NULL DEFAULT 0 CHECK (seconds >= 0),
+    UNIQUE (book_id, idx)
+);
+CREATE INDEX voice_book_chapters_book ON voice_book_chapters(book_id, idx);
+
+CREATE TABLE voice_book_parts (
+    id          TEXT    NOT NULL PRIMARY KEY,
+    chapter_id  TEXT    NOT NULL REFERENCES voice_book_chapters(id) ON DELETE CASCADE,
+    idx         INTEGER NOT NULL CHECK (idx >= 0),
+    text        TEXT    NOT NULL,
+    state       TEXT    NOT NULL CHECK (state IN ('pending', 'done', 'failed')),
+    file        TEXT,
+    seconds     REAL    NOT NULL DEFAULT 0 CHECK (seconds >= 0),
+    UNIQUE (chapter_id, idx)
+);
+CREATE INDEX voice_book_parts_chapter ON voice_book_parts(chapter_id, idx);
+"#;
+
 /// One schema step: the SQL that takes `user_version` from its index to index + 1.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -896,6 +1009,12 @@ pub const MIGRATIONS: Migrations = Migrations(&[
     Migration {
         sql: PROJECTS_LIBRARY,
     },
+    Migration {
+        sql: AUDIT_ERASE_TICKET,
+    },
+    Migration { sql: SCHEDULES },
+    Migration { sql: GEN_UPSCALERS },
+    Migration { sql: VOICE_BOOKS },
 ]);
 
 /// Why bringing the schema up to date failed.

@@ -55,6 +55,10 @@ pub const FULL_ACCESS_NOTE: &str = "Full access";
 /// decision stays `allow_once`, its risk is `internetallowed`, and this note says so.
 pub const INTERNET_NOTE: &str = "Internet allowed for this command";
 
+/// [0.7.0 C14] The note on an audit row of a local read-only tool call auto-allowed during
+/// a scheduled turn. Stored as `allowed_without_prompt` (no audit table rebuild).
+pub const SCHEDULE_NOTE: &str = "Scheduled task";
+
 /// How a chat's tool calls are approved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -286,6 +286,8 @@ pub enum CallDecision {
     AllowedByMode,
     /// The chat is in Full access: nothing asks (0.0.5).
     AllowedByFullAccess,
+    /// A scheduled task auto-allowed a local read-only tool without prompting (0.7.0 C14).
+    AllowedBySchedule,
     /// The user denied it.
     Denied {
         /// The user's note.
