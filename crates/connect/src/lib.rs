@@ -10,6 +10,7 @@ pub mod endpoint;
 pub mod identity;
 pub mod limits;
 pub mod link;
+pub mod media;
 pub mod pairing;
 pub mod pake;
 pub mod payload;
@@ -17,6 +18,7 @@ pub mod protocol;
 pub mod qr;
 pub mod relay;
 pub mod route;
+pub mod rpc;
 pub mod sas;
 
 use std::net::SocketAddr;
@@ -34,14 +36,19 @@ use crate::code::PairCode;
 use crate::discovery::{AnnouncementRecord, Announcer, BlindedLookup, epoch_for};
 use crate::endpoint::{BindMode, EndpointBuildError, Gatekeeper, build_endpoint_with_relay};
 use crate::identity::{DeviceId, DeviceKey, PairKey};
-use crate::limits::{ALPN_LINK, ALPN_PAIR_CODE, ALPN_PAIR_QR, LinkTimes, PairLimits};
+use crate::limits::{
+    ALPN_LINK, ALPN_MEDIA, ALPN_PAIR_CODE, ALPN_PAIR_QR, ALPN_RPC, LinkTimes, MediaTimes,
+    PairLimits, RPC_HELLO_TIMEOUT_SECS,
+};
 use crate::link::{HostLinkCallbacks, HostLinkHandler, LinkError, PeerSession};
+use crate::media::{MediaCaps, MediaDoor};
 use crate::pairing::{
     Clock, HostPairDecider, OpenedPairWindow, PairOutcome, PairRefusal, PairWindowManager,
     SystemClock, guest_pair_with_code, guest_pair_with_qr_with_relay, handle_host_pair_code,
     handle_host_pair_qr,
 };
 use crate::relay::{RelayChoice, RelayStateSnapshot, classify_home_relay_status, relay_urls_match};
+use crate::rpc::RpcDoor;
 use crate::sas::CheckCode;
 
 /// Callback invoked on the host when an incoming pairing flow finishes (accepted or refused).
@@ -136,6 +143,8 @@ pub struct ConnectNode {
     clock: Arc<dyn Clock>,
     allow_loopback_announce: bool,
     relay_choice: RelayChoice,
+    media_door: MediaDoor,
+    rpc_door: RpcDoor,
 }
 
 impl std::fmt::Debug for ConnectNode {
@@ -251,6 +260,9 @@ impl ConnectNode {
         on_pair_outcome: PairOutcomeHook,
         link_times: LinkTimes,
     ) -> Self {
+        // Both doors refuse everything until the app sets a host (CN3, CN4).
+        let media_door = MediaDoor::new(None, MediaCaps::default(), MediaTimes::default());
+        let rpc_door = RpcDoor::new(Duration::from_secs(RPC_HELLO_TIMEOUT_SECS));
         let router = Router::builder(endpoint.clone())
             .accept(
                 ALPN_LINK,
@@ -278,6 +290,8 @@ impl ConnectNode {
                     gatekeeper: gatekeeper.clone(),
                 },
             )
+            .accept(ALPN_MEDIA, media_door.clone())
+            .accept(ALPN_RPC, rpc_door.clone())
             .spawn();
 
         Self {
@@ -293,6 +307,8 @@ impl ConnectNode {
             clock,
             allow_loopback_announce,
             relay_choice,
+            media_door,
+            rpc_door,
         }
     }
 
@@ -309,6 +325,19 @@ impl ConnectNode {
     #[must_use]
     pub fn gatekeeper(&self) -> &Gatekeeper {
         &self.gatekeeper
+    }
+
+    /// The Studio/Voice door (`harnessui/media/1`); the app serves it with
+    /// [`MediaDoor::set_host`].
+    #[must_use]
+    pub fn media_door(&self) -> &MediaDoor {
+        &self.media_door
+    }
+
+    /// The pooled-memory door (`harnessui/rpc/1`); the app serves it with [`RpcDoor::set_host`].
+    #[must_use]
+    pub fn rpc_door(&self) -> &RpcDoor {
+        &self.rpc_door
     }
 
     #[must_use]
@@ -521,6 +550,34 @@ impl ConnectNode {
             addrs,
             use_relay,
             app_version,
+            dial_timeout,
+        )
+        .await
+    }
+
+    /// Dials paired host `host_id` on `alpn` (the media door), with the same relay rule as
+    /// [`Self::connect_peer_with_relay`]: our own relay only, never one the user did not choose.
+    pub async fn dial_peer_alpn(
+        &self,
+        host_id: DeviceId,
+        addrs: &[SocketAddr],
+        peer_relay: Option<&str>,
+        alpn: &[u8],
+        dial_timeout: Duration,
+    ) -> Result<Connection, LinkError> {
+        self.remember_peer_addrs(host_id, addrs);
+        let our_relay = self.relay_choice.relay_url();
+        let use_relay = match (our_relay.as_ref(), peer_relay) {
+            (Some(ours), None) => Some(ours),
+            (Some(ours), Some(theirs)) if relay_urls_match(ours.as_str(), theirs) => Some(ours),
+            _ => None,
+        };
+        link::dial(
+            &self.endpoint,
+            host_id,
+            addrs,
+            use_relay,
+            alpn,
             dial_timeout,
         )
         .await

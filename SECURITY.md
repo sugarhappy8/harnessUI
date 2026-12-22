@@ -872,8 +872,8 @@ words go into the box for you to check; nothing is sent by itself. Recordings ar
   microphone, without asking, to a program whose signature does not declare it. The app's
   signature declares one entitlement, the microphone (`com.apple.security.device.audio-input`),
   and nothing else; 0.4.1 declared none, and the owner found that macOS never asked. The build
-  signs the three engines beside the app (llama-server, llama-fit-params and sd-cli) the same
-  way, though none of them uses the microphone, and macOS checks a program the app starts
+  signs the four engines beside the app (llama-server, llama-fit-params, sd-cli and
+  ggml-rpc-server) the same way, though none of them uses the microphone, and macOS checks a program the app starts
   against the app's own microphone switch: once you allow harnessUI, an engine taken over by a
   malicious model file could listen without macOS asking. While the Mac app is ad-hoc signed,
   macOS may ask again after each update.
@@ -1092,3 +1092,24 @@ along with a SHA-256 manifest, and never read or export keychain secrets or libr
 Restoring validates archive paths (refusing traversal, absolute paths and symlinks), verifies
 SHA-256 digests and schema compatibility before writing, and replaces live data only after you
 inspect the archive summary and confirm.
+
+## Media and pooled memory across my computers (0.7.0)
+
+*Settings → My computers* extends the paired, end-to-end encrypted QUIC connection with two
+explicit, off-by-default protocols:
+
+- **Read aloud on a paired computer (`harnessui/media/1`, CN3).** Requires sharing switched on and
+  *Can use this computer* enabled for the asking peer. The host's `engines` answer shares only
+  installed voice model names, ids, and built-in voice names (never file paths). Voices made from
+  recordings stay on the computer that created them, and speech-to-text (`transcribe`) and Studio
+  jobs (`studio`) are refused with `notOffered`. Every job enforces stream count, timeout, and byte
+  caps, and writes one `my-computers` audit row containing sizes, seconds, and outcome only.
+- **Pooled graphics memory (`harnessui/rpc/1`, CN4).** Runs on the **same home network only**
+  (`Route::Lan`)—never through a relay—and requires both computers to share the exact pinned
+  `llama.cpp` engine build tag. Lending requires sharing on, *Can use this computer* on, *Let
+  `<name>` use this computer's memory* on, and no model loaded on the helper. The helper spawns the
+  bundled `ggml-rpc-server` strictly on `127.0.0.1` with a scrubbed environment (`LLAMA_CACHE`
+  confined to the app's own data folder, capped at 16 GiB, trimmed/cleared without following
+  symlinks), never exposed directly to the LAN. Audit rows (`lend-memory`) record bytes and seconds
+  only.
+

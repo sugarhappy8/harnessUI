@@ -209,18 +209,18 @@ fn get_book_full(conn: &Connection, id: &str) -> Result<Option<VoiceBookFull>, S
     let Some(book) = conn.query_row(&sql, [id], book_from_row).optional()? else {
         return Ok(None);
     };
-    let csql = format!("SELECT {CHAPTER_COLS} FROM voice_book_chapters WHERE book_id = ?1 ORDER BY idx ASC");
+    let csql = format!(
+        "SELECT {CHAPTER_COLS} FROM voice_book_chapters WHERE book_id = ?1 ORDER BY idx ASC"
+    );
     let mut cstmt = conn.prepare(&csql)?;
     let chapters: Vec<VoiceBookChapterRow> = cstmt
         .query_map([id], chapter_from_row)?
         .collect::<Result<_, _>>()?;
-    let psql = format!(
-        "SELECT p.id, p.chapter_id, p.idx, p.text, p.state, p.file, p.seconds \
+    let psql = "SELECT p.id, p.chapter_id, p.idx, p.text, p.state, p.file, p.seconds \
          FROM voice_book_parts p \
          JOIN voice_book_chapters c ON c.id = p.chapter_id \
-         WHERE c.book_id = ?1 ORDER BY c.idx ASC, p.idx ASC"
-    );
-    let mut pstmt = conn.prepare(&psql)?;
+         WHERE c.book_id = ?1 ORDER BY c.idx ASC, p.idx ASC";
+    let mut pstmt = conn.prepare(psql)?;
     let parts: Vec<VoiceBookPartRow> = pstmt
         .query_map([id], part_from_row)?
         .collect::<Result<_, _>>()?;
@@ -385,6 +385,41 @@ impl Store {
         .await
     }
 
+    /// Updates a book's editable title, model, and voice selection.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_voice_book_config(
+        &self,
+        id: String,
+        title: String,
+        model_id: Option<String>,
+        model_name: String,
+        voice_label: String,
+        voice_ids_json: String,
+        updated_at: String,
+    ) -> Result<(), StoreError> {
+        self.call(move |c| {
+            let n = c.execute(
+                "UPDATE voice_books SET title = ?1, model_id = ?2, model_name = ?3, \
+                 voice_label = ?4, voice_ids_json = ?5, updated_at = ?6 WHERE id = ?7",
+                params![
+                    title,
+                    model_id,
+                    model_name,
+                    voice_label,
+                    voice_ids_json,
+                    updated_at,
+                    id
+                ],
+            )?;
+            if n == 0 {
+                Err(StoreError::not_found_key("voice book", &id))
+            } else {
+                Ok(())
+            }
+        })
+        .await
+    }
+
     /// Updates a chapter's title, body text, and skip flag.
     pub async fn update_voice_book_chapter_edit(
         &self,
@@ -474,7 +509,10 @@ impl Store {
     }
 
     /// Marks any book left in `working` state after a crash/restart as `paused`.
-    pub async fn pause_interrupted_voice_books(&self, updated_at: String) -> Result<u64, StoreError> {
+    pub async fn pause_interrupted_voice_books(
+        &self,
+        updated_at: String,
+    ) -> Result<u64, StoreError> {
         self.call(move |c| {
             let n = c.execute(
                 "UPDATE voice_books SET state = 'paused', updated_at = ?1 WHERE state = 'working'",
@@ -535,6 +573,12 @@ mod tests {
         let full = store.get_voice_book("b1".into()).await.unwrap().unwrap();
         assert_eq!(full.book.state, BookState::Paused);
         assert_eq!(full.chapters[0].state, ChapterState::Pending);
-        assert!(store.delete_voice_book("b1".into()).await.unwrap().is_some());
+        assert!(
+            store
+                .delete_voice_book("b1".into())
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 }

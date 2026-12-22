@@ -1484,7 +1484,11 @@ impl Inner {
             started_at: Some(Some(started)),
             ..Default::default()
         };
-        let _ = self.deps.store.update_creation_run(&job.run_id, running).await;
+        let _ = self
+            .deps
+            .store
+            .update_creation_run(&job.run_id, running)
+            .await;
         self.with_live(&job.run_id, |live| live.started = Some(clock));
         self.emit(&job.run_id).await;
 
@@ -1516,14 +1520,22 @@ impl Inner {
                 return;
             }
             Err(_) => {
-                self.end_run(job, Ending::failed(errors::upscale_failed(), Some(false)), Some(started))
-                    .await;
+                self.end_run(
+                    job,
+                    Ending::failed(errors::upscale_failed(), Some(false)),
+                    Some(started),
+                )
+                .await;
                 return;
             }
         };
         let Some(out_png) = files.into_iter().next() else {
-            self.end_run(job, Ending::failed(errors::upscale_failed(), Some(false)), Some(started))
-                .await;
+            self.end_run(
+                job,
+                Ending::failed(errors::upscale_failed(), Some(false)),
+                Some(started),
+            )
+            .await;
             return;
         };
         let (in_w, in_h, target_scale, net_scale) =
@@ -1577,7 +1589,8 @@ impl Inner {
             created,
         };
         let label_path = out_png.clone();
-        let _ = tokio::task::spawn_blocking(move || label_file(&label_path, "image/png", &label)).await;
+        let _ =
+            tokio::task::spawn_blocking(move || label_file(&label_path, "image/png", &label)).await;
         if let Err(e) = tokio::fs::copy(&out_png, &final_path).await {
             let err = AppError::new(
                 "studio_upscale_failed",
@@ -1771,7 +1784,10 @@ impl StudioManager {
             server: "studio".to_owned(),
             tool: "upscale".to_owned(),
             arguments: params,
-            preview: format!("Made {source_stem} {scale} times bigger with {}", chosen.name),
+            preview: format!(
+                "Made {source_stem} {scale} times bigger with {}",
+                chosen.name
+            ),
             risk: "normal".to_owned(),
             decision: store::AuditDecision::AllowedWithoutPrompt,
             decided_by: "user".to_owned(),

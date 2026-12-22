@@ -43,6 +43,7 @@ import type {
   VoiceDownloadGroup,
   VoiceEngineStatus,
   VoiceFilesInspection,
+  VoiceFolderOwner,
   VoiceModel,
   VoiceModels,
   VoicePrefs,
@@ -58,6 +59,8 @@ import { toErrorInfo } from "./app";
 import { followDownloads, useDownloads } from "./downloads";
 import { useStudio } from "./studio";
 
+export type VoiceFullView = null | "getModels" | "transcribe" | "books";
+
 export interface VoiceState {
   /** Whether what Voice has saved was read (when Voice is first shown). */
   loaded: boolean;
@@ -67,6 +70,8 @@ export interface VoiceState {
   voices: Voice[];
   /** Settings → Voice; `null` until read. */
   prefs: VoicePrefs | null;
+  /** [0.7.0 D8.3b] Ownership state of the active Voice folder; `null` until checked. */
+  folderOwner: VoiceFolderOwner | null;
   /** The voice engine's newest status; `null` until read. */
   engine: VoiceEngineStatus | null;
   /** The engine's failure the person dismissed on the banner (Task WW1, R1-2): it stays away,
@@ -78,6 +83,8 @@ export interface VoiceState {
   next: string | null;
   /** What the section's banner says went wrong, until it is dismissed. */
   error: ErrorInfo | null;
+  /** [0.7.0 C12/C21] Active full-page view inside Voice, or `null` for the clips + composer. */
+  fullView: VoiceFullView;
   /** Whether Get models is open (a full view, in place of the clips and the text box). */
   getModelsOpen: boolean;
   /** The model Voice speaks with; `null` only while none is installed, which shows the first
@@ -134,7 +141,10 @@ export interface VoiceState {
   /** Puts what went wrong on the section's banner. */
   fail(e: unknown): void;
   dismissError(): void;
+  showFullView(view: VoiceFullView): void;
   showGetModels(open: boolean): void;
+  refreshFolderOwner(): Promise<void>;
+  takeOverFolder(): Promise<void>;
   /** Says `why` Voice is being opened (on its way to a model): kept for the opening of Voice that
    *  follows (or while Voice is shown already), let go once Voice is left, and never said when
    *  Voice is opened another way (0.3.0 VP2). */
@@ -224,6 +234,8 @@ export interface VoiceState {
   /** Lets `deletedSound` go: the clips page closed (Task RW3). */
   forgetDeletedSound(): void;
   clipBytes(id: string): Promise<ArrayBuffer>;
+  /** [0.7.0 C11] Fetches finished piece `index` bytes while a clip is still working. */
+  clipPieceBytes(id: string, index: number): Promise<ArrayBuffer>;
   saveClipAs(id: string, path: string): Promise<void>;
   speak(requestId: string, text: string, modelId: string | null, voice: VoiceChoice | null): Promise<ArrayBuffer>;
   cancelSpeak(requestId: string | null): Promise<void>;
@@ -686,11 +698,13 @@ export const useVoice = create<VoiceState>()((set, get) => {
     models: null,
     voices: [],
     prefs: null,
+    folderOwner: null,
     engine: null,
     engineDismissed: null,
     clips: [],
     next: null,
     error: null,
+    fullView: null,
     getModelsOpen: false,
     modelId: null,
     voice: { kind: "default" },
@@ -709,9 +723,13 @@ export const useVoice = create<VoiceState>()((set, get) => {
     getModelsWhy: null,
 
     load: () => {
-      loading ??= readAll().finally(() => {
-        loading = null;
-      });
+      loading ??= readAll()
+        .then(() => {
+          void get().refreshFolderOwner();
+        })
+        .finally(() => {
+          loading = null;
+        });
       return loading;
     },
     reread: async () => {
@@ -720,11 +738,30 @@ export const useVoice = create<VoiceState>()((set, get) => {
       // not heard is shown as it ended. The older pages read so far stay as they were read.
       set((s) => ({ voices, prefs, clips: withClips(s.clips, page.clips) }));
       await readModels();
+      void get().refreshFolderOwner();
     },
     fail: (e) => set({ error: toErrorInfo(e) }),
     dismissError: () => set({ error: null }),
+    showFullView: (fullView) =>
+      set(
+        fullView === "getModels"
+          ? { fullView, getModelsOpen: true }
+          : { fullView, getModelsOpen: false, detail: null, detailError: null },
+      ),
     // Closed, Get models takes its detail panel with it.
-    showGetModels: (open) => set(open ? { getModelsOpen: true } : { getModelsOpen: false, detail: null, detailError: null }),
+    showGetModels: (open) => get().showFullView(open ? "getModels" : null),
+    refreshFolderOwner: async () => {
+      try {
+        const folderOwner = await api.voiceFolderOwner();
+        set({ folderOwner: folderOwner ?? null });
+      } catch (e) {
+        console.warn("Voice: folder ownership could not be checked", e);
+      }
+    },
+    takeOverFolder: async () => {
+      await api.useVoiceFolderHere();
+      await get().refreshFolderOwner();
+    },
     explainGetModels: (why) => {
       whyArmed = useStudio.getState().view !== "voice";
       set({ getModelsWhy: why });
@@ -733,6 +770,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
       const its = downloadsOf(id);
       set((s) => ({
         modelId: id,
+        fullView: null,
         getModelsOpen: false,
         getModelsWhy: null,
         detail: null,
@@ -836,6 +874,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
       const prefs = await api.voiceSetPrefs(patch);
       // Another Voice folder: a line about a sound file not in the one before is no longer true.
       set(prefs.folder === before ? { prefs } : { prefs, deletedSound: null });
+      if (prefs.folder !== before) void get().refreshFolderOwner();
     },
     consent: () => api.voiceConsent(),
     refreshVoices: async () => set({ voices: await api.voiceVoices() }),
@@ -890,6 +929,7 @@ export const useVoice = create<VoiceState>()((set, get) => {
     },
     forgetDeletedSound: () => set({ deletedSound: null }),
     clipBytes: (id) => api.voiceClipBytes(id),
+    clipPieceBytes: (id, index) => api.voiceClipPieceBytes(id, index),
     saveClipAs: (id, path) => api.voiceClipSaveAs(id, path),
     speak: (requestId, text, modelId, voice) => api.voiceSpeak(requestId, text, modelId, voice),
     cancelSpeak: (requestId) => api.voiceSpeakCancel(requestId),

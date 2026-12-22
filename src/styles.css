@@ -771,3 +771,9 @@ body.overlay-body {
 .hljs-deletion {
   color: var(--danger);
 }
+
+/* [0.7.0 C11] Current sentence highlight while reading a reply aloud */
+::highlight(read-aloud) {
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: inherit;
+}

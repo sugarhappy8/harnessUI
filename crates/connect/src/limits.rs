@@ -12,6 +12,48 @@ pub const ALPN_PAIR_CODE: &[u8] = b"harnessui/pair-code/1";
 pub const MDNS_SERVICE_TYPE: &str = "_harnessui._udp.local.";
 /// Protocol version spoken by this build on `ALPN_LINK` and pairing flows.
 pub const PROTOCOL_VERSION: u16 = 1;
+/// ALPN for Studio and Voice jobs run for a paired computer (connect-later.md 4.3, CN3.6).
+pub const ALPN_MEDIA: &[u8] = b"harnessui/media/1";
+/// ALPN for lending GPU memory to a paired computer's split model (1.0.0 plan 2.2, CN4.2).
+pub const ALPN_RPC: &[u8] = b"harnessui/rpc/1";
+
+/// Media: open job streams allowed per paired computer; more are refused at once as busy.
+pub const MEDIA_MAX_STREAMS_PER_DEVICE: usize = 4;
+/// Media: open job streams allowed across every paired computer.
+pub const MEDIA_MAX_STREAMS_TOTAL: usize = 8;
+/// Media: the first frame (the ask, or the host's answer) must arrive within 10 s.
+pub const MEDIA_FIRST_FRAME_SECS: u64 = 10;
+/// Media: the host sends a progress frame at least every 15 s while a job runs (keep-alive).
+pub const MEDIA_KEEPALIVE_SECS: u64 = 15;
+/// Media: the guest ends a job as lost after 60 s without a frame or a byte.
+pub const MEDIA_SILENCE_SECS: u64 = 60;
+/// Media: progress frames are sent at most once a second.
+pub const MEDIA_PROGRESS_MIN_MILLIS: u64 = 1000;
+/// Media: added pictures allowed in one Studio ask.
+pub const MEDIA_MAX_REFS: usize = 8;
+/// Media: parts allowed in one result.
+pub const MEDIA_MAX_RESULT_PARTS: usize = 8;
+/// Media: an added picture or a picture result (`MediaLimits::picture_cap`, 50 MiB).
+pub const MEDIA_PICTURE_MAX: u64 = 50 * 1024 * 1024;
+/// Media: a video result (`MediaLimits` video cap, 1 GiB).
+pub const MEDIA_VIDEO_MAX: u64 = 1024 * 1024 * 1024;
+/// Media: a spoken WAV result (32 MiB).
+pub const SPOKEN_MAX: u64 = 32 * 1024 * 1024;
+/// Media: the engines answer (names and ids only, 1 MiB).
+pub const MEDIA_ENGINES_MAX: u64 = 1024 * 1024;
+/// Media: audio sent to be turned into text (the dictation file cap, 32 MiB).
+pub const MEDIA_AUDIO_MAX: u64 = 32 * 1024 * 1024;
+/// Media: characters in one speak ask (Voice's `MAX_READ_CHARS`).
+pub const MEDIA_SPEAK_MAX_CHARS: usize = 2000;
+/// Media: the guest resets a job stream nobody has checked for 10 minutes.
+pub const MEDIA_UNWATCHED_SECS: u64 = 600;
+
+/// RPC: how long the borrower waits for the helper's answer to its hello.
+pub const RPC_HELLO_TIMEOUT_SECS: u64 = 30;
+/// RPC: longest llama.cpp engine tag accepted in a hello (`b12977`).
+pub const RPC_ENGINE_TAG_MAX: usize = 64;
+/// RPC: default disk budget for the helper's weight cache (OD-11l, 16 GiB).
+pub const RPC_DEFAULT_CACHE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 /// Clean QUIC application close code.
 pub const CLOSE_CODE_OK: u32 = 0;
@@ -152,4 +194,25 @@ impl Default for LinkTimes {
 pub fn reconnect_delay(attempt: u32) -> Duration {
     let idx = (attempt as usize).min(RECONNECT_BACKOFF_SECS.len() - 1);
     Duration::from_secs(RECONNECT_BACKOFF_SECS[idx])
+}
+
+/// Configurable media timers (CN3.6); defaults come from the named constants above so loopback
+/// tests can pass shorter durations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaTimes {
+    pub first_frame: Duration,
+    pub keepalive: Duration,
+    pub silence: Duration,
+    pub progress_min: Duration,
+}
+
+impl Default for MediaTimes {
+    fn default() -> Self {
+        Self {
+            first_frame: Duration::from_secs(MEDIA_FIRST_FRAME_SECS),
+            keepalive: Duration::from_secs(MEDIA_KEEPALIVE_SECS),
+            silence: Duration::from_secs(MEDIA_SILENCE_SECS),
+            progress_min: Duration::from_millis(MEDIA_PROGRESS_MIN_MILLIS),
+        }
+    }
 }

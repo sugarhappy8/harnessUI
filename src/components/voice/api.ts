@@ -13,12 +13,15 @@ import type {
   ReferenceAnalysis,
   ReferencePart,
   Voice,
+  VoiceBook,
+  VoiceBookUpdatePatch,
   VoiceChoice,
   VoiceClip,
   VoiceClipDeleted,
   VoiceClipsPage,
   VoiceEngineStatus,
   VoiceFilesInspection,
+  VoiceFolderOwner,
   VoiceModel,
   VoiceModels,
   VoicePrefs,
@@ -47,6 +50,10 @@ export const voiceEngineStop = () => invoke<void>("voice_engine_stop");
 export const voicePrefs = () => invoke<VoicePrefs>("voice_prefs");
 /** Changes only the fields `patch` sends. */
 export const voiceSetPrefs = (patch: VoicePrefsPatch) => invoke<VoicePrefs>("voice_set_prefs", { patch });
+/** [0.7.0 D8.3] Checks ownership state of the Voice folder. */
+export const voiceFolderOwner = () => invoke<VoiceFolderOwner>("voice_folder_owner");
+/** [0.7.0 D8.3] Intentionally claims the current Voice folder for this install. */
+export const useVoiceFolderHere = () => invoke<void>("voice_use_folder_here");
 
 // ---- the person's voices ------------------------------------------------------------------
 
@@ -89,6 +96,9 @@ export const voiceClip = (id: string) => invoke<VoiceClip | null>("voice_clip", 
 export const voiceClipDelete = (id: string) => invoke<VoiceClipDeleted>("voice_clip_delete", { id });
 /** A clip's sound, as a WAV, for a `blob:` URL. */
 export const voiceClipBytes = (id: string) => invoke<ArrayBuffer>("voice_clip_bytes", { id });
+/** [0.7.0 C11] A single completed piece's WAV while a clip is still being made. */
+export const voiceClipPieceBytes = (id: string, index: number) =>
+  invoke<ArrayBuffer>("voice_clip_piece_bytes", { id, index });
 /** *Save as…*: copies the clip to the file chosen in the save dialog. */
 export const voiceClipSaveAs = (id: string, path: string) => invoke<void>("voice_clip_save_as", { id, path });
 
@@ -100,6 +110,18 @@ export const voiceSpeak = (requestId: string, text: string, modelId: string | nu
   invoke<ArrayBuffer>("voice_speak", { requestId, text, modelId, voice });
 /** Stops a read-aloud request; `null` stops every one. */
 export const voiceSpeakCancel = (requestId: string | null) => invoke<void>("voice_speak_cancel", { requestId });
+
+// ---- long documents / audiobooks (0.7.0 C21) ----------------------------------------------
+
+export const voiceBookOpen = (path: string) => invoke<VoiceBook>("voice_book_open", { path });
+export const voiceBooks = () => invoke<VoiceBook[]>("voice_books");
+export const voiceBookUpdate = (id: string, patch: VoiceBookUpdatePatch) =>
+  invoke<VoiceBook>("voice_book_update", { id, patch });
+export const voiceBookStart = (id: string) => invoke<VoiceBook>("voice_book_start", { id });
+export const voiceBookPause = (id: string) => invoke<VoiceBook>("voice_book_pause", { id });
+export const voiceBookResume = (id: string) => invoke<VoiceBook>("voice_book_resume", { id });
+export const voiceBookDelete = (id: string) => invoke<void>("voice_book_delete", { id });
+export const voiceBookExport = (id: string, folder: string) => invoke<number>("voice_book_export", { id, folder });
 
 // ---- Get models ---------------------------------------------------------------------------
 
@@ -125,6 +147,10 @@ export function onVoiceEngine(handler: (status: VoiceEngineStatus) => void): Pro
 /** A clip's new state; of two copies, the one with the higher `seq` is newer. */
 export function onVoiceClip(handler: (clip: VoiceClip) => void): Promise<UnlistenFn> {
   return listen<VoiceClip>("voice-clip", (e) => handler(e.payload));
+}
+/** [0.7.0 C21] An audiobook's updated state. */
+export function onVoiceBook(handler: (book: VoiceBook) => void): Promise<UnlistenFn> {
+  return listen<VoiceBook>("voice-book", (e) => handler(e.payload));
 }
 /** A voice model was added or removed: read `voiceModels` again. It carries nothing. */
 export function onVoiceModelsChanged(handler: () => void): Promise<UnlistenFn> {

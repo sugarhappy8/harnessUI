@@ -15,6 +15,8 @@ pub mod awake;
 pub mod bridge;
 pub mod commands;
 pub mod dto;
+pub mod media_host;
+pub mod memory;
 pub mod platform;
 pub mod provider;
 pub mod scan;
@@ -322,6 +324,8 @@ pub struct ConnectState {
     snapshots_fast: Arc<StdMutex<HashMap<DeviceId, LinkSnapshot>>>,
     devices_fast: Arc<StdMutex<Vec<StoredDevice>>>,
     bg_cancel: CancellationToken,
+    /// CN4 lending and borrowing, and the door hosts handed to each node (CN3, CN4).
+    memory: memory::MemoryState,
 }
 
 struct ConnectInner {
@@ -427,7 +431,19 @@ impl ConnectState {
             sink,
             AwakeController::system(),
         );
-        state.bridge.set_loader(Arc::new(AppRemoteLoader { app }));
+        state
+            .bridge
+            .set_loader(Arc::new(AppRemoteLoader { app: app.clone() }));
+        *state.memory.hosts.lock().unwrap_or_else(|e| e.into_inner()) = memory::DoorHosts {
+            rpc: Some(Arc::new(memory::AppRpcHost::new(
+                app.clone(),
+                Arc::downgrade(&state),
+            ))),
+            media: Some(Arc::new(media_host::AppMediaHost::new(
+                app,
+                Arc::downgrade(&state),
+            ))),
+        };
         state
     }
 
@@ -498,6 +514,7 @@ impl ConnectState {
             snapshots_fast: Arc::new(StdMutex::new(HashMap::new())),
             devices_fast: Arc::new(StdMutex::new(Vec::new())),
             bg_cancel: CancellationToken::new(),
+            memory: memory::MemoryState::default(),
         });
 
         // Wire host bridge callbacks back into ConnectState.
@@ -853,6 +870,16 @@ impl ConnectState {
         };
 
         let node = Arc::new(node);
+        {
+            let hosts = self
+                .memory
+                .hosts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            node.rpc_door().set_host(hosts.rpc);
+            node.media_door().set_host(hosts.media);
+        }
         let browse_stop = mdns_holder.as_ref().map(|m| {
             let stop = Arc::new(AtomicBool::new(false));
             connect::discovery::spawn_blinded_mdns_browser(
@@ -1315,6 +1342,8 @@ impl ConnectState {
                     paired_at: d.paired_at.clone(),
                     can_use_mine: d.can_use_mine,
                     i_use_theirs: d.i_use_theirs,
+                    lend_memory: d.lend_memory,
+                    borrow_memory: d.borrow_memory,
                     relay: d.relay.clone(),
                     link,
                 }
@@ -1862,6 +1891,8 @@ impl ConnectState {
         if let Some(t) = tunnel {
             t.stop().await;
         }
+        self.stop_lending(&peer).await;
+        self.stop_borrowing(Some(&peer)).await;
         self.snapshots_fast
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1892,6 +1923,8 @@ impl ConnectState {
         id_hex: &str,
         can_use_mine: Option<bool>,
         i_use_theirs: Option<bool>,
+        lend_memory: Option<bool>,
+        borrow_memory: Option<bool>,
     ) -> AppResult<ConnectStatusDto> {
         let peer = DeviceId::from_hex(id_hex)
             .map_err(|_| AppError::bad_request("Unknown computer id."))?;
@@ -1908,6 +1941,12 @@ impl ConnectState {
                     revoke_host = true;
                 }
                 dev.can_use_mine = v;
+            }
+            if let Some(v) = lend_memory {
+                dev.lend_memory = v;
+            }
+            if let Some(v) = borrow_memory {
+                dev.borrow_memory = v;
             }
             let mut stop_tunnel_flag = false;
             if let Some(v) = i_use_theirs {
@@ -1946,6 +1985,13 @@ impl ConnectState {
 
         if revoke_host && let Some(n) = self.inner.lock().await.node.clone() {
             n.gatekeeper().revoke_peer(&peer, false);
+        }
+        // CN4: a switch turned off ends that computer's memory session at once.
+        if !(updated_dev.can_use_mine && updated_dev.lend_memory) {
+            self.stop_lending(&peer).await;
+        }
+        if !updated_dev.borrow_memory {
+            self.stop_borrowing(Some(&peer)).await;
         }
         if let Some(s) = stop_session {
             s.close_gracefully().await;

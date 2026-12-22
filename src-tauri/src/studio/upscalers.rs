@@ -105,7 +105,7 @@ pub(crate) async fn read_upscaler_scale(path: &Path) -> AppResult<u8> {
         .await
         .map_err(|e| AppError::internal(format!("reading an upscaler's header: {e}")))?
         .map_err(|e| {
-            errors::not_supported_yet(&format!("The file's header could not be read: {e}"))
+            errors::not_supported_yet(format!("The file's header could not be read: {e}"))
         })?;
     match facts.kind {
         FileKind::Upscaler { scale } if scale == 2 || scale == 4 => Ok(scale),
@@ -136,7 +136,10 @@ pub fn validate_upscale_dimensions(
         let can_try_2x = target_scale == 4 && u64::from(max_in) * 2 <= u64::from(MAX_UPSCALE_SIDE);
         return Err(errors::too_big_to_upscale(can_try_2x));
     }
-    Ok((in_w * u32::from(target_scale), in_h * u32::from(target_scale)))
+    Ok((
+        in_w * u32::from(target_scale),
+        in_h * u32::from(target_scale),
+    ))
 }
 
 /// Verifies the upscaler engine really produced `in_w * net_scale` × `in_h * net_scale` pixels
@@ -149,7 +152,8 @@ pub fn verify_and_finalize_upscale(
     net_scale: u8,
     output_png: &Path,
 ) -> AppResult<(u32, u32)> {
-    let (out_w, out_h) = image::image_dimensions(output_png).map_err(|_| errors::upscale_failed())?;
+    let (out_w, out_h) =
+        image::image_dimensions(output_png).map_err(|_| errors::upscale_failed())?;
     let expected_w = in_w.saturating_mul(u32::from(net_scale));
     let expected_h = in_h.saturating_mul(u32::from(net_scale));
     if out_w != expected_w || out_h != expected_h {
@@ -245,11 +249,7 @@ pub async fn import_upscaler_file(
 }
 
 /// Removes an upscaler row and deletes its file from the models folder when unused.
-pub async fn delete_upscaler(
-    store: &store::Store,
-    models_dir: &Path,
-    id: &str,
-) -> AppResult<()> {
+pub async fn delete_upscaler(store: &store::Store, models_dir: &Path, id: &str) -> AppResult<()> {
     let Some(row) = store.get_gen_upscaler(id.to_owned()).await? else {
         return Ok(());
     };
@@ -313,14 +313,16 @@ pub async fn prepare_upscaler_download(
     let Some(sha256) = listed.sha256.clone() else {
         return Err(errors::lora_no_checksum());
     };
-    let facts = deps
-        .detect
-        .read_one(hf, &detail, listed)
-        .await
-        .map_err(|e: RemoteError| match e {
-            RemoteError::Hf(h) => errors::lora_hub_error(h),
-            RemoteError::Index(i) => errors::not_supported_yet(&format!("its header does not read: {i}")),
-        })?;
+    let facts =
+        deps.detect
+            .read_one(hf, &detail, listed)
+            .await
+            .map_err(|e: RemoteError| match e {
+                RemoteError::Hf(h) => errors::lora_hub_error(h),
+                RemoteError::Index(i) => {
+                    errors::not_supported_yet(format!("its header does not read: {i}"))
+                }
+            })?;
     let scale = match facts.kind {
         FileKind::Upscaler { scale } if scale == 2 || scale == 4 => scale,
         _ => return Err(errors::not_supported_yet(errors::NOT_A_RUNNABLE_FILE)),
@@ -490,7 +492,12 @@ mod tests {
                 .id,
             "u2"
         );
-        assert_eq!(pick_upscaler(&[u4.clone()], 2, None).unwrap().id, "u4");
+        assert_eq!(
+            pick_upscaler(std::slice::from_ref(&u4), 2, None)
+                .unwrap()
+                .id,
+            "u4"
+        );
         assert!(pick_upscaler(&[u2], 4, None).is_none());
     }
 

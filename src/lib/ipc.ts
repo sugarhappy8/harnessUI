@@ -705,10 +705,15 @@ export const connectSetDeviceAllowed = (args: {
   id: string;
   canUseMine?: boolean;
   iUseTheirs?: boolean;
+  lendMemory?: boolean;
+  borrowMemory?: boolean;
 }) => invoke<import("./types").ConnectStatus>("connect_set_device_allowed", args);
 export const connectStopNow = () => invoke<import("./types").ConnectStatus>("connect_stop_now");
 export const connectLoadOn = (id: string, key: string) =>
   invoke<import("./types").LoadOnResult>("connect_load_on", { id, key });
+export const connectListEngines = (id: string) =>
+  invoke<import("./types").ConnectEngines>("connect_list_engines", { id });
+export const connectClearRpcCache = () => invoke<number>("connect_clear_rpc_cache");
 
 export function onConnectStatus(handler: (s: import("./types").ConnectStatus) => void): Promise<UnlistenFn> {
   return listen<import("./types").ConnectStatus>("connect:status", (e) => handler(e.payload));

@@ -1043,6 +1043,21 @@ impl RuntimeManager {
             launch.slot_save_path =
                 crate::chat_memory::slot_dir_if_enabled(&self.app, &st.store).await;
         }
+        // CN4: a paired computer with "Use its memory too" on lends its graphics memory over
+        // the home network; any failure loads on this computer alone.
+        if launch.role == runtime::ServerRole::Chat
+            && launch.uses_device()
+            && let Some(connect) = self
+                .app
+                .try_state::<Arc<crate::connect::ConnectState>>()
+                .map(|c| Arc::clone(&c))
+            && let Some(port) = connect.borrow_memory_port().await
+        {
+            launch.rpc = Some(runtime::RpcSplit {
+                port,
+                weights: Vec::new(),
+            });
+        }
         let spec = StartSpec {
             backend: first.backend.clone(),
             launch,

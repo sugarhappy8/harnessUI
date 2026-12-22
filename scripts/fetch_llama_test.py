@@ -252,7 +252,14 @@ class VcRuntime(unittest.TestCase):
             (root / "third_party" / "licenses" / "llama.cpp-LICENSE").write_text("MIT")
             archive = tmp / "llama.zip"
             with zf.ZipFile(archive, "w") as z:
-                for name in ("llama-server.exe", "llama-server-impl.dll", "ggml-vulkan.dll", "ggml-base.dll"):
+                for name in (
+                    "llama-server.exe",
+                    "llama-server-impl.dll",
+                    "ggml-vulkan.dll",
+                    "ggml-base.dll",
+                    "ggml-rpc-server.exe",
+                    "ggml-rpc.dll",
+                ):
                     z.writestr("bin/" + name, b"program")
             names = ("ROOT", "download", "install_vulkan_runtime", "find_vc_runtime")
             saved = {name: getattr(fetch_llama, name) for name in names}
@@ -267,6 +274,8 @@ class VcRuntime(unittest.TestCase):
                     setattr(fetch_llama, name, value)
             main = root / "src-tauri" / "resources" / "llama" / "main"
             for name in fetch_llama.LOCK["vc_runtime_files"]:
+                self.assertTrue((main / name).is_file(), name)
+            for name in fetch_llama.RPC_WINDOWS_FILES:
                 self.assertTrue((main / name).is_file(), name)
             self.assertEqual((main / "vcomp140.dll").read_bytes(), b"openmp")
 
@@ -291,12 +300,12 @@ class Plan(unittest.TestCase):
     def test_the_lock_file_describes_apple_silicon(self):
         plan = fetch_llama.macos_plan(fetch_llama.LOCK)
         self.assertEqual(plan["commit"], fetch_llama.LOCK["llama_cpp"]["commit"])
-        self.assertEqual(plan["targets"], ["llama-server", "llama-fit-params"])
+        self.assertEqual(plan["targets"], ["llama-server", "llama-fit-params", "ggml-rpc-server"])
         self.assertEqual([(s["arch"], s["triple"]) for s in plan["slices"]],
                          [("arm64", "aarch64-apple-darwin")])
         arm = plan["slices"][0]["cmake_flags"]
         for flag in ("-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF", "-DGGML_METAL=ON",
-                     "-DGGML_METAL_EMBED_LIBRARY=ON", "-DGGML_BLAS=ON", "-DLLAMA_OPENSSL=OFF",
+                     "-DGGML_METAL_EMBED_LIBRARY=ON", "-DGGML_BLAS=ON", "-DGGML_RPC=ON", "-DLLAMA_OPENSSL=OFF",
                      "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3", "-DCMAKE_BUILD_TYPE=Release",
                      "-DCMAKE_OSX_ARCHITECTURES=arm64"):
             self.assertIn(flag, arm)
@@ -321,6 +330,8 @@ class Plan(unittest.TestCase):
         self.assertIn("CMAKE_OSX_ARCHITECTURES=arm64", self.broken(wrong_arch))
         self.assertIn("pinned", self.broken(lambda lock: arm(lock).update(commit="0" * 40)))
         self.assertIn("no targets", self.broken(lambda lock: arm(lock).update(targets=[])))
+        self.assertIn("GGML_RPC=ON", self.broken(lambda lock: arm(lock)["cmake_flags"].remove("-DGGML_RPC=ON")))
+        self.assertIn("ggml-rpc-server", self.broken(lambda lock: arm(lock)["targets"].remove("ggml-rpc-server")))
         self.assertIn("BUILD_SHARED_LIBS", self.broken(lambda lock: arm(lock)["cmake_flags"].remove("-DBUILD_SHARED_LIBS=OFF")))
         self.assertIn("GGML_NATIVE", self.broken(lambda lock: arm(lock)["cmake_flags"].remove("-DGGML_NATIVE=OFF")))
         self.assertIn(
@@ -394,11 +405,12 @@ class DryRun(unittest.TestCase):
         self.assertEqual(
             sorted(p.name for p in out.iterdir()),
             [
+                "ggml-rpc-server-aarch64-apple-darwin",
                 "llama-fit-params-aarch64-apple-darwin",
                 "llama-server-aarch64-apple-darwin",
             ],
         )
-        for name in ("llama-server", "llama-fit-params"):
+        for name in ("llama-server", "llama-fit-params", "ggml-rpc-server"):
             self.assertEqual(fetch_llama.macos_archs(out / f"{name}-aarch64-apple-darwin"), ["arm64"])
             self.assertTrue(os.access(out / f"{name}-aarch64-apple-darwin", os.X_OK))
         commands = self.commands()
@@ -408,8 +420,8 @@ class DryRun(unittest.TestCase):
         self.assertIn("-DCMAKE_OSX_ARCHITECTURES=arm64", configures[0])
         self.assertEqual(len([c for c in commands if c.startswith("cmake --build")]), 1)
         self.assertEqual([c for c in commands if c.startswith("lipo -create")], [])
-        # 2 programs x arm64 x (-L and -l)
-        self.assertEqual(len([c for c in commands if c.startswith("otool -arch")]), 4)
+        # 3 programs x arm64 x (-L and -l)
+        self.assertEqual(len([c for c in commands if c.startswith("otool -arch")]), 6)
 
     def test_macos_stops_when_a_part_links_a_homebrew_library(self):
         os.environ["FAKE_BAD_LIB"] = "/opt/homebrew/lib/libomp.dylib"
@@ -442,12 +454,18 @@ class DryRun(unittest.TestCase):
         return self.root / "Demo.app"
 
     def arm64_app(self):
-        return self.app({"Demo": "arm64", "llama-server": "arm64", "llama-fit-params": "arm64", "sd-cli": "arm64"})
+        return self.app({
+            "Demo": "arm64",
+            "llama-server": "arm64",
+            "llama-fit-params": "arm64",
+            "ggml-rpc-server": "arm64",
+            "sd-cli": "arm64",
+        })
 
     def test_app_check_passes_an_arm64_bundle(self):
         app = self.arm64_app()
         fetch_llama.check_macos_app(app)
-        self.assertEqual(len([c for c in self.commands() if c.startswith("otool -arch") and " -L " in c]), 4)
+        self.assertEqual(len([c for c in self.commands() if c.startswith("otool -arch") and " -L " in c]), 5)
         self.assertIn(f"codesign -d --entitlements - --xml {app}", self.commands())
 
     def test_app_check_fails_an_app_signed_without_the_microphone_entitlement(self):
@@ -488,13 +506,21 @@ class DryRun(unittest.TestCase):
     def test_app_check_fails_an_intel_program(self):
         with self.assertRaises(SystemExit) as raised:
             fetch_llama.check_macos_app(
-                self.app({"Demo": "arm64", "llama-server": "x86_64", "llama-fit-params": "arm64", "sd-cli": "arm64"})
+                self.app({
+                    "Demo": "arm64",
+                    "llama-server": "x86_64",
+                    "llama-fit-params": "arm64",
+                    "ggml-rpc-server": "arm64",
+                    "sd-cli": "arm64",
+                })
             )
         self.assertIn("llama-server is built for ['x86_64']", str(raised.exception))
 
     def test_app_check_fails_without_a_sidecar_or_with_a_foreign_library(self):
         with self.assertRaises(SystemExit) as raised:
-            fetch_llama.check_macos_app(self.app({"Demo": "arm64", "llama-server": "arm64", "sd-cli": "arm64"}))
+            fetch_llama.check_macos_app(
+                self.app({"Demo": "arm64", "llama-server": "arm64", "ggml-rpc-server": "arm64", "sd-cli": "arm64"})
+            )
         self.assertIn("does not contain llama-fit-params", str(raised.exception))
         (self.root / "Demo.app" / "Contents" / "MacOS" / "llama-fit-params").write_text(
             "#!/bin/sh\n# archs: arm64\n", encoding="utf-8"
@@ -509,7 +535,14 @@ class DryRun(unittest.TestCase):
         # The Studio engine is a sidecar like llama.cpp's (sd.lock.json): an app without it
         # would have no local pictures or video on a Mac.
         with self.assertRaises(SystemExit) as raised:
-            fetch_llama.check_macos_app(self.app({"Demo": "arm64", "llama-server": "arm64", "llama-fit-params": "arm64"}))
+            fetch_llama.check_macos_app(
+                self.app({
+                    "Demo": "arm64",
+                    "llama-server": "arm64",
+                    "llama-fit-params": "arm64",
+                    "ggml-rpc-server": "arm64",
+                })
+            )
         self.assertIn("does not contain sd-cli", str(raised.exception))
         self.assertFalse(self.log.exists(), "no program is read before the check fails")
 

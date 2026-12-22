@@ -326,10 +326,7 @@ pub fn proj_preview_known(version: models::sd::detect::SdVersion) -> bool {
 
 /// Chooses the live preview method for `entry` (0.7.0 C9.1): `None` for videos or when
 /// disabled; `Tae` when the model has a `tae` part; `Proj` when `proj_preview_known`; else `None`.
-pub fn preview_for(
-    entry: &GenEntry,
-    show_preview: bool,
-) -> Option<runtime::sd::args::Preview> {
+pub fn preview_for(entry: &GenEntry, show_preview: bool) -> Option<runtime::sd::args::Preview> {
     if !show_preview || entry.kind == GenKind::Video {
         return None;
     }

@@ -993,9 +993,11 @@ mod tests {
 
     #[test]
     fn an_esrgan_file_is_an_upscaler() {
-        let x4 = parse_tensor_list_fixture(include_str!("../../tests/fixtures/esrgan_x4_tensors.txt"));
+        let x4 =
+            parse_tensor_list_fixture(include_str!("../../tests/fixtures/esrgan_x4_tensors.txt"));
         assert_eq!(esrgan_scale(&x4), Some(4));
-        let x2 = parse_tensor_list_fixture(include_str!("../../tests/fixtures/esrgan_x2_tensors.txt"));
+        let x2 =
+            parse_tensor_list_fixture(include_str!("../../tests/fixtures/esrgan_x2_tensors.txt"));
         assert_eq!(esrgan_scale(&x2), Some(2));
     }
 

@@ -4,6 +4,7 @@
 //! policy action with a preview (no side effects) and `call` runs the approved action,
 //! re-checking it immediately before any side effect.
 
+pub mod chapters;
 pub mod checkpoint;
 pub mod docx;
 pub mod errors;

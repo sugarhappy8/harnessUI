@@ -322,6 +322,10 @@ pub struct DeviceDto {
     pub paired_at: String,
     pub can_use_mine: bool,
     pub i_use_theirs: bool,
+    #[serde(default)]
+    pub lend_memory: bool,
+    #[serde(default)]
+    pub borrow_memory: bool,
     pub relay: Option<String>,
     pub link: DeviceLinkDto,
 }

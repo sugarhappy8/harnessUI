@@ -369,6 +369,12 @@ pub struct StoredDevice {
     pub can_use_mine: bool,
     #[serde(default)]
     pub i_use_theirs: bool,
+    /// CN4: this computer lends its spare graphics memory to that one (needs `can_use_mine`).
+    #[serde(default)]
+    pub lend_memory: bool,
+    /// CN4: big models loaded here may also use that computer's memory (LAN only).
+    #[serde(default)]
+    pub borrow_memory: bool,
     #[serde(default)]
     pub last_addrs: Vec<String>,
     #[serde(default)]
@@ -628,6 +634,8 @@ mod tests {
             paired_at: "2026-12-15T00:00:00Z".into(),
             can_use_mine: false,
             i_use_theirs: true,
+            lend_memory: false,
+            borrow_memory: false,
             last_addrs: vec![],
             tunnel_port: Some(50001),
             provider_id: Some(42),

@@ -134,6 +134,8 @@ pub async fn save_pairing_safely(
         paired_at: now_rfc3339(),
         can_use_mine: false,
         i_use_theirs: false,
+        lend_memory: false,
+        borrow_memory: false,
         last_addrs: Vec::new(),
         relay: None,
         tunnel_port,

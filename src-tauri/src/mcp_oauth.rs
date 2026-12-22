@@ -192,11 +192,7 @@ fn emit_sign_in(
 }
 
 fn app_user_agent(app: &AppHandle) -> String {
-    format!(
-        "{}/{}",
-        app.package_info().name,
-        app.package_info().version
-    )
+    format!("{}/{}", app.package_info().name, app.package_info().version)
 }
 
 #[tauri::command]
@@ -225,9 +221,8 @@ pub async fn mcp_sign_in(
             ));
         }
     };
-    let mcp_url = Url::parse(&raw_url).map_err(|_| {
-        AppError::bad_request("This server's address is not a valid URL.")
-    })?;
+    let mcp_url = Url::parse(&raw_url)
+        .map_err(|_| AppError::bad_request("This server's address is not a valid URL."))?;
     let http = NetOAuthHttp::new(app_user_agent(&app));
     let discovered = discover(&http, &mcp_url)
         .await
@@ -252,7 +247,13 @@ pub async fn mcp_sign_in(
     if let Err(err) = app.opener().open_url(auth_url.as_str(), None::<&str>) {
         flows.finish(server_id, &cancel);
         let msg = format!("Could not open your browser for sign-in: {err}");
-        emit_sign_in(&app, server_id, "failed", Some(host.clone()), Some(msg.clone()));
+        emit_sign_in(
+            &app,
+            server_id,
+            "failed",
+            Some(host.clone()),
+            Some(msg.clone()),
+        );
         return Err(AppError::internal(msg));
     }
 

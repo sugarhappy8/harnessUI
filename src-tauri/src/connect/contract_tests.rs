@@ -22,11 +22,11 @@ fn contract() -> Value {
 fn every_connect_command_is_guarded_registered_listed_and_permitted() {
     let c = contract();
     let commands_obj = c["commands"].as_object().expect("commands object");
-    assert_eq!(commands_obj.len(), 18);
+    assert_eq!(commands_obj.len(), 20);
 
     let cmd_src = include_str!("commands.rs");
     let handlers: Vec<&str> = cmd_src.split("#[tauri::command]").skip(1).collect();
-    assert_eq!(handlers.len(), 18);
+    assert_eq!(handlers.len(), 20);
     for h in &handlers {
         let body = h.split_once('{').unwrap().1;
         let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
@@ -233,6 +233,8 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
             paired_at: "2026-12-15T00:00:00Z".into(),
             can_use_mine: true,
             i_use_theirs: false,
+            lend_memory: false,
+            borrow_memory: false,
             relay: Some("https://euc1-1.relay.n0.iroh.link".into()),
             link: DeviceLinkDto {
                 state: ConnectLinkStateDto::Connected,

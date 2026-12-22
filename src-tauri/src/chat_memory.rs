@@ -220,7 +220,11 @@ pub fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
 }
 
 /// Verifies a snapshot file against its stored record before restore.
-pub fn verify_snapshot_file(dir: &Path, expected_filename: &str, record: &ChatMemoryRecord) -> bool {
+pub fn verify_snapshot_file(
+    dir: &Path,
+    expected_filename: &str,
+    record: &ChatMemoryRecord,
+) -> bool {
     if record.file != expected_filename || !is_valid_filename(&record.file) {
         return false;
     }
@@ -558,13 +562,34 @@ mod tests {
         let base = sample_key();
         let base_tag = base.fingerprint16();
         let mut variants = vec![
-            SnapshotKey { model_name: "other.gguf".into(), ..base.clone() },
-            SnapshotKey { model_size_bytes: 5_000_000_001, ..base.clone() },
-            SnapshotKey { engine_build: "b13000".into(), ..base.clone() },
-            SnapshotKey { ctx: 32768, ..base.clone() },
-            SnapshotKey { save_memory: true, ..base.clone() },
-            SnapshotKey { device_kind: "vulkan".into(), ..base.clone() },
-            SnapshotKey { speculation: "ngram".into(), ..base.clone() },
+            SnapshotKey {
+                model_name: "other.gguf".into(),
+                ..base.clone()
+            },
+            SnapshotKey {
+                model_size_bytes: 5_000_000_001,
+                ..base.clone()
+            },
+            SnapshotKey {
+                engine_build: "b13000".into(),
+                ..base.clone()
+            },
+            SnapshotKey {
+                ctx: 32768,
+                ..base.clone()
+            },
+            SnapshotKey {
+                save_memory: true,
+                ..base.clone()
+            },
+            SnapshotKey {
+                device_kind: "vulkan".into(),
+                ..base.clone()
+            },
+            SnapshotKey {
+                speculation: "ngram".into(),
+                ..base.clone()
+            },
         ];
         for v in variants.drain(..) {
             assert_ne!(v.fingerprint16(), base_tag);

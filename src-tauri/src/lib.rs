@@ -567,9 +567,20 @@ pub fn run() {
             voice::commands::voice_clips,
             voice::commands::voice_clip_delete,
             voice::commands::voice_clip_bytes,
+            voice::commands::voice_clip_piece_bytes,
             voice::commands::voice_clip_save_as,
             voice::commands::voice_speak,
             voice::commands::voice_speak_cancel,
+            voice::commands::voice_folder_owner,
+            voice::commands::voice_use_folder_here,
+            voice::commands::voice_book_open,
+            voice::commands::voice_books,
+            voice::commands::voice_book_update,
+            voice::commands::voice_book_start,
+            voice::commands::voice_book_pause,
+            voice::commands::voice_book_resume,
+            voice::commands::voice_book_delete,
+            voice::commands::voice_book_export,
             voice::models::voice_models,
             voice::models::voice_download_suggested,
             voice::models::voice_model_prepare,
@@ -588,6 +599,10 @@ pub fn run() {
             dictate::commands::dictate_live_append,
             dictate::commands::dictate_live_commit,
             dictate::commands::dictate_live_cancel,
+            dictate::commands::dictate_transcribe_file,
+            dictate::commands::dictate_save_transcript,
+            dictate::commands::dictate_hold_quit,
+            dictate::commands::dictate_quit_now,
             hub::speedup_file::download_speedup_file,
             hub::speedup_file::forget_unreadable_speedup_file,
             engine_speed::test_engine_speeds,
@@ -616,6 +631,8 @@ pub fn run() {
             connect::commands::connect_set_device_allowed,
             connect::commands::connect_stop_now,
             connect::commands::connect_load_on,
+            connect::commands::connect_list_engines,
+            connect::commands::connect_clear_rpc_cache,
             // 0.6.5 Wave 1: pinned chats and start notices.
             chat::set_chat_pinned,
             start_notice::take_start_notices,
@@ -878,12 +895,23 @@ pub fn run() {
                     clear_replaced_dir.clone(),
                 );
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) =
-                        voice::clips::sweep_with_mode(&store, &folder, started, &mode).await
-                    {
-                        tracing::warn!("the Voice folder's clip files could not be swept: {e}");
+                    let actual_folder = voice::clips::voice_folder(&store, &folder).await;
+                    let owner = voice::owner::claim_or_check(&store, &actual_folder).await;
+                    if owner.state == voice::owner::OwnerState::Ours {
+                        if let Err(e) =
+                            voice::clips::sweep_with_mode(&store, &folder, started, &mode).await
+                        {
+                            tracing::warn!(
+                                "the Voice folder's clip files could not be swept: {e}"
+                            );
+                        }
+                        voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
+                    } else {
+                        tracing::info!(
+                            state = ?owner.state,
+                            "skipping Voice folder sweeps because this install does not own the folder"
+                        );
                     }
-                    voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
                     finish_sweep(&sweeps_left, &clear_dir);
                 });
             }
@@ -914,6 +942,18 @@ pub fn run() {
                 sink: Arc::new(voice::clips::AppClipSink(handle.clone())),
                 default_folder: voice_folder.clone(),
             }));
+            let app_exe = std::env::current_exe().unwrap_or_default();
+            let books = voice::books::Books::new(voice::books::BookDeps {
+                store: store.clone(),
+                speaker: voice_engine.clone(),
+                sink: Arc::new(voice::books::AppBookSink(handle.clone())),
+                default_folder: voice_folder.clone(),
+                app_exe,
+            });
+            if let Err(e) = tauri::async_runtime::block_on(books.repair()) {
+                tracing::warn!("interrupted audiobooks could not be marked as paused: {e}");
+            }
+            app.manage(books);
             app.manage(Arc::new(voice::speak::Reading::new(
                 store.clone(),
                 voice_engine.clone(),
@@ -926,6 +966,7 @@ pub fn run() {
             )));
             app.manage(dictate::transcribe::Cancels::default());
             app.manage(dictate::live::LiveSessions::default());
+            app.manage(dictate::quit::QuitHold::default());
             app.manage(engine_speed::EngineSpeedRunner::default());
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
@@ -1145,14 +1186,20 @@ pub fn run() {
         // quitting from the app menu or with ⌘Q, asks first while one works (*Quit and stop*
         // exits with a code, which is not asked again).
         match &event {
-            RunEvent::ExitRequested { code, api, .. } if studio::quit::hold_back(handle, *code) => {
+            RunEvent::ExitRequested { code, api, .. }
+                if dictate::quit::hold_back(handle, *code)
+                    || studio::quit::hold_back(handle, *code) =>
+            {
                 api.prevent_exit();
             }
             RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
-            } if label == MAIN_WINDOW && studio::quit::hold_back(handle, None) => {
+            } if label == MAIN_WINDOW
+                && (dictate::quit::hold_back(handle, None)
+                    || studio::quit::hold_back(handle, None)) =>
+            {
                 api.prevent_close();
             }
             _ => {}

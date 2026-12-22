@@ -69,54 +69,36 @@ describe("the welcome screen", () => {
     expect(screen.getByRole("button", { name: "b.gguf" })).toBeTruthy();
   });
 
-  it("shows the loaded model and starts a chat with it", () => {
+  // [0.7.0 B10] Once a model is ready, the unified empty page hides the redundant model card
+  // because the centered message box is already ready to chat with it.
+  it("hides the model card once a model is ready", () => {
     const pickModel = vi.fn(async () => undefined);
     useApp.setState({ runtime: ready, modelOptions: [], pickModel });
-    render(<Welcome />);
-    expect(screen.getByText("a.gguf")).toBeTruthy();
-    expect(screen.getByText("Ready on Graphics card (Vulkan) · Remembers about 49,000 words")).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/vulkan|Vulkan0|context/);
-    fireEvent.click(screen.getByRole("button", { name: "Chat with it" }));
-    expect(pickModel).toHaveBeenCalledWith("local:/models/a.gguf");
-  });
-
-  it("names a loaded catalog model by the catalog (0.4.0)", () => {
-    useApp.setState({ runtime: ready, modelOptions: [{ ref: "local:/models/a.gguf", label: "a.gguf", source: "local" as const, contextLength: null, friendlyName: "Fancy 4B" }] });
-    render(<Welcome />);
-    expect(screen.getByText("Fancy 4B")).toBeTruthy();
-    expect(screen.queryByText("a.gguf")).toBeNull();
+    const { container } = render(<Welcome />);
+    expect(container.querySelector("[data-empty-model-card]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Chat with it" })).toBeNull();
   });
 
   // A GGUF named with a right-to-left override reads reversed unless the name is escaped
   // (the header's model menu and the model list do the same).
   it("shows model names with hidden and right-to-left characters as codes", () => {
-    useApp.setState({
-      runtime: { ...ready, modelName: "X-\u202Efuug.Q4_K_M.gguf\u200B", modelPath: "/models/X-\u202Efuug.Q4_K_M.gguf\u200B" },
-      modelOptions: [],
-    });
-    render(<Welcome />);
-    const name = screen.getByText("X-\\u{202E}fuug.Q4_K_M.gguf\\u{200B}");
-    expect(name.tagName).toBe("BDI");
-    expect(name.getAttribute("dir")).toBe("ltr");
-    expect(new XMLSerializer().serializeToString(document.body)).not.toMatch(/[\u202E\u200B]/);
-    cleanup();
     const pickModel = vi.fn(async () => undefined);
     useApp.setState({
       runtime: null,
-      modelOptions: [{ ref: "local:/models/Y-\u202Efuug.gguf", label: "Y-\u202Efuug.gguf", source: "local", contextLength: null }],
+      modelOptions: [{ ref: "local:/models/Y-\u202Efuug.gguf\u200B", label: "Y-\u202Efuug.gguf\u200B", source: "local", contextLength: null }],
       pickModel,
     });
     render(<Welcome />);
-    const option = screen.getByText("Y-\\u{202E}fuug.gguf");
+    const option = screen.getByText("Y-\\u{202E}fuug.gguf\\u{200B}");
     expect(option.tagName).toBe("BDI");
     expect(option.getAttribute("dir")).toBe("ltr");
-    expect(option.closest("button")?.title).toBe("Y-\\u{202E}fuug.gguf");
+    expect(option.closest("button")?.title).toBe("Y-\\u{202E}fuug.gguf\\u{200B}");
     expect(new XMLSerializer().serializeToString(document.body)).not.toMatch(/[\u202E\u200B]/);
     fireEvent.click(option);
-    expect(pickModel).toHaveBeenCalledWith("local:/models/Y-\u202Efuug.gguf");
+    expect(pickModel).toHaveBeenCalledWith("local:/models/Y-\u202Efuug.gguf\u200B");
   });
 
-  // A suggestion only fills the message box: nothing is sent until the user sends it.
+  // A non-folder suggestion only fills the message box: nothing is sent until the user sends it.
   it("writes a chosen idea into the message box without sending it", () => {
     useApp.setState({ runtime: ready, modelOptions: [] });
     const onSend = vi.fn();
@@ -126,9 +108,9 @@ describe("the welcome screen", () => {
         <Composer busy={false} disabledReason={null} onSend={onSend} onStop={() => undefined} />
       </>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Run and fix/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Summarise a document/ }));
     const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
-    expect(box.value).toBe("Run the tests in my project folder and fix whatever fails.");
+    expect(box.value).toBe("Summarise the document I attach in ten short points.");
     expect(onSend).not.toHaveBeenCalled();
   });
 

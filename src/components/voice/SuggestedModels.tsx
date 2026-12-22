@@ -1,14 +1,14 @@
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowRight, AudioLines, CircleCheck, Download, Languages } from "lucide-react";
+import { ArrowRight, AudioLines, CircleCheck, Download, Languages, Loader2, Square, Volume2 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
-import { STUDIO_DOWNLOADS, VOICE } from "../../lib/words";
+import { STUDIO_DOWNLOADS, VOICE, VOICE_D8, VOICE_POLISH } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
-import { useVoice } from "../../store/voice";
+import { playbackEnded, playbackStarted, useVoice } from "../../store/voice";
 import { DownloadState, isRunning } from "../studio/DownloadState";
 import { LicenceBadge } from "../studio/ModelCard";
-import { MODEL_CARD, PRIMARY_BUTTON } from "../studio/styles";
+import { MODEL_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
 import type { SuggestedVoiceModel, VoiceDownloadGroup } from "./types";
 
@@ -66,9 +66,11 @@ function Pill(props: { children: ReactNode; accent?: boolean }) {
 }
 
 const ACTION = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 disabled:opacity-60 ${FOCUS_RING}`;
+const SAMPLE_ACTION = `${SECONDARY_BUTTON} inline-flex items-center gap-1.5 text-xs disabled:opacity-60 ${FOCUS_RING}`;
 
 /** What the banner was given when a suggested model's download last could not start. */
 let refusedStart: ErrorInfo | null = null;
+let sampleSeq = 0;
 
 /** One suggested model. */
 function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean }) {
@@ -77,9 +79,65 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
   const done = useVoice((s) => s.doneDownloads);
   const download = useDownloads((s) => shownDownload(s.groups, done, model));
   const [starting, setStarting] = useState(false);
+  const [sampleState, setSampleState] = useState<"idle" | "loading" | "playing">("idle");
+  const sampleAudio = useRef<HTMLAudioElement | null>(null);
+  const sampleUrl = useRef<string | null>(null);
+  const sampleReq = useRef<string | null>(null);
   const installedId = model.installedId;
   // The model Voice speaks with now: *Use it* would do what has happened already.
   const inUse = useVoice((s) => installedId !== null && s.modelId === installedId);
+
+  const haltSample = useCallback(() => {
+    if (sampleReq.current !== null) {
+      void useVoice.getState().cancelSpeak(sampleReq.current).catch(() => undefined);
+      sampleReq.current = null;
+    }
+    if (sampleAudio.current) {
+      sampleAudio.current.pause();
+      sampleAudio.current = null;
+    }
+    if (sampleUrl.current) {
+      URL.revokeObjectURL(sampleUrl.current);
+      sampleUrl.current = null;
+    }
+    setSampleState("idle");
+  }, []);
+
+  const stopSample = useCallback(() => {
+    haltSample();
+    playbackEnded(haltSample);
+  }, [haltSample]);
+
+  useEffect(() => () => stopSample(), [stopSample]);
+
+  async function toggleSample() {
+    if (sampleState !== "idle") {
+      stopSample();
+      return;
+    }
+    if (installedId === null) return;
+    const reqId = `sample-${++sampleSeq}`;
+    sampleReq.current = reqId;
+    setSampleState("loading");
+    try {
+      const bytes = await useVoice.getState().speak(reqId, VOICE_POLISH.sampleSentence, installedId, { kind: "default" });
+      if (sampleReq.current !== reqId) return;
+      sampleReq.current = null;
+      const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+      sampleUrl.current = url;
+      const audio = new Audio(url);
+      sampleAudio.current = audio;
+      playbackStarted(haltSample);
+      audio.addEventListener("ended", stopSample);
+      audio.addEventListener("error", stopSample);
+      setSampleState("playing");
+      await audio.play();
+    } catch (e) {
+      const stillMine = sampleReq.current === reqId;
+      stopSample();
+      if (stillMine) useVoice.getState().fail(e);
+    }
+  }
 
   /** Download: its progress then comes on this card; why it did not start goes to the banner.
    *  Task WW1 (R2-03): a download that starts takes away the banner a refused start put there
@@ -105,12 +163,14 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
   return (
     <article aria-label={model.name} data-suggested-card={model.catalogId} className={MODEL_CARD}>
       <div className="min-w-0">
-        <div className="flex items-start gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           <h3 id={nameId} className="text-[0.9375rem] leading-snug font-semibold">
             {model.name}
           </h3>
           {/* [0.4.0] The first suggested model, marked as Studio's top pick is. */}
           {props.topPick && <Pill accent>{VOICE.card.topPick}</Pill>}
+          {/* [0.7.0 D8.2b] Fastest local voice model for live Talk mode. */}
+          {model.talk && <Pill accent>{VOICE_D8.quickestForTalk}</Pill>}
         </div>
         <p className="text-meta break-words">{VOICE.card.from(model.repo)}</p>
       </div>
@@ -148,17 +208,31 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
                 </span>
               )}
             </span>
-            {inUse ? null : installedId !== null ? (
-              <button type="button" aria-describedby={nameId} className={ACTION} onClick={() => pickModelAndFocus(installedId)}>
-                {STUDIO_DOWNLOADS.useIt}
-                <ArrowRight size={14} aria-hidden />
-              </button>
-            ) : (
-              <button type="button" aria-describedby={nameId} disabled={starting} className={ACTION} onClick={start}>
-                <Download size={14} aria-hidden />
-                {VOICE.card.download}
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {installedId !== null && (
+                <button type="button" className={SAMPLE_ACTION} onClick={() => void toggleSample()}>
+                  {sampleState === "loading" ? (
+                    <Loader2 size={13} aria-hidden className="animate-spin" />
+                  ) : sampleState === "playing" ? (
+                    <Square size={12} aria-hidden />
+                  ) : (
+                    <Volume2 size={13} aria-hidden />
+                  )}
+                  {sampleState === "idle" ? VOICE_POLISH.hearSample : VOICE_POLISH.stopSample}
+                </button>
+              )}
+              {inUse ? null : installedId !== null ? (
+                <button type="button" aria-describedby={nameId} className={ACTION} onClick={() => pickModelAndFocus(installedId)}>
+                  {STUDIO_DOWNLOADS.useIt}
+                  <ArrowRight size={14} aria-hidden />
+                </button>
+              ) : (
+                <button type="button" aria-describedby={nameId} disabled={starting} className={ACTION} onClick={start}>
+                  <Download size={14} aria-hidden />
+                  {VOICE.card.download}
+                </button>
+              )}
+            </div>
           </>
         )}
       </div>

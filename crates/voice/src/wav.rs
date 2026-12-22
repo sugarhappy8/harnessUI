@@ -196,6 +196,201 @@ pub fn join(pieces: &[(Pcm, bool)]) -> Result<Pcm, WavError> {
     Ok(Pcm { rate, samples })
 }
 
+/// Error from streaming WAV assembly ([`WavWriter`]).
+#[derive(Debug)]
+pub enum StreamWavError {
+    /// Underlying filesystem or stream I/O error.
+    Io(std::io::Error),
+    /// WAV format or sample-rate mismatch error.
+    Wav(WavError),
+}
+
+impl std::fmt::Display for StreamWavError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Wav(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for StreamWavError {}
+
+impl From<std::io::Error> for StreamWavError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<WavError> for StreamWavError {
+    fn from(e: WavError) -> Self {
+        Self::Wav(e)
+    }
+}
+
+/// Streaming mono 16-bit PCM WAV writer with the honest AI `LIST/INFO` label (`ISFT` + `ICMT`),
+/// so multi-hour chapters can be joined onto disk without holding the full file in RAM (0.7.0 C21).
+pub struct WavWriter<W: std::io::Write + std::io::Seek> {
+    inner: W,
+    rate: u32,
+    data_size_pos: u64,
+    data_bytes: u64,
+    header_bytes: u64,
+}
+
+impl<W: std::io::Write + std::io::Seek> WavWriter<W> {
+    /// Writes the RIFF/WAVE header, `fmt `, `LIST/INFO` AI label, and `data` chunk preamble.
+    pub fn new(mut inner: W, rate: u32) -> std::io::Result<Self> {
+        let mut format = Vec::with_capacity(16);
+        format.extend_from_slice(&PCM.to_le_bytes());
+        format.extend_from_slice(&1u16.to_le_bytes());
+        format.extend_from_slice(&rate.to_le_bytes());
+        format.extend_from_slice(&rate.saturating_mul(2).to_le_bytes());
+        format.extend_from_slice(&2u16.to_le_bytes());
+        format.extend_from_slice(&16u16.to_le_bytes());
+
+        let mut info = b"INFO".to_vec();
+        put(&mut info, b"ISFT", &zero_ended(SOFTWARE));
+        put(&mut info, b"ICMT", &zero_ended(AI_COMMENT));
+
+        let mut head = Vec::with_capacity(12 + 8 + format.len() + 8 + info.len() + 8);
+        head.extend_from_slice(b"RIFF\0\0\0\0WAVE");
+        put(&mut head, b"fmt ", &format);
+        put(&mut head, b"LIST", &info);
+        head.extend_from_slice(b"data");
+        let data_size_pos = head.len() as u64;
+        head.extend_from_slice(&0u32.to_le_bytes());
+        inner.write_all(&head)?;
+        Ok(Self {
+            inner,
+            rate,
+            data_size_pos,
+            data_bytes: 0,
+            header_bytes: head.len() as u64,
+        })
+    }
+
+    /// Sample rate of this WAV stream.
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Appends mono 16-bit PCM samples.
+    pub fn write_samples(&mut self, samples: &[i16]) -> std::io::Result<()> {
+        let mut buf = Vec::with_capacity(samples.len().min(8192) * 2);
+        for chunk in samples.chunks(8192) {
+            buf.clear();
+            for &s in chunk {
+                buf.extend_from_slice(&s.to_le_bytes());
+            }
+            self.inner.write_all(&buf)?;
+            self.data_bytes = self.data_bytes.saturating_add(buf.len() as u64);
+        }
+        Ok(())
+    }
+
+    /// Appends `seconds` of silence at this stream's sample rate.
+    pub fn write_silence(&mut self, seconds: f32) -> std::io::Result<()> {
+        let samples = silence(self.rate, seconds);
+        self.write_samples(&samples)
+    }
+
+    /// Streams the PCM `data` chunk of an existing 16-bit mono/stereo WAV file at the same rate
+    /// into this writer without reading the whole source WAV into RAM.
+    pub fn append_wav_file(&mut self, path: &std::path::Path) -> Result<u64, StreamWavError> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(path)?;
+        let mut riff = [0u8; 12];
+        file.read_exact(&mut riff).map_err(|_| WavError::NotWav)?;
+        if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+            return Err(WavError::NotWav.into());
+        }
+        let mut format: Option<Format> = None;
+        let mut chunk_head = [0u8; 8];
+        while file.read_exact(&mut chunk_head).is_ok() {
+            let id = [chunk_head[0], chunk_head[1], chunk_head[2], chunk_head[3]];
+            let len =
+                u32::from_le_bytes([chunk_head[4], chunk_head[5], chunk_head[6], chunk_head[7]]);
+            if &id == b"fmt " {
+                if len > 4096 {
+                    return Err(WavError::NotWav.into());
+                }
+                let mut data = vec![0u8; len as usize];
+                file.read_exact(&mut data)
+                    .map_err(|_| WavError::Truncated)?;
+                format = Some(Format::read(&data)?);
+                if len % 2 == 1 {
+                    let _ = file.seek(SeekFrom::Current(1));
+                }
+            } else if &id == b"data" {
+                let fmt = format.ok_or(WavError::NotWav)?;
+                if fmt.rate != self.rate {
+                    return Err(
+                        WavError::Unsupported("the pieces have different sample rates").into(),
+                    );
+                }
+                let frame_bytes = if fmt.two_channels { 4usize } else { 2usize };
+                let mut remaining: Option<u64> = if len == UNKNOWN_SIZE {
+                    None
+                } else {
+                    Some(u64::from(len))
+                };
+                let mut buf = vec![0u8; 32 * 1024];
+                let mut carry = Vec::with_capacity(4);
+                let mut written_samples = 0u64;
+                loop {
+                    let max_read = match remaining {
+                        Some(0) => break,
+                        Some(r) => (r as usize).min(buf.len()),
+                        None => buf.len(),
+                    };
+                    let n = file.read(&mut buf[..max_read])?;
+                    if n == 0 {
+                        break;
+                    }
+                    if let Some(r) = &mut remaining {
+                        *r -= n as u64;
+                    }
+                    let slice = if carry.is_empty() {
+                        &buf[..n]
+                    } else {
+                        carry.extend_from_slice(&buf[..n]);
+                        &carry[..]
+                    };
+                    let usable = (slice.len() / frame_bytes) * frame_bytes;
+                    if usable > 0 {
+                        let samples = fmt.samples(&slice[..usable]);
+                        self.write_samples(&samples)?;
+                        written_samples += samples.len() as u64;
+                    }
+                    let leftover = slice[usable..].to_vec();
+                    carry = leftover;
+                }
+                return Ok(written_samples);
+            } else {
+                let skip = i64::from(len) + i64::from(len % 2);
+                file.seek(SeekFrom::Current(skip))
+                    .map_err(|_| WavError::Truncated)?;
+            }
+        }
+        Err(WavError::Truncated.into())
+    }
+
+    /// Patches the RIFF and `data` chunk sizes and flushes. Returns total data bytes written.
+    pub fn finish(mut self) -> std::io::Result<u64> {
+        let total_size = self.header_bytes.saturating_add(self.data_bytes);
+        let riff_size = u32::try_from(total_size.saturating_sub(8)).unwrap_or(UNKNOWN_SIZE);
+        let data_size = u32::try_from(self.data_bytes).unwrap_or(UNKNOWN_SIZE);
+        self.inner.seek(std::io::SeekFrom::Start(4))?;
+        self.inner.write_all(&riff_size.to_le_bytes())?;
+        self.inner
+            .seek(std::io::SeekFrom::Start(self.data_size_pos))?;
+        self.inner.write_all(&data_size.to_le_bytes())?;
+        self.inner.flush()?;
+        Ok(self.data_bytes)
+    }
+}
+
 /// What a `fmt ` chunk says, once it is known to be 16-bit PCM in one or two channels.
 struct Format {
     rate: u32,
@@ -816,5 +1011,36 @@ mod tests {
             WavError::Unsupported("it is not 16-bit").to_string(),
             "the sound cannot be used: it is not 16-bit"
         );
+    }
+
+    #[test]
+    fn streaming_wav_writer_matches_join_and_keeps_ai_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_path = dir.path().join("a.wav");
+        let b_path = dir.path().join("b.wav");
+        let out_path = dir.path().join("out.wav");
+
+        let a = pcm(24_000, &[10, -20, 30, -40]);
+        let b = pcm(24_000, &[50, 60]);
+        std::fs::write(&a_path, write(&a)).unwrap();
+        std::fs::write(&b_path, write(&b)).unwrap();
+
+        let file = std::fs::File::create(&out_path).unwrap();
+        let mut writer = WavWriter::new(file, 24_000).unwrap();
+        assert_eq!(writer.rate(), 24_000);
+        assert_eq!(writer.append_wav_file(&a_path).unwrap(), 4);
+        writer.write_silence(PARAGRAPH_GAP).unwrap();
+        assert_eq!(writer.append_wav_file(&b_path).unwrap(), 2);
+        let data_bytes = writer.finish().unwrap();
+
+        let bytes = std::fs::read(&out_path).unwrap();
+        assert_eq!(
+            label(&bytes),
+            Some((SOFTWARE.to_owned(), AI_COMMENT.to_owned()))
+        );
+        let parsed = parse(&bytes).unwrap();
+        let expected = join(&[(a, true), (b, false)]).unwrap();
+        assert_eq!(parsed, expected);
+        assert_eq!(data_bytes, (expected.samples.len() * 2) as u64);
     }
 }

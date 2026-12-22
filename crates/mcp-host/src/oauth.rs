@@ -249,9 +249,15 @@ impl fmt::Debug for OAuthTokenRecord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OAuthTokenRecord")
             .field("client_id", &self.client_id)
-            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "<redacted>"),
+            )
             .field("access_token", &"<redacted>")
-            .field("refresh_token", &self.refresh_token.as_ref().map(|_| "<redacted>"))
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+            )
             .field("expires_at_ms", &self.expires_at_ms)
             .field("token_endpoint", &self.token_endpoint)
             .field("revocation_endpoint", &self.revocation_endpoint)
@@ -332,8 +338,9 @@ fn is_link_local(ip: IpAddr) -> bool {
 
 /// Validates a discovered OAuth URL against HTTPS-only (M1) and address-class policy (M9).
 pub fn validate_auth_url(mcp_url: &Url, raw: &str) -> Result<Url, OAuthError> {
-    let url = Url::parse(raw)
-        .map_err(|_| OAuthError::InvalidUrl("The server returned an invalid sign-in address.".into()))?;
+    let url = Url::parse(raw).map_err(|_| {
+        OAuthError::InvalidUrl("The server returned an invalid sign-in address.".into())
+    })?;
     if url.scheme() != "https" {
         return Err(OAuthError::InvalidUrl(
             "Sign-in endpoints must use https.".into(),
@@ -616,7 +623,9 @@ impl CallbackListener {
     pub async fn bind() -> Result<Self, OAuthError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
-            .map_err(|e| OAuthError::Http(format!("Could not open local callback listener: {e}")))?;
+            .map_err(|e| {
+                OAuthError::Http(format!("Could not open local callback listener: {e}"))
+            })?;
         let addr = listener
             .local_addr()
             .map_err(|e| OAuthError::Http(e.to_string()))?;
@@ -683,7 +692,8 @@ impl CallbackListener {
             let method = parts.next().unwrap_or("");
             let target = parts.next().unwrap_or("");
             let Ok(parsed) = Url::parse(&format!("http://127.0.0.1{target}")) else {
-                let _ = write_http_response(&mut stream, "400 Bad Request", CALLBACK_BAD_HTML).await;
+                let _ =
+                    write_http_response(&mut stream, "400 Bad Request", CALLBACK_BAD_HTML).await;
                 continue;
             };
             if method != "GET" || parsed.path() != "/callback" {
@@ -702,7 +712,8 @@ impl CallbackListener {
                 }
             }
             if state_val.as_deref() != Some(expected_state) {
-                let _ = write_http_response(&mut stream, "400 Bad Request", CALLBACK_BAD_HTML).await;
+                let _ =
+                    write_http_response(&mut stream, "400 Bad Request", CALLBACK_BAD_HTML).await;
                 continue;
             }
             let _ = write_http_response(&mut stream, "200 OK", CALLBACK_OK_HTML).await;
@@ -751,6 +762,7 @@ fn encode_form(pairs: &[(&str, &str)]) -> Vec<u8> {
 }
 
 /// Exchanges an authorization code for tokens (sending PKCE `code_verifier` and `resource`).
+#[allow(clippy::too_many_arguments)]
 pub async fn exchange_code(
     http: &dyn OAuthHttp,
     discovered: &DiscoveredAuth,
@@ -857,14 +869,16 @@ pub async fn refresh_token(
     if !(200..300).contains(&resp.status) {
         return Err(OAuthError::NeedsSignIn);
     }
-    let parsed: TokenResponse = serde_json::from_slice(&resp.body)
-        .map_err(|_| OAuthError::NeedsSignIn)?;
+    let parsed: TokenResponse =
+        serde_json::from_slice(&resp.body).map_err(|_| OAuthError::NeedsSignIn)?;
     let expires_at_ms = parsed
         .expires_in
         .map(|s| now_ms.saturating_add(s.saturating_mul(1000)));
     Ok(OAuthTokenRecord {
         access_token: parsed.access_token,
-        refresh_token: parsed.refresh_token.or_else(|| record.refresh_token.clone()),
+        refresh_token: parsed
+            .refresh_token
+            .or_else(|| record.refresh_token.clone()),
         expires_at_ms,
         ..record.clone()
     })
@@ -924,8 +938,11 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    type FakeHandler =
+        Box<dyn Fn(&OAuthHttpRequest) -> Result<OAuthHttpResponse, OAuthError> + Send + Sync>;
+
     struct FakeHttp {
-        handler: Box<dyn Fn(&OAuthHttpRequest) -> Result<OAuthHttpResponse, OAuthError> + Send + Sync>,
+        handler: FakeHandler,
         seen: Mutex<Vec<Url>>,
     }
 
@@ -996,7 +1013,10 @@ mod tests {
             auth_host: "auth.example.com".into(),
         };
         assert!(token_matches_resource(&rec, "https://mcp.example.com/v1"));
-        assert!(!token_matches_resource(&rec, "https://other.example.com/v1"));
+        assert!(!token_matches_resource(
+            &rec,
+            "https://other.example.com/v1"
+        ));
         let dbg = format!("{rec:?}");
         assert!(!dbg.contains("secret-access-token-xyz"));
     }
@@ -1045,11 +1065,10 @@ mod tests {
     async fn listener_gives_up_after_five_minutes() {
         let listener = CallbackListener::bind().await.unwrap();
         let cancel = CancellationToken::new();
-        let handle = tokio::spawn(async move {
-            listener
-                .wait_for_code("s", CALLBACK_TIMEOUT, cancel)
-                .await
-        });
+        let handle =
+            tokio::spawn(
+                async move { listener.wait_for_code("s", CALLBACK_TIMEOUT, cancel).await },
+            );
         tokio::time::advance(CALLBACK_TIMEOUT + Duration::from_secs(1)).await;
         let res = handle.await.unwrap();
         assert!(matches!(res, Err(OAuthError::TimedOut)));
@@ -1060,9 +1079,8 @@ mod tests {
         let listener = CallbackListener::bind().await.unwrap();
         let cancel = CancellationToken::new();
         let c2 = cancel.clone();
-        let handle = tokio::spawn(async move {
-            listener.wait_for_code("s", CALLBACK_TIMEOUT, c2).await
-        });
+        let handle =
+            tokio::spawn(async move { listener.wait_for_code("s", CALLBACK_TIMEOUT, c2).await });
         cancel.cancel();
         let res = handle.await.unwrap();
         assert!(matches!(res, Err(OAuthError::Cancelled)));
@@ -1151,8 +1169,8 @@ mod tests {
             .unwrap();
         assert_eq!(cid, "dyn-123");
         let pkce = PkceState::generate();
-        let auth_url = build_authorize_url(&disc, &cid, "http://127.0.0.1:9999/callback", &pkce)
-            .unwrap();
+        let auth_url =
+            build_authorize_url(&disc, &cid, "http://127.0.0.1:9999/callback", &pkce).unwrap();
         assert_eq!(auth_url.scheme(), "https");
         let rec = exchange_code(
             &fake,

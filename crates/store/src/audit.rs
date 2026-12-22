@@ -586,7 +586,9 @@ impl Store {
     /// (0.7.0 E2.6). Rows referenced as `parent_audit_id` by newer rows are kept until their
     /// children also age out. Returns the number of deleted rows.
     pub async fn prune_audit_older_than(&self, cutoff_ms: i64) -> Result<u64, StoreError> {
-        let deleted = self.call(move |c| prune_audit_older_than(c, cutoff_ms)).await?;
+        let deleted = self
+            .call(move |c| prune_audit_older_than(c, cutoff_ms))
+            .await?;
         if deleted > 0 {
             self.compact_after_delete().await;
         }
@@ -1144,12 +1146,23 @@ mod tests {
         assert_eq!(pruned, 1, "only unreferenced old row should be pruned");
         assert!(store.get_audit(old_id).await.expect("get").is_none());
         assert!(store.get_audit(old_parent_id).await.expect("get").is_some());
-        assert!(store.get_audit(recent_child_id).await.expect("get").is_some());
+        assert!(
+            store
+                .get_audit(recent_child_id)
+                .await
+                .expect("get")
+                .is_some()
+        );
         assert!(store.get_audit(recent_id).await.expect("get").is_some());
 
         // Direct delete must still fail after pruning cleared the ticket.
         let blocked = store
-            .call(move |c| Ok(c.execute("DELETE FROM audit_log WHERE id = ?1", [recent_id]).is_err()))
+            .call(move |c| {
+                Ok(
+                    c.execute("DELETE FROM audit_log WHERE id = ?1", [recent_id])
+                        .is_err(),
+                )
+            })
             .await
             .expect("raw sql");
         assert!(blocked, "direct delete must still be rejected by trigger");

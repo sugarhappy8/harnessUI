@@ -397,7 +397,14 @@ fn the_preview_mode_of_the_assembly_changes_nothing() {
         let at = body
             .find(call)
             .unwrap_or_else(|| panic!("{call} is not in the assembly"));
-        let guard = body[..at].rfind("if turn {").expect("a guard");
+        let guard = [
+            body[..at].rfind("if turn {"),
+            body[..at].rfind("if turn && !tools_off {"),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+        .expect("a guard");
         let between = &body[guard..at];
         let opened = between.matches('{').count();
         let closed = between.matches('}').count();

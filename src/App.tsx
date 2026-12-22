@@ -16,10 +16,12 @@ import { PanelBoundary } from "./components/CrashNotice";
 import { StudioBoundary } from "./components/studio/StudioBoundary";
 import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
+import { QuitWithTranscript } from "./components/voice/QuitWithTranscript";
 import { UsingBar } from "./components/connect/UsingBar";
 import { HostPairRequestDialog } from "./components/connect/PairDialog";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { followApprovals, followRunningTurn, followToolsRefused, turnChatId, useApp, toErrorInfo } from "./store/app";
+import { followVoiceBooks } from "./store/books";
 import { followConnect } from "./store/connect";
 import { followProjects } from "./store/projects";
 import { followStudio, useStudio } from "./store/studio";
@@ -310,7 +312,12 @@ export default function App() {
   // crash in Voice stops none of them, and a clip that ends meanwhile is shown as it ended.
   useEffect(() => {
     if (!ipc.isTauri()) return;
-    return followVoice();
+    const stopVoice = followVoice();
+    const stopBooks = followVoiceBooks();
+    return () => {
+      stopVoice();
+      stopBooks();
+    };
   }, []);
 
   // Connect Part 1 (0.6.0 CN1): status updates, host pairing prompts, and notices.
@@ -476,6 +483,8 @@ export default function App() {
       <ProjectDialog />
       {/* Asked when the window is closed, or the app quit, while a local Studio job works. */}
       <QuitWhileMaking />
+      {/* Asked when closing with an unsaved recording transcript (C12). */}
+      <QuitWithTranscript />
       {/* Asked on the host when another computer tries to pair with it (CN1.11a). */}
       <HostPairRequestDialog />
     </>

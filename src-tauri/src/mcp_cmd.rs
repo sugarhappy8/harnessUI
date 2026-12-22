@@ -985,7 +985,8 @@ pub async fn list_mcp_servers(state: State<'_, AppState>) -> AppResult<Vec<McpSe
             protocol_version: s.protocol_version.clone(),
             stderr_tail: s.stderr_tail.clone(),
             tool_count: s.tool_count,
-            signed_in: row.is_some_and(|r| crate::mcp_oauth::is_signed_in(state.secrets.as_ref(), r.id.0)),
+            signed_in: row
+                .is_some_and(|r| crate::mcp_oauth::is_signed_in(state.secrets.as_ref(), r.id.0)),
         });
     }
     // Saved but switched off: not in the host.
@@ -1195,11 +1196,7 @@ pub async fn remove_mcp_server(
     }
     // [0.7.0 C19 M14] Sign out OAuth credentials before deleting the server.
     if let Some(ref r) = row {
-        let ua = format!(
-            "{}/{}",
-            app.package_info().name,
-            app.package_info().version
-        );
+        let ua = format!("{}/{}", app.package_info().name, app.package_info().version);
         crate::mcp_oauth::sign_out_server(state.secrets.as_ref(), r.id.0, &ua).await;
     }
     // Only an outside server is stopped; a saved row that has a built-in server's name

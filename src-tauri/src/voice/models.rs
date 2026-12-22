@@ -218,6 +218,7 @@ pub(crate) async fn list(store: &store::Store, catalog: &Catalog) -> AppResult<V
                 voices_note: e.voices_note,
                 languages_note: e.languages_note,
                 why: e.why,
+                talk: e.talk,
             }
         })
         .collect();

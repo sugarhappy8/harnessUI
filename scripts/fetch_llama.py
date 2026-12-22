@@ -7,9 +7,9 @@ Everything is driven by llama.lock.json at the repository root. Nothing follows
 Usage:
   python3 scripts/fetch_llama.py windows          # Windows: unpack the Vulkan+CPU build into
                                                   # src-tauri/resources/llama/main/
-  python3 scripts/fetch_llama.py macos            # macOS: build llama-server and llama-fit-params
-                                                  # from the pinned commit for Apple silicon in
-                                                  # src-tauri/binaries/
+  python3 scripts/fetch_llama.py macos            # macOS: build llama-server, llama-fit-params and
+                                                  # ggml-rpc-server from the pinned commit for
+                                                  # Apple silicon in src-tauri/binaries/
   python3 scripts/fetch_llama.py check-macos-app <App.app>
                                                   # macOS: every program in a built app bundle (with
                                                   # llama.cpp's sidecars and the Studio engine's
@@ -164,6 +164,16 @@ def install_vulkan_runtime(target: Path) -> Path:
     return out
 
 
+# Pooled GPU memory (1.0 CN4): llama.cpp's RPC helper and the RPC backend it and llama-server
+# load. Upstream's Windows release builds with -DGGML_RPC=ON and packs every file of
+# build/bin/Release into the CPU zip, which each backend zip (Vulkan, CUDA) contains, so both
+# come from the pinned zip; llama.lock.json "keep_files" keeps them.
+RPC_WINDOWS_FILES = ("ggml-rpc-server.exe", "ggml-rpc.dll")
+# The same helper on macOS: a target of the source build, beside llama-server.
+RPC_MACOS_TARGET = "ggml-rpc-server"
+RPC_MACOS_FLAG = "-DGGML_RPC=ON"
+
+
 def windows() -> None:
     spec = LOCK["installer"]["windows-x86_64"]
     target = ROOT / "src-tauri" / "resources" / "llama" / spec["dir"]
@@ -193,7 +203,7 @@ def windows() -> None:
     (target / "BUILD").write_text(
         f"llama.cpp {LOCK['llama_cpp']['tag']} ({LOCK['llama_cpp']['commit']})\n", encoding="utf-8"
     )
-    required = ["llama-server.exe", "llama-server-impl.dll", "ggml-vulkan.dll", "ggml-base.dll"]
+    required = ["llama-server.exe", "llama-server-impl.dll", "ggml-vulkan.dll", "ggml-base.dll", *RPC_WINDOWS_FILES]
     missing = [r for r in required if not (target / r).exists()]
     if missing:
         raise SystemExit(f"runtime directory is missing {missing}")
@@ -239,6 +249,11 @@ def macos_plan(lock: dict, pin_key: str = "llama_cpp") -> dict:
         for required in (f"-DCMAKE_OSX_DEPLOYMENT_TARGET={MACOS_MIN_OS}", "-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF"):
             if required not in flags:
                 raise SystemExit(f"{platform_key}: cmake_flags must contain {required}")
+        if not spec["targets"]:
+            raise SystemExit("the macOS build has no targets")
+        # Only llama.cpp's lock builds the RPC helper (stable-diffusion.cpp has none).
+        if pin_key == "llama_cpp" and (RPC_MACOS_FLAG not in flags or RPC_MACOS_TARGET not in spec["targets"]):
+            raise SystemExit(f"{platform_key}: the build must set {RPC_MACOS_FLAG} and build {RPC_MACOS_TARGET}")
         slices.append(
             {"platform": platform_key, "arch": arch, "triple": triple, "cmake_flags": flags,
              "git": spec["git"], "commit": spec["commit"], "targets": list(spec["targets"])}
@@ -416,7 +431,8 @@ def check_macos_entitlements(app: Path) -> None:
 
 def check_macos_app(app: Path) -> None:
     """Every program in a built Apple silicon app bundle (the app itself, the llama.cpp
-    sidecars and the Studio engine's sd-cli) must be built for arm64 and link only
+    sidecars llama-server, llama-fit-params and ggml-rpc-server, and the Studio engine's
+    sd-cli) must be built for arm64 and link only
     system libraries: libgit2's OpenSSL must be built in, never loaded from Homebrew
     (ARCHITECTURE.md 9.3). The app's own program must carry the entitlements the Mac build
     signs with, so that macOS may ask for the microphone (ARCHITECTURE.md 7.12)."""

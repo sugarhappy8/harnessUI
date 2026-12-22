@@ -73,9 +73,7 @@ impl MediaServer {
     }
 
     fn store(&self) -> Option<store::Store> {
-        self.app
-            .try_state::<AppState>()
-            .map(|s| s.store.clone())
+        self.app.try_state::<AppState>().map(|s| s.store.clone())
     }
 
     async fn count_unfinished(&self) -> usize {
@@ -105,10 +103,7 @@ impl MediaServer {
                 }
             }
             active += still_working.len();
-            *self
-                .started_clips
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = still_working;
+            *self.started_clips.lock().unwrap_or_else(|e| e.into_inner()) = still_working;
         }
         active
     }
@@ -119,10 +114,7 @@ impl MediaServer {
     }
 
     fn record_started_clip(&self, clip_id: String) {
-        let mut clips = self
-            .started_clips
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut clips = self.started_clips.lock().unwrap_or_else(|e| e.into_inner());
         clips.push(clip_id);
     }
 }
@@ -168,10 +160,7 @@ pub(crate) fn match_saved_voice<'a>(
     asked: &str,
 ) -> Result<&'a store::VoiceRow, String> {
     let trimmed = asked.trim();
-    if let Some(v) = voices
-        .iter()
-        .find(|v| v.name.eq_ignore_ascii_case(trimmed))
-    {
+    if let Some(v) = voices.iter().find(|v| v.name.eq_ignore_ascii_case(trimmed)) {
         return Ok(v);
     }
     if voices.is_empty() {
@@ -447,7 +436,9 @@ impl BuiltinServer for MediaServer {
                 };
                 let voices = match store.voices().await {
                     Ok(v) => v,
-                    Err(e) => return Described::Invalid(format!("Could not read saved voices: {e}")),
+                    Err(e) => {
+                        return Described::Invalid(format!("Could not read saved voices: {e}"));
+                    }
                 };
                 let matched = match match_saved_voice(&voices, asked_voice) {
                     Ok(v) => v.clone(),

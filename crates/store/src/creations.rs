@@ -861,8 +861,7 @@ impl Store {
                 "SELECT gen_model_id, MAX(created_at) FROM creation_runs \
                  WHERE gen_model_id IS NOT NULL AND gen_model_id != '' GROUP BY gen_model_id",
             )?;
-            let rows =
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
             let mut out = std::collections::HashMap::new();
             for row in rows {
                 let (id, ts) = row?;

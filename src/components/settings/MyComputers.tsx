@@ -110,6 +110,7 @@ export function MyComputers() {
   const setRelay = useConnect((s) => s.setRelay);
   const removeDevice = useConnect((s) => s.removeDevice);
   const setDeviceAllowed = useConnect((s) => s.setDeviceAllowed);
+  const clearRpcCache = useConnect((s) => s.clearRpcCache);
   const openPairDialog = useConnect((s) => s.openPairDialog);
 
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -118,6 +119,8 @@ export function MyComputers() {
   const [showSystemNotice, setShowSystemNotice] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cacheClearing, setCacheClearing] = useState(false);
+  const [cacheCleared, setCacheCleared] = useState(false);
 
   // CN2.3 Use from anywhere state
   const [anywhereOpen, setAnywhereOpen] = useState(false);
@@ -327,12 +330,34 @@ export function MyComputers() {
     }
   }
 
-  async function updateDevice(id: string, patch: { canUseMine?: boolean; iUseTheirs?: boolean }) {
+  async function updateDevice(
+    id: string,
+    patch: {
+      canUseMine?: boolean;
+      iUseTheirs?: boolean;
+      lendMemory?: boolean;
+      borrowMemory?: boolean;
+    },
+  ) {
     setError(null);
     try {
       await setDeviceAllowed({ id, ...patch });
     } catch (err) {
       setError(toErrorInfo(err));
+    }
+  }
+
+  async function handleClearRpcCache() {
+    setError(null);
+    setCacheCleared(false);
+    setCacheClearing(true);
+    try {
+      await clearRpcCache();
+      setCacheCleared(true);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    } finally {
+      setCacheClearing(false);
     }
   }
 
@@ -718,6 +743,24 @@ export function MyComputers() {
                     />
                   </div>
 
+                  {/* Row 2b: Shared graphics memory switches (CN4, home network only) */}
+                  <div className="space-y-1.5 border-t border-border/60 pt-2">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-5">
+                      <CheckboxField
+                        label={CONNECT.lendMemory(dev.name)}
+                        checked={Boolean(dev.lendMemory)}
+                        disabled={!dev.canUseMine}
+                        onChange={(checked) => void updateDevice(dev.id, { lendMemory: checked })}
+                      />
+                      <CheckboxField
+                        label={CONNECT.borrowMemory(dev.name)}
+                        checked={Boolean(dev.borrowMemory)}
+                        onChange={(checked) => void updateDevice(dev.id, { borrowMemory: checked })}
+                      />
+                    </div>
+                    <p className="text-xs text-fg-muted">{CONNECT.memoryHelp}</p>
+                  </div>
+
                   {/* Different relay offer (never adopted silently — CN2.1, CN2.3) */}
                   {offersDifferentRelay && dev.relay && (
                     <div
@@ -772,6 +815,21 @@ export function MyComputers() {
                 </div>
               );
             })}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={cacheClearing}
+                onClick={() => void handleClearRpcCache()}
+                className={SECONDARY_BUTTON}
+              >
+                {CONNECT.clearSharedCache}
+              </button>
+              {cacheCleared && (
+                <span role="status" className="text-xs text-fg-muted">
+                  {CONNECT.clearedSharedCache}
+                </span>
+              )}
+            </div>
           </div>
         )}
       </section>

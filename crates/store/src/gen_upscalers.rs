@@ -69,7 +69,8 @@ pub struct GenUpscaler {
     pub added_at: i64,
 }
 
-const COLS: &str = "id, name, file, scale, repo, revision, path, size_bytes, sha256, source, added_at";
+const COLS: &str =
+    "id, name, file, scale, repo, revision, path, size_bytes, sha256, source, added_at";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<GenUpscaler> {
     let scale: i64 = r.get(3)?;
@@ -165,10 +166,7 @@ impl Store {
     }
 
     /// Removes an installed upscaler row and returns it if it existed.
-    pub async fn delete_gen_upscaler(
-        &self,
-        id: String,
-    ) -> Result<Option<GenUpscaler>, StoreError> {
+    pub async fn delete_gen_upscaler(&self, id: String) -> Result<Option<GenUpscaler>, StoreError> {
         self.call(move |c| delete_upscaler(c, &id)).await
     }
 }
@@ -197,7 +195,13 @@ mod tests {
             .unwrap();
         assert_eq!(u.scale, 4);
         assert_eq!(store.list_gen_upscalers().await.unwrap().len(), 1);
-        assert!(store.delete_gen_upscaler("local:abc".into()).await.unwrap().is_some());
+        assert!(
+            store
+                .delete_gen_upscaler("local:abc".into())
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert!(store.list_gen_upscalers().await.unwrap().is_empty());
     }
 }

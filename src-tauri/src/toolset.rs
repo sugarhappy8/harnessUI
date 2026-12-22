@@ -26,6 +26,7 @@ pub fn skills_root(app: &AppHandle) -> Option<PathBuf> {
 pub const SHARED_SKILLS: &str = "sharedSkillsFolder";
 
 /// Builds the host with the built-in servers registered.
+#[allow(clippy::too_many_arguments)]
 pub async fn build_host(
     app: &AppHandle,
     store: store::Store,
@@ -39,11 +40,7 @@ pub async fn build_host(
     let resolver_secrets = secrets.clone();
     let captured = captured_env().await;
     let _ = CAPTURED.set(captured.clone());
-    let ua = format!(
-        "{}/{}",
-        app.package_info().name,
-        app.package_info().version
-    );
+    let ua = format!("{}/{}", app.package_info().name, app.package_info().version);
     let opts = HostOptions {
         captured_env: captured.clone(),
         stderr_log_dir: app.path().app_log_dir().ok(),

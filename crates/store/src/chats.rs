@@ -983,7 +983,8 @@ impl Store {
         &self,
         new: NewMessage,
     ) -> Result<MessageId, StoreError> {
-        self.call(move |c| insert_message_keeping_leaf(c, new)).await
+        self.call(move |c| insert_message_keeping_leaf(c, new))
+            .await
     }
 
     /// Most recent message `created_at` (Unix ms) per non-empty `model_ref` across all chats

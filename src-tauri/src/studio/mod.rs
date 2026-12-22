@@ -82,8 +82,8 @@ pub mod quit;
 pub mod setup_cmd;
 pub mod setup_plan;
 pub mod spend;
-pub mod upscalers;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod upscalers;
 #[cfg(test)]
 mod wire_tests;

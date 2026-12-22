@@ -20,7 +20,7 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 const api = await import("./api");
 const dialog = await import("@tauri-apps/plugin-dialog");
 const clipboard = await import("@tauri-apps/plugin-clipboard-manager");
-const { clip, CLIPS, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY } = await import("./testing/fixtures");
+const { clip, CLIPS, ENGINE, KOKORO, kokoroName, models, PREFS, QWEN, QWEN_READY } = await import("./testing/fixtures");
 const { click, downloadListener, fakeSound, flush, heard, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
@@ -135,7 +135,8 @@ describe("a clip being spoken", () => {
     // 3 of its 12 pieces are made: the fourth is being spoken.
     working.getByText("Speaking 4 of 12…");
     expect(working.getByRole("progressbar", { name: "Progress" }).getAttribute("aria-valuenow")).toBe("25");
-    expect(buttons(card(WORKING.firstLine))).toEqual(["Cancel"]);
+    // [0.7.0 C11] With pieces made, what is made so far can be played while it works.
+    expect(buttons(card(WORKING.firstLine))).toEqual(["Play so far", "Cancel"]);
     // It follows the clip's event.
     await act(async () => heard.clip!({ ...WORKING, seq: WORKING.seq + 1, piecesDone: 6, seconds: 19 }));
     working.getByText("Speaking 7 of 12…");
@@ -419,7 +420,7 @@ describe("a finished clip", () => {
     await click(within(card(DONE.firstLine)).getByRole("button", { name: "Make again" }));
     expect(box().value).toBe(DONE.text);
     expect(screen.getByRole("button", { name: /^Model: / }).getAttribute("aria-label")).toBe("Model: Kokoro 82M");
-    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: bm_george");
+    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe(`Voice: ${kokoroName("bm_george")}`);
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(document.activeElement).toBe(box());
     expect(api.voiceClipStart).not.toHaveBeenCalled();
@@ -432,7 +433,7 @@ describe("a finished clip", () => {
     expect(box().value).toBe(FAILED.text);
     // Its model has voices of its own: the default one is chosen, and the card says so.
     within(card(FAILED.firstLine)).getByText("The voice it was made with was not found, so the model's default voice is chosen.");
-    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: af_heart");
+    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe(`Voice: ${kokoroName("af_heart")}`);
     cleanup();
     useVoice.setState(INITIAL, true);
     // A model that clones and has no voice of its own: there is none to fall back on.
@@ -457,7 +458,7 @@ describe("a finished clip", () => {
     await click(within(card(DONE.firstLine)).getByRole("button", { name: "Make again" }));
     expect(box().value).toBe(DONE.text);
     expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
-    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe("Voice: bm_george");
+    expect(screen.getByRole("button", { name: /^Voice: / }).getAttribute("aria-label")).toBe(`Voice: ${kokoroName("bm_george")}`);
     expect(within(card(DONE.firstLine)).queryByText(/was not found/)).toBeNull();
     expect(within(card(DONE.firstLine)).queryByRole("status")).toBeNull();
   });
@@ -538,7 +539,7 @@ describe("a finished clip", () => {
     await click(del(DONE.firstLine));
     await wait(20);
     expect(document.activeElement).toBe(del(STOPPED.firstLine));
-    // The last card: the one before it (here the working clip, whose only button is Cancel).
+    // The last card: the one before it (here the working clip, whose Cancel takes focus).
     await click(del(FAILED.firstLine));
     await wait(20);
     expect(document.activeElement).toBe(del(STOPPED.firstLine));

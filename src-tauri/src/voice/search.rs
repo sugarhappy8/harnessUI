@@ -251,6 +251,36 @@ pub(crate) async fn search(
         .collect())
 }
 
+/// Up to this many non-mmproj-named `.gguf` files under [`FALLBACK_SPEECH_MAX_BYTES`] are header-
+/// inspected when a repository has no file named `mmproj` (0.7.0 C11).
+const FALLBACK_SPEECH_PROBES: usize = 4;
+const FALLBACK_SPEECH_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Candidate `.gguf` files that may be a speech part not named `mmproj`: requires at least two
+/// `.gguf` files in the repo (a voice model pairs a backbone with a speech part), smaller than
+/// 4 GiB, smallest first, capped at [`FALLBACK_SPEECH_PROBES`].
+fn fallback_speech_candidates(files: &[RepoFile]) -> Vec<RepoFile> {
+    let total_ggufs = files
+        .iter()
+        .filter(|f| f.path.to_ascii_lowercase().ends_with(".gguf"))
+        .count();
+    if total_ggufs < 2 {
+        return Vec::new();
+    }
+    let mut ggufs: Vec<RepoFile> = files
+        .iter()
+        .filter(|f| {
+            f.path.to_ascii_lowercase().ends_with(".gguf")
+                && f.size < FALLBACK_SPEECH_MAX_BYTES
+                && !f.path.to_ascii_lowercase().contains("mmproj")
+        })
+        .cloned()
+        .collect();
+    ggufs.sort_by_key(|f| (f.size, f.path.clone()));
+    ggufs.truncate(FALLBACK_SPEECH_PROBES);
+    ggufs
+}
+
 /// One search result's verdict ([`search`]).
 async fn search_verdict(
     client: &HfClient,
@@ -259,24 +289,57 @@ async fn search_verdict(
     hit: &VoiceSearchHit,
     deadline: tokio::time::Instant,
 ) -> Option<VoiceVerdict> {
-    let Some(mmproj) = smallest_mmproj(&hit.files) else {
+    if let Some(mmproj) = smallest_mmproj(&hit.files) {
+        if !may_read(client, hit.summary.gated) {
+            return None;
+        }
+        let commit = hit.commit.as_deref().unwrap_or("main");
+        return verdict_by(
+            client,
+            live,
+            limit,
+            (&hit.summary.id, commit, &mmproj.path),
+            deadline,
+        )
+        .await;
+    }
+    // 0.7.0 C11: when no file is named mmproj, inspect up to 4 small `.gguf` headers in case
+    // the speech part uses another name.
+    let candidates = fallback_speech_candidates(&hit.files);
+    if candidates.is_empty() {
         return Some(VoiceVerdict::CantRun {
             reason: CantRun::NoSpeechPart,
             projector: None,
         });
-    };
+    }
     if !may_read(client, hit.summary.gated) {
         return None;
     }
     let commit = hit.commit.as_deref().unwrap_or("main");
-    verdict_by(
-        client,
-        live,
-        limit,
-        (&hit.summary.id, commit, &mmproj.path),
-        deadline,
-    )
-    .await
+    for cand in candidates {
+        if let Some(v) = verdict_by(
+            client,
+            live,
+            limit,
+            (&hit.summary.id, commit, &cand.path),
+            deadline,
+        )
+        .await
+            && !matches!(
+                v,
+                VoiceVerdict::CantRun {
+                    reason: CantRun::NoSpeechPart | CantRun::NotRead,
+                    ..
+                }
+            )
+        {
+            return Some(v);
+        }
+    }
+    Some(VoiceVerdict::CantRun {
+        reason: CantRun::NoSpeechPart,
+        projector: None,
+    })
 }
 
 /// A repository's smallest mmproj (`models::classify`'s projectors): by size when the listing
@@ -316,16 +379,48 @@ pub(crate) async fn repo_detail(
     // The download asks for it at its commit: it answers from the session.
     live.remember_listing(Some(&detail.commit), detail.clone());
     let classified = models::classify(&detail.files);
-    let verdicts =
-        mmproj_verdicts(client, &live, limit, &detail, &classified.projectors, wait).await;
+    // 0.7.0 C11: if no file is named `mmproj`, probe up to 4 small GGUF files (< 4 GiB) so
+    // speech parts under another name are discovered by header.
+    let using_fallback = classified.projectors.is_empty();
+    let projectors = if using_fallback {
+        fallback_speech_candidates(&detail.files)
+    } else {
+        classified.projectors.clone()
+    };
+    let mut verdicts = mmproj_verdicts(client, &live, limit, &detail, &projectors, wait).await;
+    if using_fallback {
+        for v in &mut verdicts {
+            if matches!(
+                v,
+                Some(VoiceVerdict::CantRun {
+                    reason: CantRun::NotRead,
+                    ..
+                })
+            ) {
+                *v = Some(VoiceVerdict::CantRun {
+                    reason: CantRun::NoSpeechPart,
+                    projector: None,
+                });
+            }
+        }
+    }
+    let discovered_speech_paths: std::collections::HashSet<&str> = projectors
+        .iter()
+        .zip(&verdicts)
+        .filter_map(|(f, v)| match v {
+            Some(VoiceVerdict::Works { .. }) => Some(f.path.as_str()),
+            _ => None,
+        })
+        .collect();
     let backbones: Vec<&models::Variant> = classified
         .variants
         .iter()
-        .filter(|v| !v.is_split())
+        .filter(|v| {
+            !v.is_split() && !discovered_speech_paths.contains(v.first_file().path.as_str())
+        })
         .collect();
     let verdict = repo_verdict(&verdicts, !backbones.is_empty());
-    let speech: Vec<(&RepoFile, &VoiceVerdict)> = classified
-        .projectors
+    let speech: Vec<(&RepoFile, &VoiceVerdict)> = projectors
         .iter()
         .zip(&verdicts)
         .filter_map(|(file, verdict)| match verdict {

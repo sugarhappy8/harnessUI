@@ -377,4 +377,19 @@ Automated: 19 Rust unit tests in `src-tauri/src/chat_export_tests.rs`, `commands
 4. *Retina clicks & Test the clicks (Mac & PC):* run **Test the clicks** in *Settings → Computer use* with a vision model and confirm 5 rounds complete and offer the best-hitting grid.
 5. *Backup & restore:* create a `.zip` backup in *Settings → General → Your chats and data*, inspect it, and restore into a test profile.
 
+---
+
+## 0.7.0 — MCP OAuth, Quick Ask, Schedules, Studio Tools, Voice Books/Transcribe, and Connect Media/Pooled Memory
+
+**Works:** hosted MCP OAuth 2.1 browser sign-in with PKCE and keychain token storage; floating Quick Ask window with global shortcut and scoped capability; recurring Scheduled tasks with run log and background notice; Compare answers side by side; optional chat KV cache persistence (`--slot-save-path`, `--cache-reuse 256`); disk usage overview and audit log retention/erasure; Studio Mask Painter, Live Preview, ESRGAN upscalers, Ideogram 4 cloud UI, and chat media tools (`MediaRunCard`); Voice long-text audiobooks with WAV export and completion notice; streaming long-recording audio transcription (up to 3 hours / 2 GiB, `.txt`/`.srt`/`.vtt` export via `artifacts::export_text_file`, unsaved-transcript quit guard); single-install Voice folder ownership guard (`voice_folder_owner`, `voice_use_folder_here`); friendly Kokoro voice names and read-aloud highlighting; My computers `ALPN_MEDIA` transport + host Read aloud (`connect_list_engines`, *Settings → Voice → Read aloud on*); and My computers `ALPN_RPC` LAN-only pooled graphics memory (bundled `ggml-rpc-server`, loopback-only scrubbed helper, 16 GiB symlink-safe cache, `--device <local>,RPC0 --rpc 127.0.0.1:<port>`, *Settings → My computers* memory switches and *Clear shared cache*).
+
+**Not built in 0.7.0:** Studio-over-Connect (`studio` asks refused with `notOffered`); speech-to-text over Connect and own cloned voices over Connect (OD-11f, refused with `notOffered`).
+
+**Manual test — Hardware-only checks (Windows RX 9070 XT + Apple Silicon Mac):**
+1. *Pooled memory (CN4, two computers on Ethernet LAN):* install the same 0.7.0 build on both machines. On the helper (no model loaded), enable Sharing, *Can use this computer*, and *Let `<borrower>` use this computer's memory*. On the borrower, enable *Use `<helper>`'s memory too* and load a local chat model larger than the borrower's VRAM alone. Confirm `ggml-rpc-server` starts on `127.0.0.1` on the helper, the model loads across `<local>,RPC0`, chat generates replies, stopping or toggling the switch ends `ggml-rpc-server`, an audit row (`lend-memory`) records bytes and seconds only, and *Clear shared cache* frees cached tensors. Confirm that loading a model on the helper first causes lending to be refused (`modelLoaded`) and the borrower falls back cleanly to local load.
+2. *Read aloud across computers (CN3):* with a voice model installed on the host and Sharing + *Can use this computer* enabled, pick the host under *Settings → Voice → Read aloud on* on the guest and click Read aloud on a chat reply; confirm WAV audio plays cleanly and a `my-computers` `speak` audit row records sizes/seconds only.
+3. *Voice audiobooks, long-recording transcription, and Talk timings:* test real audio playback, live Talk turn-end pauses, audiobook WAV export, and long recording `.srt`/`.vtt` export on both platforms.
+4. *macOS bundle check:* build on Apple Silicon macOS CI and verify `scripts/fetch_llama.py check-macos-app` confirms `ggml-rpc-server` is arm64, links only system libraries, and carries `src-tauri/entitlements.plist`.
+
+
 

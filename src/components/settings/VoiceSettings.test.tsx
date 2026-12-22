@@ -20,8 +20,9 @@ const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 const api = await import("../voice/api");
-const { CHATTERBOX, ENGINE, KOKORO, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import("../voice/testing/fixtures");
+const { CHATTERBOX, ENGINE, KOKORO, KOKORO_VOICE_NAMES, kokoroName, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import("../voice/testing/fixtures");
 const { answers, click, flush } = await import("../voice/testing/voice");
+const { useConnect } = await import("../../store/connect");
 const { useVoice } = await import("../../store/voice");
 const { UiProviders } = await import("../ui/UiProviders");
 const { VoiceSettings } = await import("./VoiceSettings");
@@ -38,6 +39,7 @@ const SAVED = { ...PREFS, defaultModelId: KOKORO.id };
 beforeEach(() => {
   vi.clearAllMocks();
   useVoice.setState(INITIAL, true);
+  useConnect.setState({ status: null });
 });
 afterEach(cleanup);
 
@@ -85,7 +87,7 @@ describe("Settings → Voice", () => {
     expect(model.textContent).toContain("Kokoro 82M");
     // Kokoro's default voice, by its name.
     const voice = screen.getByRole("combobox", { name: "Default voice" });
-    expect(voice.textContent).toContain("af_heart");
+    expect(voice.textContent).toContain(kokoroName("af_heart"));
     const readAloud = screen.getByRole("switch", { name: "Read replies aloud" });
     expect(readAloud.getAttribute("aria-checked")).toBe("false");
     const speed = screen.getByRole("group", { name: "Read-aloud speed" });
@@ -224,8 +226,8 @@ describe("Settings → Voice", () => {
   it("lists the model's own voices for the default voice; with a model that clones, the person's voices too", async () => {
     await shown();
     // Kokoro: its own voices, and none of the person's (it does not clone).
-    expect(options("Default voice")).toEqual(KOKORO.voices);
-    await choose("Default voice", "af_bella");
+    expect(options("Default voice")).toEqual(KOKORO_VOICE_NAMES);
+    await choose("Default voice", kokoroName("af_bella"));
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ defaultVoice: { kind: "builtIn", name: "af_bella" } });
     cleanup();
     // Chatterbox: the person's voices, then its one voice called "default".
@@ -350,5 +352,38 @@ describe("Settings → Voice", () => {
     expect(opened).toHaveBeenCalledTimes(1);
     expect(useVoice.getState().makeVoiceOpen).toBe(true);
     window.removeEventListener("app:open-voice", opened);
+  });
+
+  it("Read aloud on lists paired computers this one uses and saves readOn (0.7.0 CN3)", async () => {
+    const deskId = "a1".repeat(32);
+    useConnect.setState({
+      status: {
+        sharing: false,
+        name: "Laptop",
+        allowRemoteLoad: false,
+        autoStopMinutes: 1440,
+        keepAwake: false,
+        state: "off",
+        devices: [
+          {
+            id: deskId,
+            name: "Desk PC",
+            pairedAt: "2026-12-15T10:00:00Z",
+            canUseMine: false,
+            iUseTheirs: true,
+            link: { state: "connected", route: "lan", loading: false, busyHere: false, queue: 0 },
+          },
+        ],
+        usingNow: [],
+        firstNoticeSeen: true,
+        relay: { kind: "off", state: "off" },
+      },
+    });
+    await shown();
+    expect(options("Read aloud on")).toEqual(["This computer", "Desk PC"]);
+    await choose("Read aloud on", "Desk PC");
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ readOn: deskId });
+    await choose("Read aloud on", "This computer");
+    expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ readOn: null });
   });
 });

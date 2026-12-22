@@ -331,9 +331,8 @@ async fn sign_in_required_is_explained() {
         Err(HostError::AuthRequired)
     );
     let status = host.servers().into_iter().next().expect("status");
-    assert!(
-        matches!(&status.state, ServerState::Failed { reason } if reason.contains("signing in"))
-    );
+    // [0.7.0 C19] HTTP 401 moves the server to NeedsSignIn so Settings offers Sign in.
+    assert_eq!(status.state, ServerState::NeedsSignIn);
 }
 
 #[tokio::test]

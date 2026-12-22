@@ -1595,6 +1595,57 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       void emit("voice-models-changed", null);
       return added;
     }
+    case "voice_clip_piece_bytes":
+      return wavBytes(1.5);
+    case "voice_folder_owner":
+      return { state: "ours" };
+    case "voice_use_folder_here":
+      return { state: "ours" };
+    case "voice_books":
+      return [];
+    case "voice_book_open":
+      return {
+        id: "book-mock-1",
+        title: String(a.path ?? "Document").split(/[\\/]/).pop() ?? "Document",
+        sourceName: String(a.path ?? "document.txt").split(/[\\/]/).pop() ?? "document.txt",
+        modelId: voice.installed[0]?.id ?? null,
+        modelName: voice.installed[0]?.name ?? "",
+        voiceLabel: "Default voice",
+        state: "draft",
+        pronunciations: [],
+        chapters: [{ id: "ch-1", idx: 0, title: "Chapter 1", chars: 120, skipped: false, state: "pending", partsDone: 0, partsTotal: 1, seconds: 0 }],
+        partsDone: 0,
+        partsTotal: 1,
+        totalSeconds: 0,
+        error: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    case "voice_book_update":
+    case "voice_book_start":
+    case "voice_book_pause":
+    case "voice_book_resume":
+      return {
+        id: String(a.id ?? "book-mock-1"),
+        title: "Document",
+        sourceName: "document.txt",
+        modelId: voice.installed[0]?.id ?? null,
+        modelName: voice.installed[0]?.name ?? "",
+        voiceLabel: "Default voice",
+        state: cmd === "voice_book_pause" ? "paused" : cmd === "voice_book_start" || cmd === "voice_book_resume" ? "working" : "draft",
+        pronunciations: [],
+        chapters: [],
+        partsDone: 0,
+        partsTotal: 1,
+        totalSeconds: 0,
+        error: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    case "voice_book_delete":
+      return null;
+    case "voice_book_export":
+      return 1;
 
     // ---- speaking instead of typing (0.4.0) ------------------------------------------------
     case "dictate_status":
@@ -1637,6 +1688,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (dictateFlag === "quiet") throw DICTATE_ERRORS.nothingHeard;
       return { text: "Can you make the summary shorter and add a list of the main points?" };
     case "dictate_live_cancel":
+      return null;
+    case "dictate_transcribe_file":
+      if (!dictate.installed) throw DICTATE_ERRORS.noModel;
+      return {
+        text: "Welcome to the meeting notes.",
+        segments: [{ startS: 0, endS: 4.2, text: "Welcome to the meeting notes." }],
+        seconds: 4.2,
+      };
+    case "dictate_save_transcript":
+    case "dictate_hold_quit":
+    case "dictate_quit_now":
       return null;
 
     // ---- the app shell and chat ------------------------------------------------------------
@@ -2817,6 +2879,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
               ...d,
               ...(typeof a.canUseMine === "boolean" ? { canUseMine: a.canUseMine } : {}),
               ...(typeof a.iUseTheirs === "boolean" ? { iUseTheirs: a.iUseTheirs } : {}),
+              ...(typeof a.lendMemory === "boolean" ? { lendMemory: a.lendMemory } : {}),
+              ...(typeof a.borrowMemory === "boolean" ? { borrowMemory: a.borrowMemory } : {}),
             }
           : d,
       );
@@ -2824,6 +2888,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       void emit("connect:status", snap);
       return snap;
     }
+    case "connect_list_engines": {
+      return {
+        voice: [{ id: "catalog:kokoro", name: "Kokoro", voices: ["af_heart"], defaultVoice: "af_heart" }],
+        studio: [],
+      };
+    }
+    case "connect_clear_rpc_cache":
+      return 0;
     case "connect_load_on": {
       const id = String(a.id ?? "");
       const key = String(a.key ?? "");

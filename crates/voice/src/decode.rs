@@ -210,8 +210,76 @@ pub fn decode_file(path: &Path) -> Result<Decoded, DecodeError> {
     decode_file_within(path, &LIMITS)
 }
 
-/// [`decode_file`] with the limits given.
-fn decode_file_within(path: &Path, limits: &Limits) -> Result<Decoded, DecodeError> {
+/// Error from [`decode_file_stream`]: either a decode failure or the caller's callback stopped
+/// early (for instance on cancellation or a downstream error).
+#[derive(Debug, PartialEq, Eq)]
+pub enum StreamDecodeError<E> {
+    /// Underlying audio decoding or limit error.
+    Decode(DecodeError),
+    /// The caller's block callback requested an early stop.
+    Stop(E),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for StreamDecodeError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Decode(e) => write!(f, "{e}"),
+            Self::Stop(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::fmt::Debug + std::fmt::Display> std::error::Error for StreamDecodeError<E> {}
+
+/// Decodes the audio file at `path` into mono `f32` samples at [`REFERENCE_RATE`], delivering
+/// small blocks to `on_block` without holding the whole file's sound in memory (0.7.0 C12).
+///
+/// Enforces `max_bytes` on disk and `max_seconds` of decoded sound (minimum
+/// [`MIN_BYTES_SECONDS`]). Returning `Err(e)` from `on_block` stops decoding immediately and
+/// returns `Err(StreamDecodeError::Stop(e))`. Returns the total seconds decoded on success.
+pub fn decode_file_stream<E>(
+    path: &Path,
+    max_bytes: u64,
+    max_seconds: f64,
+    mut on_block: impl FnMut(&[f32]) -> Result<(), E>,
+) -> Result<f64, StreamDecodeError<E>> {
+    let limits = Limits {
+        max_bytes,
+        max_seconds,
+        min_seconds: MIN_BYTES_SECONDS,
+    };
+    let (source, extension) = open_file_source(path, &limits).map_err(StreamDecodeError::Decode)?;
+    let mut sink = FnSink {
+        on_block: &mut on_block,
+        emitted: 0,
+    };
+    let read = panic::catch_unwind(AssertUnwindSafe(|| {
+        read_all_into(source, extension.as_deref(), &limits, &mut sink)
+    }));
+    let whole = match read {
+        Ok(Ok(whole)) => whole,
+        Ok(Err(e)) => return Err(e),
+        Err(_) => false,
+    };
+    let seconds = sink.emitted as f64 / f64::from(REFERENCE_RATE);
+    if seconds > limits.max_seconds {
+        return Err(StreamDecodeError::Decode(DecodeError::TooLong));
+    }
+    if seconds < limits.min_seconds {
+        return Err(StreamDecodeError::Decode(if whole {
+            DecodeError::TooShort
+        } else {
+            DecodeError::Unreadable
+        }));
+    }
+    Ok(seconds)
+}
+
+/// Opens `path` as a capped [`MediaSource`] after verifying it is a regular file within `limits`.
+fn open_file_source(
+    path: &Path,
+    limits: &Limits,
+) -> Result<(Box<dyn MediaSource>, Option<String>), DecodeError> {
     // Asked of the path first: opening a pipe would wait for its other end.
     let is_file = |about: std::fs::Metadata| about.is_file().then_some(about);
     std::fs::metadata(path)
@@ -228,8 +296,17 @@ fn decode_file_within(path: &Path, limits: &Limits) -> Result<Decoded, DecodeErr
     if length > limits.max_bytes {
         return Err(DecodeError::TooBig);
     }
-    let extension = path.extension().and_then(|extension| extension.to_str());
-    decode_source(Box::new(Capped { file, length }), extension, limits)
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_owned);
+    Ok((Box::new(Capped { file, length }), extension))
+}
+
+/// [`decode_file`] with the limits given.
+fn decode_file_within(path: &Path, limits: &Limits) -> Result<Decoded, DecodeError> {
+    let (source, extension) = open_file_source(path, limits)?;
+    decode_source(source, extension.as_deref(), limits)
 }
 
 /// What a failed open or look at a file that was asked for means: one not there (gone since
@@ -277,6 +354,40 @@ impl MediaSource for Capped {
     }
 }
 
+/// Receives cleaned mono [`REFERENCE_RATE`] sample blocks from [`Mixer`].
+trait BlockSink<E> {
+    fn reserve(&mut self, _samples: usize) {}
+    fn push(&mut self, samples: &[f32]) -> Result<(), StreamDecodeError<E>>;
+}
+
+struct VecSink<'a>(&'a mut Vec<f32>);
+
+impl BlockSink<std::convert::Infallible> for VecSink<'_> {
+    fn reserve(&mut self, samples: usize) {
+        let _ = self.0.try_reserve_exact(samples);
+    }
+
+    fn push(&mut self, samples: &[f32]) -> Result<(), StreamDecodeError<std::convert::Infallible>> {
+        append(self.0, samples).map_err(StreamDecodeError::Decode)
+    }
+}
+
+struct FnSink<'a, F> {
+    on_block: &'a mut F,
+    emitted: u64,
+}
+
+impl<E, F: FnMut(&[f32]) -> Result<(), E>> BlockSink<E> for FnSink<'_, F> {
+    fn push(&mut self, samples: &[f32]) -> Result<(), StreamDecodeError<E>> {
+        if samples.is_empty() {
+            return Ok(());
+        }
+        (self.on_block)(samples).map_err(StreamDecodeError::Stop)?;
+        self.emitted += samples.len() as u64;
+        Ok(())
+    }
+}
+
 /// The sound of `source`. `extension` is the ending of the file's name, when it has one.
 fn decode_source(
     source: Box<dyn MediaSource>,
@@ -284,7 +395,12 @@ fn decode_source(
     limits: &Limits,
 ) -> Result<Decoded, DecodeError> {
     sound_from(limits, |samples| {
-        read_all(source, extension, limits, samples)
+        let mut sink = VecSink(samples);
+        match read_all_into(source, extension, limits, &mut sink) {
+            Ok(whole) => Ok(whole),
+            Err(StreamDecodeError::Decode(e)) => Err(e),
+            Err(StreamDecodeError::Stop(never)) => match never {},
+        }
     })
 }
 
@@ -321,14 +437,14 @@ fn sound_from(
     Ok(Decoded { samples, seconds })
 }
 
-/// Reads the sound of `source` into `out`: finds what kind of file it is and which decoder
+/// Reads the sound of `source` into `sink`: finds what kind of file it is and which decoder
 /// it needs, then leaves the rest to [`read_packets`], whose answer this gives.
-fn read_all(
+fn read_all_into<E>(
     source: Box<dyn MediaSource>,
     extension: Option<&str>,
     limits: &Limits,
-    out: &mut Vec<f32>,
-) -> Result<bool, DecodeError> {
+    sink: &mut impl BlockSink<E>,
+) -> Result<bool, StreamDecodeError<E>> {
     let stream = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = extension {
@@ -341,57 +457,60 @@ fn read_all(
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|_| DecodeError::Unreadable)?;
+        .map_err(|_| StreamDecodeError::Decode(DecodeError::Unreadable))?;
     let track = format
         .default_track(TrackType::Audio)
-        .ok_or(DecodeError::Unreadable)?;
+        .ok_or(StreamDecodeError::Decode(DecodeError::Unreadable))?;
     let track_id = track.id;
     let said_frames = track.num_frames;
     let about = track
         .codec_params
         .as_ref()
         .and_then(|about| about.audio())
-        .ok_or(DecodeError::Unreadable)?;
+        .ok_or(StreamDecodeError::Decode(DecodeError::Unreadable))?;
     // What the file says of itself, before any of its sound is read.
     if let Some(rate) = about.sample_rate {
         if !SOURCE_RATES.contains(&rate) {
-            return Err(DecodeError::Unreadable);
+            return Err(StreamDecodeError::Decode(DecodeError::Unreadable));
         }
         if said_frames.is_some_and(|frames| frames as f64 / f64::from(rate) > limits.max_seconds) {
-            return Err(DecodeError::TooLong);
+            return Err(StreamDecodeError::Decode(DecodeError::TooLong));
         }
     }
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(about, &AudioDecoderOptions::default())
-        .map_err(|_| DecodeError::Unreadable)?;
+        .map_err(|_| StreamDecodeError::Decode(DecodeError::Unreadable))?;
     read_packets(
         format.as_mut(),
         decoder.as_mut(),
         track_id,
         said_frames,
         limits,
-        out,
+        sink,
     )
 }
 
 /// Takes the sound of one track of a file, piece by piece, from its reader through its
-/// decoder into `out`. `said_frames` is how many samples the file says the track has in
+/// decoder into `sink`. `said_frames` is how many samples the file says the track has in
 /// each channel. `Ok(true)` when the file was read to its end and nothing in it was wrong;
-/// `Ok(false)` when a part of it could not be read, and `out` holds the rest.
-fn read_packets(
+/// `Ok(false)` when a part of it could not be read, and `sink` holds the rest.
+fn read_packets<E>(
     format: &mut dyn FormatReader,
     decoder: &mut dyn AudioDecoder,
     track_id: u32,
     said_frames: Option<u64>,
     limits: &Limits,
-    out: &mut Vec<f32>,
-) -> Result<bool, DecodeError> {
+    sink: &mut impl BlockSink<E>,
+) -> Result<bool, StreamDecodeError<E>> {
     let mut mixer: Option<Mixer> = None;
     let mut interleaved = Vec::new();
     let (mut packets, mut bad, mut empty) = (0u64, 0u32, 0u32);
+    // Scale the packet guard when decoding longer recordings (e.g. up to 3 h in C12).
+    let packet_cap =
+        ((limits.max_seconds / MAX_SECONDS).max(1.0) * MAX_PACKETS as f64).ceil() as u64;
     let whole = loop {
         packets += 1;
-        if packets > MAX_PACKETS {
+        if packets > packet_cap {
             break false;
         }
         let packet = match format.next_packet() {
@@ -424,7 +543,9 @@ fn read_packets(
             Some(mixer) => mixer,
             None => {
                 let seconds = said_frames.map(|frames| frames as f64 / f64::from(rate));
-                mixer.insert(Mixer::new(rate, channels, seconds, limits, out)?)
+                let m = Mixer::new(rate, channels, seconds, limits, sink)
+                    .map_err(StreamDecodeError::Decode)?;
+                mixer.insert(m)
             }
         };
         // A file that changes its rate or its channels part of the way: the first part.
@@ -432,14 +553,14 @@ fn read_packets(
             break false;
         }
         audio.copy_to_vec_interleaved(&mut interleaved);
-        mixer.take(&interleaved, out)?;
+        mixer.take(&interleaved, sink)?;
         if mixer.seconds_taken() > limits.max_seconds {
-            return Err(DecodeError::TooLong);
+            return Err(StreamDecodeError::Decode(DecodeError::TooLong));
         }
     };
     let taken = mixer.as_ref().map_or(0, |mixer| mixer.taken);
     if let Some(mixer) = mixer {
-        mixer.finish(out)?;
+        mixer.finish(sink)?;
     }
     // A file that gives less sound than it says it has is broken, even when its reader
     // stepped over the broken part without a word.
@@ -486,18 +607,20 @@ struct Mixer {
     late: usize,
     /// How many samples of the file have been taken, in each channel.
     taken: u64,
+    /// How many samples at [`REFERENCE_RATE`] have been delivered to the sink.
+    emitted: u64,
 }
 
 impl Mixer {
     /// A mixer for sound of `rate` samples a second in `channels` channels. `seconds` is
     /// how long the file says it is: room for that much, and never for more than the limit,
-    /// is set aside in `out` at once, so that `out` need not be moved as it grows.
-    fn new(
+    /// is set aside in `sink` at once, so that a buffer need not be moved as it grows.
+    fn new<E>(
         rate: u32,
         channels: usize,
         seconds: Option<f64>,
         limits: &Limits,
-        out: &mut Vec<f32>,
+        sink: &mut impl BlockSink<E>,
     ) -> Result<Self, DecodeError> {
         if !SOURCE_RATES.contains(&rate) || !(1..=MAX_CHANNELS).contains(&channels) {
             return Err(DecodeError::Unreadable);
@@ -511,7 +634,7 @@ impl Mixer {
             // the last block out of the resampler runs past the end before it is cut.
             let room = (seconds.min(limits.max_seconds) + 1.0) * f64::from(REFERENCE_RATE);
             // Not having the room now is no error: `append` asks again, for less.
-            let _ = out.try_reserve_exact(room.ceil() as usize + block);
+            sink.reserve(room.ceil() as usize + block);
         }
         Ok(Self {
             rate,
@@ -521,6 +644,7 @@ impl Mixer {
             block: vec![0.0; block],
             late,
             taken: 0,
+            emitted: 0,
         })
     }
 
@@ -530,27 +654,39 @@ impl Mixer {
     }
 
     /// Takes sound from the file, `interleaved`: the first sample of every channel, then the
-    /// second of every channel. What is ready at the new rate is added to `out`.
-    fn take(&mut self, interleaved: &[f32], out: &mut Vec<f32>) -> Result<(), DecodeError> {
+    /// second of every channel. What is ready at the new rate is delivered to `sink`.
+    fn take<E>(
+        &mut self,
+        interleaved: &[f32],
+        sink: &mut impl BlockSink<E>,
+    ) -> Result<(), StreamDecodeError<E>> {
         let frames = interleaved.chunks_exact(self.channels);
         self.taken += frames.len() as u64;
         let mixed = frames
             .map(|frame| frame.iter().copied().map(clean).sum::<f32>() / self.channels as f32);
         if self.resampler.is_none() {
             let mixed: Vec<f32> = mixed.collect();
-            return append(out, &mixed);
+            sink.push(&mixed)?;
+            self.emitted += mixed.len() as u64;
+            return Ok(());
         }
         self.waiting.extend(mixed);
-        self.resample(false, out)
+        self.resample(false, None, sink)
     }
 
-    /// Gives the resampler every whole block that is waiting and adds what comes out to
-    /// `out`. With `last`, what is left over goes in too, as a block that ends in silence.
-    fn resample(&mut self, last: bool, out: &mut Vec<f32>) -> Result<(), DecodeError> {
+    /// Gives the resampler every whole block that is waiting and sends what comes out to
+    /// `sink`. With `last`, what is left over goes in too, as a block that ends in silence.
+    /// When `cap` is set, emits at most `cap - self.emitted` samples.
+    fn resample<E>(
+        &mut self,
+        last: bool,
+        cap: Option<u64>,
+        sink: &mut impl BlockSink<E>,
+    ) -> Result<(), StreamDecodeError<E>> {
         let Some(resampler) = &mut self.resampler else {
             return Ok(());
         };
-        let broken = |_| DecodeError::Unreadable;
+        let broken = |_| StreamDecodeError::Decode(DecodeError::Unreadable);
         let mut at = 0;
         loop {
             let wanted = resampler.input_frames_next();
@@ -565,11 +701,27 @@ impl Mixer {
             let partly = Indexing::new().partial_len(ready);
             let (_, made) = resampler
                 .process_into_buffer(&input, &mut output, Some(&partly))
-                .map_err(|_| DecodeError::Unreadable)?;
+                .map_err(|_| StreamDecodeError::Decode(DecodeError::Unreadable))?;
             at += ready;
             let dropped = self.late.min(made);
             self.late -= dropped;
-            append(out, &self.block[dropped..made])?;
+            let slice = &mut self.block[dropped..made];
+            for s in slice.iter_mut() {
+                *s = clean(*s);
+            }
+            let emit_len = match cap {
+                Some(max_total) => {
+                    let remain = max_total.saturating_sub(self.emitted);
+                    slice
+                        .len()
+                        .min(usize::try_from(remain).unwrap_or(usize::MAX))
+                }
+                None => slice.len(),
+            };
+            if emit_len > 0 {
+                sink.push(&slice[..emit_len])?;
+                self.emitted += emit_len as u64;
+            }
             if last {
                 break;
             }
@@ -578,28 +730,24 @@ impl Mixer {
         Ok(())
     }
 
-    /// Adds the end of the sound to `out`: what is still waiting, and what the resampler
-    /// still holds back.
-    fn finish(mut self, out: &mut Vec<f32>) -> Result<(), DecodeError> {
+    /// Delivers the end of the sound to `sink`: what is still waiting, and what the resampler
+    /// still holds back, stopping cleanly at the exact output sample count.
+    fn finish<E>(mut self, sink: &mut impl BlockSink<E>) -> Result<(), StreamDecodeError<E>> {
         if self.resampler.is_none() {
             return Ok(());
         }
         // How long the sound is at the new rate, to the nearest sample.
         let rate = u128::from(self.rate);
         let wanted = (u128::from(self.taken) * u128::from(REFERENCE_RATE) + rate / 2) / rate;
-        let wanted = usize::try_from(wanted).map_err(|_| DecodeError::Unreadable)?;
-        // Each turn gives the resampler a block, of what is waiting and then of silence, and
-        // it gives back the sound that goes with a block. So every turn uses up some of the
-        // late start or adds to `out`, and this ends. A turn that did neither would mean a
-        // resampler that never will, and is not waited for.
-        while out.len() < wanted {
-            let before = (self.late, out.len());
-            self.resample(true, out)?;
-            if (self.late, out.len()) == before {
-                return Err(DecodeError::Unreadable);
+        let wanted = u64::try_from(wanted)
+            .map_err(|_| StreamDecodeError::Decode(DecodeError::Unreadable))?;
+        while self.emitted < wanted {
+            let before = (self.late, self.emitted);
+            self.resample(true, Some(wanted), sink)?;
+            if (self.late, self.emitted) == before {
+                return Err(StreamDecodeError::Decode(DecodeError::Unreadable));
             }
         }
-        out.truncate(wanted);
         Ok(())
     }
 }
@@ -959,7 +1107,9 @@ mod tests {
     /// samples it takes at a time and how many it gives. Nothing for a file whose rate
     /// needs no change.
     fn blocks_at(rate: u32) -> (usize, usize) {
-        let mixer = Mixer::new(rate, 1, None, &LIMITS, &mut Vec::new()).unwrap();
+        let mut buf = Vec::new();
+        let mut sink = VecSink(&mut buf);
+        let mixer = Mixer::new(rate, 1, None, &LIMITS, &mut sink).unwrap();
         mixer.resampler.as_ref().map_or((0, 0), |resampler| {
             (resampler.input_frames_max(), resampler.output_frames_max())
         })
@@ -1752,7 +1902,12 @@ mod tests {
             about: AudioCodecParameters::new(),
         };
         let sound = sound_from(&LIMITS, |samples| {
-            read_packets(&mut file, &mut decoder, 0, None, &LIMITS, samples)
+            let mut sink = VecSink(samples);
+            match read_packets(&mut file, &mut decoder, 0, None, &LIMITS, &mut sink) {
+                Ok(whole) => Ok(whole),
+                Err(StreamDecodeError::Decode(e)) => Err(e),
+                Err(StreamDecodeError::Stop(never)) => match never {},
+            }
         });
         (sound, asked.load(Ordering::Relaxed))
     }
@@ -1932,5 +2087,39 @@ mod tests {
                 .seconds,
             3.0
         );
+    }
+
+    #[test]
+    fn stream_decode_matches_decode_file_and_stops_early_on_cancel() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sample.wav");
+        std::fs::write(&path, tone_wav(44_100, 2, 2.0)).unwrap();
+
+        let whole = decode_file(&path).unwrap();
+        let mut streamed = Vec::new();
+        let seconds = decode_file_stream(&path, MAX_FILE_BYTES, 10.0, |block| -> Result<(), ()> {
+            streamed.extend_from_slice(block);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seconds, whole.seconds);
+        assert_eq!(streamed.len(), whole.samples.len());
+        assert_eq!(streamed, whole.samples);
+
+        // Early stop stops reading and propagates the caller's error.
+        let mut seen = 0usize;
+        let err = decode_file_stream(&path, MAX_FILE_BYTES, 10.0, |block| {
+            seen += block.len();
+            Err("cancelled")
+        })
+        .unwrap_err();
+        assert_eq!(err, StreamDecodeError::Stop("cancelled"));
+        assert!(seen > 0 && seen < whole.samples.len());
+
+        // Limits are enforced.
+        let too_long =
+            decode_file_stream(&path, MAX_FILE_BYTES, 1.0, |_| -> Result<(), ()> { Ok(()) })
+                .unwrap_err();
+        assert_eq!(too_long, StreamDecodeError::Decode(DecodeError::TooLong));
     }
 }

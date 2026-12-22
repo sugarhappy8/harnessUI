@@ -9,6 +9,7 @@ import * as voiceApi from "./voice/api";
 import type { VoiceClip } from "./voice/types";
 import type { ToolCallView } from "./ToolCallCard";
 import { CARD_BUTTON } from "./studio/styles";
+import { Tip } from "./ui/Tip";
 
 /** Reference parsed from the anchored first line of a `make_picture`, `make_clip`, or
  *  `make_voice_clip` tool result (`(run <id>)` or `(clip <id>)`). */
@@ -125,14 +126,16 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
           (run.kind === "video" ? (
             <video src={mediaUrl} controls className="max-h-72 max-w-full rounded-lg bg-black" />
           ) : (
-            <button
-              type="button"
-              onClick={openInStudio}
-              className="group relative block max-w-xs overflow-hidden rounded-lg border border-border text-left"
-              title="Open in Studio"
-            >
-              <img src={mediaUrl} alt={run.prompt} className="max-h-64 w-auto object-contain" />
-            </button>
+            <Tip content="Open in Studio">
+              <button
+                type="button"
+                onClick={openInStudio}
+                aria-label="Open in Studio"
+                className="group relative block max-w-xs overflow-hidden rounded-lg border border-border text-left"
+              >
+                <img src={mediaUrl} alt={run.prompt} className="max-h-64 w-auto object-contain" />
+              </button>
+            </Tip>
           ))}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${CARD_BUTTON} inline-flex items-center gap-1`} onClick={openInStudio}>

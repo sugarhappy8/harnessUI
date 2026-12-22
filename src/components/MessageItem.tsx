@@ -2,9 +2,10 @@ import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Scale, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
-import { CHAT_WORDS, COMPARE_ANSWERS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD } from "../lib/words";
+import { CHAT_WORDS, COMPARE_ANSWERS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD, VOICE_POLISH } from "../lib/words";
+import { applyReadAloudHighlight, findSentenceRange } from "../lib/speechHighlight";
 import { toErrorInfo } from "../store/app";
-import { readState, useReadAloud } from "../store/readAloud";
+import { openVoice, readState, useReadAloud } from "../store/readAloud";
 import { useStudio } from "../store/studio";
 import { Markdown } from "./Markdown";
 import { useCitations } from "./sources/useCitations";
@@ -13,7 +14,7 @@ import { MEMORY_ERRORS } from "./MemoryErrorActions";
 import { getAttachment, isTauri } from "../lib/ipc";
 import { INPUT_DELAY_MS } from "../lib/useInputDelay";
 import { PinMessageButton } from "./context/PinMessageButton";
-import { ReadAloudButton, ReadAloudNote } from "./ReadAloudButton";
+import { ReadAloudButton, ReadAloudNote, SaveAsClipButton } from "./ReadAloudButton";
 import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
@@ -201,6 +202,20 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   const [notInStudio, setNotInStudio] = useState<{ why: string; nextStep: string } | null>(null);
   // [0.3.0 W4] Whether this reply is being read aloud, or could not be.
   const readAloud = useReadAloud((s) => (m.role === "assistant" ? readState(s, m.id) : "idle"));
+  // [0.7.0 C11] Active spoken sentence highlight + inline Save as clip feedback.
+  const readAloudText = useReadAloud((s) =>
+    m.role === "assistant" && s.current?.key === m.id ? s.current.text : null,
+  );
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [clipNote, setClipNote] = useState<{ ok: boolean; message: string } | null>(null);
+  useEffect(() => {
+    if (m.role !== "assistant" || readAloudText === null) return;
+    const root = bodyRef.current;
+    if (!root) return;
+    const range = findSentenceRange(root, readAloudText);
+    applyReadAloudHighlight(range);
+    return () => applyReadAloudHighlight(null);
+  }, [m.role, readAloudText]);
 
   /** Puts the attached picture `src` (a `data:` URI) in Studio's Pictures tab, and shows Studio;
    *  says here why when it cannot. */
@@ -476,7 +491,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           <div className="border-t border-border px-3 py-2 wrap-anywhere whitespace-pre-wrap text-fg-muted">{m.reasoning}</div>
         </details>
       )}
-      <div className="chat-text">
+      <div ref={bodyRef} className="chat-text">
         {m.text ? (
           <Markdown text={m.text} citations={citations} />
         ) : m.status === "streaming" ? (
@@ -542,9 +557,20 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 <span>{CHAT_WORDS.regenerate}</span>
               </button>
             )}
+            {canRead && <SaveAsClipButton text={m.text} className={ACTION} onResult={setClipNote} />}
           </div>
         )}
       </div>
+      {clipNote && (
+        <p role="status" className="mt-1 flex items-center gap-2 text-xs text-fg-muted">
+          <span className={clipNote.ok ? undefined : "text-warning"}>{clipNote.message}</span>
+          {clipNote.ok && (
+            <button type="button" onClick={openVoice} className="font-medium text-accent hover:underline">
+              {VOICE_POLISH.openVoice}
+            </button>
+          )}
+        </p>
+      )}
       {canRead && <ReadAloudNote readKey={m.id} onRetry={() => useReadAloud.getState().play(m.id, m.text)} />}
     </div>
   );

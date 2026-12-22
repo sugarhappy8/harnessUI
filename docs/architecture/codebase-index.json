@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.6.8",
+  "appVersion": "0.7.0",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
-    "tauriCommandCount": 368,
-    "registeredTauriCommandCount": 368,
-    "storeCount": 17,
-    "componentFileCount": 191,
-    "frontendTestFiles": 242,
-    "oversizedOver1000": 72,
-    "oversizedOver2000": 13
+    "tauriCommandCount": 419,
+    "registeredTauriCommandCount": 419,
+    "storeCount": 20,
+    "componentFileCount": 206,
+    "frontendTestFiles": 251,
+    "oversizedOver1000": 79,
+    "oversizedOver2000": 14
   },
   "crates": [
     {
@@ -19,7 +19,7 @@
       "purpose": "Turn loop runner, streaming OpenAI/Anthropic/Ollama/llama.cpp HTTP clients, tool-call parsing, prompt assembly, and media providers.",
       "internalDeps": [],
       "fileCount": 34,
-      "prodLines": 20145,
+      "prodLines": 20148,
       "testLines": 10898,
       "topModules": [
         {
@@ -269,9 +269,9 @@
       "path": "crates/connect",
       "purpose": "My computers: SPAKE2 pairing, encrypted QUIC/TLS 1.3 tunnels (iroh), blinded mDNS, and opt-in relay transport.",
       "internalDeps": [],
-      "fileCount": 16,
-      "prodLines": 5869,
-      "testLines": 2855,
+      "fileCount": 18,
+      "prodLines": 7682,
+      "testLines": 3117,
       "topModules": [
         {
           "path": "crates/connect/src/code.rs",
@@ -285,28 +285,33 @@
         },
         {
           "path": "crates/connect/src/endpoint.rs",
-          "prodLines": 511,
+          "prodLines": 516,
           "testLines": 292
         },
         {
           "path": "crates/connect/src/identity.rs",
-          "prodLines": 534,
-          "testLines": 145
+          "prodLines": 540,
+          "testLines": 147
         },
         {
           "path": "crates/connect/src/lib.rs",
-          "prodLines": 609,
+          "prodLines": 666,
           "testLines": 23
         },
         {
           "path": "crates/connect/src/limits.rs",
-          "prodLines": 155,
+          "prodLines": 218,
           "testLines": 0
         },
         {
           "path": "crates/connect/src/link.rs",
-          "prodLines": 792,
+          "prodLines": 806,
           "testLines": 352
+        },
+        {
+          "path": "crates/connect/src/media.rs",
+          "prodLines": 1176,
+          "testLines": 205
         },
         {
           "path": "crates/connect/src/pairing.rs",
@@ -349,6 +354,11 @@
           "testLines": 57
         },
         {
+          "path": "crates/connect/src/rpc.rs",
+          "prodLines": 492,
+          "testLines": 55
+        },
+        {
           "path": "crates/connect/src/sas.rs",
           "prodLines": 62,
           "testLines": 20
@@ -356,7 +366,9 @@
       ],
       "integrationTests": [
         "crates/connect/tests/failures.rs",
-        "crates/connect/tests/loopback.rs"
+        "crates/connect/tests/loopback.rs",
+        "crates/connect/tests/media_loopback.rs",
+        "crates/connect/tests/rpc_loopback.rs"
       ]
     },
     {
@@ -368,9 +380,9 @@
         "policy",
         "runtime"
       ],
-      "fileCount": 17,
-      "prodLines": 7335,
-      "testLines": 2934,
+      "fileCount": 18,
+      "prodLines": 8320,
+      "testLines": 3191,
       "topModules": [
         {
           "path": "crates/mcp-host/src/builtin.rs",
@@ -399,7 +411,7 @@
         },
         {
           "path": "crates/mcp-host/src/host.rs",
-          "prodLines": 1424,
+          "prodLines": 1473,
           "testLines": 702
         },
         {
@@ -409,7 +421,7 @@
         },
         {
           "path": "crates/mcp-host/src/lib.rs",
-          "prodLines": 64,
+          "prodLines": 65,
           "testLines": 0
         },
         {
@@ -421,6 +433,11 @@
           "path": "crates/mcp-host/src/names.rs",
           "prodLines": 77,
           "testLines": 71
+        },
+        {
+          "path": "crates/mcp-host/src/oauth.rs",
+          "prodLines": 935,
+          "testLines": 257
         },
         {
           "path": "crates/mcp-host/src/prompts.rs",
@@ -474,8 +491,8 @@
         "net"
       ],
       "fileCount": 34,
-      "prodLines": 18181,
-      "testLines": 21788,
+      "prodLines": 18296,
+      "testLines": 21889,
       "topModules": [
         {
           "path": "crates/models/src/arch.rs",
@@ -574,8 +591,8 @@
         },
         {
           "path": "crates/models/src/voice.rs",
-          "prodLines": 467,
-          "testLines": 1300
+          "prodLines": 486,
+          "testLines": 1331
         }
       ],
       "integrationTests": []
@@ -586,12 +603,12 @@
       "purpose": "Single outbound HTTP client boundary and in-memory network contact ledger (enforced by scripts/check-net.sh).",
       "internalDeps": [],
       "fileCount": 1,
-      "prodLines": 891,
+      "prodLines": 893,
       "testLines": 984,
       "topModules": [
         {
           "path": "crates/net/src/lib.rs",
-          "prodLines": 891,
+          "prodLines": 893,
           "testLines": 984
         }
       ],
@@ -606,8 +623,8 @@
       "purpose": "Permission evaluation, path sandbox, command rules, Allow-all/Full-access policy, and coding-app rules.",
       "internalDeps": [],
       "fileCount": 11,
-      "prodLines": 5702,
-      "testLines": 5867,
+      "prodLines": 5735,
+      "testLines": 5952,
       "topModules": [
         {
           "path": "crates/policy/src/allow_all.rs",
@@ -621,8 +638,8 @@
         },
         {
           "path": "crates/policy/src/engine.rs",
-          "prodLines": 413,
-          "testLines": 1074
+          "prodLines": 446,
+          "testLines": 1158
         },
         {
           "path": "crates/policy/src/files.rs",
@@ -764,13 +781,13 @@
       "path": "crates/runtime",
       "purpose": "Local inference process supervision (llama-server, sd-cli), GPU/hardware probing, macOS Seatbelt spawn confinement, and audio/ASR runtime.",
       "internalDeps": [],
-      "fileCount": 37,
-      "prodLines": 14207,
-      "testLines": 15428,
+      "fileCount": 38,
+      "prodLines": 14739,
+      "testLines": 15727,
       "topModules": [
         {
           "path": "crates/runtime/src/lib.rs",
-          "prodLines": 78,
+          "prodLines": 82,
           "testLines": 0
         },
         {
@@ -879,9 +896,9 @@
       "path": "crates/store",
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
-      "fileCount": 25,
-      "prodLines": 14550,
-      "testLines": 12161,
+      "fileCount": 28,
+      "prodLines": 16207,
+      "testLines": 12474,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -895,12 +912,17 @@
         },
         {
           "path": "crates/store/src/audit.rs",
-          "prodLines": 585,
-          "testLines": 479
+          "prodLines": 645,
+          "testLines": 530
+        },
+        {
+          "path": "crates/store/src/books.rs",
+          "prodLines": 530,
+          "testLines": 54
         },
         {
           "path": "crates/store/src/chats.rs",
-          "prodLines": 974,
+          "prodLines": 1044,
           "testLines": 1025
         },
         {
@@ -915,12 +937,12 @@
         },
         {
           "path": "crates/store/src/creations.rs",
-          "prodLines": 993,
+          "prodLines": 1013,
           "testLines": 1173
         },
         {
           "path": "crates/store/src/error.rs",
-          "prodLines": 137,
+          "prodLines": 154,
           "testLines": 45
         },
         {
@@ -934,13 +956,18 @@
           "testLines": 479
         },
         {
+          "path": "crates/store/src/gen_upscalers.rs",
+          "prodLines": 173,
+          "testLines": 34
+        },
+        {
           "path": "crates/store/src/ids.rs",
           "prodLines": 312,
           "testLines": 46
         },
         {
           "path": "crates/store/src/lib.rs",
-          "prodLines": 109,
+          "prodLines": 122,
           "testLines": 0
         },
         {
@@ -965,13 +992,13 @@
         },
         {
           "path": "crates/store/src/projects.rs",
-          "prodLines": 601,
+          "prodLines": 603,
           "testLines": 173
         },
         {
           "path": "crates/store/src/restore.rs",
-          "prodLines": 673,
-          "testLines": 415
+          "prodLines": 677,
+          "testLines": 422
         },
         {
           "path": "crates/store/src/restore_check.rs",
@@ -979,8 +1006,13 @@
           "testLines": 329
         },
         {
+          "path": "crates/store/src/schedules.rs",
+          "prodLines": 628,
+          "testLines": 167
+        },
+        {
           "path": "crates/store/src/schema.rs",
-          "prodLines": 999,
+          "prodLines": 1118,
           "testLines": 1681
         },
         {
@@ -1005,7 +1037,7 @@
         },
         {
           "path": "crates/store/src/voice.rs",
-          "prodLines": 926,
+          "prodLines": 947,
           "testLines": 1104
         }
       ],
@@ -1022,10 +1054,15 @@
         "policy",
         "runtime"
       ],
-      "fileCount": 30,
-      "prodLines": 15192,
-      "testLines": 11160,
+      "fileCount": 31,
+      "prodLines": 16086,
+      "testLines": 11267,
       "topModules": [
+        {
+          "path": "crates/tools/src/chapters.rs",
+          "prodLines": 798,
+          "testLines": 107
+        },
         {
           "path": "crates/tools/src/checkpoint.rs",
           "prodLines": 996,
@@ -1063,12 +1100,12 @@
         },
         {
           "path": "crates/tools/src/lib.rs",
-          "prodLines": 28,
+          "prodLines": 29,
           "testLines": 0
         },
         {
           "path": "crates/tools/src/pdf.rs",
-          "prodLines": 156,
+          "prodLines": 251,
           "testLines": 11
         },
         {
@@ -1143,13 +1180,13 @@
       "purpose": "Audio decoding, resampling, waveform utilities, and voice-model normalization helpers.",
       "internalDeps": [],
       "fileCount": 5,
-      "prodLines": 2030,
-      "testLines": 3327,
+      "prodLines": 2373,
+      "testLines": 3399,
       "topModules": [
         {
           "path": "crates/voice/src/decode.rs",
-          "prodLines": 661,
-          "testLines": 1275
+          "prodLines": 809,
+          "testLines": 1316
         },
         {
           "path": "crates/voice/src/lib.rs",
@@ -1168,8 +1205,8 @@
         },
         {
           "path": "crates/voice/src/wav.rs",
-          "prodLines": 332,
-          "testLines": 488
+          "prodLines": 527,
+          "testLines": 519
         }
       ],
       "integrationTests": []
@@ -1195,18 +1232,18 @@
         "usage",
         "voice"
       ],
-      "fileCount": 233,
-      "prodLines": 110202,
-      "testLines": 108018,
+      "fileCount": 250,
+      "prodLines": 118731,
+      "testLines": 109329,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
-          "prodLines": 477,
+          "prodLines": 514,
           "testLines": 386
         },
         {
           "path": "src-tauri/src/artifacts.rs",
-          "prodLines": 775,
+          "prodLines": 802,
           "testLines": 153
         },
         {
@@ -1216,7 +1253,7 @@
         },
         {
           "path": "src-tauri/src/attention.rs",
-          "prodLines": 345,
+          "prodLines": 362,
           "testLines": 216
         },
         {
@@ -1226,12 +1263,12 @@
         },
         {
           "path": "src-tauri/src/carry_over.rs",
-          "prodLines": 246,
+          "prodLines": 247,
           "testLines": 2
         },
         {
           "path": "src-tauri/src/chat.rs",
-          "prodLines": 1175,
+          "prodLines": 1425,
           "testLines": 1021
         },
         {
@@ -1245,6 +1282,11 @@
           "testLines": 1197
         },
         {
+          "path": "src-tauri/src/chat_memory.rs",
+          "prodLines": 533,
+          "testLines": 132
+        },
+        {
           "path": "src-tauri/src/checkpoints.rs",
           "prodLines": 175,
           "testLines": 143
@@ -1256,8 +1298,8 @@
         },
         {
           "path": "src-tauri/src/commands.rs",
-          "prodLines": 91,
-          "testLines": 279
+          "prodLines": 96,
+          "testLines": 320
         },
         {
           "path": "src-tauri/src/computer_cmd.rs",
@@ -1266,7 +1308,7 @@
         },
         {
           "path": "src-tauri/src/context_cmd.rs",
-          "prodLines": 677,
+          "prodLines": 678,
           "testLines": 2
         },
         {
@@ -1280,9 +1322,14 @@
           "testLines": 0
         },
         {
+          "path": "src-tauri/src/disk.rs",
+          "prodLines": 460,
+          "testLines": 182
+        },
+        {
           "path": "src-tauri/src/downloads.rs",
-          "prodLines": 2641,
-          "testLines": 102
+          "prodLines": 2712,
+          "testLines": 104
         },
         {
           "path": "src-tauri/src/dto.rs",
@@ -1321,12 +1368,12 @@
         },
         {
           "path": "src-tauri/src/hotkey.rs",
-          "prodLines": 166,
+          "prodLines": 369,
           "testLines": 39
         },
         {
           "path": "src-tauri/src/hub.rs",
-          "prodLines": 2380,
+          "prodLines": 2381,
           "testLines": 1375
         },
         {
@@ -1341,8 +1388,8 @@
         },
         {
           "path": "src-tauri/src/lib.rs",
-          "prodLines": 1280,
-          "testLines": 175
+          "prodLines": 1366,
+          "testLines": 176
         },
         {
           "path": "src-tauri/src/load_settings.rs",
@@ -1361,13 +1408,23 @@
         },
         {
           "path": "src-tauri/src/mcp_cmd.rs",
-          "prodLines": 2164,
+          "prodLines": 2178,
           "testLines": 1858
+        },
+        {
+          "path": "src-tauri/src/mcp_oauth.rs",
+          "prodLines": 374,
+          "testLines": 43
         },
         {
           "path": "src-tauri/src/mcp_prompts.rs",
           "prodLines": 327,
           "testLines": 189
+        },
+        {
+          "path": "src-tauri/src/media_tools.rs",
+          "prodLines": 627,
+          "testLines": 80
         },
         {
           "path": "src-tauri/src/mentions.rs",
@@ -1391,8 +1448,8 @@
         },
         {
           "path": "src-tauri/src/models_cmd.rs",
-          "prodLines": 1204,
-          "testLines": 631
+          "prodLines": 1214,
+          "testLines": 642
         },
         {
           "path": "src-tauri/src/navigation.rs",
@@ -1426,7 +1483,7 @@
         },
         {
           "path": "src-tauri/src/permissions.rs",
-          "prodLines": 410,
+          "prodLines": 491,
           "testLines": 103
         },
         {
@@ -1445,6 +1502,16 @@
           "testLines": 500
         },
         {
+          "path": "src-tauri/src/quickask.rs",
+          "prodLines": 136,
+          "testLines": 0
+        },
+        {
+          "path": "src-tauri/src/quickask_cmd.rs",
+          "prodLines": 255,
+          "testLines": 17
+        },
+        {
           "path": "src-tauri/src/restore_rules.rs",
           "prodLines": 106,
           "testLines": 118
@@ -1461,13 +1528,18 @@
         },
         {
           "path": "src-tauri/src/runtime_manager.rs",
-          "prodLines": 1967,
+          "prodLines": 2029,
           "testLines": 1306
         },
         {
           "path": "src-tauri/src/saved_prompts.rs",
           "prodLines": 561,
           "testLines": 301
+        },
+        {
+          "path": "src-tauri/src/schedule.rs",
+          "prodLines": 638,
+          "testLines": 60
         },
         {
           "path": "src-tauri/src/search_cmd.rs",
@@ -1516,8 +1588,8 @@
         },
         {
           "path": "src-tauri/src/tool_catalog.rs",
-          "prodLines": 1774,
-          "testLines": 605
+          "prodLines": 1838,
+          "testLines": 638
         },
         {
           "path": "src-tauri/src/tool_select.rs",
@@ -1531,12 +1603,12 @@
         },
         {
           "path": "src-tauri/src/toolset.rs",
-          "prodLines": 598,
+          "prodLines": 608,
           "testLines": 122
         },
         {
           "path": "src-tauri/src/turns.rs",
-          "prodLines": 2441,
+          "prodLines": 2527,
           "testLines": 4
         },
         {
@@ -1553,6 +1625,11 @@
           "path": "src-tauri/src/webview_net.rs",
           "prodLines": 378,
           "testLines": 244
+        },
+        {
+          "path": "src-tauri/src/windows.rs",
+          "prodLines": 96,
+          "testLines": 19
         }
       ],
       "integrationTests": []
@@ -1854,56 +1931,56 @@
     {
       "name": "get_allow_all_default",
       "file": "src-tauri/src/approvals.rs",
-      "line": 406,
+      "line": 443,
       "subsystem": "approvals",
       "registered": true
     },
     {
       "name": "get_approval_mode",
       "file": "src-tauri/src/approvals.rs",
-      "line": 361,
+      "line": 398,
       "subsystem": "approvals",
       "registered": true
     },
     {
       "name": "get_chat_approval_mode",
       "file": "src-tauri/src/approvals.rs",
-      "line": 384,
+      "line": 421,
       "subsystem": "approvals",
       "registered": true
     },
     {
       "name": "get_default_approval_mode",
       "file": "src-tauri/src/approvals.rs",
-      "line": 431,
+      "line": 468,
       "subsystem": "approvals",
       "registered": true
     },
     {
       "name": "set_allow_all_default",
       "file": "src-tauri/src/approvals.rs",
-      "line": 412,
+      "line": 449,
       "subsystem": "approvals",
       "registered": true
     },
     {
       "name": "set_approval_mode",
       "file": "src-tauri/src/approvals.rs",
-      "line": 368,
+      "line": 405,
       "subsystem": "approvals",
       "registered": true
     },
     {
       "name": "set_chat_approval_mode",
       "file": "src-tauri/src/approvals.rs",
-      "line": 390,
+      "line": 427,
       "subsystem": "approvals",
       "registered": true
     },
     {
       "name": "set_default_approval_mode",
       "file": "src-tauri/src/approvals.rs",
-      "line": 437,
+      "line": 474,
       "subsystem": "approvals",
       "registered": true
     },
@@ -1917,7 +1994,7 @@
     {
       "name": "artifact_canary",
       "file": "src-tauri/src/artifacts.rs",
-      "line": 767,
+      "line": 794,
       "subsystem": "artifacts",
       "registered": true
     },
@@ -1931,14 +2008,14 @@
     {
       "name": "artifact_isolation",
       "file": "src-tauri/src/artifacts.rs",
-      "line": 734,
+      "line": 761,
       "subsystem": "artifacts",
       "registered": true
     },
     {
       "name": "begin_artifact_check",
       "file": "src-tauri/src/artifacts.rs",
-      "line": 740,
+      "line": 767,
       "subsystem": "artifacts",
       "registered": true
     },
@@ -1952,14 +2029,14 @@
     {
       "name": "export_artifact",
       "file": "src-tauri/src/artifacts.rs",
-      "line": 670,
+      "line": 697,
       "subsystem": "artifacts",
       "registered": true
     },
     {
       "name": "finish_artifact_check",
       "file": "src-tauri/src/artifacts.rs",
-      "line": 750,
+      "line": 777,
       "subsystem": "artifacts",
       "registered": true
     },
@@ -1987,7 +2064,7 @@
     {
       "name": "report_artifact_render",
       "file": "src-tauri/src/artifacts.rs",
-      "line": 714,
+      "line": 741,
       "subsystem": "artifacts",
       "registered": true
     },
@@ -2097,37 +2174,51 @@
       "registered": true
     },
     {
+      "name": "answer_with",
+      "file": "src-tauri/src/chat.rs",
+      "line": 1176,
+      "subsystem": "chat",
+      "registered": true
+    },
+    {
+      "name": "compare_differences",
+      "file": "src-tauri/src/chat.rs",
+      "line": 1297,
+      "subsystem": "chat",
+      "registered": true
+    },
+    {
       "name": "count_chats",
       "file": "src-tauri/src/chat.rs",
-      "line": 551,
+      "line": 552,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "create_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 560,
+      "line": 561,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "delete_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 700,
+      "line": 701,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "get_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 585,
+      "line": 586,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "get_messages_after",
       "file": "src-tauri/src/chat.rs",
-      "line": 629,
+      "line": 630,
       "subsystem": "chat",
       "registered": true
     },
@@ -2141,63 +2232,63 @@
     {
       "name": "regenerate",
       "file": "src-tauri/src/chat.rs",
-      "line": 986,
+      "line": 989,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "rename_chat",
       "file": "src-tauri/src/chat.rs",
-      "line": 685,
+      "line": 686,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "running_turn",
       "file": "src-tauri/src/chat.rs",
-      "line": 818,
+      "line": 821,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "send_message",
       "file": "src-tauri/src/chat.rs",
-      "line": 828,
+      "line": 831,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "set_chat_model",
       "file": "src-tauri/src/chat.rs",
-      "line": 731,
+      "line": 734,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "set_chat_pinned",
       "file": "src-tauri/src/chat.rs",
-      "line": 536,
+      "line": 537,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "set_system_prompt",
       "file": "src-tauri/src/chat.rs",
-      "line": 750,
+      "line": 753,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "stop_generation",
       "file": "src-tauri/src/chat.rs",
-      "line": 791,
+      "line": 794,
       "subsystem": "chat",
       "registered": true
     },
     {
       "name": "switch_branch",
       "file": "src-tauri/src/chat.rs",
-      "line": 771,
+      "line": 774,
       "subsystem": "chat",
       "registered": true
     },
@@ -2227,6 +2318,27 @@
       "file": "src-tauri/src/chat_export.rs",
       "line": 1843,
       "subsystem": "chat_export",
+      "registered": true
+    },
+    {
+      "name": "chat_memory_status",
+      "file": "src-tauri/src/chat_memory.rs",
+      "line": 483,
+      "subsystem": "chat_memory",
+      "registered": true
+    },
+    {
+      "name": "clear_chat_memory",
+      "file": "src-tauri/src/chat_memory.rs",
+      "line": 505,
+      "subsystem": "chat_memory",
+      "registered": true
+    },
+    {
+      "name": "set_chat_memory_enabled",
+      "file": "src-tauri/src/chat_memory.rs",
+      "line": 493,
+      "subsystem": "chat_memory",
       "registered": true
     },
     {
@@ -2260,7 +2372,7 @@
     {
       "name": "list_network_contacts",
       "file": "src-tauri/src/commands.rs",
-      "line": 75,
+      "line": 80,
       "subsystem": "commands",
       "registered": true
     },
@@ -2286,128 +2398,142 @@
       "registered": true
     },
     {
+      "name": "connect_clear_rpc_cache",
+      "file": "src-tauri/src/connect/commands.rs",
+      "line": 236,
+      "subsystem": "connect",
+      "registered": true
+    },
+    {
+      "name": "connect_list_engines",
+      "file": "src-tauri/src/connect/commands.rs",
+      "line": 224,
+      "subsystem": "connect",
+      "registered": true
+    },
+    {
       "name": "connect_load_on",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 209,
+      "line": 212,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_answer",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 98,
+      "line": 99,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_cancel",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 88,
+      "line": 89,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_list_nearby",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 109,
+      "line": 110,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_open",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 79,
+      "line": 80,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_with_code",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 118,
+      "line": 119,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_with_qr",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 129,
+      "line": 130,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_remove",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 176,
+      "line": 177,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_begin",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 139,
+      "line": 140,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_end",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 166,
+      "line": 167,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_frame",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 151,
+      "line": 152,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_set_device_allowed",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 186,
+      "line": 187,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_status",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 18,
+      "line": 19,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_stop_now",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 200,
+      "line": 203,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_name",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 37,
+      "line": 38,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_options",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 47,
+      "line": 48,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_relay",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 65,
+      "line": 66,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_sharing",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 27,
+      "line": 28,
       "subsystem": "connect",
       "registered": true
     },
@@ -2429,6 +2555,13 @@
       "name": "dictate_download",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 41,
+      "subsystem": "dictate",
+      "registered": true
+    },
+    {
+      "name": "dictate_hold_quit",
+      "file": "src-tauri/src/dictate/commands.rs",
+      "line": 275,
       "subsystem": "dictate",
       "registered": true
     },
@@ -2461,9 +2594,23 @@
       "registered": true
     },
     {
+      "name": "dictate_quit_now",
+      "file": "src-tauri/src/dictate/commands.rs",
+      "line": 287,
+      "subsystem": "dictate",
+      "registered": true
+    },
+    {
       "name": "dictate_remove",
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 66,
+      "subsystem": "dictate",
+      "registered": true
+    },
+    {
+      "name": "dictate_save_transcript",
+      "file": "src-tauri/src/dictate/commands.rs",
+      "line": 258,
       "subsystem": "dictate",
       "registered": true
     },
@@ -2479,6 +2626,20 @@
       "file": "src-tauri/src/dictate/commands.rs",
       "line": 81,
       "subsystem": "dictate",
+      "registered": true
+    },
+    {
+      "name": "dictate_transcribe_file",
+      "file": "src-tauri/src/dictate/commands.rs",
+      "line": 224,
+      "subsystem": "dictate",
+      "registered": true
+    },
+    {
+      "name": "disk_overview",
+      "file": "src-tauri/src/disk.rs",
+      "line": 283,
+      "subsystem": "disk",
       "registered": true
     },
     {
@@ -2580,65 +2741,93 @@
       "registered": true
     },
     {
+      "name": "quickask_open",
+      "file": "src-tauri/src/hotkey.rs",
+      "line": 318,
+      "subsystem": "hotkey",
+      "registered": true
+    },
+    {
+      "name": "quickask_settings",
+      "file": "src-tauri/src/hotkey.rs",
+      "line": 176,
+      "subsystem": "hotkey",
+      "registered": true
+    },
+    {
+      "name": "set_quickask_hotkey",
+      "file": "src-tauri/src/hotkey.rs",
+      "line": 202,
+      "subsystem": "hotkey",
+      "registered": true
+    },
+    {
+      "name": "set_quickask_include_copied",
+      "file": "src-tauri/src/hotkey.rs",
+      "line": 294,
+      "subsystem": "hotkey",
+      "registered": true
+    },
+    {
       "name": "set_stop_hotkey",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 128,
+      "line": 331,
       "subsystem": "hotkey",
       "registered": true
     },
     {
       "name": "stop_hotkey_status",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 121,
+      "line": 324,
       "subsystem": "hotkey",
       "registered": true
     },
     {
       "name": "catalog_list",
       "file": "src-tauri/src/hub.rs",
-      "line": 2342,
+      "line": 2343,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "compare_facts",
       "file": "src-tauri/src/hub.rs",
-      "line": 2359,
+      "line": 2360,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "complete_first_run",
       "file": "src-tauri/src/hub.rs",
-      "line": 2171,
+      "line": 2172,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "delete_model",
       "file": "src-tauri/src/hub.rs",
-      "line": 1502,
+      "line": 1503,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "disk_usage",
       "file": "src-tauri/src/hub.rs",
-      "line": 1997,
+      "line": 1998,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "download_cancel",
       "file": "src-tauri/src/hub.rs",
-      "line": 840,
+      "line": 841,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "download_catalog_entry",
       "file": "src-tauri/src/hub.rs",
-      "line": 797,
+      "line": 798,
       "subsystem": "hub",
       "registered": true
     },
@@ -2652,14 +2841,14 @@
     {
       "name": "download_pause",
       "file": "src-tauri/src/hub.rs",
-      "line": 828,
+      "line": 829,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "download_resume",
       "file": "src-tauri/src/hub.rs",
-      "line": 834,
+      "line": 835,
       "subsystem": "hub",
       "registered": true
     },
@@ -2673,14 +2862,14 @@
     {
       "name": "download_start",
       "file": "src-tauri/src/hub.rs",
-      "line": 723,
+      "line": 724,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "first_run_info",
       "file": "src-tauri/src/hub.rs",
-      "line": 2131,
+      "line": 2132,
       "subsystem": "hub",
       "registered": true
     },
@@ -2694,7 +2883,7 @@
     {
       "name": "forget_unreadable_speedup_file",
       "file": "src-tauri/src/hub/speedup_file.rs",
-      "line": 411,
+      "line": 412,
       "subsystem": "hub",
       "registered": true
     },
@@ -2771,28 +2960,28 @@
     {
       "name": "import_model",
       "file": "src-tauri/src/hub.rs",
-      "line": 1453,
+      "line": 1454,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "list_downloads",
       "file": "src-tauri/src/hub.rs",
-      "line": 846,
+      "line": 847,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "list_installed_models",
       "file": "src-tauri/src/hub.rs",
-      "line": 1243,
+      "line": 1244,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "refresh_catalog",
       "file": "src-tauri/src/hub.rs",
-      "line": 2194,
+      "line": 2195,
       "subsystem": "hub",
       "registered": true
     },
@@ -2806,7 +2995,7 @@
     {
       "name": "set_models_dir",
       "file": "src-tauri/src/hub.rs",
-      "line": 2010,
+      "line": 2011,
       "subsystem": "hub",
       "registered": true
     },
@@ -2918,120 +3107,141 @@
     {
       "name": "add_mcp_servers",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1083,
+      "line": 1088,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "clear_chat_grants",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2144,
+      "line": 2158,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "list_chat_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1788,
+      "line": 1802,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "list_mcp_servers",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 959,
+      "line": 961,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "list_project_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2005,
+      "line": 2019,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "list_server_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1880,
+      "line": 1894,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "list_tool_titles",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1916,
+      "line": 1930,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "mcp_server_log",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2156,
+      "line": 2170,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "preview_mcp_config",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1016,
+      "line": 1021,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "remove_mcp_server",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1175,
+      "line": 1180,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "restart_mcp_server",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1289,
+      "line": 1303,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_chat_thinking",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1806,
+      "line": 1820,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_chat_thinking_level",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1862,
+      "line": 1876,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_chat_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2057,
+      "line": 2071,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_mcp_server_enabled",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 1250,
+      "line": 1264,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_mcp_tool_pref",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2088,
+      "line": 2102,
       "subsystem": "mcp_cmd",
       "registered": true
     },
     {
       "name": "set_project_tools",
       "file": "src-tauri/src/mcp_cmd.rs",
-      "line": 2041,
+      "line": 2055,
       "subsystem": "mcp_cmd",
+      "registered": true
+    },
+    {
+      "name": "mcp_cancel_sign_in",
+      "file": "src-tauri/src/mcp_oauth.rs",
+      "line": 341,
+      "subsystem": "mcp_oauth",
+      "registered": true
+    },
+    {
+      "name": "mcp_sign_in",
+      "file": "src-tauri/src/mcp_oauth.rs",
+      "line": 199,
+      "subsystem": "mcp_oauth",
+      "registered": true
+    },
+    {
+      "name": "mcp_sign_out",
+      "file": "src-tauri/src/mcp_oauth.rs",
+      "line": 355,
+      "subsystem": "mcp_oauth",
       "registered": true
     },
     {
@@ -3079,28 +3289,28 @@
     {
       "name": "cancel_pending_reload",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 590,
+      "line": 600,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "get_local_model_settings",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 612,
+      "line": 622,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "get_setting",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 842,
+      "line": 852,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "keep_chat_model_awake",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 648,
+      "line": 658,
       "subsystem": "models_cmd",
       "registered": true
     },
@@ -3114,7 +3324,7 @@
     {
       "name": "list_model_options",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 666,
+      "line": 676,
       "subsystem": "models_cmd",
       "registered": true
     },
@@ -3128,42 +3338,42 @@
     {
       "name": "model_busy",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 601,
+      "line": 611,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "model_load_info",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 259,
+      "line": 269,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "offload_measure",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 292,
+      "line": 302,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "reload_local_model",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 547,
+      "line": 557,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "reset_model_load_settings",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 520,
+      "line": 530,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "run_diagnostics",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 936,
+      "line": 946,
       "subsystem": "models_cmd",
       "registered": true
     },
@@ -3177,28 +3387,28 @@
     {
       "name": "set_local_model_settings",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 626,
+      "line": 636,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "set_model_load_settings",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 499,
+      "line": 509,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "set_setting",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 886,
+      "line": 896,
       "subsystem": "models_cmd",
       "registered": true
     },
     {
       "name": "unload_model",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 243,
+      "line": 253,
       "subsystem": "models_cmd",
       "registered": true
     },
@@ -3280,9 +3490,23 @@
       "registered": true
     },
     {
+      "name": "erase_audit_history",
+      "file": "src-tauri/src/permissions.rs",
+      "line": 484,
+      "subsystem": "permissions",
+      "registered": true
+    },
+    {
       "name": "export_audit",
       "file": "src-tauri/src/permissions.rs",
       "line": 371,
+      "subsystem": "permissions",
+      "registered": true
+    },
+    {
+      "name": "get_audit_keep_days",
+      "file": "src-tauri/src/permissions.rs",
+      "line": 459,
       "subsystem": "permissions",
       "registered": true
     },
@@ -3304,6 +3528,13 @@
       "name": "remove_approved_folder",
       "file": "src-tauri/src/permissions.rs",
       "line": 305,
+      "subsystem": "permissions",
+      "registered": true
+    },
+    {
+      "name": "set_audit_keep_days",
+      "file": "src-tauri/src/permissions.rs",
+      "line": 470,
       "subsystem": "permissions",
       "registered": true
     },
@@ -3441,6 +3672,41 @@
       "registered": true
     },
     {
+      "name": "quickask_ask",
+      "file": "src-tauri/src/quickask_cmd.rs",
+      "line": 72,
+      "subsystem": "quickask_cmd",
+      "registered": true
+    },
+    {
+      "name": "quickask_continue",
+      "file": "src-tauri/src/quickask_cmd.rs",
+      "line": 208,
+      "subsystem": "quickask_cmd",
+      "registered": true
+    },
+    {
+      "name": "quickask_hide",
+      "file": "src-tauri/src/quickask_cmd.rs",
+      "line": 239,
+      "subsystem": "quickask_cmd",
+      "registered": true
+    },
+    {
+      "name": "quickask_peek",
+      "file": "src-tauri/src/quickask_cmd.rs",
+      "line": 58,
+      "subsystem": "quickask_cmd",
+      "registered": true
+    },
+    {
+      "name": "quickask_stop",
+      "file": "src-tauri/src/quickask_cmd.rs",
+      "line": 196,
+      "subsystem": "quickask_cmd",
+      "registered": true
+    },
+    {
       "name": "reverse_cancel",
       "file": "src-tauri/src/reverse_cmd.rs",
       "line": 851,
@@ -3543,6 +3809,48 @@
       "file": "src-tauri/src/saved_prompts.rs",
       "line": 550,
       "subsystem": "saved_prompts",
+      "registered": true
+    },
+    {
+      "name": "schedule_delete",
+      "file": "src-tauri/src/schedule.rs",
+      "line": 583,
+      "subsystem": "schedule",
+      "registered": true
+    },
+    {
+      "name": "schedule_run_now",
+      "file": "src-tauri/src/schedule.rs",
+      "line": 621,
+      "subsystem": "schedule",
+      "registered": true
+    },
+    {
+      "name": "schedule_runs",
+      "file": "src-tauri/src/schedule.rs",
+      "line": 610,
+      "subsystem": "schedule",
+      "registered": true
+    },
+    {
+      "name": "schedule_save",
+      "file": "src-tauri/src/schedule.rs",
+      "line": 507,
+      "subsystem": "schedule",
+      "registered": true
+    },
+    {
+      "name": "schedule_set_paused",
+      "file": "src-tauri/src/schedule.rs",
+      "line": 596,
+      "subsystem": "schedule",
+      "registered": true
+    },
+    {
+      "name": "schedules_list",
+      "file": "src-tauri/src/schedule.rs",
+      "line": 470,
+      "subsystem": "schedule",
       "registered": true
     },
     {
@@ -3716,49 +4024,49 @@
     {
       "name": "studio_accept_local_notice",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1302,
+      "line": 1305,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_add_dropped",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 347,
+      "line": 370,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_add_ref",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 332,
+      "line": 355,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_answer_unload",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 401,
+      "line": 424,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_cancel",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 207,
+      "line": 230,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_delete",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 254,
+      "line": 277,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_delete_unfinished",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 265,
+      "line": 288,
       "subsystem": "studio",
       "registered": true
     },
@@ -3800,35 +4108,35 @@
     {
       "name": "studio_export",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 276,
+      "line": 299,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_fetch_anyway",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 219,
+      "line": 242,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_get_prefs",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 184,
+      "line": 207,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_import_inspect",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1274,
+      "line": 1277,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_import_model",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1289,
+      "line": 1292,
       "subsystem": "studio",
       "registered": true
     },
@@ -3842,77 +4150,77 @@
     {
       "name": "studio_local_delete",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1261,
+      "line": 1264,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_download",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1236,
+      "line": 1239,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_download_file",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1248,
+      "line": 1251,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_fit",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1202,
+      "line": 1205,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_models",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1147,
+      "line": 1150,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_repo",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1188,
+      "line": 1191,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_search",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1174,
+      "line": 1177,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_lora_delete",
       "file": "src-tauri/src/studio/loras.rs",
-      "line": 675,
+      "line": 677,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_lora_download",
       "file": "src-tauri/src/studio/loras.rs",
-      "line": 636,
+      "line": 638,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_lora_import",
       "file": "src-tauri/src/studio/loras.rs",
-      "line": 657,
+      "line": 659,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_loras",
       "file": "src-tauri/src/studio/loras.rs",
-      "line": 627,
+      "line": 629,
       "subsystem": "studio",
       "registered": true
     },
@@ -3940,21 +4248,21 @@
     {
       "name": "studio_open_folder",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 314,
+      "line": 337,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_output_bytes",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 149,
+      "line": 172,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_output_for_chat",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 379,
+      "line": 402,
       "subsystem": "studio",
       "registered": true
     },
@@ -3968,21 +4276,21 @@
     {
       "name": "studio_quit_now",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 414,
+      "line": 437,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_ref_bytes",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 162,
+      "line": 185,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_ref_from_output",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 368,
+      "line": 391,
       "subsystem": "studio",
       "registered": true
     },
@@ -3990,6 +4298,20 @@
       "name": "studio_refresh_models",
       "file": "src-tauri/src/studio/commands.rs",
       "line": 74,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_run",
+      "file": "src-tauri/src/studio/commands.rs",
+      "line": 148,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_run_preview",
+      "file": "src-tauri/src/studio/commands.rs",
+      "line": 159,
       "subsystem": "studio",
       "registered": true
     },
@@ -4003,7 +4325,7 @@
     {
       "name": "studio_save_thumb",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 230,
+      "line": 253,
       "subsystem": "studio",
       "registered": true
     },
@@ -4017,7 +4339,7 @@
     {
       "name": "studio_set_prefs",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 390,
+      "line": 413,
       "subsystem": "studio",
       "registered": true
     },
@@ -4031,35 +4353,63 @@
     {
       "name": "studio_show_in_folder",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 293,
+      "line": 316,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_star",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 242,
+      "line": 265,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_start",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 195,
+      "line": 218,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_upscale",
+      "file": "src-tauri/src/studio/upscalers.rs",
+      "line": 444,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_upscaler_delete",
+      "file": "src-tauri/src/studio/upscalers.rs",
+      "line": 415,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_upscaler_download",
+      "file": "src-tauri/src/studio/upscalers.rs",
+      "line": 427,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_upscalers",
+      "file": "src-tauri/src/studio/upscalers.rs",
+      "line": 404,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_usage",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 174,
+      "line": 197,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "this_computer",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1159,
+      "line": 1162,
       "subsystem": "studio",
       "registered": true
     },
@@ -4129,42 +4479,42 @@
     {
       "name": "get_terminal_confinement",
       "file": "src-tauri/src/toolset.rs",
-      "line": 169,
+      "line": 179,
       "subsystem": "toolset",
       "registered": true
     },
     {
       "name": "get_terminal_pass_through",
       "file": "src-tauri/src/toolset.rs",
-      "line": 227,
+      "line": 237,
       "subsystem": "toolset",
       "registered": true
     },
     {
       "name": "set_terminal_pass_through",
       "file": "src-tauri/src/toolset.rs",
-      "line": 239,
+      "line": 249,
       "subsystem": "toolset",
       "registered": true
     },
     {
       "name": "set_terminal_unconfined",
       "file": "src-tauri/src/toolset.rs",
-      "line": 189,
+      "line": 199,
       "subsystem": "toolset",
       "registered": true
     },
     {
       "name": "pending_approvals",
       "file": "src-tauri/src/turns.rs",
-      "line": 189,
+      "line": 192,
       "subsystem": "turns",
       "registered": true
     },
     {
       "name": "resolve_approval",
       "file": "src-tauri/src/turns.rs",
-      "line": 257,
+      "line": 260,
       "subsystem": "turns",
       "registered": true
     },
@@ -4211,44 +4561,114 @@
       "registered": true
     },
     {
+      "name": "voice_book_delete",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 340,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_book_export",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 351,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_book_open",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 269,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_book_pause",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 318,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_book_resume",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 329,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_book_start",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 307,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_book_update",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 295,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_books",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 285,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_clip",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 135,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
       "name": "voice_clip_bytes",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 141,
+      "line": 157,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_cancel",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 108,
+      "line": 113,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_delete",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 130,
+      "line": 146,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_clip_piece_bytes",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 257,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_save_as",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 153,
+      "line": 169,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_start",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 95,
+      "line": 100,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clips",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 119,
+      "line": 124,
       "subsystem": "voice",
       "registered": true
     },
@@ -4290,14 +4710,21 @@
     {
       "name": "voice_engine_status",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 25,
+      "line": 30,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_engine_stop",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 36,
+      "line": 41,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_folder_owner",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 231,
       "subsystem": "voice",
       "registered": true
     },
@@ -4332,7 +4759,7 @@
     {
       "name": "voice_prefs",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 47,
+      "line": 52,
       "subsystem": "voice",
       "registered": true
     },
@@ -4388,21 +4815,28 @@
     {
       "name": "voice_set_prefs",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 58,
+      "line": 63,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_speak",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 172,
+      "line": 189,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_speak_cancel",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 190,
+      "line": 219,
+      "subsystem": "voice",
+      "registered": true
+    },
+    {
+      "name": "voice_use_folder_here",
+      "file": "src-tauri/src/voice/commands.rs",
+      "line": 243,
       "subsystem": "voice",
       "registered": true
     },
@@ -4451,6 +4885,14 @@
         ]
       },
       {
+        "path": "src/store/books.ts",
+        "lines": 175,
+        "exports": [
+          "followVoiceBooks",
+          "useBooks"
+        ]
+      },
+      {
         "path": "src/store/compare.ts",
         "lines": 188,
         "exports": [
@@ -4467,8 +4909,15 @@
         ]
       },
       {
+        "path": "src/store/compareAnswers.ts",
+        "lines": 260,
+        "exports": [
+          "useCompareAnswers"
+        ]
+      },
+      {
         "path": "src/store/connect.ts",
-        "lines": 171,
+        "lines": 176,
         "exports": [
           "followConnect",
           "useConnect"
@@ -4546,7 +4995,7 @@
       },
       {
         "path": "src/store/readAloud.ts",
-        "lines": 651,
+        "lines": 658,
         "exports": [
           "LIVE",
           "followReplies",
@@ -4564,7 +5013,7 @@
       },
       {
         "path": "src/store/studio.ts",
-        "lines": 1529,
+        "lines": 1585,
         "exports": [
           "DOCK_MIN_WIDTH",
           "FITTING",
@@ -4598,7 +5047,7 @@
       },
       {
         "path": "src/store/studioLocal.ts",
-        "lines": 297,
+        "lines": 343,
         "exports": [
           "createLocal"
         ]
@@ -4633,7 +5082,7 @@
       },
       {
         "path": "src/store/talk.ts",
-        "lines": 1161,
+        "lines": 1188,
         "exports": [
           "HALLUCINATIONS",
           "IDLE_MS",
@@ -4659,8 +5108,15 @@
         ]
       },
       {
+        "path": "src/store/transcribe.ts",
+        "lines": 164,
+        "exports": [
+          "useTranscribe"
+        ]
+      },
+      {
         "path": "src/store/voice.ts",
-        "lines": 1013,
+        "lines": 1053,
         "exports": [
           "CLIP_MAX_CHARS",
           "NAME_MAX",
@@ -4772,6 +5228,8 @@
           "studio_ref_bytes",
           "studio_ref_from_output",
           "studio_refresh_models",
+          "studio_run",
+          "studio_run_preview",
           "studio_runs",
           "studio_save_thumb",
           "studio_set_model_files",
@@ -4780,6 +5238,10 @@
           "studio_show_in_folder",
           "studio_star",
           "studio_start",
+          "studio_upscale",
+          "studio_upscaler_delete",
+          "studio_upscaler_download",
+          "studio_upscalers",
           "studio_usage"
         ]
       },
@@ -4796,9 +5258,19 @@
         "file": "src/components/voice/api.ts",
         "commands": [
           "voice_add_files",
+          "voice_book_delete",
+          "voice_book_export",
+          "voice_book_open",
+          "voice_book_pause",
+          "voice_book_resume",
+          "voice_book_start",
+          "voice_book_update",
+          "voice_books",
+          "voice_clip",
           "voice_clip_bytes",
           "voice_clip_cancel",
           "voice_clip_delete",
+          "voice_clip_piece_bytes",
           "voice_clip_save_as",
           "voice_clip_start",
           "voice_clips",
@@ -4809,6 +5281,7 @@
           "voice_download_suggested",
           "voice_engine_status",
           "voice_engine_stop",
+          "voice_folder_owner",
           "voice_inspect_files",
           "voice_model_delete",
           "voice_model_prepare",
@@ -4824,6 +5297,7 @@
           "voice_set_prefs",
           "voice_speak",
           "voice_speak_cancel",
+          "voice_use_folder_here",
           "voice_voice_reference",
           "voice_voices"
         ]
@@ -4833,19 +5307,24 @@
         "commands": [
           "dictate_cancel",
           "dictate_download",
+          "dictate_hold_quit",
           "dictate_live_append",
           "dictate_live_cancel",
           "dictate_live_commit",
           "dictate_live_start",
+          "dictate_quit_now",
           "dictate_remove",
+          "dictate_save_transcript",
           "dictate_status",
-          "dictate_transcribe"
+          "dictate_transcribe",
+          "dictate_transcribe_file"
         ]
       },
       {
         "file": "src/lib/ipc.ts",
         "commands": [
           "add_mcp_servers",
+          "answer_with",
           "app_info",
           "approve_folder",
           "approve_project_folder",
@@ -4859,14 +5338,19 @@
           "cancel_pack_download",
           "cancel_pending_reload",
           "catalog_list",
+          "chat_memory_status",
           "check_for_update",
           "choose_browser_path",
           "clear_browser_signins",
           "clear_chat_grants",
+          "clear_chat_memory",
           "coding_apps_status",
+          "compare_differences",
           "compare_facts",
           "complete_first_run",
           "computer_status",
+          "connect_clear_rpc_cache",
+          "connect_list_engines",
           "connect_load_on",
           "connect_pair_answer",
           "connect_pair_cancel",
@@ -4891,6 +5375,7 @@
           "delete_provider",
           "delete_saved_prompt",
           "delete_skill",
+          "disk_overview",
           "disk_usage",
           "download_agent_browser",
           "download_cancel",
@@ -4901,6 +5386,7 @@
           "download_resume",
           "download_speedup_file",
           "download_start",
+          "erase_audit_history",
           "export_all_chats",
           "export_audit",
           "export_chat",
@@ -4911,6 +5397,7 @@
           "forget_unreadable_image_file",
           "forget_unreadable_speedup_file",
           "get_attachment",
+          "get_audit_keep_days",
           "get_bench_run",
           "get_chat",
           "get_chat_approval_mode",
@@ -4978,7 +5465,10 @@
           "list_tool_titles",
           "load_local_model",
           "loaded_skills",
+          "mcp_cancel_sign_in",
           "mcp_server_log",
+          "mcp_sign_in",
+          "mcp_sign_out",
           "minimize_main_window",
           "model_busy",
           "model_load_info",
@@ -4992,6 +5482,8 @@
           "preview_mcp_prompt",
           "preview_mcp_resource",
           "preview_network_status",
+          "quickask_open",
+          "quickask_settings",
           "redo_reply_changes",
           "refresh_catalog",
           "regenerate",
@@ -5025,11 +5517,19 @@
           "save_provider",
           "save_saved_prompt",
           "save_skill",
+          "schedule_delete",
+          "schedule_run_now",
+          "schedule_runs",
+          "schedule_save",
+          "schedule_set_paused",
+          "schedules_list",
           "search_mentions",
           "send_message",
+          "set_audit_keep_days",
           "set_browser_settings",
           "set_chat_approval_mode",
           "set_chat_browser_keep_signins",
+          "set_chat_memory_enabled",
           "set_chat_model",
           "set_chat_pinned",
           "set_chat_project",
@@ -5052,6 +5552,8 @@
           "set_model_load_settings",
           "set_models_dir",
           "set_project_tools",
+          "set_quickask_hotkey",
+          "set_quickask_include_copied",
           "set_setting",
           "set_share_enabled",
           "set_share_port",
@@ -5094,13 +5596,23 @@
         "commands": [
           "overlay_stop"
         ]
+      },
+      {
+        "file": "src/quickask/QuickAsk.tsx",
+        "commands": [
+          "quickask_ask",
+          "quickask_continue",
+          "quickask_hide",
+          "quickask_peek",
+          "quickask_stop"
+        ]
       }
     ],
     "components": [
       {
         "path": "src/App.tsx",
         "domain": "App.tsx",
-        "lines": 570,
+        "lines": 600,
         "components": [
           "App"
         ]
@@ -5128,7 +5640,7 @@
       {
         "path": "src/components/ApprovalCard.tsx",
         "domain": "components",
-        "lines": 233,
+        "lines": 234,
         "components": [
           "ALLOW_ALL_AFTER_UNTRUSTED",
           "ApprovalCard",
@@ -5188,7 +5700,7 @@
       {
         "path": "src/components/ChatView.tsx",
         "domain": "components",
-        "lines": 1184,
+        "lines": 1290,
         "components": [
           "ChatView"
         ]
@@ -5202,9 +5714,17 @@
         ]
       },
       {
+        "path": "src/components/CompareAnswers.tsx",
+        "domain": "components",
+        "lines": 212,
+        "components": [
+          "CompareAnswers"
+        ]
+      },
+      {
         "path": "src/components/Composer.tsx",
         "domain": "components",
-        "lines": 1493,
+        "lines": 1497,
         "components": [
           "Composer"
         ]
@@ -5235,6 +5755,14 @@
           "AppRoot",
           "PanelBoundary",
           "PanelCrash"
+        ]
+      },
+      {
+        "path": "src/components/EmptyState.tsx",
+        "domain": "components",
+        "lines": 129,
+        "components": [
+          "EmptyState"
         ]
       },
       {
@@ -5350,10 +5878,16 @@
       {
         "path": "src/components/McpSettings.tsx",
         "domain": "components",
-        "lines": 417,
+        "lines": 511,
         "components": [
           "McpSettings"
         ]
+      },
+      {
+        "path": "src/components/MediaRunCard.tsx",
+        "domain": "components",
+        "lines": 271,
+        "components": []
       },
       {
         "path": "src/components/MemoryErrorActions.tsx",
@@ -5376,7 +5910,7 @@
       {
         "path": "src/components/MessageItem.tsx",
         "domain": "components",
-        "lines": 531,
+        "lines": 577,
         "components": [
           "MessageItem"
         ]
@@ -5452,11 +5986,12 @@
       {
         "path": "src/components/PermissionsSettings.tsx",
         "domain": "components",
-        "lines": 420,
+        "lines": 510,
         "components": [
           "AuditLogView",
           "FULL_ACCESS_NOTE",
-          "PermissionsSettings"
+          "PermissionsSettings",
+          "SCHEDULE_NOTE"
         ]
       },
       {
@@ -5486,11 +6021,20 @@
       {
         "path": "src/components/ReadAloudButton.tsx",
         "domain": "components",
-        "lines": 157,
+        "lines": 215,
         "components": [
           "LiveReadAloud",
           "ReadAloudButton",
-          "ReadAloudNote"
+          "ReadAloudNote",
+          "SaveAsClipButton"
+        ]
+      },
+      {
+        "path": "src/components/RepeatDialog.tsx",
+        "domain": "components",
+        "lines": 199,
+        "components": [
+          "RepeatDialog"
         ]
       },
       {
@@ -5522,7 +6066,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 986,
+        "lines": 1007,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -5541,7 +6085,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 707,
+        "lines": 723,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -5561,6 +6105,14 @@
         "lines": 104,
         "components": [
           "SlashMenu"
+        ]
+      },
+      {
+        "path": "src/components/Starters.tsx",
+        "domain": "components",
+        "lines": 79,
+        "components": [
+          "Starters"
         ]
       },
       {
@@ -5596,7 +6148,7 @@
       {
         "path": "src/components/ToolsPanel.tsx",
         "domain": "components",
-        "lines": 855,
+        "lines": 858,
         "components": [
           "ProjectToolsList",
           "ToolsPanel"
@@ -5631,7 +6183,7 @@
       {
         "path": "src/components/Welcome.tsx",
         "domain": "components",
-        "lines": 272,
+        "lines": 23,
         "components": [
           "EmptyChat",
           "Welcome"
@@ -5864,7 +6416,7 @@
       {
         "path": "src/components/models/Installed.tsx",
         "domain": "models",
-        "lines": 504,
+        "lines": 521,
         "components": [
           "Installed"
         ]
@@ -5883,6 +6435,14 @@
         "lines": 362,
         "components": [
           "RepoDetail"
+        ]
+      },
+      {
+        "path": "src/components/settings/DiskSettings.tsx",
+        "domain": "settings",
+        "lines": 274,
+        "components": [
+          "DiskSettings"
         ]
       },
       {
@@ -5905,7 +6465,7 @@
       {
         "path": "src/components/settings/LocalModels.tsx",
         "domain": "settings",
-        "lines": 487,
+        "lines": 556,
         "components": [
           "LocalModels"
         ]
@@ -5913,7 +6473,7 @@
       {
         "path": "src/components/settings/MyComputers.tsx",
         "domain": "settings",
-        "lines": 782,
+        "lines": 840,
         "components": [
           "MyComputers"
         ]
@@ -5935,6 +6495,14 @@
           "COPIED_KEY",
           "OtherApps",
           "POLL_MS"
+        ]
+      },
+      {
+        "path": "src/components/settings/QuickAskSettings.tsx",
+        "domain": "settings",
+        "lines": 150,
+        "components": [
+          "QuickAskSettings"
         ]
       },
       {
@@ -5975,6 +6543,14 @@
         ]
       },
       {
+        "path": "src/components/settings/ScheduleSettings.tsx",
+        "domain": "settings",
+        "lines": 315,
+        "components": [
+          "ScheduleSettings"
+        ]
+      },
+      {
         "path": "src/components/settings/SettingsPage.tsx",
         "domain": "settings",
         "lines": 49,
@@ -5986,7 +6562,7 @@
       {
         "path": "src/components/settings/StudioSettings.tsx",
         "domain": "settings",
-        "lines": 452,
+        "lines": 472,
         "components": [
           "StudioSettings"
         ]
@@ -5994,7 +6570,7 @@
       {
         "path": "src/components/settings/VoiceSettings.tsx",
         "domain": "settings",
-        "lines": 480,
+        "lines": 530,
         "components": [
           "VoiceSettings"
         ]
@@ -6115,7 +6691,7 @@
       {
         "path": "src/components/studio/GetModels.tsx",
         "domain": "studio",
-        "lines": 373,
+        "lines": 425,
         "components": [
           "GetModelsHeader",
           "GetModelsView",
@@ -6135,7 +6711,7 @@
       {
         "path": "src/components/studio/ImportDialog.tsx",
         "domain": "studio",
-        "lines": 526,
+        "lines": 529,
         "components": [
           "FileHead",
           "ImportDialog",
@@ -6147,7 +6723,7 @@
       {
         "path": "src/components/studio/InputZones.tsx",
         "domain": "studio",
-        "lines": 124,
+        "lines": 221,
         "components": [
           "InputZone",
           "InputZones"
@@ -6187,9 +6763,18 @@
         ]
       },
       {
+        "path": "src/components/studio/MaskPainter.tsx",
+        "domain": "studio",
+        "lines": 613,
+        "components": [
+          "ExtendPictureDialog",
+          "MaskPainter"
+        ]
+      },
+      {
         "path": "src/components/studio/ModelCard.tsx",
         "domain": "studio",
-        "lines": 713,
+        "lines": 714,
         "components": [
           "CatalogCard",
           "FIT_DOT",
@@ -6218,7 +6803,7 @@
       {
         "path": "src/components/studio/ModelDetail.tsx",
         "domain": "studio",
-        "lines": 1257,
+        "lines": 1320,
         "components": [
           "ActionBar",
           "ChoiceBody",
@@ -6276,7 +6861,7 @@
       {
         "path": "src/components/studio/PlanParts.tsx",
         "domain": "studio",
-        "lines": 305,
+        "lines": 363,
         "components": [
           "ENGINE_LICENCE_ID",
           "Licences",
@@ -6307,7 +6892,7 @@
       {
         "path": "src/components/studio/RunCard.tsx",
         "domain": "studio",
-        "lines": 570,
+        "lines": 633,
         "components": [
           "RunCard"
         ]
@@ -6363,7 +6948,7 @@
       {
         "path": "src/components/studio/Viewer.tsx",
         "domain": "studio",
-        "lines": 814,
+        "lines": 860,
         "components": [
           "Viewer"
         ]
@@ -6456,7 +7041,7 @@
       {
         "path": "src/components/toolcards.tsx",
         "domain": "components",
-        "lines": 37,
+        "lines": 42,
         "components": [
           "TOOL_CARD_EXTRAS"
         ]
@@ -6556,7 +7141,7 @@
       {
         "path": "src/components/voice/ClipCard.tsx",
         "domain": "voice",
-        "lines": 431,
+        "lines": 514,
         "components": [
           "ClipCard"
         ]
@@ -6572,7 +7157,7 @@
       {
         "path": "src/components/voice/Composer.tsx",
         "domain": "voice",
-        "lines": 286,
+        "lines": 300,
         "components": [
           "Composer"
         ]
@@ -6655,6 +7240,22 @@
         ]
       },
       {
+        "path": "src/components/voice/QuitWithTranscript.tsx",
+        "domain": "voice",
+        "lines": 50,
+        "components": [
+          "QuitWithTranscript"
+        ]
+      },
+      {
+        "path": "src/components/voice/ReadDocument.tsx",
+        "domain": "voice",
+        "lines": 339,
+        "components": [
+          "ReadDocumentView"
+        ]
+      },
+      {
         "path": "src/components/voice/Sound.tsx",
         "domain": "voice",
         "lines": 232,
@@ -6667,7 +7268,7 @@
       {
         "path": "src/components/voice/SuggestedModels.tsx",
         "domain": "voice",
-        "lines": 181,
+        "lines": 255,
         "components": [
           "SuggestedModels"
         ]
@@ -6675,10 +7276,18 @@
       {
         "path": "src/components/voice/TopBar.tsx",
         "domain": "voice",
-        "lines": 69,
+        "lines": 90,
         "components": [
           "ProcessorNote",
           "TopBar"
+        ]
+      },
+      {
+        "path": "src/components/voice/Transcribe.tsx",
+        "domain": "voice",
+        "lines": 164,
+        "components": [
+          "TranscribeView"
         ]
       },
       {
@@ -6690,9 +7299,17 @@
         ]
       },
       {
+        "path": "src/components/voice/VoiceFolderWarning.tsx",
+        "domain": "voice",
+        "lines": 64,
+        "components": [
+          "VoiceFolderWarning"
+        ]
+      },
+      {
         "path": "src/components/voice/VoicePicker.tsx",
         "domain": "voice",
-        "lines": 283,
+        "lines": 290,
         "components": [
           "VoicePicker"
         ]
@@ -6700,7 +7317,7 @@
       {
         "path": "src/components/voice/VoiceView.tsx",
         "domain": "voice",
-        "lines": 199,
+        "lines": 210,
         "components": [
           "VoiceView"
         ]
@@ -6773,6 +7390,20 @@
         "domain": "overlay",
         "lines": 21,
         "components": []
+      },
+      {
+        "path": "src/quickask/QuickAsk.tsx",
+        "domain": "quickask",
+        "lines": 261,
+        "components": [
+          "QuickAsk"
+        ]
+      },
+      {
+        "path": "src/quickask/main.tsx",
+        "domain": "quickask",
+        "lines": 14,
+        "components": []
       }
     ],
     "libModules": [
@@ -6806,7 +7437,7 @@
       },
       {
         "path": "src/lib/dictate/api.ts",
-        "lines": 42
+        "lines": 74
       },
       {
         "path": "src/lib/dictate/recorder.ts",
@@ -6814,7 +7445,7 @@
       },
       {
         "path": "src/lib/dictate/types.ts",
-        "lines": 46
+        "lines": 71
       },
       {
         "path": "src/lib/format.ts",
@@ -6826,7 +7457,7 @@
       },
       {
         "path": "src/lib/ipc.ts",
-        "lines": 859
+        "lines": 950
       },
       {
         "path": "src/lib/layout.ts",
@@ -6859,6 +7490,10 @@
       {
         "path": "src/lib/speech.ts",
         "lines": 353
+      },
+      {
+        "path": "src/lib/speechHighlight.ts",
+        "lines": 72
       },
       {
         "path": "src/lib/talk/envelope.ts",
@@ -6898,7 +7533,7 @@
       },
       {
         "path": "src/lib/types/chat.ts",
-        "lines": 386
+        "lines": 445
       },
       {
         "path": "src/lib/types/common.ts",
@@ -6906,7 +7541,7 @@
       },
       {
         "path": "src/lib/types/connect.ts",
-        "lines": 170
+        "lines": 187
       },
       {
         "path": "src/lib/types/library.ts",
@@ -6914,7 +7549,7 @@
       },
       {
         "path": "src/lib/types/models.ts",
-        "lines": 480
+        "lines": 514
       },
       {
         "path": "src/lib/types/runtime.ts",
@@ -6922,7 +7557,7 @@
       },
       {
         "path": "src/lib/types/tools.ts",
-        "lines": 428
+        "lines": 440
       },
       {
         "path": "src/lib/types.ts",
@@ -6949,6 +7584,10 @@
         "lines": 24
       },
       {
+        "path": "src/lib/voiceNames.ts",
+        "lines": 39
+      },
+      {
         "path": "src/lib/waitWords.ts",
         "lines": 98
       },
@@ -6958,11 +7597,11 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 885
+        "lines": 1032
       },
       {
         "path": "src/lib/words/connect.ts",
-        "lines": 270
+        "lines": 279
       },
       {
         "path": "src/lib/words/hardware.ts",
@@ -6970,7 +7609,7 @@
       },
       {
         "path": "src/lib/words/models.ts",
-        "lines": 912
+        "lines": 915
       },
       {
         "path": "src/lib/words/runtime.ts",
@@ -6978,15 +7617,15 @@
       },
       {
         "path": "src/lib/words/settings.ts",
-        "lines": 290
+        "lines": 390
       },
       {
         "path": "src/lib/words/studio.ts",
-        "lines": 998
+        "lines": 1067
       },
       {
         "path": "src/lib/words/voice.ts",
-        "lines": 738
+        "lines": 818
       },
       {
         "path": "src/lib/words.ts",
@@ -6995,7 +7634,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 242,
+    "frontendUnitCount": 251,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -7013,6 +7652,8 @@
       "crates/browser/tests/capture_e2e.rs",
       "crates/connect/tests/failures.rs",
       "crates/connect/tests/loopback.rs",
+      "crates/connect/tests/media_loopback.rs",
+      "crates/connect/tests/rpc_loopback.rs",
       "crates/mcp-host/tests/http_e2e.rs",
       "crates/mcp-host/tests/llama_schemas.rs",
       "crates/mcp-host/tests/managed_e2e.rs",
@@ -7090,6 +7731,13 @@
   },
   "oversizedAdvisory": [
     {
+      "path": "src-tauri/src/downloads.rs",
+      "language": "rust",
+      "prodLines": 2712,
+      "testLines": 104,
+      "tier": "over_2000"
+    },
+    {
       "path": "crates/browser/src/session.rs",
       "language": "rust",
       "prodLines": 2657,
@@ -7097,52 +7745,45 @@
       "tier": "over_2000"
     },
     {
-      "path": "src-tauri/src/downloads.rs",
+      "path": "src-tauri/src/turns.rs",
       "language": "rust",
-      "prodLines": 2641,
-      "testLines": 102,
+      "prodLines": 2527,
+      "testLines": 4,
       "tier": "over_2000"
     },
     {
       "path": "src-tauri/src/studio/manager.rs",
       "language": "rust",
-      "prodLines": 2465,
+      "prodLines": 2469,
       "testLines": 0,
-      "tier": "over_2000"
-    },
-    {
-      "path": "src-tauri/src/turns.rs",
-      "language": "rust",
-      "prodLines": 2441,
-      "testLines": 4,
       "tier": "over_2000"
     },
     {
       "path": "src-tauri/src/share/proxy.rs",
       "language": "rust",
       "prodLines": 2436,
-      "testLines": 1209,
+      "testLines": 1224,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/studio/local.rs",
+      "language": "rust",
+      "prodLines": 2416,
+      "testLines": 2716,
       "tier": "over_2000"
     },
     {
       "path": "crates/agent/src/turn/runner.rs",
       "language": "rust",
-      "prodLines": 2399,
+      "prodLines": 2400,
       "testLines": 289,
       "tier": "over_2000"
     },
     {
       "path": "src-tauri/src/hub.rs",
       "language": "rust",
-      "prodLines": 2380,
+      "prodLines": 2381,
       "testLines": 1375,
-      "tier": "over_2000"
-    },
-    {
-      "path": "src-tauri/src/studio/local.rs",
-      "language": "rust",
-      "prodLines": 2349,
-      "testLines": 2715,
       "tier": "over_2000"
     },
     {
@@ -7155,22 +7796,29 @@
     {
       "path": "src-tauri/src/mcp_cmd.rs",
       "language": "rust",
-      "prodLines": 2164,
+      "prodLines": 2178,
       "testLines": 1858,
       "tier": "over_2000"
     },
     {
       "path": "src-tauri/src/connect/mod.rs",
       "language": "rust",
-      "prodLines": 2078,
+      "prodLines": 2124,
       "testLines": 404,
       "tier": "over_2000"
     },
     {
       "path": "src-tauri/src/studio/errors.rs",
       "language": "rust",
-      "prodLines": 2066,
+      "prodLines": 2112,
       "testLines": 1274,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/runtime_manager.rs",
+      "language": "rust",
+      "prodLines": 2029,
+      "testLines": 1306,
       "tier": "over_2000"
     },
     {
@@ -7179,13 +7827,6 @@
       "prodLines": 2003,
       "testLines": 218,
       "tier": "over_2000"
-    },
-    {
-      "path": "src-tauri/src/runtime_manager.rs",
-      "language": "rust",
-      "prodLines": 1967,
-      "testLines": 1306,
-      "tier": "over_1000"
     },
     {
       "path": "crates/policy/src/command/coding_apps.rs",
@@ -7199,6 +7840,20 @@
       "language": "rust",
       "prodLines": 1920,
       "testLines": 3,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src-tauri/src/tool_catalog.rs",
+      "language": "rust",
+      "prodLines": 1838,
+      "testLines": 638,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src-tauri/src/studio/manager/lane.rs",
+      "language": "rust",
+      "prodLines": 1836,
+      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -7230,13 +7885,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "src-tauri/src/tool_catalog.rs",
-      "language": "rust",
-      "prodLines": 1774,
-      "testLines": 605,
-      "tier": "over_1000"
-    },
-    {
       "path": "crates/agent/src/client.rs",
       "language": "rust",
       "prodLines": 1760,
@@ -7258,17 +7906,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/voice/clips.rs",
+      "language": "rust",
+      "prodLines": 1656,
+      "testLines": 27,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/models/src/hf.rs",
       "language": "rust",
       "prodLines": 1616,
       "testLines": 1423,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/voice/clips.rs",
-      "language": "rust",
-      "prodLines": 1606,
-      "testLines": 27,
       "tier": "over_1000"
     },
     {
@@ -7279,17 +7927,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/store/studio.ts",
+      "language": "typescript",
+      "prodLines": 1585,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/attachments.rs",
       "language": "rust",
       "prodLines": 1569,
       "testLines": 1856,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/store/studio.ts",
-      "language": "typescript",
-      "prodLines": 1529,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -7302,15 +7950,22 @@
     {
       "path": "src/components/Composer.tsx",
       "language": "typescript",
-      "prodLines": 1493,
+      "prodLines": 1497,
       "testLines": 0,
       "tier": "over_1000"
     },
     {
       "path": "crates/mcp-host/src/host.rs",
       "language": "rust",
-      "prodLines": 1424,
+      "prodLines": 1473,
       "testLines": 702,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src-tauri/src/chat.rs",
+      "language": "rust",
+      "prodLines": 1425,
+      "testLines": 1021,
       "tier": "over_1000"
     },
     {
@@ -7328,13 +7983,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "src-tauri/src/studio/manager/lane.rs",
-      "language": "rust",
-      "prodLines": 1411,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "crates/tools/src/terminal.rs",
       "language": "rust",
       "prodLines": 1409,
@@ -7349,6 +7997,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/lib.rs",
+      "language": "rust",
+      "prodLines": 1366,
+      "testLines": 176,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/parse/mod.rs",
       "language": "rust",
       "prodLines": 1342,
@@ -7356,9 +8011,16 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/studio/ModelDetail.tsx",
+      "language": "typescript",
+      "prodLines": 1320,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/studio/local_cmd.rs",
       "language": "rust",
-      "prodLines": 1309,
+      "prodLines": 1312,
       "testLines": 2815,
       "tier": "over_1000"
     },
@@ -7370,30 +8032,23 @@
       "tier": "over_1000"
     },
     {
-      "path": "src-tauri/src/studio/local_models.rs",
-      "language": "rust",
-      "prodLines": 1282,
-      "testLines": 2032,
+      "path": "src/components/ChatView.tsx",
+      "language": "typescript",
+      "prodLines": 1290,
+      "testLines": 0,
       "tier": "over_1000"
     },
     {
-      "path": "src-tauri/src/lib.rs",
+      "path": "src-tauri/src/studio/local_models.rs",
       "language": "rust",
-      "prodLines": 1280,
-      "testLines": 175,
+      "prodLines": 1284,
+      "testLines": 2032,
       "tier": "over_1000"
     },
     {
       "path": "src/store/app.ts",
       "language": "typescript",
       "prodLines": 1276,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/studio/ModelDetail.tsx",
-      "language": "typescript",
-      "prodLines": 1257,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -7428,8 +8083,8 @@
     {
       "path": "src-tauri/src/models_cmd.rs",
       "language": "rust",
-      "prodLines": 1204,
-      "testLines": 631,
+      "prodLines": 1214,
+      "testLines": 642,
       "tier": "over_1000"
     },
     {
@@ -7440,10 +8095,17 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/components/ChatView.tsx",
+      "path": "src/store/talk.ts",
       "language": "typescript",
-      "prodLines": 1184,
+      "prodLines": 1188,
       "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "crates/runtime/src/sd/args.rs",
+      "language": "rust",
+      "prodLines": 1178,
+      "testLines": 1475,
       "tier": "over_1000"
     },
     {
@@ -7454,10 +8116,10 @@
       "tier": "over_1000"
     },
     {
-      "path": "src-tauri/src/chat.rs",
+      "path": "crates/connect/src/media.rs",
       "language": "rust",
-      "prodLines": 1175,
-      "testLines": 1021,
+      "prodLines": 1176,
+      "testLines": 205,
       "tier": "over_1000"
     },
     {
@@ -7465,13 +8127,6 @@
       "language": "rust",
       "prodLines": 1170,
       "testLines": 178,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/store/talk.ts",
-      "language": "typescript",
-      "prodLines": 1161,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -7510,6 +8165,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/store/src/schema.rs",
+      "language": "rust",
+      "prodLines": 1118,
+      "testLines": 1681,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/connect/src/pairing.rs",
       "language": "rust",
       "prodLines": 1112,
@@ -7538,6 +8200,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/lib/words/studio.ts",
+      "language": "typescript",
+      "prodLines": 1067,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/cloud.rs",
       "language": "rust",
       "prodLines": 1054,
@@ -7545,10 +8214,24 @@
       "tier": "over_1000"
     },
     {
-      "path": "crates/runtime/src/sd/args.rs",
+      "path": "src/store/voice.ts",
+      "language": "typescript",
+      "prodLines": 1053,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/studio/types.ts",
+      "language": "typescript",
+      "prodLines": 1051,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "crates/store/src/chats.rs",
       "language": "rust",
-      "prodLines": 1039,
-      "testLines": 1367,
+      "prodLines": 1044,
+      "testLines": 1025,
       "tier": "over_1000"
     },
     {
@@ -7556,6 +8239,13 @@
       "language": "rust",
       "prodLines": 1034,
       "testLines": 336,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/lib/words/chat.ts",
+      "language": "typescript",
+      "prodLines": 1032,
+      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -7573,13 +8263,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/components/studio/types.ts",
-      "language": "typescript",
-      "prodLines": 1026,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "crates/agent/src/media/openai.rs",
       "language": "rust",
       "prodLines": 1016,
@@ -7587,9 +8270,16 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/store/voice.ts",
-      "language": "typescript",
+      "path": "crates/store/src/creations.rs",
+      "language": "rust",
       "prodLines": 1013,
+      "testLines": 1173,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/SettingsDialog.tsx",
+      "language": "typescript",
+      "prodLines": 1007,
       "testLines": 0,
       "tier": "over_1000"
     }

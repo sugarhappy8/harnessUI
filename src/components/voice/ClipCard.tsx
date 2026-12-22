@@ -1,14 +1,14 @@
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Loader2, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
-import { VOICE } from "../../lib/words";
+import { VOICE, VOICE_POLISH } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { noModelLeft, useVoice, waitsItsTurn } from "../../store/voice";
+import { noModelLeft, playbackEnded, playbackStarted, useVoice, waitsItsTurn } from "../../store/voice";
 import { units } from "../studio/middleCut";
 import { SavedTo } from "../studio/results";
 import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
@@ -105,7 +105,7 @@ export function fileNameOf(firstLine: string): string {
 }
 
 /** Where focus goes once the clip of `card` is deleted (Task WW1, R1-3): the card after it,
- *  else the one before it (its Delete, else its first button), as their clip ids; with neither
+ *  else the one before it (its Delete, else its Cancel, else its first button), as their clip ids; with neither
  *  left, the composer's text box. Worked out before the delete: the card is gone after it. */
 function neighbours(card: HTMLElement | null): string[] {
   const ids: string[] = [];
@@ -131,7 +131,10 @@ function focusAfterDelete(ids: string[]) {
   for (const id of ids) {
     const card = cards.find((c) => c.getAttribute("data-voice-clip") === id);
     if (!card) continue;
-    const target = card.querySelector<HTMLElement>("[data-clip-delete]") ?? card.querySelector<HTMLElement>("button:not(:disabled)");
+    const target =
+      card.querySelector<HTMLElement>("[data-clip-delete]") ??
+      card.querySelector<HTMLElement>("[data-clip-cancel]:not(:disabled)") ??
+      card.querySelector<HTMLElement>("button:not(:disabled)");
     if (target) {
       target.focus();
       return;
@@ -163,14 +166,83 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
   const [said, setSaid] = useState<ReactNode>(null);
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  // [0.7.0 C11] Play finished pieces while the clip is still working.
+  const [livePlaying, setLivePlaying] = useState(false);
+  const liveActive = useRef(false);
+  const liveAudio = useRef<HTMLAudioElement | null>(null);
+  const liveUrl = useRef<string | null>(null);
+  const piecesDoneRef = useRef(clip.piecesDone);
+  useEffect(() => {
+    piecesDoneRef.current = clip.piecesDone;
+  }, [clip.piecesDone]);
+
+  const haltLivePlay = useCallback(() => {
+    liveActive.current = false;
+    if (liveAudio.current) {
+      liveAudio.current.pause();
+      liveAudio.current = null;
+    }
+    if (liveUrl.current) {
+      URL.revokeObjectURL(liveUrl.current);
+      liveUrl.current = null;
+    }
+    setLivePlaying(false);
+  }, []);
+
+  const stopLivePlay = useCallback(() => {
+    haltLivePlay();
+    playbackEnded(haltLivePlay);
+  }, [haltLivePlay]);
+
   // What turns "Copied" back to "Copy text"; cleared as the card goes (a clip deleted).
   const copiedTimer = useRef<number | null>(null);
   useEffect(
     () => () => {
       if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      stopLivePlay();
     },
-    [],
+    [stopLivePlay],
   );
+
+  // Stop live-piece preview once the clip finishes and swaps to the full player.
+  useEffect(() => {
+    if (clip.state !== "working" && liveActive.current) stopLivePlay();
+  }, [clip.state, stopLivePlay]);
+
+  async function toggleLivePlay() {
+    if (liveActive.current) {
+      stopLivePlay();
+      return;
+    }
+    liveActive.current = true;
+    setLivePlaying(true);
+    playbackStarted(haltLivePlay);
+    let idx = 0;
+    try {
+      while (liveActive.current && idx < piecesDoneRef.current) {
+        const bytes = await store().clipPieceBytes(clip.id, idx);
+        if (!liveActive.current) break;
+        const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+        liveUrl.current = url;
+        const audio = new Audio(url);
+        audio.playbackRate = store().speed;
+        liveAudio.current = audio;
+        await new Promise<void>((resolve) => {
+          audio.addEventListener("ended", () => resolve(), { once: true });
+          audio.addEventListener("error", () => resolve(), { once: true });
+          audio.play().catch(() => resolve());
+        });
+        URL.revokeObjectURL(url);
+        if (liveUrl.current === url) liveUrl.current = null;
+        if (liveAudio.current === audio) liveAudio.current = null;
+        idx += 1;
+      }
+    } catch {
+      // Piece not ready or clip finished; end cleanly.
+    } finally {
+      stopLivePlay();
+    }
+  }
 
   const store = useVoice.getState;
   const perform = (action: () => Promise<void>) => {
@@ -346,7 +418,18 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
               {/* How long it has been spoken for, counted up each second while it is. */}
               {!waiting && <SoFar createdAt={clip.createdAt} fromNow={sawWait} />}
             </p>
-            <button type="button" className={CARD_BUTTON} aria-describedby={headingId} disabled={busy} onClick={cancel}>
+            {clip.piecesDone > 0 && (
+              <button
+                type="button"
+                className={`${CARD_BUTTON} inline-flex items-center gap-1`}
+                aria-describedby={headingId}
+                onClick={() => void toggleLivePlay()}
+              >
+                {livePlaying ? <Square size={11} aria-hidden /> : <Play size={12} aria-hidden />}
+                {livePlaying ? VOICE_POLISH.stopPlaying : VOICE_POLISH.playWhileMaking}
+              </button>
+            )}
+            <button type="button" data-clip-cancel className={CARD_BUTTON} aria-describedby={headingId} disabled={busy} onClick={cancel}>
               {VOICE.clip.cancel}
             </button>
           </div>

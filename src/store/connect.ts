@@ -36,8 +36,11 @@ interface ConnectStoreState {
     id: string;
     canUseMine?: boolean;
     iUseTheirs?: boolean;
+    lendMemory?: boolean;
+    borrowMemory?: boolean;
   }) => Promise<ConnectStatus>;
   loadOn: (id: string, key: string) => Promise<LoadOnResult>;
+  clearRpcCache: () => Promise<number>;
 
   openPairDialog: () => void;
   closePairDialog: () => void;
@@ -118,6 +121,8 @@ export const useConnect = create<ConnectStoreState>((set) => ({
     void useApp.getState().refreshModelOptions().catch(() => undefined);
     return res;
   },
+
+  clearRpcCache: () => ipc.connectClearRpcCache(),
 
   openPairDialog: () => set({ pairDialogOpen: true, pairResult: null }),
   closePairDialog: () => set({ pairDialogOpen: false }),

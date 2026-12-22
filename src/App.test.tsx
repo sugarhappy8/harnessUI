@@ -46,6 +46,8 @@ const ipcMock = vi.hoisted(() => {
     onConnectPairResult: delayed("connect:pair-result"),
     onConnectNotice: delayed("connect:notice"),
     onProjectsChanged: delayed("projects-changed"),
+    onOpenChat: delayed("open-chat"),
+    onSchedulesChanged: delayed("schedules-changed"),
     listProjects: vi.fn(async () => []),
     connectStatus: vi.fn(async () => null),
     runningTurn: vi.fn(async () => null as number | null),
@@ -83,6 +85,7 @@ vi.mock("./components/studio/api");
 vi.mock("./components/voice/VoiceView", () => ({ VoiceView: () => <div data-testid="voice-view" /> }));
 // Every Voice command and event wrapper too.
 vi.mock("./components/voice/api");
+vi.mock("./lib/dictate/api");
 /** What App last gave the Settings dialog. */
 const settings = vi.hoisted(() => ({ open: false, onOpenChange: null as ((open: boolean) => void) | null }));
 vi.mock("./components/SettingsDialog", () => ({
@@ -103,6 +106,7 @@ const { useConnect } = await import("./store/connect");
 const { useStudio } = await import("./store/studio");
 const studioApi = await import("./components/studio/api");
 const voiceApi = await import("./components/voice/api");
+const dictateApi = await import("./lib/dictate/api");
 const { useVoice } = await import("./store/voice");
 
 const NAMES = [
@@ -116,6 +120,8 @@ const NAMES = [
   "connect:pair-result",
   "connect:notice",
   "projects-changed",
+  "open-chat",
+  "schedules-changed",
 ];
 
 async function flush() {
@@ -138,10 +144,12 @@ beforeEach(() => {
   vi.mocked(studioApi.studioLive).mockResolvedValue([]);
   // App listens for the quit question while a local job works (QuitWhileMaking).
   vi.mocked(studioApi.onQuitRequested).mockResolvedValue(() => {});
-  // App follows Voice's events (Task WW3, R3-26).
+  // App follows Voice's events (Task WW3, R3-26) and audiobooks/transcripts (0.7.0).
   vi.mocked(voiceApi.onVoiceEngine).mockResolvedValue(() => {});
   vi.mocked(voiceApi.onVoiceClip).mockResolvedValue(() => {});
   vi.mocked(voiceApi.onVoiceModelsChanged).mockResolvedValue(() => {});
+  vi.mocked(voiceApi.onVoiceBook).mockResolvedValue(() => {});
+  vi.mocked(dictateApi.onDictateQuitRequested).mockResolvedValue(() => {});
 });
 afterEach(cleanup);
 

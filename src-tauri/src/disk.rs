@@ -187,7 +187,7 @@ fn build_overview(
         DiskKind::Speech => 3,
     };
 
-    for (item, files) in raw_items.into_iter().zip(item_files.into_iter()) {
+    for (item, files) in raw_items.into_iter().zip(item_files) {
         let idx = kind_idx(item.group);
         let mut measured_size = 0u64;
         let mut any_found = false;
@@ -259,7 +259,11 @@ fn build_overview(
                 .filter_map(|p| walked.get(p).copied())
                 .sum();
             let mut items = std::mem::take(&mut group_items[i]);
-            items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes).then_with(|| a.name.cmp(&b.name)));
+            items.sort_by(|a, b| {
+                b.size_bytes
+                    .cmp(&a.size_bytes)
+                    .then_with(|| a.name.cmp(&b.name))
+            });
             DiskGroupDto { kind, bytes, items }
         })
         .collect();

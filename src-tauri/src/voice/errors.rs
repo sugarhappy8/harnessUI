@@ -21,6 +21,8 @@ pub const READ_SPEED_OUT_OF_RANGE: &str = "Choose a speed from 0.75× to 1.5×."
 /// Voice's settings: the minutes the engine stays loaded are not a whole number within
 /// [`super::prefs::KEEP_LOADED_RANGE`].
 pub const KEEP_LOADED_OUT_OF_RANGE: &str = "Choose a whole number of minutes from 0 to 60.";
+/// Voice's settings: *Read aloud on* names something that is not a paired computer's id.
+pub const READ_ON_UNKNOWN: &str = "Choose this computer or one of your paired computers.";
 
 /// The Voice folder given is not a full path: it would be read from the folder the app was
 /// started in.
@@ -213,6 +215,18 @@ pub const AUDIO_TOO_SHORT: &str = "voice_audio_too_short";
 pub const AUDIO_TOO_LONG: &str = "voice_audio_too_long";
 /// The code of a recording that could not be read when the reference was made.
 pub const AUDIO_UNREADABLE: &str = "voice_audio_unreadable";
+/// The code when a live clip piece requested during playback is not ready yet (0.7.0 C11).
+pub const PIECE_NOT_READY: &str = "voice_piece_not_ready";
+
+/// Live clip piece `index` is not ready yet (or the clip is no longer being made).
+pub fn piece_not_ready() -> AppError {
+    AppError::new(
+        PIECE_NOT_READY,
+        "That part of the clip is not ready yet.",
+        "Wait a moment or play the finished clip once it is done.",
+        "live piece unavailable",
+    )
+}
 
 /// A file of *Make a voice* whose kind is not read: an M4A file, or anything not MP3, WAV,
 /// FLAC or Ogg Vorbis.
@@ -782,6 +796,7 @@ mod tests {
         for rule in [
             READ_SPEED_OUT_OF_RANGE,
             KEEP_LOADED_OUT_OF_RANGE,
+            READ_ON_UNKNOWN,
             FILE_KIND_UNREADABLE,
             FILE_DAMAGED,
             FILE_OGG_UNREADABLE,

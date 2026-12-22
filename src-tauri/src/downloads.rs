@@ -704,7 +704,9 @@ pub(crate) async fn register_upscaler(
                 DownloadStatus::Verifying | DownloadStatus::Completed
             )
         })
-        .filter(|r| r.sha256.eq_ignore_ascii_case(&upscaler.sha256) && r.size_bytes == upscaler.size)
+        .filter(|r| {
+            r.sha256.eq_ignore_ascii_case(&upscaler.sha256) && r.size_bytes == upscaler.size
+        })
         .ok_or_else(|| AppError::internal("an upscaler's file is not checked"))?;
     let path = PathBuf::from(&row.dest_path);
     match crate::studio::upscalers::read_upscaler_scale(&path).await {

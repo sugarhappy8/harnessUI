@@ -17,6 +17,7 @@ pub mod launch;
 pub mod lock;
 pub mod props;
 pub mod protocol;
+pub mod rpc;
 pub mod server;
 pub mod stage;
 pub mod tts;

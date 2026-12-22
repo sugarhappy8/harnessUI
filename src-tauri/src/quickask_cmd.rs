@@ -13,10 +13,10 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-use crate::turns::TurnStreamEvent;
 use crate::error::{AppError, AppResult};
 use crate::quickask::{OPEN_CHAT_EVENT, QUICKASK_WINDOW};
 use crate::state::AppState;
+use crate::turns::TurnStreamEvent;
 
 const MAX_QUESTION_CHARS: usize = 20_000;
 const MAX_COPIED_CHARS: usize = 20_000;

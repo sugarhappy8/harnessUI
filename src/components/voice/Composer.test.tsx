@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 const api = await import("./api");
-const { CHATTERBOX, clip, KOKORO, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import("./testing/fixtures");
+const { CHATTERBOX, clip, KOKORO, kokoroName, models, PREFS, QWEN, QWEN_READY, SOPRANO, VOICES } = await import("./testing/fixtures");
 const { click, downloadListener, flush, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
@@ -86,7 +86,7 @@ describe("the composer", () => {
     await showVoice({ models: models([KOKORO]) });
     expect(box().placeholder).toBe("Type what the voice should say…");
     const bar = within(within(composer()).getByRole("toolbar", { name: "Voice and model" }));
-    expect(bar.getByRole("button", { name: "Voice: af_heart" })).toBeTruthy();
+    expect(bar.getByRole("button", { name: `Voice: ${kokoroName("af_heart")}` })).toBeTruthy();
     expect(bar.getByRole("button", { name: "Model: Kokoro 82M" })).toBeTruthy();
     expect(bar.getByRole("button", { name: "Create" })).toBeTruthy();
     // Under it, where the text goes.

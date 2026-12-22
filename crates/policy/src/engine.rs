@@ -1545,7 +1545,10 @@ mod tests {
             full_access: true,
             ..ready()
         };
-        assert_eq!(evaluate(&act, &full, &granted), Decision::AllowedByFullAccess);
+        assert_eq!(
+            evaluate(&act, &full, &granted),
+            Decision::AllowedByFullAccess
+        );
     }
 
     #[test]
@@ -1557,13 +1560,30 @@ mod tests {
             ..ready()
         };
         let none = BTreeSet::new();
-        let file_read = action(Scope::FileRead { folder: "/p".into() }, Risk::Normal, true, false);
-        assert_eq!(evaluate(&file_read, &sched, &none), Decision::AllowedBySchedule);
+        let file_read = action(
+            Scope::FileRead {
+                folder: "/p".into(),
+            },
+            Risk::Normal,
+            true,
+            false,
+        );
+        assert_eq!(
+            evaluate(&file_read, &sched, &none),
+            Decision::AllowedBySchedule
+        );
 
         let lib = action(Scope::Library, Risk::Normal, true, false);
         assert_eq!(evaluate(&lib, &sched, &none), Decision::AllowedBySchedule);
 
-        let file_write = action(Scope::FileWrite { folder: "/p".into() }, Risk::Normal, false, false);
+        let file_write = action(
+            Scope::FileWrite {
+                folder: "/p".into(),
+            },
+            Risk::Normal,
+            false,
+            false,
+        );
         assert_eq!(
             evaluate(&file_write, &sched, &none),
             Decision::Ask {

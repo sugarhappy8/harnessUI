@@ -24,7 +24,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 const api = await import("./api");
-const { CHATTERBOX, KOKORO, models, QWEN, QWEN_READY, SOPRANO } = await import("./testing/fixtures");
+const { CHATTERBOX, KOKORO, KOKORO_VOICE_NAMES, kokoroName, models, QWEN, QWEN_READY, SOPRANO } = await import("./testing/fixtures");
 const { click, downloadListener, flush, openMenu, showVoice, wait } = await import("./testing/voice");
 const { useStudio } = await import("../../store/studio");
 const { useVoice } = await import("../../store/voice");
@@ -111,9 +111,9 @@ describe("the voice picker", () => {
     await click(yours.getByRole("menuitemradio", { name: "Mira" }));
     expect(useVoice.getState().voice).toEqual({ kind: "default" });
     const kokoro = within(screen.getByRole("group", { name: "Kokoro 82M" }));
-    expect(listed(kokoro)).toEqual(KOKORO.voices);
-    expect(kokoro.getByRole("menuitemradio", { name: "bm_george" }).getAttribute("aria-disabled")).toBeNull();
-    await click(kokoro.getByRole("menuitemradio", { name: "bm_george" }));
+    expect(listed(kokoro)).toEqual(KOKORO_VOICE_NAMES);
+    expect(kokoro.getByRole("menuitemradio", { name: kokoroName("bm_george") }).getAttribute("aria-disabled")).toBeNull();
+    await click(kokoro.getByRole("menuitemradio", { name: kokoroName("bm_george") }));
     expect(useVoice.getState().voice).toEqual({ kind: "builtIn", name: "bm_george" });
   });
 
@@ -122,7 +122,7 @@ describe("the voice picker", () => {
     const menu = await openPicker();
     expect(menu.queryByRole("group", { name: "Your voices" })).toBeNull();
     expect(menu.queryByText("This model can't use your voices. Pick a model that clones.")).toBeNull();
-    expect(listed(menu)).toEqual(KOKORO.voices);
+    expect(listed(menu)).toEqual(KOKORO_VOICE_NAMES);
   });
 
   it("with a model whose voices are not known yet, says it is getting them and has the backend load it, once", async () => {
@@ -138,10 +138,10 @@ describe("the voice picker", () => {
     await act(async () => answer(KOKORO));
     await flush();
     expect(menu.queryByRole("status")).toBeNull();
-    expect(listed(within(menu.getByRole("group", { name: "Kokoro 82M" })))).toEqual(KOKORO.voices);
+    expect(listed(within(menu.getByRole("group", { name: "Kokoro 82M" })))).toEqual(KOKORO_VOICE_NAMES);
     expect(api.voiceModelPrepare).toHaveBeenCalledTimes(1);
     // (Behind the open list, the chip is out of a screen reader's sight: read from the page.)
-    expect(document.querySelector("[data-voice-picker]")?.getAttribute("aria-label")).toBe("Voice: af_heart");
+    expect(document.querySelector("[data-voice-picker]")?.getAttribute("aria-label")).toBe(`Voice: ${kokoroName("af_heart")}`);
   });
 
   it("with a model that clones and was never loaded, says on its chip that its voices are being got; the person's can be picked meanwhile", async () => {
@@ -180,7 +180,7 @@ describe("the voice picker", () => {
     await click(menu.getByRole("menuitem", { name: "Try again" }));
     expect(api.voiceModelPrepare).toHaveBeenCalledTimes(2);
     // Asked from the list, the list stays open, and the voices come into it.
-    expect(listed(within(screen.getByRole("menu")))).toEqual(["Mira", "Tom", ...KOKORO.voices!]);
+    expect(listed(within(screen.getByRole("menu")))).toEqual(["Mira", "Tom", ...KOKORO_VOICE_NAMES]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

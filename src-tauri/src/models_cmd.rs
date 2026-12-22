@@ -1395,11 +1395,22 @@ mod tests {
     fn what_no_engine_opens_is_refused_before_the_file_is_read_at_length() {
         // A checkout on Windows ends its lines in "\r\n".
         let source = include_str!("models_cmd.rs").replace("\r\n", "\n");
-        let start = source
+        let cmd_start = source
             .find("pub async fn load_local_model(")
             .expect("load_local_model");
+        let cmd_body = &source[cmd_start..];
+        let cmd_body = &cmd_body[..cmd_body.find("\n}\n").expect("the end of load_local_model")];
+        assert!(
+            cmd_body.contains("load_local_model_inner("),
+            "load_local_model must delegate to load_local_model_inner"
+        );
+        let start = source
+            .find("pub(crate) async fn load_local_model_inner(")
+            .expect("load_local_model_inner");
         let body = &source[start..];
-        let body = &body[..body.find("\n}\n").expect("the end of load_local_model")];
+        let body = &body[..body
+            .find("\n}\n")
+            .expect("the end of load_local_model_inner")];
         let early = body
             .find("unknown_kind_refusal(&model, None, true)")
             .expect("the refusal from the first bytes, as if the engine knew every kind");

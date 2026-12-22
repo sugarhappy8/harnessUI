@@ -133,6 +133,62 @@ pub async fn record_remote_load(
     .await;
 }
 
+/// Records one ended memory-lending session (CN4): seconds and bytes only.
+pub async fn record_lend_memory(
+    store: &store::Store,
+    report: &connect::rpc::RpcReport,
+    name: &str,
+) {
+    let minutes = (report.seconds / 60.0).round() as u64;
+    let preview = format!("{name} used this computer's memory for {minutes} min.");
+    write_completed(
+        store,
+        "lend-memory",
+        json!({
+            "computer": name,
+            "device": report.peer.short_hex(),
+            "bytesIn": report.bytes_in,
+            "bytesOut": report.bytes_out,
+            "seconds": report.seconds.round() as u64,
+        }),
+        preview,
+        "pairing",
+    )
+    .await;
+}
+
+/// Records one media job a paired computer ran here (CN3): the job kind, sizes, seconds and
+/// outcome; never the text, the prompt or the audio.
+pub async fn record_media_job(
+    store: &store::Store,
+    report: &connect::media::MediaReport,
+    name: &str,
+) {
+    let outcome = match &report.outcome {
+        connect::media::MediaOutcome::Done => "done".to_owned(),
+        connect::media::MediaOutcome::Refused(code) => format!("refused: {code}"),
+        connect::media::MediaOutcome::Failed(code) => format!("failed: {code}"),
+        connect::media::MediaOutcome::Cancelled => "cancelled".to_owned(),
+    };
+    let preview = format!("{name} used this computer for {} ({outcome}).", report.tool);
+    write_completed(
+        store,
+        report.tool,
+        json!({
+            "computer": name,
+            "device": report.peer.short_hex(),
+            "route": report.route.as_str(),
+            "bytesIn": report.bytes_in,
+            "bytesOut": report.bytes_out,
+            "seconds": report.seconds.round() as u64,
+            "outcome": outcome,
+        }),
+        preview,
+        "pairing",
+    )
+    .await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

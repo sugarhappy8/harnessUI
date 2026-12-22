@@ -9,8 +9,9 @@ import type { AppInfo } from "../lib/ipc";
 import type { FirstRunInfo, UpdateStatus } from "../lib/types";
 import { APP_NAME } from "../lib/app";
 import { failedTitles, useExportAll } from "../lib/chatExport";
-import { EXPORT_WORDS, SETTINGS_NAV_WORDS, TEXT_SIZE, updateLine } from "../lib/words";
+import { EXPORT_WORDS, SETTINGS_NAV_WORDS, TEXT_SIZE, updateLine, VOICE_D8 } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
+import { useTalk } from "../store/talk";
 import { listenInEffect } from "../lib/listen";
 import { PanelBoundary } from "./CrashNotice";
 import { askBeforeChange, backendWhenIdle, runChange } from "../store/modelChange";
@@ -686,12 +687,17 @@ function HuggingFace() {
   );
 }
 
+function formatMs(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+}
+
 export function Diagnostics() {
   const [report, setReport] = useState<string | null>(null);
   const [savedTo, setSavedTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const runtime = useApp((s) => s.runtime);
+  const talkTimings = useTalk((s) => s.lastTimings);
 
   async function run() {
     setError(null);
@@ -745,6 +751,15 @@ export function Diagnostics() {
         Checks every llama.cpp backend on this computer, lists the devices it finds and, if a
         model is loaded, times a short generation on each usable backend. Nothing is sent
         anywhere; the report is saved to the logs folder.
+      </p>
+      <p data-talk-timings className="text-xs text-fg-muted">
+        {talkTimings
+          ? VOICE_D8.talkTimingsLine(
+              formatMs(talkTimings.heardMs),
+              formatMs(talkTimings.replyStartMs),
+              formatMs(talkTimings.firstAudioMs),
+            )
+          : VOICE_D8.talkTimingsNone}
       </p>
       {report && (
         <>

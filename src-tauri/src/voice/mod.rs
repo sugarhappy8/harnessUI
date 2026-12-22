@@ -24,6 +24,8 @@
 //! file never reach a log line, an error or an event: things are named by id, and a model's
 //! files by their file names.
 
+pub mod book_export;
+pub mod books;
 pub mod clips;
 pub mod commands;
 pub mod dto;
@@ -31,6 +33,7 @@ pub mod engine;
 pub mod errors;
 pub mod import;
 pub mod models;
+pub mod owner;
 pub mod prefs;
 pub mod search;
 pub mod speak;

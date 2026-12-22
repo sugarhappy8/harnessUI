@@ -215,7 +215,9 @@ pub async fn set_quickask_hotkey(
         .flatten()
         .filter(|s: &String| !s.trim().is_empty());
 
-    let next = combo.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    let next = combo
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty());
     if let Some(ref candidate) = next {
         if is_altgr_letter_combo(candidate) {
             return Err(AppError::new(
@@ -250,7 +252,10 @@ pub async fn set_quickask_hotkey(
         None => {
             state
                 .store
-                .set_setting(crate::quickask::QUICKASK_HOTKEY_SETTING, &Option::<String>::None)
+                .set_setting(
+                    crate::quickask::QUICKASK_HOTKEY_SETTING,
+                    &Option::<String>::None,
+                )
                 .await?;
         }
         Some(ref candidate) => {

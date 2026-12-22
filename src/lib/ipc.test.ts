@@ -404,6 +404,19 @@ describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
       iUseTheirs: true,
     });
 
+    await mod.connectSetDeviceAllowed({ id: "a".repeat(64), lendMemory: true, borrowMemory: false });
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_set_device_allowed", {
+      id: "a".repeat(64),
+      lendMemory: true,
+      borrowMemory: false,
+    });
+
+    await mod.connectListEngines("a".repeat(64));
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_list_engines", { id: "a".repeat(64) });
+
+    await mod.connectClearRpcCache();
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_clear_rpc_cache");
+
     await mod.connectStopNow();
     expect(core.invoke).toHaveBeenLastCalledWith("connect_stop_now");
 

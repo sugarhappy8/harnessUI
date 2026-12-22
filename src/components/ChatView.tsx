@@ -592,6 +592,15 @@ export function ChatView(
 
   // [0.7.0 B10] Unified empty view (no chat or empty chat) and "More below" sentinel.
   const empty = !detail || (messages.length === 0 && !live);
+  const justSentFromEmptyRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!empty && justSentFromEmptyRef.current) {
+      justSentFromEmptyRef.current = false;
+      if (document.activeElement === document.body || document.activeElement === null) {
+        window.dispatchEvent(new Event("app:focus-input"));
+      }
+    }
+  }, [empty]);
   const emptyEndRef = useRef<HTMLDivElement | null>(null);
   const [moreBelow, setMoreBelow] = useState(false);
   useEffect(() => {
@@ -913,9 +922,12 @@ export function ChatView(
               onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
               picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
               chatId={detail?.chat.id ?? null}
-              onSend={(t, images, documents, mentions, mcpItems) =>
-                send(t, undefined, images, documents, mentions, undefined, mcpItems)
-              }
+              onSend={async (t, images, documents, mentions, mcpItems) => {
+                justSentFromEmptyRef.current = true;
+                const taken = await send(t, undefined, images, documents, mentions, undefined, mcpItems);
+                if (!taken) justSentFromEmptyRef.current = false;
+                return taken;
+              }}
               onStop={() => void (detail ? stop(detail.chat.id) : undefined)}
               below={<Starters />}
             />

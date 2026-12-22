@@ -44,3 +44,28 @@ export interface DictateLiveDelta {
   id: string;
   text: string;
 }
+
+/** [0.7.0 C12] One timed segment of a transcribed recording. */
+export interface TimedText {
+  startS: number;
+  endS: number;
+  text: string;
+}
+
+/** [0.7.0 C12] Supported export formats for a recording transcript. */
+export type TranscriptFormat = "txt" | "srt" | "vtt";
+
+/** [0.7.0 C12] Incremental progress payload emitted on `dictate-file-progress`. */
+export interface DictateFileProgress {
+  requestId: string;
+  doneSeconds: number;
+  totalSeconds: number | null;
+  segment: TimedText;
+}
+
+/** [0.7.0 C12] Final answer from `dictate_transcribe_file`. */
+export interface DictateFileResult {
+  segments: TimedText[];
+  text: string;
+  seconds: number;
+}

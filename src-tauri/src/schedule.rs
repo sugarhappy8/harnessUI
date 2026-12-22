@@ -15,8 +15,8 @@ use jiff::civil::{Date, DateTime, Time, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use store::{
-    ChatId, NewSchedule, RecordRunOutcome, Schedule, SchedulePatch, ScheduleRule,
-    ScheduleRuleKind, ScheduleRun, ScheduleRunKind, ScheduleRunState,
+    ChatId, NewSchedule, RecordRunOutcome, Schedule, SchedulePatch, ScheduleRule, ScheduleRuleKind,
+    ScheduleRun, ScheduleRunKind, ScheduleRunState,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -114,7 +114,9 @@ pub struct DueSlot {
 fn rule_matches_date(rule: &ScheduleRule, date: Date) -> bool {
     match rule.kind {
         ScheduleRuleKind::Daily => true,
-        ScheduleRuleKind::Weekdays => !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday),
+        ScheduleRuleKind::Weekdays => {
+            !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
+        }
         ScheduleRuleKind::Weekly => {
             let wd = match date.weekday() {
                 Weekday::Monday => 0,
@@ -244,7 +246,13 @@ async fn tick_once(app: &AppHandle) {
         let sched_clone = sched.clone();
         let due_key = slot.key;
         tauri::async_runtime::spawn(async move {
-            let _ = execute_run(&app_clone, &sched_clone, ScheduleRunKind::Scheduled, due_key).await;
+            let _ = execute_run(
+                &app_clone,
+                &sched_clone,
+                ScheduleRunKind::Scheduled,
+                due_key,
+            )
+            .await;
         });
         // Start at most one scheduled run per tick (one turn at a time).
         break;
@@ -352,7 +360,8 @@ async fn execute_run(
     let mut prefs: crate::turns::ChatTools =
         serde_json::from_value(sched.tool_prefs.clone()).unwrap_or_default();
     prefs.started_by = Some("schedule".into());
-    let prefs_val = serde_json::to_value(&prefs).unwrap_or_else(|_| json!({ "startedBy": "schedule" }));
+    let prefs_val =
+        serde_json::to_value(&prefs).unwrap_or_else(|_| json!({ "startedBy": "schedule" }));
     let _ = state
         .store
         .update_chat(
@@ -375,10 +384,7 @@ async fn execute_run(
         if let Ok(folders) = state.store.approved_folders_for_chat(src_id).await {
             for f in folders {
                 if f.chat_id == Some(src_id) {
-                    let _ = state
-                        .store
-                        .add_approved_folder(f.path, Some(chat_id))
-                        .await;
+                    let _ = state.store.add_approved_folder(f.path, Some(chat_id)).await;
                 }
             }
         }
@@ -648,7 +654,9 @@ mod tests {
             weekday: None,
             time: "08:00".into(),
         };
-        let created = zoned("UTC", 2026, 12, 9, 10, 0).timestamp().as_millisecond();
+        let created = zoned("UTC", 2026, 12, 9, 10, 0)
+            .timestamp()
+            .as_millisecond();
         let now = zoned("UTC", 2026, 12, 10, 8, 5);
         let slot = latest_due_before(&rule, created, &now).expect("slot");
         assert_eq!(slot.key, "2026-12-10T08:00");
@@ -666,7 +674,9 @@ mod tests {
             time: "09:00".into(),
         };
         // 2026-12-11 is Friday; 2026-12-13 is Sunday.
-        let created = zoned("UTC", 2026, 12, 10, 0, 0).timestamp().as_millisecond();
+        let created = zoned("UTC", 2026, 12, 10, 0, 0)
+            .timestamp()
+            .as_millisecond();
         let sunday = zoned("UTC", 2026, 12, 13, 12, 0);
         let slot = latest_due_before(&rule, created, &sunday).expect("friday slot");
         assert_eq!(slot.key, "2026-12-11T09:00");

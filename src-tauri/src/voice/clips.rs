@@ -703,6 +703,10 @@ enum Ended {
 pub struct Clips {
     deps: ClipDeps,
     queue: StdMutex<Queue>,
+    /// Completed pieces of the currently working clip, each wrapped as a labeled WAV, so the
+    /// webview can play pieces live as they finish (0.7.0 C11). Cleared when the clip ends or
+    /// is deleted.
+    live_pieces: StdMutex<HashMap<String, Vec<Arc<Vec<u8>>>>>,
     /// A test's database that refuses the record naming a clip's file.
     #[cfg(test)]
     refuse_final_record: std::sync::atomic::AtomicBool,
@@ -717,6 +721,7 @@ impl Clips {
         Arc::new(Self {
             deps,
             queue: StdMutex::new(Queue::default()),
+            live_pieces: StdMutex::new(HashMap::new()),
             #[cfg(test)]
             refuse_final_record: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -726,6 +731,37 @@ impl Clips {
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns the labeled WAV bytes of piece `index` while clip `id` is still being made
+    /// (0.7.0 C11), or [`errors::piece_not_ready`] if that piece is not available.
+    pub fn piece_bytes(&self, id: &str, index: u32) -> AppResult<Vec<u8>> {
+        let map = self
+            .live_pieces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let pieces = map.get(id).ok_or_else(errors::piece_not_ready)?;
+        let piece = pieces
+            .get(index as usize)
+            .ok_or_else(errors::piece_not_ready)?;
+        Ok((**piece).clone())
+    }
+
+    fn push_live_piece(&self, id: &str, pcm: &Pcm) {
+        let wav = Arc::new(wav::write(pcm));
+        let mut map = self
+            .live_pieces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        map.entry(id.to_owned()).or_default().push(wav);
+    }
+
+    fn clear_live_pieces(&self, id: &str) {
+        let mut map = self
+            .live_pieces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        map.remove(id);
     }
 
     /// The ids of the person's voices now, which a clip's card is told about.
@@ -1050,6 +1086,7 @@ impl Clips {
                 notes.push(notes::CUT_SHORT.to_owned());
             }
             let rate = pcm.rate;
+            self.push_live_piece(&id, &pcm);
             made.push((pcm, piece.ends_paragraph));
             let updated = store
                 .update_voice_clip(
@@ -1066,7 +1103,10 @@ impl Clips {
             match updated {
                 Ok(Some(row)) => self.tell(&row).await,
                 // Deleted while it was made: nothing more to do.
-                Ok(None) => return,
+                Ok(None) => {
+                    self.clear_live_pieces(&id);
+                    return;
+                }
                 Err(e) => {
                     ended = Ended::Failed(e.into());
                     break;
@@ -1075,6 +1115,7 @@ impl Clips {
         }
         drop(held);
         self.finish(&job, made, notes, ended).await;
+        self.clear_live_pieces(&id);
     }
 
     /// Refused when clip `job`'s model (`voice_no_model`) or a voice of the person's it is

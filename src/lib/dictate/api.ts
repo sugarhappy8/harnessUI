@@ -4,7 +4,16 @@
 // Hugging Face on a click; the audio goes to the app's own engine on this computer.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { DictateKind, DictateLiveDelta, DictateStatus, DictateText } from "./types";
+import type {
+  DictateFileProgress,
+  DictateFileResult,
+  DictateKind,
+  DictateLiveDelta,
+  DictateStatus,
+  DictateText,
+  TimedText,
+  TranscriptFormat,
+} from "./types";
 
 /** The header that says what the body is (`KIND_HEADER` in commands.rs). */
 export const KIND_HEADER = "x-dictate-kind";
@@ -12,6 +21,10 @@ export const KIND_HEADER = "x-dictate-kind";
 export const REQUEST_HEADER = "x-dictate-request";
 /** [0.6.0 D7.2] Event emitted with partial words while a live speech session runs. */
 export const LIVE_DELTA_EVENT = "dictate-live-delta";
+/** [0.7.0 C12] Event emitted with each transcribed segment of a recording file. */
+export const FILE_PROGRESS_EVENT = "dictate-file-progress";
+/** [0.7.0 C12] Event emitted when quitting with an unsaved transcript. */
+export const QUIT_REQUESTED_EVENT = "dictate-quit-requested";
 
 /** The speech model offered, the one on this computer and its download. Sends nothing. */
 export const dictateStatus = () => invoke<DictateStatus>("dictate_status");
@@ -39,4 +52,23 @@ export const dictateLiveCancel = (id: string) => invoke<void>("dictate_live_canc
 /** [0.6.0 D7.2] Subscribes to partial words from live transcription. */
 export function onDictateLiveDelta(handler: (delta: DictateLiveDelta) => void): Promise<UnlistenFn> {
   return listen<DictateLiveDelta>(LIVE_DELTA_EVENT, (e) => handler(e.payload));
+}
+
+/** [0.7.0 C12] Streams an audio file on disk (up to 3 h / 2 GiB) through the local speech engine. */
+export const dictateTranscribeFile = (requestId: string, path: string) =>
+  invoke<DictateFileResult>("dictate_transcribe_file", { requestId, path });
+/** [0.7.0 C12] Saves a transcript as `.txt`, `.srt`, or `.vtt`. */
+export const dictateSaveTranscript = (segments: TimedText[], format: TranscriptFormat, path: string) =>
+  invoke<void>("dictate_save_transcript", { segments, format, path });
+/** [0.7.0 C12] Tells the backend whether an unsaved transcript should hold quit. */
+export const dictateHoldQuit = (held: boolean) => invoke<void>("dictate_hold_quit", { held });
+/** [0.7.0 C12] Releases the unsaved-transcript quit hold and quits the app. */
+export const dictateQuitNow = () => invoke<void>("dictate_quit_now");
+/** [0.7.0 C12] Subscribes to incremental recording transcription segments. */
+export function onDictateFileProgress(handler: (progress: DictateFileProgress) => void): Promise<UnlistenFn> {
+  return listen<DictateFileProgress>(FILE_PROGRESS_EVENT, (e) => handler(e.payload));
+}
+/** [0.7.0 C12] Subscribes to quit attempts while a transcript is unsaved. */
+export function onDictateQuitRequested(handler: () => void): Promise<UnlistenFn> {
+  return listen(QUIT_REQUESTED_EVENT, () => handler());
 }

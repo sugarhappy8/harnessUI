@@ -1832,8 +1832,14 @@ pub(crate) async fn assemble(
         let (mut enabled, hidden, guide) = if turn {
             crate::tool_select::for_turn(&state, &req.chat, &history, enabled, req.caps.n_ctx).await
         } else {
-            crate::tool_select::preview_for_turn(&state, &req.chat, &history, enabled, req.caps.n_ctx)
-                .await
+            crate::tool_select::preview_for_turn(
+                &state,
+                &req.chat,
+                &history,
+                enabled,
+                req.caps.n_ctx,
+            )
+            .await
         };
         // `run_subagent` goes last, so a helper's tool list (the same without it) is a prefix
         // of the turn's and the model server can reuse more of its cached prompt (8.5).
@@ -1897,7 +1903,10 @@ pub(crate) async fn assemble(
         serde_json::from_value(req.chat.tool_prefs.clone()).unwrap_or_default();
     // [0.6.0 E4.2] Tell the browser server whether this chat uses the saved profile on
     // disk or its own memory-only browser context.
-    if turn && !tools_off && let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
+    if turn
+        && !tools_off
+        && let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>()
+    {
         browser
             .0
             .set_keep_signins(chat_id.0, chat_prefs.browser_keep_signins);

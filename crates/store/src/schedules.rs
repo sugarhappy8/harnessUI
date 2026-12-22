@@ -300,7 +300,9 @@ fn list_schedules(conn: &Connection) -> Result<Vec<Schedule>, StoreError> {
 fn create_schedule(conn: &Connection, new: NewSchedule) -> Result<Schedule, StoreError> {
     let rule = validate_schedule(&new.name, &new.prompt, &new.rule)?;
     if new.model_ref.trim().is_empty() {
-        return Err(StoreError::InvalidInput("model_ref must not be empty".into()));
+        return Err(StoreError::InvalidInput(
+            "model_ref must not be empty".into(),
+        ));
     }
     if !new.tool_prefs.is_object() {
         return Err(StoreError::InvalidInput(
@@ -473,13 +475,12 @@ fn newest_missed_since_done(
     conn: &Connection,
     schedule_id: i64,
 ) -> Result<Option<ScheduleRun>, StoreError> {
-    let last_done_id: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(id), 0) FROM schedule_runs \
+    let last_done_id: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM schedule_runs \
              WHERE schedule_id = ?1 AND state = 'done'",
-            [schedule_id],
-            |r| r.get(0),
-        )?;
+        [schedule_id],
+        |r| r.get(0),
+    )?;
     let sql = format!(
         "SELECT {RUN_COLS} FROM schedule_runs \
          WHERE schedule_id = ?1 AND state = 'missed' AND id > ?2 \
@@ -538,11 +539,7 @@ impl Store {
     }
 
     /// Pauses or resumes a schedule.
-    pub async fn set_schedule_paused(
-        &self,
-        id: i64,
-        paused: bool,
-    ) -> Result<Schedule, StoreError> {
+    pub async fn set_schedule_paused(&self, id: i64, paused: bool) -> Result<Schedule, StoreError> {
         self.call(move |c| set_paused(c, id, paused)).await
     }
 

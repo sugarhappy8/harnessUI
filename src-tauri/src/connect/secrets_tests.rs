@@ -245,6 +245,8 @@ async fn secrets_never_appear_in_logs_or_audit() {
         paired_at: "2026-12-15T00:00:00Z".into(),
         can_use_mine: true,
         i_use_theirs: false,
+        lend_memory: false,
+        borrow_memory: false,
         last_addrs: vec![],
         relay: None,
         tunnel_port: None,

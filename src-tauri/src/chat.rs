@@ -1292,6 +1292,7 @@ pub(crate) fn build_differences_prompt(question: &str, answers: &[String]) -> (S
 }
 
 /// [0.7.0 C10.4] Streams a short, unsaved bullet summary of how 2–3 compared answers differ.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn compare_differences(
     window: tauri::WebviewWindow,

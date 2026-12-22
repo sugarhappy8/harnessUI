@@ -33,14 +33,22 @@
     "connect_scan_end": { "args": {}, "returns": "void" },
     "connect_remove": { "args": { "id": "string" }, "returns": "ConnectStatus" },
     "connect_set_device_allowed": {
-      "args": { "id": "string", "canUseMine?": "boolean", "iUseTheirs?": "boolean" },
+      "args": {
+        "id": "string",
+        "canUseMine?": "boolean",
+        "iUseTheirs?": "boolean",
+        "lendMemory?": "boolean",
+        "borrowMemory?": "boolean"
+      },
       "returns": "ConnectStatus"
     },
     "connect_stop_now": { "args": {}, "returns": "ConnectStatus" },
     "connect_load_on": {
       "args": { "id": "string", "key": "string" },
       "returns": "LoadOnResult"
-    }
+    },
+    "connect_list_engines": { "args": { "id": "string" }, "returns": "ConnectEngines" },
+    "connect_clear_rpc_cache": { "args": {}, "returns": "number" }
   },
   "events": {
     "connect:status": "ConnectStatus",

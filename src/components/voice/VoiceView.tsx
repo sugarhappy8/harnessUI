@@ -10,7 +10,10 @@ import { Composer } from "./Composer";
 import { FirstRun, NoModelStrip } from "./EmptyStates";
 import { GetModelsView } from "./GetModels";
 import { MakeVoice } from "./MakeVoice";
+import { ReadDocumentView } from "./ReadDocument";
 import { ProcessorNote, TopBar } from "./TopBar";
+import { TranscribeView } from "./Transcribe";
+import { VoiceFolderWarning } from "./VoiceFolderWarning";
 import { chosenModel } from "./VoicePicker";
 import { VoicesDialog } from "./VoicesList";
 
@@ -57,6 +60,7 @@ export function VoiceView() {
   const firstRun = useVoice(isFirstRun);
   const noModel = useVoice(noModelLeft);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
+  const fullView = useVoice((s) => s.fullView);
   const startedClip = useVoice((s) => s.startedClip);
   const makeVoiceOpen = useVoice((s) => s.makeVoiceOpen);
   const voicesOpen = useVoice((s) => s.voicesOpen);
@@ -92,12 +96,12 @@ export function VoiceView() {
     if (!voice.gettingVoices.includes(unsure)) voice.prepareModel(unsure).catch(voice.fail);
   }, [shown, loaded, unsure]);
 
-  // Get models opens at its top, whatever the clips' scroll was, and so do the clips after it.
+  // Full views open at their top, whatever the clips' scroll was, and so do the clips after them.
   // A clip Create just started is the newest: its card is brought into sight at the top.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = 0;
-  }, [getModelsOpen, startedClip]);
+  }, [getModelsOpen, fullView, startedClip]);
 
   // The first run over while it was on screen (its model finished installing and was chosen):
   // the buttons that had focus went with it, so the cursor goes to the composer's text box,
@@ -113,6 +117,8 @@ export function VoiceView() {
     }
   }, [loaded, shown, firstRun]);
 
+  const anyFullView = getModelsOpen || fullView !== null;
+
   return (
     <div className="studio-page flex min-w-0 flex-1 flex-col" data-voice-view>
       <TopBar />
@@ -126,8 +132,13 @@ export function VoiceView() {
               </div>
               <GetModelsView />
             </>
+          ) : fullView === "transcribe" ? (
+            <TranscribeView />
+          ) : fullView === "books" ? (
+            <ReadDocumentView />
           ) : (
             <div className="mx-auto flex min-h-full max-w-4xl flex-col gap-3 px-4 pt-4 pb-3">
+              <VoiceFolderWarning />
               <Banner />
               {loaded &&
                 (firstRun ? (
@@ -145,8 +156,8 @@ export function VoiceView() {
           )}
         </main>
         {/* Only once a model is chosen: the first run has no text box, nor have clips kept
-            with no model left. Get models is a full view: no composer under it. */}
-        {loaded && !getModelsOpen && !firstRun && !noModel && (
+            with no model left. Full views (Get models, Transcribe, Read a document) hide the composer. */}
+        {loaded && !anyFullView && !firstRun && !noModel && (
           <div className="shrink-0 px-4 pt-1 pb-3">
             <Composer onMakeVoice={openMakeVoice} onManageVoices={openVoices} />
           </div>

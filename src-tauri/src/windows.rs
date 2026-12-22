@@ -59,8 +59,8 @@ pub fn build_webview_window(
         })
         .on_new_window(|_url, _features| NewWindowResponse::Deny)
         .on_permission_request(move |webview, kind| {
-            let scan_open = policy.allow_media_permissions
-                && scan_gate.as_ref().is_some_and(|g| g.is_open());
+            let scan_open =
+                policy.allow_media_permissions && scan_gate.as_ref().is_some_and(|g| g.is_open());
             mic_permission::answer(
                 policy.allow_media_permissions,
                 kind,

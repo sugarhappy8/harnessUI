@@ -319,6 +319,8 @@ connect_remove
 connect_set_device_allowed
 connect_stop_now
 connect_load_on
+connect_list_engines
+connect_clear_rpc_cache
 set_chat_pinned
 take_start_notices
 backup_inspect
@@ -400,3 +402,18 @@ studio_upscaler_download
 studio_upscaler_delete
 studio_upscale
 voice_clip
+voice_clip_piece_bytes
+voice_folder_owner
+voice_use_folder_here
+voice_book_open
+voice_books
+voice_book_update
+voice_book_start
+voice_book_pause
+voice_book_resume
+voice_book_delete
+voice_book_export
+dictate_transcribe_file
+dictate_save_transcript
+dictate_hold_quit
+dictate_quit_now

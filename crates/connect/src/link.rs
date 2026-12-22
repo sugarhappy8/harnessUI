@@ -403,6 +403,35 @@ pub fn check_link_alpn(peer_alpn: &[u8]) -> Result<(), LinkError> {
     }
 }
 
+/// Dials `host_id` on `alpn` at `addrs` (plus the endpoint's lookups), adding `relay` only when
+/// it is the user's own configured relay (foreign relays are stripped, CN2.1). Errors are
+/// classified like the link's (`NewerApp` covers a host that does not speak `alpn`).
+pub async fn dial(
+    endpoint: &Endpoint,
+    host_id: DeviceId,
+    addrs: &[SocketAddr],
+    relay: Option<&iroh::RelayUrl>,
+    alpn: &[u8],
+    dial_timeout: Duration,
+) -> Result<Connection, LinkError> {
+    let mut transport_addrs: std::collections::BTreeSet<TransportAddr> =
+        addrs.iter().copied().map(TransportAddr::Ip).collect();
+    if let Some(url) = relay {
+        transport_addrs.insert(TransportAddr::Relay(url.clone()));
+    }
+    let target = crate::relay::strip_foreign_relays(
+        EndpointAddr {
+            id: host_id.to_endpoint_id(),
+            addrs: transport_addrs,
+        },
+        relay,
+    );
+    tokio::time::timeout(dial_timeout, endpoint.connect(target, alpn))
+        .await
+        .map_err(|_| LinkError::Unreachable)?
+        .map_err(|e| classify_connect_error(&format!("{e:?}"), None))
+}
+
 type PendingLoads = Arc<Mutex<HashMap<String, oneshot::Sender<(bool, Option<String>)>>>>;
 
 /// Active guest connection to one paired host, owning its control stream and opening HTTP streams.
@@ -490,22 +519,7 @@ impl PeerSession {
         app_version: &str,
         dial_timeout: Duration,
     ) -> Result<Self, LinkError> {
-        let mut transport_addrs: std::collections::BTreeSet<TransportAddr> =
-            addrs.iter().copied().map(TransportAddr::Ip).collect();
-        if let Some(url) = relay {
-            transport_addrs.insert(TransportAddr::Relay(url.clone()));
-        }
-        let target = crate::relay::strip_foreign_relays(
-            EndpointAddr {
-                id: host_id.to_endpoint_id(),
-                addrs: transport_addrs,
-            },
-            relay,
-        );
-        let conn = tokio::time::timeout(dial_timeout, endpoint.connect(target, alpn))
-            .await
-            .map_err(|_| LinkError::Unreachable)?
-            .map_err(|e| classify_connect_error(&format!("{e:?}"), None))?;
+        let conn = dial(endpoint, host_id, addrs, relay, alpn, dial_timeout).await?;
 
         let (mut ctrl_send, mut ctrl_recv) = conn
             .open_bi()

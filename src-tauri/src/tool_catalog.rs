@@ -587,7 +587,14 @@ pub const GROUPS: &[Group] = &[
             "read this in my voice",
         ],
         weak: &[
-            "picture", "image", "illustration", "video", "clip", "voice", "speech", "audio",
+            "picture",
+            "image",
+            "illustration",
+            "video",
+            "clip",
+            "voice",
+            "speech",
+            "audio",
         ],
     },
     Group {

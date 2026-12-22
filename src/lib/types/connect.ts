@@ -103,6 +103,10 @@ export interface DeviceDto {
   pairedAt: string;
   canUseMine: boolean;
   iUseTheirs: boolean;
+  /** 0.7.0 CN4: this computer lends its spare graphics memory to that one. */
+  lendMemory?: boolean;
+  /** 0.7.0 CN4: big models loaded here may also use that computer's memory (home network). */
+  borrowMemory?: boolean;
   relay?: string | null;
   link: DeviceLinkDto;
 }
@@ -149,6 +153,19 @@ export interface PairRequestEvent {
 export interface ScanFrameResult {
   text: string | null;
   newer?: boolean;
+}
+
+/** 0.7.0 CN3: what a paired computer offers (names and ids only). */
+export interface ConnectVoiceEngine {
+  id: string;
+  name: string;
+  voices: string[];
+  defaultVoice: string | null;
+}
+
+export interface ConnectEngines {
+  voice: ConnectVoiceEngine[];
+  studio: unknown[];
 }
 
 export interface LoadOnResult {
