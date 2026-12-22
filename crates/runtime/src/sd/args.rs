@@ -2124,13 +2124,14 @@ mod tests {
         };
         let a = strings(build_args(&job).unwrap());
         let o_pos = index(&a, "-o");
+        let preview_path = p("/g/.partial/r1").join("preview.png");
         assert_eq!(
             &a[o_pos - 6..o_pos],
             [
                 "--preview",
                 "proj",
                 "--preview-path",
-                "/g/.partial/r1/preview.png",
+                preview_path.to_str().unwrap(),
                 "--preview-interval",
                 "2"
             ]
@@ -2170,6 +2171,7 @@ mod tests {
             threads: Some(6),
         };
         let a = strings(build_upscale_args(&job).unwrap());
+        let out_path = p("/g/.partial/u1").join("u1.png");
         assert_eq!(
             a,
             vec![
@@ -2184,7 +2186,7 @@ mod tests {
                 "--threads",
                 "6",
                 "-o",
-                "/g/.partial/u1/u1.png",
+                out_path.to_str().unwrap(),
                 "--disable-image-metadata",
                 "--log-level",
                 "info",
