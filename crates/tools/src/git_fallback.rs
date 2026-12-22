@@ -542,7 +542,7 @@ pub(crate) fn diff(
     let repo = open_at(root)?;
     let mut opts = DiffOptions::new();
     if let Some(p) = path {
-        opts.pathspec(pathspec_for(root, p));
+        opts.pathspec(pathspec_for(root, p)).map_err(gerr)?;
     }
     let d = if staged {
         let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
@@ -618,7 +618,7 @@ fn touches(repo: &Repository, commit: &git2::Commit<'_>, spec: &str) -> Result<b
     let tree = commit.tree().map_err(gerr)?;
     let differs = |parent: Option<&git2::Tree<'_>>| -> Result<bool, String> {
         let mut o = DiffOptions::new();
-        o.pathspec(spec);
+        o.pathspec(spec).map_err(gerr)?;
         let d = repo
             .diff_tree_to_tree(parent, Some(&tree), Some(&mut o))
             .map_err(gerr)?;

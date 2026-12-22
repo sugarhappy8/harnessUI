@@ -524,11 +524,12 @@ def p_markdown(c, notes):
 def p_settings(c, notes):
     s = c.s
     s.click_button("Settings")
-    tabs = ["General", "Saved prompts", "Local models", "Endpoints", "Hugging Face", "Library", "MCP servers", "Skills", "Git", "Browser",
+    tabs = ["General", "Saved prompts", "Scheduled tasks", "Quick ask", "Local models", "Endpoints",
+            "Hugging Face", "Models and disk", "Library", "MCP servers", "Skills", "Git", "Browser",
             "Computer use", "Permissions", "My computers", "Audit log", "What this app contacted", "Diagnostics"]
     for tab in tabs:
-        s.click_button(tab)
-        time.sleep(0.7)
+        settings_tab(s, tab)
+        time.sleep(0.5)
         text = s.page_text()
         alerts = s.execute("return [...document.querySelectorAll('[role=alert]')].map(e => e.innerText.slice(0, 200));")
         if alerts:
@@ -637,7 +638,7 @@ def settings_section_list(s, notes):
                      f"{geo['dialogBottom']:.0f}, list {geo['listTop']:.0f}-{geo['listBottom']:.0f}, last tab ends at "
                      f"{geo['tabs'][-1]['bottom']:.0f}; on two lines: {wrapped}; outside: {outside}")
         s.screenshot(str(OUT / "settings-sections-1200x800.png"))
-        assert len(labels) == 21 and labels[-1] == "Diagnostics", labels
+        assert len(labels) == 24 and labels[-1] == "Diagnostics", labels
         assert geo["dialogTop"] >= 0 and geo["dialogBottom"] <= geo["inner"] + 0.5, geo
         assert geo["uncovered"], f"the dialog's title or Close button is covered at 1200x800: {geo['covered']}"
         for label in labels:
@@ -2659,10 +2660,7 @@ def p_search(c, notes):
 
         # ---- The Settings screen shows the choice, says where requests go, and can try it.
         s.click_button("Settings")
-        tab = s.wait_for(lambda: s.execute(
-            "return [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === 'Search') || false;"),
-            10, "the Search tab in Settings")
-        s.click(next(iter(tab.values())))
+        settings_tab(s, "Search")
         s.wait_text("Search service", 10)
         page = s.page_text()
         assert "the search is sent to the service chosen here, and the pages it finds are then fetched from their own sites" in page, page[-800:]
@@ -3801,7 +3799,7 @@ def p_compare_models(c, notes):
     def open_compare():
         s.click_button("Models")
         s.wait_text("Installed", 10)
-        s.click_button("Compare")
+        s.click_button("Compare models")
         s.wait_text("Compare at", 10)
 
     def settle(what="facts"):
@@ -3879,7 +3877,7 @@ def p_compare_models(c, notes):
             s.click_button("Installed")
             s.wait_text("compare-local.gguf", 15)
             s.click_button("Add to comparison: compare-local.gguf")  # WP2's button on the Installed row
-            s.click_button("Compare")
+            s.click_button("Compare models")
             s.wait_for(lambda: compare_columns(s) == 2, 15, "installed column")
             settle()
             head = compare_heads(s)[1]
@@ -4035,7 +4033,7 @@ def p_compare_models(c, notes):
             s.click_button("Browse")
             s.wait_text(FAKE_TINY, 20)
             s.click_button(f"Add to comparison: {FAKE_TINY}")
-            s.click_button("Compare")
+            s.click_button("Compare models")
             s.wait_for(lambda: compare_columns(s) == 3, 15, "a Hugging Face column")
             settle()
             head = compare_heads(s)[2]
@@ -4076,7 +4074,7 @@ def p_compare_models(c, notes):
             assert "\u202e" not in s.page_text()
             assert not s.execute("return !!document.querySelector('pre b, pre img');")
             s.click_button("Add to comparison: Q8_0")
-            s.click_button("Compare")
+            s.click_button("Compare models")
             s.wait_for(lambda: compare_columns(s) == 4, 15, "four columns")
             settle()
             head = compare_heads(s)[3]
@@ -4094,14 +4092,14 @@ def p_compare_models(c, notes):
             assert state == [True, COMPARE_FULL], state
 
             # A rate limit and a gated repository, each in its own words.
-            s.click_button("Compare")
+            s.click_button("Compare models")
             s.execute(f"document.querySelectorAll('{COMPARE_TABLE} thead th')[4].querySelector('button[aria-label^=\"Remove \"]').click();")
             s.wait_for(lambda: compare_columns(s) == 3, 10, "a column removed")
             for repo, words in ((FAKE_BUSY, COMPARE_BUSY), (FAKE_LOCKED, COMPARE_GATED)):
                 s.click_button("Browse")
                 s.wait_text(repo, 20)
                 s.click_button(f"Add to comparison: {repo}")
-                s.click_button("Compare")
+                s.click_button("Compare models")
                 s.wait_for(lambda: compare_columns(s) == 4, 15, f"{repo} column")
                 s.wait_for(lambda: words in compare_heads(s)[3], 30, f"{repo}: its problem")
                 assert answer("What is it good at?", 3) == "Not known"

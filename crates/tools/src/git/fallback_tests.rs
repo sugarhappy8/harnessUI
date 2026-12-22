@@ -87,7 +87,7 @@ fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
 
 fn init(dir: &Path, bare: bool) {
     let mut opts = git2::RepositoryInitOptions::new();
-    opts.initial_head("main").bare(bare);
+    opts.initial_head("main").unwrap().bare(bare);
     git2::Repository::init_opts(dir, &opts).unwrap();
 }
 
