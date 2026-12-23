@@ -572,6 +572,32 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        server: "media",
+        label: "Pictures and speech",
+        strong: &[
+            "generate an image",
+            "generate a picture",
+            "make a picture",
+            "draw a picture",
+            "create an image",
+            "make a video",
+            "generate a video",
+            "voice clip",
+            "spoken clip",
+            "read this in my voice",
+        ],
+        weak: &[
+            "picture",
+            "image",
+            "illustration",
+            "video",
+            "clip",
+            "voice",
+            "speech",
+            "audio",
+        ],
+    },
+    Group {
         server: "outputs",
         label: "Stored output",
         strong: &[],
@@ -1490,6 +1516,44 @@ pub const ENTRIES: &[Entry] = &[
         rank: 2,
         examples: &[r#"{"n": 2, "direction": "after"}"#],
     },
+    Entry {
+        name: "make_picture",
+        group: "media",
+        purpose: "Start making a picture on this computer in Studio using the chosen local picture model.",
+        keywords: &[
+            "picture",
+            "image",
+            "photo",
+            "draw",
+            "illustration",
+            "generate",
+            "studio",
+        ],
+        rank: 1,
+        examples: &[
+            r#"{"prompt": "A calm harbour at dawn, watercolour"}"#,
+            r#"{"prompt": "A minimalist poster of a mountain", "shape": "portrait"}"#,
+        ],
+    },
+    Entry {
+        name: "make_clip",
+        group: "media",
+        purpose: "Start making a short video clip on this computer in Studio using the chosen local video model.",
+        keywords: &["video", "clip", "animate", "motion", "studio"],
+        rank: 2,
+        examples: &[
+            r#"{"prompt": "Waves rolling onto a quiet beach at sunset"}"#,
+            r#"{"prompt": "A paper boat drifting down a stream", "seconds": 4}"#,
+        ],
+    },
+    Entry {
+        name: "make_voice_clip",
+        group: "media",
+        purpose: "Start making a spoken voice clip on this computer using one of the person's saved voices.",
+        keywords: &["voice", "speech", "audio", "spoken", "read", "clip", "tts"],
+        rank: 2,
+        examples: &[r#"{"text": "Good morning, here is your daily briefing.", "voice": "Alex"}"#],
+    },
 ];
 
 /// The entry of a built-in tool.
@@ -1907,6 +1971,39 @@ pub(crate) mod tests {
                         "status": {"type": "string", "enum": ["active", "done"]},
                         "note": {"type": "string"}}),
                     json!([]),
+                ),
+            ),
+            (
+                "media",
+                "make_picture",
+                object(
+                    json!({
+                        "prompt": {"type": "string"},
+                        "shape": {"type": "string", "enum": ["square", "portrait", "landscape"]}
+                    }),
+                    json!(["prompt"]),
+                ),
+            ),
+            (
+                "media",
+                "make_clip",
+                object(
+                    json!({
+                        "prompt": {"type": "string"},
+                        "seconds": {"type": "integer", "minimum": 2, "maximum": 10}
+                    }),
+                    json!(["prompt"]),
+                ),
+            ),
+            (
+                "media",
+                "make_voice_clip",
+                object(
+                    json!({
+                        "text": {"type": "string"},
+                        "voice": {"type": "string"}
+                    }),
+                    json!(["text", "voice"]),
                 ),
             ),
         ]

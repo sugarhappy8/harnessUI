@@ -17,10 +17,12 @@ use crate::studio::import::ImportMode;
 use crate::voice::commands::tests::{VOICE_COMMAND_MODULES, VOICE_COMMANDS};
 use crate::voice::dto::{
     EngineState, NewVoice, PairFit, ProcessorNote, ReferenceAnalysis, ReferenceFile, ReferencePart,
-    SuggestedVoiceModel, Voice, VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipSound,
-    VoiceClipState, VoiceClipsPage, VoiceEngineStatus, VoiceFilesInspection, VoiceModel,
-    VoiceModels, VoicePair, VoiceRepoDetail, VoiceSearchResult,
+    SuggestedVoiceModel, Voice, VoiceBook, VoiceBookChapter, VoiceBookChapterState,
+    VoiceBookPronunciation, VoiceBookState, VoiceChoice, VoiceClip, VoiceClipDeleted,
+    VoiceClipSound, VoiceClipState, VoiceClipsPage, VoiceEngineStatus, VoiceFilesInspection,
+    VoiceModel, VoiceModels, VoicePair, VoiceRepoDetail, VoiceSearchResult,
 };
+use crate::voice::owner::{OwnerState, VoiceFolderOwner};
 use crate::voice::prefs::{RunOn, TalkPause, VoicePrefs, VoicePrefsPatch};
 
 const CONTRACT: &str = include_str!("../../../src/components/voice/contract.json");
@@ -259,6 +261,7 @@ fn suggested(installed: Option<&str>) -> SuggestedVoiceModel {
         licence: licence(),
         installed_id: installed.map(str::to_owned),
         download_group: installed.map(|_| "group-1".to_owned()),
+        talk: false,
     }
 }
 
@@ -312,6 +315,8 @@ fn prefs(run_on: RunOn, voice: VoiceChoice, model: Option<&str>) -> VoicePrefs {
         run_on,
         talk_pause: TalkPause::Normal,
         folder: model.map(|_| "/home/me/Voice".to_owned()),
+        voice_names_hint_closed: false,
+        read_on: None,
     }
 }
 
@@ -581,6 +586,65 @@ fn samples() -> Vec<(&'static str, Value)> {
             }),
         ));
     }
+    for state in every!(OwnerState {
+        Ours,
+        Other,
+        Unclaimed
+    }) {
+        out.push((
+            "VoiceFolderOwner",
+            v(&VoiceFolderOwner {
+                state,
+                since: (state != OwnerState::Unclaimed).then(|| "2026-12-19T00:00:00Z".into()),
+            }),
+        ));
+    }
+    let pron = VoiceBookPronunciation {
+        from: "SQLite".into(),
+        to: "ess queue light".into(),
+    };
+    out.push(("VoiceBookPronunciation", v(&pron)));
+    let chapter = VoiceBookChapter {
+        id: "ch-1".into(),
+        idx: 0,
+        title: "Prologue".into(),
+        chars: 1200,
+        skipped: false,
+        state: VoiceBookChapterState::Done,
+        parts_done: 1,
+        parts_total: 1,
+        seconds: 42.5,
+    };
+    out.push(("VoiceBookChapter", v(&chapter)));
+    for state in every!(VoiceBookState {
+        Draft,
+        Working,
+        Paused,
+        Done,
+        Stopped,
+        Failed
+    }) {
+        out.push((
+            "VoiceBook",
+            v(&VoiceBook {
+                id: "book-1".into(),
+                title: "Sample Book".into(),
+                source_name: "sample.epub".into(),
+                model_id: Some("catalog:kokoro-82m".into()),
+                model_name: "Kokoro 82M".into(),
+                voice_label: "af_heart".into(),
+                state,
+                pronunciations: vec![pron.clone()],
+                chapters: vec![chapter.clone()],
+                parts_done: 1,
+                parts_total: 1,
+                total_seconds: 42.5,
+                error: (state == VoiceBookState::Failed).then(failure),
+                created_at: "2026-12-19T00:00:00Z".into(),
+                updated_at: "2026-12-19T00:00:00Z".into(),
+            }),
+        ));
+    }
     out
 }
 
@@ -595,11 +659,17 @@ fn every_voice_dto_serialises_to_the_contract_s_keys_and_types() {
         }
     }
     assert!(problems.is_empty(), "{problems:#?}");
-    // Every object or union of the contract has a value here, but the three the backend only
+    // Every object or union of the contract has a value here, but the ones the backend only
     // reads or extends, which the tests below check.
     let sampled: BTreeSet<&str> = samples.iter().map(|(ty, _)| *ty).collect();
     for (name, s) in c["types"].as_object().unwrap() {
-        let read_only = ["NewVoice", "VoicePrefsPatch", "VoiceDownloadGroup"];
+        let read_only = [
+            "NewVoice",
+            "VoicePrefsPatch",
+            "VoiceDownloadGroup",
+            "VoiceBookChapterPatch",
+            "VoiceBookUpdatePatch",
+        ];
         if s.get("enum").is_none() && !read_only.contains(&name.as_str()) {
             assert!(
                 sampled.contains(name.as_str()),
@@ -845,10 +915,13 @@ fn what_the_backend_reads_takes_every_field_the_contract_names() {
         run_on,
         talk_pause,
         folder,
+        voice_names_hint_closed,
+        read_on,
     } = serde_json::from_value(Value::Object(patch)).unwrap();
     assert!(default_model_id.is_some() && default_voice.is_some() && read_aloud.is_some());
     assert!(read_speed.is_some() && keep_loaded_minutes.is_some() && run_on.is_some());
-    assert!(talk_pause.is_some() && folder.is_some());
+    assert!(talk_pause.is_some() && folder.is_some() && voice_names_hint_closed.is_some());
+    assert!(read_on.is_some());
 
     // Each kind of voice choice, as the webview sends it.
     for (kind, fields) in c["types"]["VoiceChoice"]["variants"].as_object().unwrap() {
@@ -914,7 +987,7 @@ fn contract_type(rust: &str) -> String {
     }
     match rust {
         "String" => "string".into(),
-        "f64" => "number".into(),
+        "f64" | "u32" => "number".into(),
         "()" => "void".into(),
         "tauri::ipc::Response" => "bytes".into(),
         "ImportMode" => "\"copy\" | \"inPlace\"".into(),

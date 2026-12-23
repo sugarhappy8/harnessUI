@@ -357,6 +357,22 @@ export function Sidebar(props: {
             >
               <span className="flex items-center gap-1.5">
                 <span className="min-w-0 flex-1 truncate text-sm">{c.title}</span>
+                {c.startedBy === "schedule" && (
+                  <span
+                    data-chat-origin="schedule"
+                    className="shrink-0 rounded-full bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted"
+                  >
+                    Scheduled
+                  </span>
+                )}
+                {c.startedBy === "quickAsk" && (
+                  <span
+                    data-chat-origin="quickAsk"
+                    className="shrink-0 rounded-full bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted"
+                  >
+                    Quick ask
+                  </span>
+                )}
                 {pinned && (
                   <span
                     data-chat-mark="pinned"

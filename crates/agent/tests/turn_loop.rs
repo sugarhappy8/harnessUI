@@ -305,6 +305,7 @@ impl PolicyGate for FakePolicy {
             untrusted_in_turn: untrusted,
             allow_all: self.allow_all.load(std::sync::atomic::Ordering::Relaxed),
             full_access: false,
+            scheduled: false,
         };
         let grants = self.grants.lock().unwrap();
         policy::evaluate(action, &turn, &*grants)
@@ -4863,6 +4864,7 @@ impl PolicyGate for ModeGate {
             untrusted_in_turn: untrusted,
             allow_all: self.allow_all,
             full_access: self.full_access,
+            scheduled: false,
         };
         policy::evaluate(action, &turn, &BTreeSet::new())
     }

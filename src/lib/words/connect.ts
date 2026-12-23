@@ -33,6 +33,7 @@ export const NETWORK_CONTACTS = {
     AgentBrowserDownload: "Downloading the agent's browser",
     MyComputers: "My computers (paired on the same network)",
     MyComputersRelay: "My computers relay (use from anywhere)",
+    McpSignIn: "Signing in to an MCP server",
   } as Record<string, string>,
   relative: (atMs: number, nowMs: number = Date.now()): string => {
     const diffSec = Math.max(0, Math.round((nowMs - atMs) / 1000));
@@ -266,5 +267,13 @@ export const CONNECT = {
     "Typing the numbers works only when both computers are on the same network. Away from home, scan the picture or paste the code.",
   ownRelayReminder:
     "Before pairing through your own relay, put this computer's id on your relay's list of allowed computers.",
+
+  // CN4 — Split models across two computers on the home network
+  lendMemory: (name: string) => `Let ${name} use this computer's memory`,
+  borrowMemory: (name: string) => `Use ${name}'s memory too`,
+  memoryHelp:
+    "Home network only. Lets bigger local chat models use both computers' memory; needs the same app version on both.",
+  clearSharedCache: "Clear shared cache",
+  clearedSharedCache: "Shared cache cleared.",
 } as const;
 

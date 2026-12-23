@@ -12,10 +12,12 @@ import type {
   LocalSource,
   Lora,
   ModelFiles,
+  Run,
   SearchFilter,
   SetModelFilesResult,
   SetupChoice,
   SetupPlan,
+  Upscaler,
 } from "../components/studio/types";
 import type { ErrorInfo } from "../lib/types";
 import { IMPORT } from "../lib/words";
@@ -112,6 +114,17 @@ export interface StudioLocalState {
    *  itself, to accept.) */
   noticeOpen: "read" | null;
   setNoticeOpen(mode: "read" | null): void;
+  /** Installed ESRGAN upscalers (0.7.0 C9). */
+  upscalers: Upscaler[];
+  loadUpscalers(): Promise<void>;
+  downloadUpscaler(repo: string, commit: string, file: string): Promise<string>;
+  deleteUpscaler(id: string): Promise<void>;
+  /** Starts a local Make bigger (upscale) run for an existing picture output. */
+  upscale(outputId: string, scale: 2 | 4, upscalerId?: string | null): Promise<Run>;
+  /** Optional pre-filled search when Get models opens (e.g. "esrgan" from Find an upscaler). */
+  pendingSearch: string | null;
+  openFindUpscaler(): void;
+  clearPendingSearch(): void;
 }
 
 /** The filter Get models opens on, from the tab shown. */
@@ -293,5 +306,38 @@ export function createLocal(
     },
     noticeOpen: null,
     setNoticeOpen: (noticeOpen) => set({ noticeOpen }),
+    upscalers: [],
+    loadUpscalers: async () => {
+      const list = await api.studioUpscalers();
+      if (Array.isArray(list)) set({ upscalers: list });
+    },
+    downloadUpscaler: async (repo, commit, file) => {
+      const group = await api.studioUpscalerDownload(repo, commit, file);
+      await useDownloads
+        .getState()
+        .read()
+        .catch((e: unknown) => console.warn("Studio: the downloads could not be read", e));
+      return group;
+    },
+    deleteUpscaler: async (id) => {
+      await api.studioUpscalerDelete(id);
+      set((s) => ({ upscalers: s.upscalers.filter((u) => u.id !== id) }));
+    },
+    upscale: async (outputId, scale, upscalerId) => {
+      const run = await api.studioUpscale(outputId, scale, upscalerId);
+      set((s) => ({ live: { ...s.live, [run.id]: run } }));
+      return run;
+    },
+    pendingSearch: null,
+    openFindUpscaler: () =>
+      set({
+        localView: true,
+        searchFilter: "pictures",
+        pendingSearch: "esrgan",
+        detail: null,
+        detailError: null,
+        viewer: null,
+      }),
+    clearPendingSearch: () => set({ pendingSearch: null }),
   };
 }

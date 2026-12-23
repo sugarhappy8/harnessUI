@@ -9,6 +9,7 @@ import {
   cloudChipWords,
   cloudGoesTo,
   madeWords,
+  MAKE_BIGGER,
   SETTING_WORDS,
   STUDIO_ACTIONS,
   STUDIO_ADVANCED,
@@ -593,6 +594,40 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                     <button type="button" disabled={busy} onClick={() => putPicture("animate")} className={ACTION}>
                       {STUDIO_VIEWER.animate}
                     </button>
+                    <MenuButton
+                      label={MAKE_BIGGER.action}
+                      align="start"
+                      className={ACTION}
+                      contentClassName="w-52"
+                      trigger={MAKE_BIGGER.action}
+                    >
+                      <MenuItem
+                        disabled={busy}
+                        onSelect={() => {
+                          if (!output) return;
+                          perform(async () => {
+                            await store().upscale(output.id, 2);
+                            store().setTab("image");
+                            closeTo(false);
+                          });
+                        }}
+                      >
+                        {MAKE_BIGGER.twice}
+                      </MenuItem>
+                      <MenuItem
+                        disabled={busy}
+                        onSelect={() => {
+                          if (!output) return;
+                          perform(async () => {
+                            await store().upscale(output.id, 4);
+                            store().setTab("image");
+                            closeTo(false);
+                          });
+                        }}
+                      >
+                        {MAKE_BIGGER.fourTimes}
+                      </MenuItem>
+                    </MenuButton>
                     <button type="button" disabled={busy} onClick={sendToChat} className={ACTION}>
                       {STUDIO_CHAT_LINK.sendToChat}
                     </button>
@@ -744,7 +779,18 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                 )}
                 {said &&
                   ("error" in said ? (
-                    <ErrorBanner error={said.error} onDismiss={() => setSaid(null)} />
+                    <div className="flex flex-col items-start gap-2">
+                      <ErrorBanner error={said.error} onDismiss={() => setSaid(null)} />
+                      {said.error.code === "studio_no_upscaler" && (
+                        <button
+                          type="button"
+                          className={CARD_BUTTON}
+                          onClick={() => store().openFindUpscaler()}
+                        >
+                          {MAKE_BIGGER.findOne}
+                        </button>
+                      )}
+                    </div>
                   ) : "savedTo" in said ? (
                     <p role="status" className="break-words text-fg-muted">
                       <SavedTo path={said.savedTo} />

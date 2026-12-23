@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ErrorInfo } from "../../lib/types";
-import { VOICE } from "../../lib/words";
+import { VOICE, VOICE_POLISH } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useDictate } from "../../store/dictate";
 import { CLIP_MAX_CHARS, useVoice, voiceProblem, voicesUnsure, voiceToUse } from "../../store/voice";
@@ -135,6 +135,7 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
   const setText = useVoice((s) => s.setText);
   const voice = useVoice((s) => s.voice);
   const voices = useVoice((s) => s.voices);
+  const prefs = useVoice((s) => s.prefs);
   const model = useVoice(chosenModel);
   const gettingVoices = useVoice((s) => s.gettingVoices);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -195,6 +196,7 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
             ? VOICE.picker.noVoices
             : VOICE.picker.noVoicesYet
           : null;
+  const showNamesTip = clones && names.length < 2 && prefs !== null && !prefs.voiceNamesHintClosed;
 
   const create = () => {
     if (disabled || model === null || asked.current) return;
@@ -246,6 +248,18 @@ export function Composer(props: { onMakeVoice?: () => void; onManageVoices?: () 
             </p>
           )}
           {hint !== null && <p className="text-xs text-fg-muted">{hint}</p>}
+          {showNamesTip && (
+            <p className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+              <span>{VOICE_POLISH.namesTip}</span>
+              <button
+                type="button"
+                onClick={() => void useVoice.getState().setPrefs({ voiceNamesHintClosed: true }).catch(() => undefined)}
+                className="font-medium text-accent hover:underline"
+              >
+                {VOICE_POLISH.dismissTip}
+              </button>
+            </p>
+          )}
           {refusal && <ErrorBanner error={refusal} onDismiss={() => setRefusal(null)} />}
           {dictateShown && (
             <p aria-live="polite" className="text-xs">

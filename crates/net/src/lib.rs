@@ -114,6 +114,8 @@ reasons! {
     MyComputers => "My computers",
     /// Relaying encrypted QUIC packets between paired computers away from home when Use from anywhere is switched on.
     MyComputersRelay => "My computers relay",
+    /// Signing in to a hosted MCP server using OAuth 2.1 (0.7.0 C19).
+    McpSignIn => "MCP sign-in",
 }
 
 // ===== Where an address leads =====

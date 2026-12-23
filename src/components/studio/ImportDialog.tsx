@@ -11,6 +11,7 @@ import {
   IMPORT,
   KIND_WORD,
   LOCAL_WARNING,
+  MAKE_BIGGER,
   SETUP,
   setupProblem,
   SLOT_LABEL,
@@ -190,13 +191,14 @@ export function ImportDialog() {
   const file = step.at === "read" || step.at === "adding" || step.at === "done" ? step.file : null;
   const works = file !== null && "works" in file.label;
   const isLora = file !== null && "lora" in file.label;
+  const isUpscaler = file !== null && "upscaler" in file.label;
   // Weights Studio can't place: the backend lists the model types it may be set up as.
-  const unplaced = file !== null && !works && !isLora && file.byHandRecipes.length > 0;
+  const unplaced = file !== null && !works && !isLora && !isUpscaler && file.byHandRecipes.length > 0;
   const handPlan = byHand?.plan ?? null;
   const incomplete =
     (works && file.plan !== null && !file.plan.canDownload) || (handPlan !== null && !handPlan.canDownload);
   const canAdd =
-    step.at === "read" && (works || isLora || (handPlan !== null && !byHand?.planning)) && !incomplete;
+    step.at === "read" && (works || isLora || isUpscaler || (handPlan !== null && !byHand?.planning)) && !incomplete;
 
   /** The plan of the file set up by hand as `recipe`: only the last answer is kept. */
   const chooseType = (f: ImportInspection, recipe: string) => {
@@ -256,10 +258,11 @@ export function ImportDialog() {
               <FileHead
                 name={file.name}
                 meta={`${formatBytes(file.sizeBytes)} · ${fileLabelWords(file.label, file.path)}`}
-                tone={works || isLora ? "works" : "cannot"}
+                tone={works || isLora || isUpscaler ? "works" : "cannot"}
               />
             )}
             {step.at === "read" && isLora && <p className="text-sm">{IMPORT.asLora}</p>}
+            {step.at === "read" && isUpscaler && <p className="text-sm">{MAKE_BIGGER.importIsUpscaler}</p>}
             {step.at === "read" && works && (
               <>
                 {!file.insideModels && <ModeQuestion mode={mode} onMode={setMode} />}

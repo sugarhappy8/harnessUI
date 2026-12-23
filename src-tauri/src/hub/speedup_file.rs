@@ -394,6 +394,7 @@ pub async fn download_speedup_file(
         file_only: false,
         lora: None,
         voice: None,
+        upscaler: None,
     };
     let _group = manager
         .start(

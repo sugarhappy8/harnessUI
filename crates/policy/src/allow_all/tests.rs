@@ -99,6 +99,7 @@ fn turn(allow_all: bool, untrusted: bool, recovered: bool) -> TurnContext {
         untrusted_in_turn: untrusted,
         allow_all,
         full_access: false,
+        scheduled: false,
     }
 }
 

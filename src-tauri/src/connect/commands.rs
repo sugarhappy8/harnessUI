@@ -1,4 +1,5 @@
-//! The 17 Tauri IPC commands for Connect Part 1 (connect-p1.md 3.11, CN1.9).
+//! The Tauri IPC commands for Connect: Part 1 (connect-p1.md 3.11, CN1.9) and 0.7.0's
+//! `connect_list_engines` (CN3) and `connect_clear_rpc_cache` (CN4).
 //!
 //! Every command checks `crate::commands::only_main_window(window.label())?` first and never
 //! logs its arguments (QR texts carry the pairing secret; codes are pairing secrets).
@@ -12,7 +13,7 @@ use super::dto::{
     ConnectOptionsPatch, ConnectStatusDto, LoadOnResultDto, NearbyPairComputerDto, PairResultDto,
     PairWindowDto, ScanFrameResultDto,
 };
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 #[tauri::command]
 pub async fn connect_status(
@@ -189,10 +190,12 @@ pub async fn connect_set_device_allowed(
     id: String,
     can_use_mine: Option<bool>,
     i_use_theirs: Option<bool>,
+    lend_memory: Option<bool>,
+    borrow_memory: Option<bool>,
 ) -> AppResult<ConnectStatusDto> {
     crate::commands::only_main_window(window.label())?;
     connect
-        .set_device_allowed(&id, can_use_mine, i_use_theirs)
+        .set_device_allowed(&id, can_use_mine, i_use_theirs, lend_memory, borrow_memory)
         .await
 }
 
@@ -214,4 +217,42 @@ pub async fn connect_load_on(
 ) -> AppResult<LoadOnResultDto> {
     crate::commands::only_main_window(window.label())?;
     connect.load_on_computer(&id, key).await
+}
+
+/// 0.7.0 CN3: the voice models (names, ids and built-in voices) on paired computer `id`.
+#[tauri::command]
+pub async fn connect_list_engines(
+    window: tauri::WebviewWindow,
+    connect: State<'_, Arc<ConnectState>>,
+    id: String,
+) -> AppResult<serde_json::Value> {
+    crate::commands::only_main_window(window.label())?;
+    connect.list_engines(&id).await
+}
+
+/// 0.7.0 CN4: empties the cache of model parts other computers sent to this one; returns the
+/// bytes freed. Refused while a computer is using this computer's memory.
+#[tauri::command]
+pub async fn connect_clear_rpc_cache(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    connect: State<'_, Arc<ConnectState>>,
+) -> AppResult<u64> {
+    crate::commands::only_main_window(window.label())?;
+    if connect.lending_count().await > 0 {
+        return Err(AppError::new(
+            "connect_busy",
+            "Another computer is using this computer's memory right now.",
+            "Try again when it's done.",
+            String::new(),
+        ));
+    }
+    let Some(root) = super::memory::rpc_cache_root(&app) else {
+        return Ok(0);
+    };
+    let dir = runtime::rpc_cache_dir(&root);
+    tauri::async_runtime::spawn_blocking(move || runtime::clear_rpc_cache(&dir))
+        .await
+        .map_err(AppError::internal)?
+        .map_err(AppError::internal)
 }

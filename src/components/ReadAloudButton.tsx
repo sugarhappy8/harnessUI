@@ -1,8 +1,10 @@
-import { useEffect, useRef } from "react";
-import { Cpu, Hourglass, Info, Loader2, Square, Volume2 } from "lucide-react";
-import { READ_ALOUD } from "../lib/words";
+import { useEffect, useRef, useState } from "react";
+import { AudioLines, Cpu, Hourglass, Info, Loader2, Square, Volume2 } from "lucide-react";
+import { speechText } from "../lib/speech";
+import { READ_ALOUD, VOICE_POLISH } from "../lib/words";
+import { toErrorInfo } from "../store/app";
 import { LIVE, openVoice, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
-import { processorNote, useVoice } from "../store/voice";
+import { CLIP_MAX_CHARS, processorNote, useVoice } from "../store/voice";
 import { ErrorBanner } from "./ErrorBanner";
 import { ICON_BUTTON } from "./studio/styles";
 import { Tip } from "./ui/Tip";
@@ -57,6 +59,62 @@ export function ReadAloudButton(props: { messageId: number; text: string; classN
         className={props.className}
       >
         <Icon state={state} />
+      </button>
+    </Tip>
+  );
+}
+
+/** [0.7.0 C11] Saves a chat reply directly as a Voice clip using the default voice model and voice. */
+export function SaveAsClipButton(props: { text: string; className: string; onResult?: (note: { ok: boolean; message: string }) => void }) {
+  const [busy, setBusy] = useState(false);
+
+  async function saveClip() {
+    if (busy) return;
+    const plain = speechText(props.text).trim();
+    if (!plain) {
+      props.onResult?.({ ok: false, message: READ_ALOUD.nothing });
+      return;
+    }
+    if ([...plain].length > CLIP_MAX_CHARS) {
+      props.onResult?.({ ok: false, message: VOICE_POLISH.clipTooLong });
+      return;
+    }
+    setBusy(true);
+    try {
+      const voice = useVoice.getState();
+      if (voice.models === null) await voice.refreshModels();
+      if (voice.prefs === null) await voice.refreshPrefs();
+      const s = useVoice.getState();
+      const installed = s.models?.installed ?? [];
+      if (installed.length === 0) {
+        openVoiceForModel();
+        return;
+      }
+      const modelId =
+        (s.prefs?.defaultModelId && installed.some((m) => m.id === s.prefs?.defaultModelId) ? s.prefs.defaultModelId : null) ??
+        s.modelId ??
+        installed[0]!.id;
+      const choice = s.prefs?.defaultVoice ?? { kind: "default" as const };
+      await s.startClip(plain, modelId, choice);
+      props.onResult?.({ ok: true, message: VOICE_POLISH.savedAsClip });
+    } catch (e) {
+      const err = toErrorInfo(e);
+      props.onResult?.({ ok: false, message: err.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Tip content={VOICE_POLISH.saveAsClip}>
+      <button
+        type="button"
+        aria-label={VOICE_POLISH.saveAsClip}
+        disabled={busy}
+        onClick={() => void saveClip()}
+        className={props.className}
+      >
+        {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <AudioLines size={14} aria-hidden />}
       </button>
     </Tip>
   );

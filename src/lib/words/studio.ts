@@ -996,3 +996,72 @@ export const STUDIO_SETTINGS = {
   noEndpoint: "No endpoint makes pictures or video yet. Add OpenRouter or OpenAI in Endpoints.",
 } as const;
 
+// 0.7.0 (D9.2b): Ideogram 4's second file offered from the same repository.
+export const IDEOGRAM_SECOND_FILE = {
+  title: "Ideogram 4's second file",
+  help: "Ideogram 4 makes pictures from two model files. The second one comes from the same place as the first.",
+  download: (name: string, size: string) => `Download ${name} (${size})`,
+  pick: "Pick the file on this computer",
+  pickHint: "The second file's name usually says uncond.",
+} as const;
+
+// 0.7.0 (C8): painting a mask in Studio, and Extend the picture.
+export const MASK_PAINTER = {
+  open: "Paint the mask",
+  openHint: "Paint over the part of the picture you want changed.",
+  needsSource: "Add the picture to change first.",
+  title: "Paint the part to change",
+  brush: "Brush",
+  eraser: "Eraser",
+  size: "Size",
+  soft: "Soft edge",
+  invert: "Invert",
+  clear: "Clear",
+  undo: "Undo",
+  cancel: "Cancel",
+  done: "Done",
+  foot: "White parts are changed, the rest is kept.",
+  keys: (mac: boolean) => `B brush · E eraser · [ ] size · ${shortcut("Mod+Z", mac)} undo`,
+  extend: "Extend the picture",
+  extendTitle: "Extend the picture",
+  extendHint: "Add space around the picture. The model fills it in.",
+  left: "Left",
+  right: "Right",
+  top: "Top",
+  bottom: "Bottom",
+  pixels: (n: number) => `${n} px`,
+  tooBig: "The picture would be too big for this model.",
+  extendFoot: "The new edges are painted in the mask, so only they change.",
+} as const;
+
+// 0.7.0 (C9): watching a picture form, and Make bigger.
+export const STUDIO_FORMING = {
+  setting: "Show the picture while it's made",
+  settingHint: "Studio shows the picture forming every few steps. Turn it off if runs feel slower.",
+  alt: "The picture so far",
+} as const;
+
+export const MAKE_BIGGER = {
+  action: "Make bigger",
+  twice: "2x",
+  fourTimes: "4x",
+  tooBig: "This picture would be too big. Try 2x.",
+  tooBigAtAll: "This picture is already too big to make bigger.",
+  resultName: (name: string, scale: number) => `${name} (${scale}x)`,
+  runLine: (name: string, scale: number) => `Making ${name} ${scale} times bigger`,
+  needsUpscaler: "Make bigger needs an upscaler, a small model that adds detail.",
+  needsUpscalerHow: "Find one in Get models, or add a model file you already have.",
+  findOne: "Find an upscaler",
+  upscalers: "Upscalers",
+  upscalerLine: (scale: number) => `Makes pictures ${scale} times bigger`,
+  importIsUpscaler: "This is an upscaler. Make bigger will use it.",
+  remove: "Remove",
+} as const;
+
+// 0.7.0 (C9.4): an upscaler file's label.
+export const UPSCALER_LABEL = {
+  file: (scale: number) => `Upscaler · makes pictures ${scale} times bigger`,
+  verdict: "Upscaler",
+} as const;
+
+

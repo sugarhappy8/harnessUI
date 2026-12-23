@@ -265,14 +265,14 @@ impl GenSearchKind {
                 Self::Video => *kind == RecipeKind::Video,
                 Self::Loras => true,
             },
-            Verdict::Lora { .. } | Verdict::CannotRun { .. } => true,
+            Verdict::Lora { .. } | Verdict::Upscaler { .. } | Verdict::CannotRun { .. } => true,
             Verdict::Unknown => false,
         }
     }
 
     /// A hit's place by what its name says: a model of this kind that works (a LoRA, for
-    /// the LoRA search), then a LoRA (a model), then a name that says nothing, then a model
-    /// Studio can't run.
+    /// the LoRA search), then a LoRA or upscaler (a model), then a name that says nothing,
+    /// then a model Studio can't run.
     fn rank(self, hint: &Verdict) -> u8 {
         match (self, hint) {
             (Self::Loras, Verdict::Lora { .. }) => 0,
@@ -280,7 +280,7 @@ impl GenSearchKind {
             // A hint is never "needs files" (only an opened repository is), but it ranks as a
             // model of its kind all the same.
             (_, Verdict::Works { .. } | Verdict::NeedsFiles { .. }) if self.keeps(hint) => 0,
-            (_, Verdict::Lora { .. }) => 1,
+            (_, Verdict::Lora { .. } | Verdict::Upscaler { .. }) => 1,
             (_, Verdict::Works { .. } | Verdict::NeedsFiles { .. } | Verdict::Unknown) => 2,
             (_, Verdict::CannotRun { .. }) => 3,
         }

@@ -72,6 +72,8 @@ pub struct HostOptions {
     pub client_name: String,
     /// Client version sent to servers.
     pub client_version: String,
+    /// Optional OAuth 2.1 bearer token provider for hosted HTTP MCP servers (0.7.0 C19).
+    pub oauth_token_provider: Option<Arc<dyn crate::oauth::OAuthTokenProvider>>,
 }
 
 impl Default for HostOptions {
@@ -86,6 +88,7 @@ impl Default for HostOptions {
             default_cwd: None,
             client_name: env!("CARGO_PKG_NAME").to_owned(),
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
+            oauth_token_provider: None,
         }
     }
 }
@@ -131,6 +134,8 @@ pub enum ServerState {
     Starting,
     /// Connected; its tools can be called.
     Ready,
+    /// The hosted server requires OAuth sign-in (0.7.0 C19).
+    NeedsSignIn,
     /// Could not start, or stopped unexpectedly.
     Failed {
         /// What went wrong, with the server's last stderr lines when there are any.
@@ -872,6 +877,7 @@ impl Host {
         };
         match (slot.as_ref(), state) {
             (Some(connection), ServerState::Ready) => Ok((connection.clone(), generation)),
+            (_, ServerState::NeedsSignIn) => Err(HostError::AuthRequired),
             (_, ServerState::Failed { reason }) => Err(HostError::NotReady(reason)),
             (_, ServerState::Starting) => Err(HostError::NotReady("it is still starting".into())),
             _ => Err(HostError::NotReady("it is stopped".into())),
@@ -1015,6 +1021,13 @@ impl Host {
                 });
                 Ok(())
             }
+            Err(HostError::AuthRequired) => {
+                drop(slot);
+                if !ext.stop.is_cancelled() {
+                    self.set_needs_sign_in(ext);
+                }
+                Err(HostError::AuthRequired)
+            }
             Err(error) => {
                 drop(slot);
                 // A start cut short by remove or shutdown ends as Stopped, not Failed.
@@ -1035,8 +1048,19 @@ impl Host {
         if let Target::Stdio(prepared) = &mut target {
             stdio::check_developer_tools(prepared).await?;
         }
+        // [0.7.0 C19] Attach stored OAuth bearer token when no static Authorization header is set.
+        let mut attached_oauth = false;
+        if let Target::Http { url, headers, .. } = &mut target
+            && !headers.contains_key(&http::header::AUTHORIZATION)
+            && let Some(provider) = &opts.oauth_token_provider
+            && let Some(token) = provider.bearer_for(&ext.name, url, false).await
+            && let Ok(val) = http::HeaderValue::from_str(&format!("Bearer {token}"))
+        {
+            headers.insert(http::header::AUTHORIZATION, val);
+            attached_oauth = true;
+        }
         let first = ext.status().remembered.unwrap_or(Lifecycle::Legacy);
-        let connected = connection::connect(
+        let mut connected = connection::connect(
             &target,
             first,
             &self.inner.client_info,
@@ -1044,6 +1068,24 @@ impl Host {
             opts.start_timeout,
         )
         .await;
+        // [0.7.0 C19 M5] On 401 with an OAuth token, refresh once and retry once.
+        if matches!(connected, Err(HostError::AuthRequired))
+            && attached_oauth
+            && let Target::Http { url, headers, .. } = &mut target
+            && let Some(provider) = &opts.oauth_token_provider
+            && let Some(fresh) = provider.bearer_for(&ext.name, url, true).await
+            && let Ok(val) = http::HeaderValue::from_str(&format!("Bearer {fresh}"))
+        {
+            headers.insert(http::header::AUTHORIZATION, val);
+            connected = connection::connect(
+                &target,
+                first,
+                &self.inner.client_info,
+                &ext.log,
+                opts.start_timeout,
+            )
+            .await;
+        }
         let connection = match connected {
             Ok(connection) => connection,
             Err(HostError::AuthRequired) => return Err(HostError::AuthRequired),
@@ -1282,6 +1324,13 @@ impl Host {
 
     fn set_failed(&self, ext: &External, reason: String) {
         ext.status().state = ServerState::Failed { reason };
+        self.inner.emit(HostEvent::StatusChanged {
+            server: ext.name.clone(),
+        });
+    }
+
+    fn set_needs_sign_in(&self, ext: &External) {
+        ext.status().state = ServerState::NeedsSignIn;
         self.inner.emit(HostEvent::StatusChanged {
             server: ext.name.clone(),
         });

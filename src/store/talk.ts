@@ -90,6 +90,13 @@ export type TalkPause = "idle" | "busy" | "timeout" | "failure";
 /** [0.5.0 B5.1] The button offered on the paused panel when a failure paused Talk, or `null`. */
 export type TalkPauseFix = "load" | "choose" | "retry" | null;
 
+/** [0.7.0 D8.1b] Memory-only timings of the most recent Talk turn for Settings → Diagnostics. */
+export interface TalkTimings {
+  heardMs: number;
+  replyStartMs: number;
+  firstAudioMs: number;
+}
+
 export interface TalkState {
   phase: TalkPhase;
   /** Why it paused while `phase` is "paused"; `null` otherwise. */
@@ -102,6 +109,8 @@ export interface TalkState {
   line: string;
   /** [0.6.0 D7.3] Partial words heard so far during a live speech session (memory only). */
   liveWords: string;
+  /** [0.7.0 D8.1b] Memory-only timings from the last Talk turn (never saved or sent). */
+  lastTimings: TalkTimings | null;
   /** Shown in place of `line` while set (A8.1): "I didn't catch that" for `NOTICE_MS` after words
    *  the engine made up from a short sound were dropped. Shown, never spoken; `null` otherwise. */
   notice: string | null;
@@ -190,6 +199,8 @@ interface Turn {
   readingOver: boolean;
 }
 let turn: Turn | null = null;
+/** [0.7.0 D8.1b] In-flight timestamps (ms from performance.now()) for the current Talk turn. */
+let turnTimings: { speechEnd: number; transcriptAt?: number; firstReplyAt?: number; recorded?: boolean } | null = null;
 /** Counts utterances and interrupts (tap, voice, a reply taken on): words heard for an earlier
  *  count are never sent. */
 let utter = 0;
@@ -359,6 +370,7 @@ function letGo(): void {
   before = null;
   sending = false;
   turn = null;
+  turnTimings = null;
   utter += 1;
   strictOn = false;
   strictStart = false;
@@ -761,6 +773,7 @@ export const useTalk = create<TalkState>()((set, get) => {
   }
 
   async function transcribe(mine: number, audio: Int16Array, liveSession: LiveUtterance | null): Promise<void> {
+    turnTimings = { speechEnd: performance.now() };
     go("turning");
     hear(false);
     utter += 1;
@@ -817,11 +830,13 @@ export const useTalk = create<TalkState>()((set, get) => {
       }
     }
     if (!current()) return;
+    if (turnTimings !== null) turnTimings.transcriptAt = performance.now();
     turned();
     set({ liveWords: "" });
     const ms = (audio.length / SAMPLE_RATE) * 1000;
     const drop = dropReason(text, ms, strictStart);
     if (drop !== null) {
+      turnTimings = null;
       toListening();
       // A card that came meanwhile is waited for.
       approvalsChanged();
@@ -890,6 +905,14 @@ export const useTalk = create<TalkState>()((set, get) => {
 
   function readingStarted(chatId: number): void {
     if (chatId !== get().chatId || turn === null) return;
+    if (turnTimings !== null && !turnTimings.recorded) {
+      const now = performance.now();
+      const heardMs = Math.max(0, Math.round((turnTimings.transcriptAt ?? now) - turnTimings.speechEnd));
+      const replyStartMs = Math.max(0, Math.round((turnTimings.firstReplyAt ?? now) - turnTimings.speechEnd));
+      const firstAudioMs = Math.max(0, Math.round(now - turnTimings.speechEnd));
+      turnTimings.recorded = true;
+      set({ lastTimings: { heardMs, replyStartMs, firstAudioMs } });
+    }
     const phase = get().phase;
     // The higher bar is already on: the sound is playing (`soundChanged`).
     if (phase === "thinking") {
@@ -1015,6 +1038,9 @@ export const useTalk = create<TalkState>()((set, get) => {
         if (turn !== null && !sending && now.error !== was.error && !(runs(was) && !runs(now))) turn.errorSeen = now.error;
         if (now.approvals !== was.approvals) approvalsChanged();
         const g = now.generation;
+        if (g !== null && g.chatId === chatId && g.text.trim() !== "" && turnTimings !== null && turnTimings.firstReplyAt === undefined) {
+          turnTimings.firstReplyAt = performance.now();
+        }
         if (g !== null && was.generation === null && g.chatId === chatId) {
           if (sending && turn !== null) turn.since = g.since ?? turn.since;
           else if (!sending) adopt(g.since);
@@ -1070,6 +1096,7 @@ export const useTalk = create<TalkState>()((set, get) => {
     level: 0,
     line: "",
     liveWords: "",
+    lastTimings: null,
     notice: null,
     needs: [],
     chatId: null,

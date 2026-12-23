@@ -1755,6 +1755,7 @@ pub fn local_args_refused(e: &ArgsError) -> String {
              can't read."
                 .to_owned()
         }
+        ArgsError::PreviewOnVideo => "Video runs do not write a live picture preview.".to_owned(),
     }
 }
 
@@ -2060,6 +2061,51 @@ fn files() -> AppError {
         "studio_files",
         "Studio could not reach a file in the gallery folder.",
         "Check that the gallery folder is there and the app may use it, then try again.",
+        String::new(),
+    )
+}
+
+/// No preview picture is available yet for this run (0.7.0 C9.1).
+pub fn no_preview() -> AppError {
+    AppError::new(
+        "studio_no_preview",
+        "No preview is ready yet.",
+        String::new(),
+        String::new(),
+    )
+}
+
+/// No upscaler is installed (0.7.0 C9.4b).
+pub fn no_upscaler() -> AppError {
+    AppError::new(
+        "studio_no_upscaler",
+        "No upscaler is installed.",
+        "Find one in Get models, or add a model file you already have.",
+        String::new(),
+    )
+}
+
+/// Picture would exceed 8192 px on a side when upscaled (0.7.0 C9.4b).
+pub fn too_big_to_upscale(try_2x: bool) -> AppError {
+    let message = if try_2x {
+        "This picture would be too big. Try 2x."
+    } else {
+        "This picture is already too big to make bigger."
+    };
+    AppError::new(
+        "studio_too_big_to_upscale",
+        message,
+        String::new(),
+        String::new(),
+    )
+}
+
+/// Upscaler exited without producing a genuinely larger picture (0.7.0 C9.4b).
+pub fn upscale_failed() -> AppError {
+    AppError::new(
+        "studio_upscale_failed",
+        "This upscaler couldn't make the picture bigger.",
+        "Try another upscaler, or remove this one in Get models.",
         String::new(),
     )
 }

@@ -20,7 +20,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process", "io-util", "fs"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process", "io-util", "fs", "net"] }
 tokio-util = { workspace = true }
 rmcp = { workspace = true }
 process-wrap = { workspace = true }
@@ -33,6 +33,7 @@ jsonschema = { workspace = true }
 sha2 = { workspace = true }
 # Checks that image results from servers are valid base64 before they reach the model.
 base64 = { workspace = true }
+rand = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

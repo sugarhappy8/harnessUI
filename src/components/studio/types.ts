@@ -279,6 +279,8 @@ export interface LocalRun {
   /** It runs beside the loaded chat model. */
   alongside: boolean;
   onProcessor: boolean;
+  /** 0.7.0 C9: increments each time a new forming preview PNG is written for this run. */
+  previewVersion?: number;
 }
 
 /** A Studio run as the webview shows it (`studio-progress`, `studio_runs`, `studio_live`). */
@@ -428,6 +430,8 @@ export interface StudioPrefs {
   localNoticeAcceptedAt: number | null;
   /** How the last model file from this computer was added; set only by `studio_import_model`. */
   lastImportMode: ImportMode | null;
+  /** 0.7.0 C9: show the forming preview while a local picture is made (default true). */
+  showPreview?: boolean;
 }
 
 /** A change to the preferences: only the fields sent change (`null` turns the limit or asking from an
@@ -661,6 +665,7 @@ export type FileLabel =
       };
     }
   | { lora: { base: SdVersion | null } }
+  | { upscaler: { scale: number } }
   | { extra: { role: PartRole } }
   | { cannotRun: { reason: CannotRunReason; version: SdVersion | null } }
   | { notRead: { reason: NotReadReason } };
@@ -673,6 +678,7 @@ export type Verdict =
   /** A recognised model none of whose files can start: each lacks a part nothing fills. */
   | { needsFiles: { version: SdVersion; kind: RecipeKind; recipe: string | null } }
   | { lora: { base: SdVersion | null } }
+  | { upscaler: { scale: number } }
   | { cannotRun: { reason: CannotRunReason; version: SdVersion | null } }
   | "unknown";
 
@@ -704,6 +710,14 @@ export type PartSource =
   | "folder"
   | "missing";
 
+/** A file offered from the same repository to fill a missing slot (0.7.0 D9.2). */
+export interface OfferedFile {
+  repo: string;
+  commit: string;
+  path: string;
+  sizeBytes: number;
+}
+
 /** One slot of a set-up plan and its file (`null` when the main file carries it, or nothing
  *  fills it). */
 export interface PlannedSlot {
@@ -713,6 +727,8 @@ export interface PlannedSlot {
   part: Part | null;
   /** Why Studio can't fill a `missing` slot, when the catalog lists it on purpose. */
   why?: string | null;
+  /** A second file offered from the same repository (Ideogram 4 `uncond`). */
+  offer?: OfferedFile | null;
 }
 
 /** What setting a model up takes: its recipe, each slot's file, the licences, the sizes and
@@ -846,6 +862,15 @@ export interface Lora {
   /** The Hugging Face repository it was downloaded from; `null` when added from this computer. */
   repo: string | null;
   /** Its file is gone. */
+  missing: boolean;
+}
+
+/** An installed ESRGAN upscaler model (0.7.0 C9). */
+export interface Upscaler {
+  id: string;
+  name: string;
+  scale: number;
+  sizeBytes: number;
   missing: boolean;
 }
 

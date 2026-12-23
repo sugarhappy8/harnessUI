@@ -341,4 +341,42 @@ describe("Connect Part 1 UI", () => {
     render(<RuntimeIndicator />);
     expect(screen.getByText(CONNECT.usedBy("MacBook Air"))).toBeTruthy();
   });
+
+  it("MyComputers toggles lendMemory, borrowMemory, and clears the shared RPC cache", async () => {
+    vi.spyOn(ipc, "isTauri").mockReturnValue(true);
+    const id = "b2".repeat(32);
+    const initial = baseStatus({
+      devices: [
+        {
+          id,
+          name: "Desk PC",
+          pairedAt: "2026-12-15T10:00:00Z",
+          canUseMine: true,
+          iUseTheirs: true,
+          lendMemory: false,
+          borrowMemory: false,
+          link: { state: "connected", route: "lan", loading: false, busyHere: false, queue: 0 },
+        },
+      ],
+    });
+    vi.spyOn(ipc, "connectStatus").mockResolvedValue(initial);
+    const allowSpy = vi.spyOn(ipc, "connectSetDeviceAllowed").mockImplementation(async (args) => ({
+      ...initial,
+      devices: initial.devices.map((d) => (d.id === args.id ? { ...d, ...args } : d)),
+    }));
+    const clearSpy = vi.spyOn(ipc, "connectClearRpcCache").mockResolvedValue(1024);
+
+    render(<MyComputers />);
+    await waitFor(() => expect(screen.getByText("Desk PC")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("checkbox", { name: CONNECT.lendMemory("Desk PC") }));
+    await waitFor(() => expect(allowSpy).toHaveBeenCalledWith({ id, lendMemory: true }));
+
+    fireEvent.click(screen.getByRole("checkbox", { name: CONNECT.borrowMemory("Desk PC") }));
+    await waitFor(() => expect(allowSpy).toHaveBeenCalledWith({ id, borrowMemory: true }));
+
+    fireEvent.click(screen.getByRole("button", { name: CONNECT.clearSharedCache }));
+    await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(CONNECT.clearedSharedCache)).toBeTruthy();
+  });
 });

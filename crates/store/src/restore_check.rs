@@ -490,7 +490,7 @@ pub fn rebuild_from_backup(
             conn.execute("DELETE FROM main.libraries", [])?;
         }
         for (table, cols) in &regular_tables {
-            if has_fts_insert_trigger(table) {
+            if has_fts_insert_trigger(table) || table == "audit_erase_ticket" {
                 continue;
             }
             let col_list = cols

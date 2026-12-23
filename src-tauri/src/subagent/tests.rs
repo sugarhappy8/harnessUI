@@ -630,6 +630,7 @@ async fn the_tool_is_described_for_the_policy_engine() {
         untrusted_in_turn: true,
         allow_all: false,
         full_access: false,
+        scheduled: false,
     };
     let none = std::collections::BTreeSet::<policy::Scope>::new();
     assert_eq!(
@@ -1254,6 +1255,7 @@ fn a_helper_is_in_its_chats_approval_mode() {
                 untrusted_in_turn: untrusted,
                 allow_all: mode == crate::approvals::ApprovalMode::AllowAll,
                 full_access: mode == crate::approvals::ApprovalMode::FullAccess,
+                scheduled: false,
             };
             policy::evaluate(
                 action,

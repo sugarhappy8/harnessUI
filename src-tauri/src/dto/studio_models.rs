@@ -235,6 +235,17 @@ pub struct LoraDto {
     pub missing: bool,
 }
 
+/// 0.7.0 (C9.4i): an installed ESRGAN upscaler for Make bigger (`studio::upscalers`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpscalerDto {
+    pub id: String,
+    pub name: String,
+    pub scale: u8,
+    pub size_bytes: u64,
+    pub missing: bool,
+}
+
 /// A recipe a model can run with, as the Model type menu offers it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

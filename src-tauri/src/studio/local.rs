@@ -280,6 +280,64 @@ pub struct LocalJobOptions {
     /// llama.cpp's probed device, matched to the engine's own `--list-devices` for
     /// `--backend`; `None` lets the engine choose.
     pub device_description: Option<String>,
+    /// [0.7.0 C9.1] Ask `sd-cli` for live forming previews on supported picture models.
+    pub show_preview: bool,
+}
+
+/// Whether `sd-cli`'s `--preview proj` knows a latent-to-RGB projection for `version`
+/// (mirroring `stable-diffusion.cpp`'s `src/pipeline/diffusion_engine.cpp:2099-2170`).
+pub fn proj_preview_known(version: models::sd::detect::SdVersion) -> bool {
+    use models::sd::detect::SdVersion;
+    matches!(
+        version,
+        SdVersion::Flux2
+            | SdVersion::Flux2Klein
+            | SdVersion::Ltxav
+            | SdVersion::QwenImage21
+            | SdVersion::Wan2
+            | SdVersion::Wan22I2v
+            | SdVersion::Wan22Ti2v
+            | SdVersion::Wan22S2v
+            | SdVersion::MinimaxH3
+            | SdVersion::MinimaxH3Image
+            | SdVersion::Sd3
+            | SdVersion::Flux
+            | SdVersion::FluxFill
+            | SdVersion::FluxControls
+            | SdVersion::Flex2
+            | SdVersion::Chroma
+            | SdVersion::ChromaRadiance
+            | SdVersion::Sdxl
+            | SdVersion::SdxlInpaint
+            | SdVersion::SdxlPix2pix
+            | SdVersion::SdxlVega
+            | SdVersion::SdxlSsd1b
+            | SdVersion::Sd1
+            | SdVersion::Sd1Inpaint
+            | SdVersion::Sd1Pix2pix
+            | SdVersion::Sd1TinyUnet
+            | SdVersion::Sdxs512Ds
+            | SdVersion::Sd2
+            | SdVersion::Sd2Inpaint
+            | SdVersion::Sd2TinyUnet
+            | SdVersion::Sdxs09
+    )
+}
+
+/// Chooses the live preview method for `entry` (0.7.0 C9.1): `None` for videos or when
+/// disabled; `Tae` when the model has a `tae` part; `Proj` when `proj_preview_known`; else `None`.
+pub fn preview_for(entry: &GenEntry, show_preview: bool) -> Option<runtime::sd::args::Preview> {
+    if !show_preview || entry.kind == GenKind::Video {
+        return None;
+    }
+    let method = if entry.parts.iter().any(|p| p.role == GenRole::Tae) {
+        runtime::sd::args::PreviewMethod::Tae
+    } else if entry.version.is_some_and(proj_preview_known) {
+        runtime::sd::args::PreviewMethod::Proj
+    } else {
+        return None;
+    };
+    Some(runtime::sd::args::Preview { method, every: 2 })
 }
 
 /// Memory saving's two halves for a run of `recipe` at `width` × `height` (`video`: a clip),
@@ -371,6 +429,10 @@ pub trait LocalProvider: MediaProvider {
 
     /// The build of the engine found on this computer, if one is.
     fn engine_build(&self) -> Option<u32>;
+    /// Returns the discovered Studio engine when backed by a local `LocalMediaProvider`.
+    fn sd_engine(&self) -> Option<Engine> {
+        None
+    }
 }
 
 /// The Studio engine's processes running now (runs and device listings), and whether its
@@ -1073,6 +1135,7 @@ impl LocalMediaProvider {
             tiling_allowed: recipe.is_none_or(|r| r.feature("vae_tiling")),
             processor_only: opts.processor_only,
             threads: opts.threads.filter(|_| opts.processor_only),
+            preview: preview_for(entry, opts.show_preview),
             out_dir: out_dir.to_path_buf(),
             out_stem: run_id.to_owned(),
             format,
@@ -1367,6 +1430,10 @@ impl MediaProvider for LocalMediaProvider {
 
 #[async_trait]
 impl LocalProvider for LocalMediaProvider {
+    fn sd_engine(&self) -> Option<Engine> {
+        self.engine()
+    }
+
     async fn start_local(
         &self,
         req: &MediaRequest,
@@ -3139,6 +3206,7 @@ pub(crate) mod tests {
             memory: MemoryChoice::Automatic,
             threads: None,
             device_description: None,
+            show_preview: false,
         };
         let job = provider
             .job_for(

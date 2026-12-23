@@ -4,12 +4,12 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 
 ## 1. Top-Level Application Shell
 
-- **Entry point:** `src/main.tsx` → `src/App.tsx` (wrapped in `src/components/ErrorBoundary.tsx`).
+- **Entry points:** `src/main.tsx` → `src/App.tsx` (main window, wrapped in `src/components/ErrorBoundary.tsx`), plus `src/quickask/main.tsx` → `src/quickask/QuickAsk.tsx` (`quickask.html` floating Quick Ask window).
 - **Global styling & motion:** `src/styles.css` (Light & Dark CSS tokens, `--ease-out`, `--ease-spring`, `.enter`, `.tab-enter`, `.workbench-enter`, `.menu-up-in`, `.skeleton`, `[data-slide-over]`, Radix popover/select/tooltip animations, reduced-motion overrides).
 - **Primary Sections** (switched in `src/components/Sidebar.tsx`):
-  1. **Chat:** `src/components/Welcome.tsx` (no active chat) or `src/components/ChatView.tsx` + `src/components/chat/ChatParts.tsx` + `src/components/Composer.tsx` + `src/components/composer/attachments.ts` + `src/components/MessageItem.tsx` + `src/components/Workbench.tsx`.
-  2. **Studio:** `src/components/studio/StudioView.tsx` (`StudioComposer`, `StudioGallery`, `StudioViewer`, `GetModels`, `ModelDetail`, `ModelSheet`).
-  3. **Voice:** `src/components/voice/VoiceView.tsx` (`VoiceComposer`, `VoiceGallery`, `VoicePicker`, `VoiceGetModels`).
+  1. **Chat:** `src/components/Welcome.tsx` / `src/components/EmptyState.tsx` / `src/components/Starters.tsx` (no active chat) or `src/components/ChatView.tsx` + `src/components/chat/ChatParts.tsx` + `src/components/Composer.tsx` + `src/components/composer/attachments.ts` + `src/components/MessageItem.tsx` + `src/components/CompareAnswers.tsx` + `src/components/MediaRunCard.tsx` + `src/components/Workbench.tsx`.
+  2. **Studio:** `src/components/studio/StudioView.tsx` (`StudioComposer`, `MaskPainter`, `StudioGallery`, `StudioViewer`, `GetModels`, `ModelDetail`, `ModelSheet`).
+  3. **Voice:** `src/components/voice/VoiceView.tsx` (`VoiceComposer`, `VoiceGallery`, `VoicePicker`, `VoiceGetModels`, `ReadDocument`, `Transcribe`, `VoiceFolderWarning`, `QuitWithTranscript`).
 
 ## 2. Primary Dialogs & Slide-Overs
 
@@ -17,10 +17,10 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 | --- | --- | --- |
 | **Model Picker (Chat Header)** | `src/components/ModelPicker.tsx` | Fast inline model filter (when `>= 4` options), active checkmark, empty-state Browse CTA, zero-match Hugging Face search handoff (`app:open-models` `{ tab: "browse", query }`). |
 | **Models Dialog** | `src/components/ModelsDialog.tsx` | 4-tab segmented pill modal: `Installed` (`models/Installed.tsx`), `Browse` (`models/Browse.tsx` + `RecommendedCard.tsx` + `RepoDetail.tsx`), `Compare` (`models/Compare.tsx`), `Downloads` (`models/Downloads.tsx`) with live active-downloads badge. |
-| **Settings Dialog** | `src/components/SettingsDialog.tsx` | 21-section searchable dialog covering General, Models, Endpoints, Permissions, Tools, MCP, Skills, Studio, Voice, Connect, Library, Saved Prompts, Browser, Computer, Search, Reverse, Share, Backup, Audit Log, Network Contacts, and Updates. |
+| **Settings Dialog** | `src/components/SettingsDialog.tsx` | Searchable Settings dialog covering General, Models, Endpoints, Permissions, Tools, MCP (with OAuth sign-in), Skills, Studio, Voice (with *Read aloud on*), My computers (with CN4 memory switches & *Clear shared cache*), Quick Ask (`QuickAskSettings.tsx`), Scheduled tasks (`ScheduleSettings.tsx`), Storage (`DiskSettings.tsx`), Library, Saved Prompts, Browser, Computer, Search, Reverse, Share, Backup, Audit Log, Network Contacts, and Updates. |
 | **Model Load Settings** | `src/components/ModelSettings.tsx` | Context length, GPU offload preview, fine placement controls, thinking limit, sampling ("How it answers"). |
 | **Tools Panel & Approvals** | `src/components/ToolsPanel.tsx`, `src/components/ApprovalCard.tsx`, `src/components/AllowAllButton.tsx` | Per-chat tool toggles, approved folders, working folder, Allow-all mode, and live approval cards. |
-| **Projects & Library** | `src/components/ProjectDialog.tsx`, `src/components/settings/LibrarySettings.tsx` | Project management and Ask My Folder indexing/status. |
+| **Schedules, Projects & Library** | `src/components/RepeatDialog.tsx`, `src/components/ProjectDialog.tsx`, `src/components/settings/LibrarySettings.tsx` | Recurring task scheduling, project management, and Ask My Folder indexing/status. |
 | **Shortcuts & Diagnostics** | `src/components/ShortcutsDialog.tsx`, `src/components/AppNotices.tsx` | Keyboard shortcuts reference, crash recovery & startup notices. |
 
 ## 3. Shared UI Primitives (`src/components/ui/`)
@@ -38,10 +38,10 @@ Pure, accessible Radix UI + Tailwind primitives (must not import domain stores o
 | `src/store/drafts.ts` | Per-chat unsent composer text, attached images/documents/audio/MCP items, and draft hold/release across chat switches. |
 | `src/store/downloads.ts` | Live model/pack/Studio/Voice download groups, progress, pause/resume/cancel, and active-download counts. |
 | `src/store/modelChange.ts` | Queued model reload/switch/unload states when a turn is busy. |
-| `src/store/compare.ts` | Side-by-side model comparison runs and metrics. |
+| `src/store/compare.ts`, `compareAnswers.ts` | Side-by-side model comparison runs/metrics and inline chat Compare answers state. |
 | `src/store/header.ts` | Transient chat header popovers and Tools panel open requests. |
 | `src/store/projects.ts` | Project list, active project filter, and project folder metadata. |
 | `src/store/terminalConfinement.ts` | Terminal Seatbelt/confinement status and user override flag. |
 | `src/store/studio.ts`, `studioLocal.ts`, `studioResults.ts`, `studioRun.ts` | Studio composer state, local model catalog/setup, gallery results, and active generation jobs. |
-| `src/store/voice.ts`, `dictate.ts`, `readAloud.ts`, `talk.ts` | Voice studio state, microphone dictation/live transcript, chat Read Aloud queue, and Talk mode state machine. |
-| `src/store/connect.ts` | My computers pairing code, discovered LAN peers, paired computers, and sharing status. |
+| `src/store/voice.ts`, `books.ts`, `transcribe.ts`, `dictate.ts`, `readAloud.ts`, `talk.ts` | Voice studio state, long-text audiobooks, long-recording transcription, microphone dictation/live transcript, chat Read Aloud queue, and Talk mode state machine. |
+| `src/store/connect.ts` | My computers pairing code, discovered LAN peers, paired computers, CN4 memory switches/cache cleanup, and sharing status. |

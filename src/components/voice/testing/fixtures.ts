@@ -9,6 +9,7 @@
 // Task W5 adds what a Hugging Face search finds (`RESULTS`: one of each verdict), a repository's
 // page (`repoDetail`) and what reading a person's model files finds (`inspection`).
 import type { DownloadGroup } from "../../../lib/types";
+import { kokoroVoiceName } from "../../../lib/voiceNames";
 import type { Licence } from "../../studio/types";
 import type {
   Consent,
@@ -58,6 +59,7 @@ export const SUGGESTED: SuggestedVoiceModel[] = [
     familyName: "Kokoro",
     repo: "ggml-org/Kokoro-82M-GGUF",
     clones: false,
+    talk: false,
     voicesNote: "54 voices",
     languagesNote: "English",
     why: "Reading aloud: 54 voices, fast on any computer",
@@ -72,6 +74,7 @@ export const SUGGESTED: SuggestedVoiceModel[] = [
     familyName: "Soprano",
     repo: "ggml-org/Soprano-1.1-80M-GGUF",
     clones: false,
+    talk: false,
     voicesNote: "One voice",
     languagesNote: "English",
     why: "The smallest and fastest, one voice",
@@ -86,6 +89,7 @@ export const SUGGESTED: SuggestedVoiceModel[] = [
     familyName: "Qwen3-TTS",
     repo: "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
     clones: true,
+    talk: false,
     voicesNote: "Clones your own voices",
     languagesNote: "10 languages",
     why: "Cloning your own voices, 10 languages",
@@ -100,6 +104,7 @@ export const SUGGESTED: SuggestedVoiceModel[] = [
     familyName: "Chatterbox",
     repo: "ggml-org/chatterbox-turbo-GGUF",
     clones: true,
+    talk: false,
     voicesNote: "Clones your own voices",
     languagesNote: "English",
     why: "Cloning in English, lighter than Qwen3-TTS",
@@ -203,6 +208,8 @@ export const PREFS: VoicePrefs = {
   runOn: "auto",
   folder: null,
   talkPause: "normal",
+  voiceNamesHintClosed: false,
+  readOn: null,
 };
 
 /** The voice engine at rest. */
@@ -459,3 +466,9 @@ export function inspection(patch: Partial<VoiceFilesInspection> = {}): VoiceFile
     ...patch,
   };
 }
+
+/** [0.7.0 C11.1] How a Kokoro voice id reads in the picker: its friendly name. */
+export const kokoroName = (id: string): string => kokoroVoiceName(id) ?? id;
+
+/** Kokoro's built-in voices as the picker and Settings list them. */
+export const KOKORO_VOICE_NAMES: string[] = (KOKORO.voices ?? []).map(kokoroName);

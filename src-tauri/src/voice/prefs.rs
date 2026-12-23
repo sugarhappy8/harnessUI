@@ -103,6 +103,11 @@ pub struct VoicePrefs {
     pub folder: Option<String>,
     /// *How long a pause ends my turn* in Talk. Normal for settings saved before it existed.
     pub talk_pause: TalkPause,
+    /// Dismissed the "Name:" multi-speaker tip in Voice composer (0.7.0 C11).
+    pub voice_names_hint_closed: bool,
+    /// *Read aloud on* (0.7.0 CN3): a paired computer's id (64 hex) whose voice models read
+    /// replies aloud; `None` for this computer.
+    pub read_on: Option<String>,
 }
 
 impl Default for VoicePrefs {
@@ -117,6 +122,8 @@ impl Default for VoicePrefs {
             run_on: RunOn::Auto,
             folder: None,
             talk_pause: TalkPause::Normal,
+            voice_names_hint_closed: false,
+            read_on: None,
         }
     }
 }
@@ -134,6 +141,11 @@ impl std::fmt::Debug for VoicePrefs {
             .field("run_on", &self.run_on)
             .field("folder", &self.folder.as_ref().map(|_| "<a folder>"))
             .field("talk_pause", &self.talk_pause)
+            .field("names_hint_closed", &self.voice_names_hint_closed)
+            .field(
+                "read_on",
+                &self.read_on.as_ref().map(|_| "<a paired computer>"),
+            )
             .finish()
     }
 }
@@ -162,6 +174,11 @@ pub struct VoicePrefsPatch {
     pub folder: Option<Option<String>>,
     /// See [`VoicePrefs::talk_pause`].
     pub talk_pause: Option<TalkPause>,
+    /// See [`VoicePrefs::voice_names_hint_closed`].
+    pub voice_names_hint_closed: Option<bool>,
+    /// See [`VoicePrefs::read_on`]; `Some(None)` goes back to this computer.
+    #[serde(default, with = "store::double_option")]
+    pub read_on: Option<Option<String>>,
 }
 
 impl VoicePrefsPatch {
@@ -176,6 +193,8 @@ impl VoicePrefsPatch {
             self.run_on.is_some(),
             self.folder.is_some(),
             self.talk_pause.is_some(),
+            self.voice_names_hint_closed.is_some(),
+            self.read_on.is_some(),
         ];
         FIELDS
             .into_iter()
@@ -196,6 +215,9 @@ impl VoicePrefs {
         if !KEEP_LOADED_RANGE.contains(&self.keep_loaded_minutes) {
             return Err(errors::KEEP_LOADED_OUT_OF_RANGE.into());
         }
+        if !self.read_on.as_deref().is_none_or(valid_computer_id) {
+            return Err(errors::READ_ON_UNKNOWN.into());
+        }
         Ok(())
     }
 
@@ -211,6 +233,8 @@ impl VoicePrefs {
             run_on,
             folder,
             talk_pause,
+            voice_names_hint_closed,
+            read_on,
         } = patch;
         let keep_loaded_minutes = match keep_loaded_minutes {
             Some(minutes) => {
@@ -228,10 +252,18 @@ impl VoicePrefs {
             run_on: run_on.unwrap_or(self.run_on),
             folder: folder.unwrap_or_else(|| self.folder.clone()),
             talk_pause: talk_pause.unwrap_or(self.talk_pause),
+            voice_names_hint_closed: voice_names_hint_closed
+                .unwrap_or(self.voice_names_hint_closed),
+            read_on: read_on.unwrap_or_else(|| self.read_on.clone()),
         };
         next.validate()?;
         Ok(next)
     }
+}
+
+/// Whether `id` is a paired computer's id as saved: 64 lowercase hex characters.
+fn valid_computer_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `minutes` as a whole number within [`KEEP_LOADED_RANGE`], or `None` when it is not one.
@@ -242,7 +274,7 @@ fn whole_minutes(minutes: f64) -> Option<u32> {
 }
 
 /// The name of each preference as it is saved (`prefsVersion` aside), in [`VoicePrefs`]'s order.
-pub(crate) const FIELDS: [&str; 8] = [
+pub(crate) const FIELDS: [&str; 10] = [
     "defaultModelId",
     "defaultVoice",
     "readAloud",
@@ -251,6 +283,8 @@ pub(crate) const FIELDS: [&str; 8] = [
     "runOn",
     "folder",
     "talkPause",
+    "voiceNamesHintClosed",
+    "readOn",
 ];
 
 /// The saved preferences, read one by one (Task RW3): one that is missing, cannot be read (a
@@ -333,6 +367,18 @@ fn read_fields(saved: &serde_json::Map<String, serde_json::Value>) -> VoicePrefs
         run_on: field(saved, "runOn", |_: &RunOn| true, d.run_on),
         folder: field(saved, "folder", |_: &Option<String>| true, d.folder),
         talk_pause: field(saved, "talkPause", |_: &TalkPause| true, d.talk_pause),
+        voice_names_hint_closed: field(
+            saved,
+            "voiceNamesHintClosed",
+            |_: &bool| true,
+            d.voice_names_hint_closed,
+        ),
+        read_on: field(
+            saved,
+            "readOn",
+            |v: &Option<String>| v.as_deref().is_none_or(valid_computer_id),
+            d.read_on,
+        ),
     }
 }
 
@@ -544,7 +590,8 @@ mod tests {
             json!({
                 "prefsVersion": 1, "defaultModelId": null, "defaultVoice": {"kind": "default"},
                 "readAloud": false, "readSpeed": 1.0, "keepLoadedMinutes": 5, "runOn": "auto",
-                "talkPause": "normal", "folder": null
+                "talkPause": "normal", "folder": null, "voiceNamesHintClosed": false,
+                "readOn": null
             })
         );
         let p = VoicePrefs {
@@ -683,8 +730,30 @@ mod tests {
                 run_on: RunOn::Processor,
                 talk_pause: TalkPause::Long,
                 folder: Some("/voices".into()),
+                voice_names_hint_closed: false,
+                read_on: None,
             }
         );
+    }
+
+    #[test]
+    fn read_aloud_on_takes_a_paired_computer_id_or_this_computer() {
+        let id = "ab".repeat(32);
+        let q = VoicePrefs::default()
+            .apply(patch(json!({ "readOn": id })))
+            .unwrap();
+        assert_eq!(q.read_on.as_deref(), Some(id.as_str()));
+        let back = q.apply(patch(json!({ "readOn": null }))).unwrap();
+        assert_eq!(back.read_on, None);
+        assert_eq!(
+            VoicePrefs::default().apply(patch(json!({ "readOn": "../other" }))),
+            Err(errors::READ_ON_UNKNOWN.into())
+        );
+        let shown = format!("{q:?}");
+        assert!(!shown.contains(&id), "{shown}");
+        let mut saved = serde_json::Map::new();
+        saved.insert("readOn".into(), json!("not-an-id"));
+        assert_eq!(read_fields(&saved).read_on, None);
     }
 
     #[test]

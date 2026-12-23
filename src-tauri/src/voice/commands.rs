@@ -11,9 +11,14 @@ use std::sync::Arc;
 
 use tauri::{Manager, State};
 
+use super::books::Books;
 use super::clips::Clips;
-use super::dto::{VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipsPage, VoiceEngineStatus};
+use super::dto::{
+    VoiceBook, VoiceBookUpdatePatch, VoiceChoice, VoiceClip, VoiceClipDeleted, VoiceClipsPage,
+    VoiceEngineStatus,
+};
 use super::engine::VoiceEngine;
+use super::owner::VoiceFolderOwner;
 use super::prefs::{self, VoicePrefs, VoicePrefsPatch};
 use super::speak::Reading;
 use crate::commands::only_main_window;
@@ -125,6 +130,17 @@ pub async fn voice_clips(
     clips.page(before.as_deref()).await
 }
 
+/// One clip by id (0.7.0 C6: used by chat MediaRunCard after restart).
+#[tauri::command]
+pub async fn voice_clip(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    id: String,
+) -> AppResult<Option<VoiceClip>> {
+    only_main_window(window.label())?;
+    clips.get(&id).await
+}
+
 /// Deletes clip `id` and the file the app made for it, and says what became of that file.
 #[tauri::command]
 pub async fn voice_clip_delete(
@@ -168,9 +184,12 @@ pub async fn voice_clip_save_as(
 /// Speaks `text` and answers the WAV file; nothing is kept. `None` for the model or the voice
 /// means the one in Voice's settings. `request_id` names the request for
 /// [`voice_speak_cancel`].
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn voice_speak(
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
     reading: State<'_, Arc<Reading>>,
     request_id: String,
     text: String,
@@ -178,6 +197,16 @@ pub async fn voice_speak(
     voice: Option<VoiceChoice>,
 ) -> AppResult<tauri::ipc::Response> {
     only_main_window(window.label())?;
+    // 0.7.0 CN3: *Read aloud on* a paired computer reads with that computer's own voice
+    // model and voice (this computer's model ids mean nothing there).
+    if model_id.is_none()
+        && voice.is_none()
+        && let Some(computer) = prefs::load(&state.store).await.read_on
+        && let Some(connect) = app.try_state::<Arc<crate::connect::ConnectState>>()
+    {
+        let bytes = connect.speak_on(&computer, &text, None, None).await?;
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
     let bytes = reading
         .speak(&request_id, &text, model_id.as_deref(), voice.as_ref())
         .await?;
@@ -195,6 +224,146 @@ pub async fn voice_speak_cancel(
     only_main_window(window.label())?;
     reading.cancel(request_id.as_deref());
     Ok(())
+}
+
+/// [0.7.0 D8.3a] Returns ownership state (`ours`, `other`, or `unclaimed`) of the Voice folder.
+#[tauri::command]
+pub async fn voice_folder_owner(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<VoiceFolderOwner> {
+    only_main_window(window.label())?;
+    let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
+    Ok(super::owner::claim_or_check(&state.store, &folder).await)
+}
+
+/// [0.7.0 D8.3a] Intentionally takes over the current Voice folder for this install.
+#[tauri::command]
+pub async fn voice_use_folder_here(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
+    super::owner::take_over(&state.store, &folder).await?;
+    Ok(())
+}
+
+/// [0.7.0 C11] Returns the labeled WAV bytes of completed piece `index` while clip `id` is still
+/// being made (play while making).
+#[tauri::command]
+pub async fn voice_clip_piece_bytes(
+    window: tauri::WebviewWindow,
+    clips: State<'_, Arc<Clips>>,
+    id: String,
+    index: u32,
+) -> AppResult<tauri::ipc::Response> {
+    only_main_window(window.label())?;
+    Ok(tauri::ipc::Response::new(clips.piece_bytes(&id, index)?))
+}
+
+/// [0.7.0 C21] Opens an EPUB, PDF, TXT, or Markdown document into a new draft audiobook.
+#[tauri::command]
+pub async fn voice_book_open(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+    path: String,
+) -> AppResult<VoiceBook> {
+    only_main_window(window.label())?;
+    let forbidden: Vec<std::path::PathBuf> =
+        crate::permissions::forbidden_for_tools(window.app_handle())
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+    books.open(std::path::Path::new(&path), &forbidden).await
+}
+
+/// [0.7.0 C21] Lists all saved audiobook projects.
+#[tauri::command]
+pub async fn voice_books(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+) -> AppResult<Vec<VoiceBook>> {
+    only_main_window(window.label())?;
+    books.list().await
+}
+
+/// [0.7.0 C21] Updates a book's editable title, model, voice, chapters, or pronunciation rules.
+#[tauri::command]
+pub async fn voice_book_update(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+    id: String,
+    patch: VoiceBookUpdatePatch,
+) -> AppResult<VoiceBook> {
+    only_main_window(window.label())?;
+    books.update(&id, patch).await
+}
+
+/// [0.7.0 C21] Starts reading book `id` aloud into chapter WAVs in the background.
+#[tauri::command]
+pub async fn voice_book_start(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+    id: String,
+) -> AppResult<VoiceBook> {
+    only_main_window(window.label())?;
+    books.start(&id).await
+}
+
+/// [0.7.0 C21] Pauses book `id`, keeping completed parts on disk for resume.
+#[tauri::command]
+pub async fn voice_book_pause(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+    id: String,
+) -> AppResult<VoiceBook> {
+    only_main_window(window.label())?;
+    books.pause(&id).await
+}
+
+/// [0.7.0 C21] Resumes a paused or failed book `id` from its next unfinished part.
+#[tauri::command]
+pub async fn voice_book_resume(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+    id: String,
+) -> AppResult<VoiceBook> {
+    only_main_window(window.label())?;
+    books.start(&id).await
+}
+
+/// [0.7.0 C21] Deletes book `id` and all of its generated chapter/part audio files.
+#[tauri::command]
+pub async fn voice_book_delete(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+    id: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    books.delete(&id).await
+}
+
+/// [0.7.0 C21] Exports finished chapters of book `id` into `folder` as `NN - <title>.wav`.
+#[tauri::command]
+pub async fn voice_book_export(
+    window: tauri::WebviewWindow,
+    books: State<'_, Arc<Books>>,
+    id: String,
+    folder: String,
+) -> AppResult<u32> {
+    only_main_window(window.label())?;
+    let forbidden: Vec<std::path::PathBuf> =
+        crate::permissions::forbidden_for_tools(window.app_handle())
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+    let count = books
+        .export(&id, std::path::Path::new(&folder), &forbidden)
+        .await?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 #[cfg(test)]
@@ -225,11 +394,23 @@ pub(crate) mod tests {
         "voice_clip_start",
         "voice_clip_cancel",
         "voice_clips",
+        "voice_clip",
         "voice_clip_delete",
         "voice_clip_bytes",
+        "voice_clip_piece_bytes",
         "voice_clip_save_as",
         "voice_speak",
         "voice_speak_cancel",
+        "voice_folder_owner",
+        "voice_use_folder_here",
+        "voice_book_open",
+        "voice_books",
+        "voice_book_update",
+        "voice_book_start",
+        "voice_book_pause",
+        "voice_book_resume",
+        "voice_book_delete",
+        "voice_book_export",
         "voice_models",
         "voice_download_suggested",
         "voice_model_prepare",

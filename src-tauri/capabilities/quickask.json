@@ -1,0 +1,14 @@
+{
+  "identifier": "quickask",
+  "description": "Quick ask floating box: only its own five commands and event listeners",
+  "windows": ["quickask"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-quickask-peek",
+    "allow-quickask-ask",
+    "allow-quickask-stop",
+    "allow-quickask-continue",
+    "allow-quickask-hide"
+  ]
+}

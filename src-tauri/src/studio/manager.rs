@@ -310,6 +310,8 @@ enum Step {
     },
     /// Make the run on this computer: the graphics card, then one engine job.
     Local(Box<lane::LocalStep>),
+    /// Upscale an existing gallery picture on this computer with an ESRGAN upscaler (0.7.0 C9.4b).
+    Upscale(Box<lane::UpscaleStep>),
 }
 
 impl Job {
@@ -317,7 +319,7 @@ impl Job {
     fn local_model(&self) -> Option<&str> {
         match &self.step {
             Step::Local(step) => Some(step.model()),
-            Step::Send(_) | Step::Follow { .. } => None,
+            Step::Upscale(_) | Step::Send(_) | Step::Follow { .. } => None,
         }
     }
 
@@ -326,14 +328,14 @@ impl Job {
     fn local_loras(&self) -> Vec<String> {
         match &self.step {
             Step::Local(step) => step.loras(),
-            Step::Send(_) | Step::Follow { .. } => Vec::new(),
+            Step::Upscale(_) | Step::Send(_) | Step::Follow { .. } => Vec::new(),
         }
     }
 
     /// When its request was sent (or its follow-up started), for its audit row's duration.
     fn started(&self) -> Option<i64> {
         match &self.step {
-            Step::Send(_) | Step::Local(_) => None,
+            Step::Send(_) | Step::Local(_) | Step::Upscale(_) => None,
             Step::Follow { started, .. } => *started,
         }
     }
@@ -343,7 +345,7 @@ impl Job {
     /// [`Self::job_charge`] says.
     fn charge_if_stopped_waiting(&self) -> Option<bool> {
         match self.step {
-            Step::Send(_) | Step::Local(_) => Some(false),
+            Step::Send(_) | Step::Local(_) | Step::Upscale(_) => Some(false),
             Step::Follow { .. } => self.job_charge(),
         }
     }
@@ -1606,6 +1608,7 @@ impl Inner {
                 remote_id, started, ..
             } => self.follow(&task, remote_id, *started).await,
             Step::Local(step) => self.run_local(&task, step).await,
+            Step::Upscale(step) => self.run_upscale_step(&task, step).await,
         }
         remove_scratch(&task.gallery, &job.run_id).await;
     }
@@ -2147,6 +2150,7 @@ pub fn job_options(
         threads: processor_only
             .then(|| processor_threads(logical_cores, cfg!(target_arch = "x86_64"))),
         device_description: device.filter(|_| !processor_only).map(str::to_owned),
+        show_preview: false,
     }
 }
 

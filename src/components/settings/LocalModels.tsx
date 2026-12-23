@@ -15,6 +15,7 @@ import type {
 import {
   backendShortWords,
   backendWords,
+  CHAT_MEMORY_WORDS,
   deviceLabel,
   ENGINE_SPEED,
   gpuHelp,
@@ -27,11 +28,15 @@ import {
   tokensWithWords,
   upgradeNoteWords,
 } from "../../lib/words";
+import { formatBytes } from "../../lib/format";
 import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { BackendDownloads } from "../BackendDownloads";
 import { Field, type Option } from "../ModelSettings";
+import { ConfirmDialog } from "../studio/ConfirmDialog";
+import { SECONDARY_BUTTON } from "../studio/styles";
 import { SelectField } from "../ui/SelectField";
+import { SwitchField } from "../ui/SwitchField";
 
 /** Fixed sizes offered for "How much it can remember" (besides Automatic). */
 const SIZES = [2048, 4096, 8192, 16_384, 32_768, 65_536];
@@ -69,6 +74,10 @@ export function LocalModels() {
   const [measuring, setMeasuring] = useState(false);
   const [progress, setProgress] = useState<EngineSpeedProgress | null>(null);
   const [report, setReport] = useState<EngineSpeedReport | null>(null);
+  // [0.7.0 D3.5] Saved long-chat working memory on disk.
+  const [chatMem, setChatMem] = useState<ipc.ChatMemoryStatus | null>(null);
+  const [chatMemBusy, setChatMemBusy] = useState(false);
+  const [confirmClearMem, setConfirmClearMem] = useState(false);
   const loadedModelPath = useApp((s) => s.runtime?.modelPath ?? null);
 
   const load = useCallback(async (reprobe: boolean) => {
@@ -93,6 +102,16 @@ export function LocalModels() {
         }
       })
       .catch((err) => alive && setError(toErrorInfo(err)));
+    try {
+      if (typeof ipc.chatMemoryStatus === "function") {
+        void ipc
+          .chatMemoryStatus()
+          .then((cm) => alive && setChatMem(cm))
+          .catch(() => undefined);
+      }
+    } catch {
+      // Optional in tests with strict partial ipc mocks.
+    }
     return () => {
       alive = false;
     };
@@ -422,6 +441,56 @@ export function LocalModels() {
               onChange={(v) => void save({ unloadAfterMinutes: Number(v) })}
               help={<p>{IDLE_UNLOAD_WORDS.help}</p>}
             />
+            {chatMem && (
+              <div className="space-y-2 rounded-lg border border-border bg-bg-subtle/50 p-3">
+                <SwitchField
+                  checked={chatMem.enabled}
+                  disabled={chatMemBusy}
+                  label={CHAT_MEMORY_WORDS.label}
+                  description={CHAT_MEMORY_WORDS.help}
+                  onChange={(on) => {
+                    setChatMemBusy(true);
+                    setError(null);
+                    ipc
+                      .setChatMemoryEnabled(on)
+                      .then((next) => setChatMem(next))
+                      .catch((err) => setError(toErrorInfo(err)))
+                      .finally(() => setChatMemBusy(false));
+                  }}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+                  <span>{CHAT_MEMORY_WORDS.used(formatBytes(chatMem.usedBytes))}</span>
+                  {chatMem.usedBytes > 0 && (
+                    <button
+                      type="button"
+                      disabled={chatMemBusy}
+                      onClick={() => setConfirmClearMem(true)}
+                      className={SECONDARY_BUTTON}
+                    >
+                      {CHAT_MEMORY_WORDS.removeButton}
+                    </button>
+                  )}
+                </div>
+                <ConfirmDialog
+                  open={confirmClearMem}
+                  onOpenChange={setConfirmClearMem}
+                  title={CHAT_MEMORY_WORDS.confirmTitle}
+                  body={CHAT_MEMORY_WORDS.confirmBody}
+                  cancelLabel={CHAT_MEMORY_WORDS.cancel}
+                  actionLabel={CHAT_MEMORY_WORDS.confirmAction}
+                  destructive
+                  onConfirm={() => {
+                    setChatMemBusy(true);
+                    setError(null);
+                    ipc
+                      .clearChatMemory()
+                      .then((next) => setChatMem(next))
+                      .catch((err) => setError(toErrorInfo(err)))
+                      .finally(() => setChatMemBusy(false));
+                  }}
+                />
+              </div>
+            )}
             <details className="rounded-md border border-border px-3 py-2">
               <summary className="cursor-pointer text-sm font-medium">More options</summary>
               <div className="mt-3 space-y-4">

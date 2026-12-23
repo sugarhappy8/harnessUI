@@ -381,6 +381,15 @@ pub async fn import_model(
     let progress: ProgressSink = Arc::new(move |p| {
         let _ = to.emit_to(crate::MAIN_WINDOW, IMPORT_PROGRESS_EVENT, p);
     });
+    if let Ok(file) = read_disk_file(path).await
+        && matches!(file.label(), FileLabel::Upscaler { .. })
+    {
+        let added = crate::studio::upscalers::import_upscaler_file(&deps, path, &progress).await?;
+        return Ok(ImportResultDto {
+            gen_model_id: Some(added.id),
+            download_group: None,
+        });
+    }
     let in_use = |id: &str| studio.local_uses_model(id);
     let prepared = prepare_import(&deps, path, mode, choice.as_ref(), &progress, &in_use).await?;
     let result = match prepared.added {

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "harnessUI",
-  "version": "0.6.8",
+  "version": "0.7.0",
   "identifier": "io.github.sugarhappy8.harnessui",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -54,6 +54,19 @@
         "visibleOnAllWorkspaces": true,
         "width": 460,
         "height": 52
+      },
+      {
+        "label": "quickask",
+        "create": false,
+        "url": "quickask.html",
+        "width": 560,
+        "height": 380,
+        "center": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false
       }
     ],
     "security": {
@@ -65,7 +78,8 @@
       "capabilities": [
         "main",
         "overlay",
-        "indicator"
+        "indicator",
+        "quickask"
       ]
     }
   },

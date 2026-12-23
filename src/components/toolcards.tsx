@@ -5,6 +5,7 @@ import { artifactCardExtra } from "./artifacts/ArtifactCardExtra";
 import { readSourceExtra, searchHitsExtra } from "./sources/SearchHits";
 import { terminalCardExtra } from "./TerminalCard";
 import { searchFallbackExtra } from "./sources/SearchFallback";
+import { mediaRunCardExtra } from "./MediaRunCard";
 
 /**
  * What a feature adds to the card of its own tools, by tool name: a button that opens the
@@ -32,6 +33,10 @@ export const TOOL_CARD_EXTRAS: Record<string, (call: ToolCallView) => ReactNode>
   // [0.6.5 C1.7b] Library passages found or expanded: chips link to the Sources tab.
   search_library: searchHitsExtra,
   read_passage: readSourceExtra,
+  // [0.7.0 C6] Chat-started local pictures, video clips, and voice clips.
+  make_picture: mediaRunCardExtra,
+  make_clip: mediaRunCardExtra,
+  make_voice_clip: mediaRunCardExtra,
   // [0.4.0 A6] A running command can be ended on its own, without ending the reply.
   run_command: terminalCardExtra,
 };

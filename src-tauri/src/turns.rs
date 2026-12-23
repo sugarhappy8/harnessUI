@@ -68,6 +68,9 @@ pub struct ChatTools {
     /// memory-only browser context. Default false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub browser_keep_signins: bool,
+    /// [0.7.0 C14/C15] Origin marker (`"schedule"` or `"quickAsk"`); omitted for normal chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
 }
 
 /// "Allow for this chat" grants, per chat. They live in memory only: they end when the
@@ -484,6 +487,8 @@ struct AppPolicy {
     ready: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// What the turn's other pieces need to know about its calls (see [`TurnShared`]).
     shared: Arc<TurnShared>,
+    /// [0.7.0 C14] True during a scheduled turn: ignores Full access / Allow all and grants.
+    scheduled: bool,
 }
 
 impl AppPolicy {
@@ -497,11 +502,17 @@ impl AppPolicy {
             chat_id,
             ready,
             shared: Arc::default(),
+            scheduled: false,
         }
     }
 
     fn sharing(mut self, shared: Arc<TurnShared>) -> Self {
         self.shared = shared;
+        self
+    }
+
+    fn scheduled(mut self, scheduled: bool) -> Self {
+        self.scheduled = scheduled;
         self
     }
 }
@@ -583,6 +594,7 @@ impl PolicyGate for AppPolicy {
             // same chat) is in the same mode.
             allow_all: mode == crate::approvals::ApprovalMode::AllowAll,
             full_access: mode == crate::approvals::ApprovalMode::FullAccess,
+            scheduled: self.scheduled,
         };
         let grants = self.grants.of_chat(self.chat_id);
         policy::evaluate(action, &turn, &grants)
@@ -617,6 +629,8 @@ struct AppTools {
     whole_computer: Arc<std::sync::OnceLock<Vec<String>>>,
     /// The home folder, for `whole_computer`.
     home: Option<std::path::PathBuf>,
+    /// [0.7.0 C14] True during a scheduled turn: Full access never widens folders.
+    scheduled: bool,
 }
 
 /// What a helper takes over from the turn that starts it (see `subagent.rs`).
@@ -631,6 +645,7 @@ struct HelperSetup {
     persist: tokio::sync::mpsc::UnboundedSender<Persist>,
     grants: Arc<Grants>,
     shared: Arc<TurnShared>,
+    scheduled: bool,
 }
 
 impl AppTools {
@@ -708,13 +723,15 @@ impl AppTools {
             whole_computer: self.whole_computer.clone(),
             home: self.home.clone(),
             killable: false,
+            scheduled: setup.scheduled,
         };
         let ready_host = self.host.clone();
         let policy = AppPolicy::for_chat(
             setup.grants.clone(),
             chat_id,
             Arc::new(move |tool: &str| ready_host.tool_ready(tool)),
-        );
+        )
+        .scheduled(setup.scheduled);
         let approver = AppApprover {
             app: setup.app.clone(),
             chat_id,
@@ -765,7 +782,7 @@ impl AppTools {
     fn chat_now(&self) -> ChatContext {
         let mut chat = self.chat.clone();
         chat.result_cap_tokens = self.result_cap.load(Ordering::Relaxed);
-        if crate::approvals::modes().full_access(chat.chat_id) {
+        if !self.scheduled && crate::approvals::modes().full_access(chat.chat_id) {
             let whole = self
                 .whole_computer
                 .get_or_init(|| crate::approvals::whole_computer(self.home.as_deref()));
@@ -1156,6 +1173,11 @@ fn decision_name(d: &CallDecision) -> (&'static str, store::AuditDecision, Optio
             store::AuditDecision::AllowedByMode,
             Some(crate::approvals::FULL_ACCESS_NOTE.to_string()),
         ),
+        CallDecision::AllowedBySchedule => (
+            "allowed by a scheduled task",
+            store::AuditDecision::AllowedWithoutPrompt,
+            Some(crate::approvals::SCHEDULE_NOTE.to_string()),
+        ),
         CallDecision::Denied { note } => ("denied", store::AuditDecision::Denied, note.clone()),
         CallDecision::Cancelled => ("cancelled", store::AuditDecision::Cancelled, None),
         CallDecision::Refused { reason } => (
@@ -1222,6 +1244,7 @@ pub(crate) fn audit_entry(
             CallDecision::AllowedByGrant
             | CallDecision::AllowedByMode
             | CallDecision::AllowedByFullAccess
+            | CallDecision::AllowedBySchedule
             | CallDecision::Refused { .. }
             | CallDecision::NotEvaluated => "policy".into(),
             CallDecision::Cancelled => "stop".into(),
@@ -1498,6 +1521,7 @@ async fn persist_loop(
     chat_id: store::ChatId,
     mut parent: store::MessageId,
     model_ref: String,
+    keep_leaf: bool,
     channel: Channel<TurnStreamEvent>,
     mut rx: tokio::sync::mpsc::UnboundedReceiver<Persist>,
 ) -> store::MessageId {
@@ -1506,19 +1530,21 @@ async fn persist_loop(
         match p {
             Persist::Message(msg, usage, thinking_ms) => {
                 let role = store_role(msg.role);
-                let inserted = state
-                    .store
-                    .insert_message(store::NewMessage {
-                        chat_id,
-                        parent_id: Some(parent),
-                        role,
-                        content: content_of(&msg),
-                        reasoning: msg.reasoning.clone(),
-                        status: store::MessageStatus::Complete,
-                        model_ref: (role == store::Role::Assistant).then(|| model_ref.clone()),
-                        search_text: search_text_of(&msg),
-                    })
-                    .await;
+                let new_msg = store::NewMessage {
+                    chat_id,
+                    parent_id: Some(parent),
+                    role,
+                    content: content_of(&msg),
+                    reasoning: msg.reasoning.clone(),
+                    status: store::MessageStatus::Complete,
+                    model_ref: (role == store::Role::Assistant).then(|| model_ref.clone()),
+                    search_text: search_text_of(&msg),
+                };
+                let inserted = if keep_leaf {
+                    state.store.insert_message_keeping_leaf(new_msg).await
+                } else {
+                    state.store.insert_message(new_msg).await
+                };
                 match inserted {
                     Ok(id) => {
                         parent = id;
@@ -1557,19 +1583,21 @@ async fn persist_loop(
                 status,
                 error,
             } => {
-                let inserted = state
-                    .store
-                    .insert_message(store::NewMessage {
-                        chat_id,
-                        parent_id: Some(parent),
-                        role: store::Role::Assistant,
-                        content: json!([{ "type": "text", "text": text }]),
-                        reasoning,
-                        status,
-                        model_ref: Some(model_ref.clone()),
-                        search_text: text.clone(),
-                    })
-                    .await;
+                let new_msg = store::NewMessage {
+                    chat_id,
+                    parent_id: Some(parent),
+                    role: store::Role::Assistant,
+                    content: json!([{ "type": "text", "text": text }]),
+                    reasoning,
+                    status,
+                    model_ref: Some(model_ref.clone()),
+                    search_text: text.clone(),
+                };
+                let inserted = if keep_leaf {
+                    state.store.insert_message_keeping_leaf(new_msg).await
+                } else {
+                    state.store.insert_message(new_msg).await
+                };
                 match inserted {
                     Ok(id) => {
                         parent = id;
@@ -1646,6 +1674,18 @@ pub(crate) fn working_folder_for(stored: Option<&str>, approved: &[String]) -> O
         .map(str::to_string)
 }
 
+/// Internal turn options set only by Rust callers (never `Deserialize`, so no webview can
+/// pass or forge them; 0.7.0 C10/C14/C15).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnOptions {
+    /// Disable all tools, tool selection, tool guide, and skills index for this turn.
+    pub tools_off: bool,
+    /// Store assistant messages without moving `chats.leaf_message_id` (C10 compare answers).
+    pub keep_leaf: bool,
+    /// Run under the C14 scheduled-task policy (auto-allow local read-only; Ask once-only otherwise).
+    pub scheduled: bool,
+}
+
 /// Everything the turn needs that the chat command already resolved.
 pub struct TurnRequest {
     pub chat: store::Chat,
@@ -1656,6 +1696,7 @@ pub struct TurnRequest {
     pub model_ref: String,
     pub caps: agent::turn::ModelCaps,
     pub template: agent::turn::RequestTemplate,
+    pub options: TurnOptions,
 }
 
 /// The tools a turn offers, as the loop sees them: the shown tools whose schema is usable,
@@ -1767,30 +1808,44 @@ pub(crate) async fn assemble(
     }
 
     // Tools enabled for this chat.
-    if turn {
+    let tools_off = req.options.tools_off;
+    let scheduled = req.options.scheduled;
+    if turn && !tools_off {
         crate::computer_cmd::prepare_turn(app, chat_id.0, &req.model_ref).await;
     }
-    let mut enabled =
-        crate::mcp_cmd::enabled_for_chat(&state, &req.chat, Some(req.caps.n_ctx)).await;
     // [0.0.5 full access] The tools that create, move and delete folders are offered only
-    // while the chat is in Full access (they refuse to run otherwise).
-    let full_access = crate::approvals::modes().full_access(chat_id.0);
-    if !full_access {
-        enabled.retain(|t| !crate::approvals::only_in_full_access(t));
-    }
-    // [0.0.4 tool selection] Of the tools that are on in the chat, the ones shown to the
-    // model this turn. The rest stay reachable through `find_tools` and `call_tool`.
-    // [0.0.7] With them, the tool list for the system message, made from every tool that is
-    // on, so it does not change with what a turn shows (`tool_select::roster::fitted`).
-    let (mut enabled, hidden, tool_guide) = if turn {
-        crate::tool_select::for_turn(&state, &req.chat, &history, enabled, req.caps.n_ctx).await
+    // while the chat is in Full access (they refuse to run otherwise). Scheduled turns
+    // always ignore Full access (0.7.0 C14).
+    let full_access = !scheduled && crate::approvals::modes().full_access(chat_id.0);
+    let (enabled, hidden, tool_guide) = if tools_off {
+        (Vec::new(), Vec::new(), None)
     } else {
-        crate::tool_select::preview_for_turn(&state, &req.chat, &history, enabled, req.caps.n_ctx)
+        let mut enabled =
+            crate::mcp_cmd::enabled_for_chat(&state, &req.chat, Some(req.caps.n_ctx)).await;
+        if !full_access {
+            enabled.retain(|t| !crate::approvals::only_in_full_access(t));
+        }
+        // [0.0.4 tool selection] Of the tools that are on in the chat, the ones shown to the
+        // model this turn. The rest stay reachable through `find_tools` and `call_tool`.
+        // [0.0.7] With them, the tool list for the system message, made from every tool that is
+        // on, so it does not change with what a turn shows (`tool_select::roster::fitted`).
+        let (mut enabled, hidden, guide) = if turn {
+            crate::tool_select::for_turn(&state, &req.chat, &history, enabled, req.caps.n_ctx).await
+        } else {
+            crate::tool_select::preview_for_turn(
+                &state,
+                &req.chat,
+                &history,
+                enabled,
+                req.caps.n_ctx,
+            )
             .await
+        };
+        // `run_subagent` goes last, so a helper's tool list (the same without it) is a prefix
+        // of the turn's and the model server can reuse more of its cached prompt (8.5).
+        enabled.sort_by_key(crate::subagent::is_tool);
+        (enabled, hidden, Some(guide))
     };
-    // `run_subagent` goes last, so a helper's tool list (the same without it) is a prefix
-    // of the turn's and the model server can reuse more of its cached prompt (8.5).
-    enabled.sort_by_key(crate::subagent::is_tool);
     let folders: Vec<String> = state
         .store
         .approved_folders_for_chat(chat_id)
@@ -1799,7 +1854,7 @@ pub(crate) async fn assemble(
         .map(|f| f.path)
         .collect();
     let skills_srv = state.skills.clone();
-    if turn {
+    if turn && !tools_off {
         // One turn runs at a time, so the skills server's per-turn settings are global.
         skills_srv.set_context_tokens(req.caps.n_ctx as usize);
         // [0.0.4 tool selection] On in the chat, whether or not this turn shows it.
@@ -1817,7 +1872,11 @@ pub(crate) async fn assemble(
         .await
         .ok()
         .flatten();
-    let mut input = agent::turn::TurnInput::new(history, req.caps, req.template.clone());
+    let mut caps = req.caps;
+    if tools_off {
+        caps.tools = false;
+    }
+    let mut input = agent::turn::TurnInput::new(history, caps, req.template.clone());
     // [0.5.0 A7] A model whose server already turned the tools of connected servers down
     // starts without them: no failing first request and no note. Read here, so the Context
     // tab shows the request the turn will send, and a helper's copy of the input agrees.
@@ -1839,12 +1898,15 @@ pub(crate) async fn assemble(
         .ok()
         .flatten();
     input.repeat_limit = crate::settings::same_call_limit(stored_limit.as_ref());
-    input.tool_guide = Some(tool_guide); // [0.0.7] used only when tools are on
+    input.tool_guide = tool_guide; // [0.0.7] used only when tools are on
     let chat_prefs: ChatTools =
         serde_json::from_value(req.chat.tool_prefs.clone()).unwrap_or_default();
     // [0.6.0 E4.2] Tell the browser server whether this chat uses the saved profile on
     // disk or its own memory-only browser context.
-    if turn && let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
+    if turn
+        && !tools_off
+        && let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>()
+    {
         browser
             .0
             .set_keep_signins(chat_id.0, chat_prefs.browser_keep_signins);
@@ -1867,47 +1929,53 @@ pub(crate) async fn assemble(
         .clone()
         .or(default_prompt)
         .unwrap_or_else(|| "You are a helpful assistant.".into());
-    input.preamble = Some(agent::prompt::Preamble {
-        // [0.0.5 full access] The chat's own folders, then the whole computer.
-        approved_folders: if full_access {
-            let mut chat = ChatContext {
-                approved_folders: folders.clone(),
-                ..ChatContext::default()
-            };
-            let home = app.path().home_dir().ok();
-            crate::approvals::widen(
-                &mut chat,
-                &crate::approvals::whole_computer(home.as_deref()),
-            );
-            chat.approved_folders
-        } else {
-            folders.clone()
-        },
-        full_access,
-        os: if cfg!(windows) {
-            "Windows".into()
-        } else {
-            "macOS".into()
-        },
-        path_separator: if cfg!(windows) {
-            "\\".into()
-        } else {
-            "/".into()
-        },
-    });
-    let enabled_skills = skills_srv.enabled();
-    if !enabled_skills.is_empty() {
-        let refs: Vec<&tools::Skill> = enabled_skills.iter().collect();
-        input.skills_index = Some(tools::skills::index_block(&refs));
-    }
-    input.loaded_skills = skills_srv
-        .loaded_in(chat_id.0)
-        .into_iter()
-        .map(|s| agent::prompt::LoadedSkill {
-            name: s.name.clone(),
-            text: s.body.clone(),
+    input.preamble = if tools_off {
+        None
+    } else {
+        Some(agent::prompt::Preamble {
+            // [0.0.5 full access] The chat's own folders, then the whole computer.
+            approved_folders: if full_access {
+                let mut chat = ChatContext {
+                    approved_folders: folders.clone(),
+                    ..ChatContext::default()
+                };
+                let home = app.path().home_dir().ok();
+                crate::approvals::widen(
+                    &mut chat,
+                    &crate::approvals::whole_computer(home.as_deref()),
+                );
+                chat.approved_folders
+            } else {
+                folders.clone()
+            },
+            full_access,
+            os: if cfg!(windows) {
+                "Windows".into()
+            } else {
+                "macOS".into()
+            },
+            path_separator: if cfg!(windows) {
+                "\\".into()
+            } else {
+                "/".into()
+            },
         })
-        .collect();
+    };
+    if !tools_off {
+        let enabled_skills = skills_srv.enabled();
+        if !enabled_skills.is_empty() {
+            let refs: Vec<&tools::Skill> = enabled_skills.iter().collect();
+            input.skills_index = Some(tools::skills::index_block(&refs));
+        }
+        input.loaded_skills = skills_srv
+            .loaded_in(chat_id.0)
+            .into_iter()
+            .map(|s| agent::prompt::LoadedSkill {
+                name: s.name.clone(),
+                text: s.body.clone(),
+            })
+            .collect();
+    }
     input.pinned = crate::pinned::for_turn(app, chat_id, turn).await?; // [0.0.4 pinned]
     input.summary = latest_summary(&state, chat_id, &path).await;
     if turn {
@@ -1943,6 +2011,9 @@ pub async fn run(
     // [0.0.7] Which turn a main window that steps aside for computer use was minimised for.
     let aside_turn = crate::computer_cmd::turn_started(chat_id.0);
     let local_endpoint = req.caps.local;
+    if local_endpoint {
+        crate::chat_memory::restore_if_ready(app, &state, chat_id.0).await;
+    }
     // Everything the turn sends, built where the Context tab builds it.
     let Assembled {
         input,
@@ -2001,6 +2072,9 @@ pub async fn run(
     let shared = Arc::new(TurnShared::default());
     let progress_channel = channel.clone();
     let subagents_on = enabled.iter().any(crate::subagent::is_tool);
+    let scheduled = req.options.scheduled;
+    let keep_leaf = req.options.keep_leaf;
+    let _scheduled_guard = scheduled.then(|| crate::approvals::begin_scheduled(chat_id.0));
     let mut tools = AppTools {
         host: host.clone(),
         enabled,
@@ -2021,6 +2095,7 @@ pub async fn run(
         whole_computer: Arc::default(),
         home: app.path().home_dir().ok(),
         killable: true,
+        scheduled,
     };
     let ready_host = host.clone();
     let policy = AppPolicy::for_chat(
@@ -2028,7 +2103,8 @@ pub async fn run(
         chat_id.0,
         Arc::new(move |tool: &str| ready_host.tool_ready(tool)),
     )
-    .sharing(shared.clone());
+    .sharing(shared.clone())
+    .scheduled(scheduled);
     let approver = AppApprover {
         app: app.clone(),
         chat_id: chat_id.0,
@@ -2059,6 +2135,7 @@ pub async fn run(
         chat_id,
         req.reply_to,
         req.model_ref.clone(),
+        keep_leaf,
         channel.clone(),
         prx,
     ));
@@ -2084,6 +2161,7 @@ pub async fn run(
             persist: sink.persist.clone(),
             grants: state.grants.clone(),
             shared: shared.clone(),
+            scheduled,
         });
     }
     let _ = channel.send(TurnStreamEvent::Started {
@@ -2214,6 +2292,14 @@ pub async fn run(
         status: status.to_string(),
         message,
     });
+    if local_endpoint && status == "complete" {
+        let prompt_tokens = outcome
+            .usage
+            .last_prompt_tokens
+            .map(u64::from)
+            .unwrap_or(outcome.usage.prompt_tokens);
+        crate::chat_memory::save_if_eligible(app, &state, chat_id.0, prompt_tokens, false).await;
+    }
     Ok(())
 }
 

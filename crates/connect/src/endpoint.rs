@@ -18,8 +18,8 @@ use thiserror::Error;
 use crate::discovery::BlindedLookup;
 use crate::identity::{DeviceId, DeviceKey};
 use crate::limits::{
-    ALPN_LINK, ALPN_PAIR_CODE, ALPN_PAIR_QR, CLOSE_CODE_FORBIDDEN, LinkTimes, MAX_BI_STREAMS,
-    UNKNOWN_PEER_REFUSALS_PER_SEC,
+    ALPN_LINK, ALPN_MEDIA, ALPN_PAIR_CODE, ALPN_PAIR_QR, ALPN_RPC, CLOSE_CODE_FORBIDDEN, LinkTimes,
+    MAX_BI_STREAMS, UNKNOWN_PEER_REFUSALS_PER_SEC,
 };
 use crate::relay::relay_urls_match;
 
@@ -61,7 +61,8 @@ impl Default for UnknownRefusalWindow {
 ///
 /// - Rejects any outgoing dial in `before_connect` that tries to route via a relay not matching
 ///   the user's configured `allowed_relay` (CN2.1).
-/// - Admits `ALPN_LINK` only for devices currently in `allowed_peers` (`canUseMine = true`).
+/// - Admits `ALPN_LINK`, `ALPN_MEDIA` and `ALPN_RPC` only for devices currently in
+///   `allowed_peers` (`canUseMine = true`); each door then checks its own per-device switch.
 /// - Admits `ALPN_PAIR_QR` and `ALPN_PAIR_CODE` only while a pairing window is open.
 /// - Tracks weak handles to active incoming link connections so removing a device or flipping
 ///   `canUseMine` off closes its live connection immediately with code `403`.
@@ -303,7 +304,7 @@ impl EndpointHooks for Gatekeeper {
             };
         }
 
-        if alpn == ALPN_LINK {
+        if alpn == ALPN_LINK || alpn == ALPN_MEDIA || alpn == ALPN_RPC {
             let allowed = self
                 .inner
                 .allowed_peers
@@ -388,6 +389,8 @@ pub async fn build_endpoint_with_relay(
             ALPN_LINK.to_vec(),
             ALPN_PAIR_QR.to_vec(),
             ALPN_PAIR_CODE.to_vec(),
+            ALPN_MEDIA.to_vec(),
+            ALPN_RPC.to_vec(),
         ],
         memory_lookup,
         blinded_lookup,
@@ -444,6 +447,8 @@ pub async fn build_endpoint_for_test_relay(
             ALPN_LINK.to_vec(),
             ALPN_PAIR_QR.to_vec(),
             ALPN_PAIR_CODE.to_vec(),
+            ALPN_MEDIA.to_vec(),
+            ALPN_RPC.to_vec(),
         ],
         memory_lookup,
         blinded_lookup,

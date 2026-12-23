@@ -218,6 +218,83 @@ pub async fn dictate_live_cancel(
     Ok(())
 }
 
+/// [0.7.0 C12] Streams an audio file on disk (up to 3 h / 2 GiB) through the local speech engine,
+/// emitting `dictate-file-progress` updates without writing anything to disk.
+#[tauri::command]
+pub async fn dictate_transcribe_file(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<DictateEngine>>,
+    cancels: State<'_, Cancels>,
+    request_id: String,
+    path: String,
+) -> AppResult<super::file::DictateFileResult> {
+    only_main_window(window.label())?;
+    if !transcribe::valid_request_id(&request_id) {
+        return Err(transcribe::bad_header("request id"));
+    }
+    let guard = cancels.register(&request_id);
+    let model = resolve_speech_model(&app, &state).await?;
+    let forbidden: Vec<std::path::PathBuf> = crate::permissions::forbidden_for_tools(&app)
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .collect();
+    super::file::transcribe_file(
+        &app,
+        &engine,
+        &model.files(),
+        &request_id,
+        std::path::Path::new(&path),
+        &forbidden,
+        guard.token.clone(),
+    )
+    .await
+}
+
+/// [0.7.0 C12] Saves a transcript as `.txt`, `.srt`, or `.vtt` through `.partial` + rename,
+/// refusing the app's own folders.
+#[tauri::command]
+pub async fn dictate_save_transcript(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    segments: Vec<super::subtitles::TimedText>,
+    format: super::subtitles::TranscriptFormat,
+    path: String,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    let forbidden: Vec<std::path::PathBuf> = crate::permissions::forbidden_for_tools(&app)
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .collect();
+    super::file::save_transcript(segments, format, path, forbidden).await
+}
+
+/// [0.7.0 C12] Marks whether the Transcribe view currently holds an unsaved transcript.
+#[tauri::command]
+pub async fn dictate_hold_quit(
+    window: tauri::WebviewWindow,
+    hold: State<'_, super::quit::QuitHold>,
+    held: bool,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    hold.set(held);
+    Ok(())
+}
+
+/// [0.7.0 C12] Releases the unsaved-transcript quit hold and exits the app cleanly.
+#[tauri::command]
+pub async fn dictate_quit_now(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    hold: State<'_, super::quit::QuitHold>,
+) -> AppResult<()> {
+    only_main_window(window.label())?;
+    hold.set(false);
+    app.exit(0);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     /// Every dictation command.
@@ -231,6 +308,10 @@ mod tests {
         "dictate_live_append",
         "dictate_live_commit",
         "dictate_live_cancel",
+        "dictate_transcribe_file",
+        "dictate_save_transcript",
+        "dictate_hold_quit",
+        "dictate_quit_now",
     ];
 
     /// The names of the `#[tauri::command]` functions in `source`'s product code.

@@ -9,8 +9,9 @@ import type { AppInfo } from "../lib/ipc";
 import type { FirstRunInfo, UpdateStatus } from "../lib/types";
 import { APP_NAME } from "../lib/app";
 import { failedTitles, useExportAll } from "../lib/chatExport";
-import { EXPORT_WORDS, SETTINGS_NAV_WORDS, TEXT_SIZE, updateLine } from "../lib/words";
+import { EXPORT_WORDS, SETTINGS_NAV_WORDS, TEXT_SIZE, updateLine, VOICE_D8 } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
+import { useTalk } from "../store/talk";
 import { listenInEffect } from "../lib/listen";
 import { PanelBoundary } from "./CrashNotice";
 import { askBeforeChange, backendWhenIdle, runChange } from "../store/modelChange";
@@ -38,7 +39,10 @@ import { Notifications } from "./settings/Notifications";
 import { SameCallLimit } from "./settings/SameCallLimit";
 import { StudioSettings } from "./settings/StudioSettings";
 import { VoiceSettings } from "./settings/VoiceSettings";
+import { DiskSettings } from "./settings/DiskSettings";
 import { LibrarySettings } from "./settings/LibrarySettings";
+import { ScheduleSettings } from "./settings/ScheduleSettings";
+import { QuickAskSettings } from "./settings/QuickAskSettings";
 import {
   isSettingsSection,
   matchSections,
@@ -683,12 +687,17 @@ function HuggingFace() {
   );
 }
 
+function formatMs(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+}
+
 export function Diagnostics() {
   const [report, setReport] = useState<string | null>(null);
   const [savedTo, setSavedTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const runtime = useApp((s) => s.runtime);
+  const talkTimings = useTalk((s) => s.lastTimings);
 
   async function run() {
     setError(null);
@@ -742,6 +751,15 @@ export function Diagnostics() {
         Checks every llama.cpp backend on this computer, lists the devices it finds and, if a
         model is loaded, times a short generation on each usable backend. Nothing is sent
         anywhere; the report is saved to the logs folder.
+      </p>
+      <p data-talk-timings className="text-xs text-fg-muted">
+        {talkTimings
+          ? VOICE_D8.talkTimingsLine(
+              formatMs(talkTimings.heardMs),
+              formatMs(talkTimings.replyStartMs),
+              formatMs(talkTimings.firstAudioMs),
+            )
+          : VOICE_D8.talkTimingsNone}
       </p>
       {report && (
         <>
@@ -895,11 +913,14 @@ function SettingsBody(props: {
       <div className="min-w-0 flex-1 overflow-y-auto p-5">
         <Tabs.Content value="general" className="tab-enter"><Page section="general"><General /></Page></Tabs.Content>
         <Tabs.Content value="prompts" className="tab-enter"><Page section="prompts"><SavedPrompts /></Page></Tabs.Content>
+        <Tabs.Content value="schedules" className="tab-enter"><Page section="schedules"><ScheduleSettings /></Page></Tabs.Content>
+        <Tabs.Content value="quickAsk" className="tab-enter"><Page section="quickAsk"><QuickAskSettings /></Page></Tabs.Content>
         <Tabs.Content value="runtime" className="tab-enter"><Page section="runtime"><LocalModels /><ModelCheck /></Page></Tabs.Content>
         <Tabs.Content value="endpoints" className="tab-enter"><Page section="endpoints"><Endpoints /></Page></Tabs.Content>
         <Tabs.Content value="huggingface" className="tab-enter"><Page section="huggingface"><HuggingFace /></Page></Tabs.Content>
         <Tabs.Content value="studio" className="tab-enter"><Page section="studio"><StudioSettings /></Page></Tabs.Content>
         <Tabs.Content value="voice" className="tab-enter"><Page section="voice"><VoiceSettings /></Page></Tabs.Content>
+        <Tabs.Content value="disk" className="tab-enter"><Page section="disk"><DiskSettings /></Page></Tabs.Content>
         <Tabs.Content value="permissions" className="tab-enter"><Page section="permissions"><PermissionsSettings /></Page></Tabs.Content>
         <Tabs.Content value="browser" className="tab-enter"><Page section="browser"><BrowserSettings /></Page></Tabs.Content>
         <Tabs.Content value="computer" className="tab-enter"><Page section="computer"><ComputerSettings /></Page></Tabs.Content>

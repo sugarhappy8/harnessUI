@@ -419,6 +419,8 @@ pub struct SuggestedVoiceModel {
     pub installed_id: Option<String>,
     /// The download group while it downloads (paused or failed too: it can go on).
     pub download_group: Option<String>,
+    /// Marked as the quickest suggested voice for Talk (0.7.0 D8.2b).
+    pub talk: bool,
 }
 
 /// The answer of `voice_models`: the installed models, newest first, and the catalog's
@@ -517,6 +519,101 @@ impl std::fmt::Debug for VoiceFilesInspection {
             .field("inside_models", &self.inside_models)
             .finish_non_exhaustive()
     }
+}
+
+/// Lifecycle state of an audiobook project (0.7.0 C21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceBookState {
+    Draft,
+    Working,
+    Paused,
+    Done,
+    Stopped,
+    Failed,
+}
+
+/// Lifecycle state of one chapter of an audiobook (0.7.0 C21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceBookChapterState {
+    Pending,
+    Working,
+    Done,
+    Failed,
+}
+
+/// One "Say it this way" pronunciation rule (0.7.0 C21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceBookPronunciation {
+    pub from: String,
+    pub to: String,
+}
+
+/// One chapter of an audiobook as shown in *Read a document* (0.7.0 C21).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceBookChapter {
+    pub id: String,
+    pub idx: u32,
+    pub title: String,
+    pub chars: u32,
+    pub skipped: bool,
+    pub state: VoiceBookChapterState,
+    pub parts_done: u32,
+    pub parts_total: u32,
+    pub seconds: f64,
+}
+
+/// An audiobook project as returned by `voice_book_*` commands and `voice-book` events (0.7.0 C21).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceBook {
+    pub id: String,
+    pub title: String,
+    pub source_name: String,
+    pub model_id: Option<String>,
+    pub model_name: String,
+    pub voice_label: String,
+    pub state: VoiceBookState,
+    pub pronunciations: Vec<VoiceBookPronunciation>,
+    pub chapters: Vec<VoiceBookChapter>,
+    pub parts_done: u32,
+    pub parts_total: u32,
+    pub total_seconds: f64,
+    pub error: Option<AppError>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Editable fields for a single chapter inside `voice_book_update` (0.7.0 C21).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceBookChapterPatch {
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub skipped: Option<bool>,
+}
+
+/// Patch payload accepted by `voice_book_update` (0.7.0 C21).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceBookUpdatePatch {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub voice: Option<VoiceChoice>,
+    #[serde(default)]
+    pub pronunciations: Option<Vec<VoiceBookPronunciation>>,
+    #[serde(default)]
+    pub chapters: Option<Vec<VoiceBookChapterPatch>>,
 }
 
 #[cfg(test)]
@@ -836,6 +933,7 @@ mod tests {
             },
             installed_id: Some("catalog:kokoro-82m-f32".into()),
             download_group: None,
+            talk: false,
         };
         let value = serde_json::to_value(VoiceModels {
             installed: vec![installed],
@@ -861,6 +959,7 @@ mod tests {
                 "name",
                 "repo",
                 "sizeBytes",
+                "talk",
                 "voicesNote",
                 "why"
             ]

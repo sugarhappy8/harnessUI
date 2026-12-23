@@ -144,11 +144,21 @@ pub async fn load_local_model(
     settings: Option<LocalModelSettings>,
     when_idle: Option<bool>,
 ) -> AppResult<()> {
+    load_local_model_inner(&state, path, settings, when_idle).await
+}
+
+/// Internal entry point shared by `load_local_model` and scheduled task runs (0.7.0 C14).
+pub(crate) async fn load_local_model_inner(
+    state: &AppState,
+    path: String,
+    settings: Option<LocalModelSettings>,
+    when_idle: Option<bool>,
+) -> AppResult<()> {
     let model = gguf_path(&path)?;
     if let Some(s) = &settings {
         check_ctx(s.ctx)?;
     }
-    settings::remember_local_model(&state, &path).await;
+    settings::remember_local_model(state, &path).await;
     // What no engine opens as a chat (a speech or picture model, an early layout) is refused
     // from the file's first bytes, as if the engine knew every kind, before the plan reads
     // the file at length: a speech model's header can run to tens of megabytes.
@@ -156,7 +166,7 @@ pub async fn load_local_model(
         state.runtime.cancel_waiting();
         return Err(refusal);
     }
-    let plan = load::plan(&state, &path, settings.clone()).await;
+    let plan = load::plan(state, &path, settings.clone()).await;
     // A newer load cancels a change that waits, even when nothing needs to change.
     if state
         .runtime
@@ -189,11 +199,11 @@ pub async fn load_local_model(
     .await?;
     // After a wait the settings may have changed meanwhile: use them as they are now.
     let plan = if waited {
-        load::plan(&state, &path, settings).await
+        load::plan(state, &path, settings).await
     } else {
         plan
     };
-    run_load(&state, model, &plan).await
+    run_load(state, model, &plan).await
 }
 
 /// Why a model file must not be loaded because of what its own first bytes say it is, or
@@ -1385,11 +1395,22 @@ mod tests {
     fn what_no_engine_opens_is_refused_before_the_file_is_read_at_length() {
         // A checkout on Windows ends its lines in "\r\n".
         let source = include_str!("models_cmd.rs").replace("\r\n", "\n");
-        let start = source
+        let cmd_start = source
             .find("pub async fn load_local_model(")
             .expect("load_local_model");
+        let cmd_body = &source[cmd_start..];
+        let cmd_body = &cmd_body[..cmd_body.find("\n}\n").expect("the end of load_local_model")];
+        assert!(
+            cmd_body.contains("load_local_model_inner("),
+            "load_local_model must delegate to load_local_model_inner"
+        );
+        let start = source
+            .find("pub(crate) async fn load_local_model_inner(")
+            .expect("load_local_model_inner");
         let body = &source[start..];
-        let body = &body[..body.find("\n}\n").expect("the end of load_local_model")];
+        let body = &body[..body
+            .find("\n}\n")
+            .expect("the end of load_local_model_inner")];
         let early = body
             .find("unknown_kind_refusal(&model, None, true)")
             .expect("the refusal from the first bytes, as if the engine knew every kind");

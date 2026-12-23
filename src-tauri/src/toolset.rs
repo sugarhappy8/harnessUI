@@ -26,8 +26,10 @@ pub fn skills_root(app: &AppHandle) -> Option<PathBuf> {
 pub const SHARED_SKILLS: &str = "sharedSkillsFolder";
 
 /// Builds the host with the built-in servers registered.
+#[allow(clippy::too_many_arguments)]
 pub async fn build_host(
     app: &AppHandle,
+    store: store::Store,
     secrets: Arc<dyn store::secrets::SecretStore>,
     skills: Arc<tools::SkillsServer>,
     pass_through: Vec<String>,
@@ -38,6 +40,7 @@ pub async fn build_host(
     let resolver_secrets = secrets.clone();
     let captured = captured_env().await;
     let _ = CAPTURED.set(captured.clone());
+    let ua = format!("{}/{}", app.package_info().name, app.package_info().version);
     let opts = HostOptions {
         captured_env: captured.clone(),
         stderr_log_dir: app.path().app_log_dir().ok(),
@@ -47,6 +50,11 @@ pub async fn build_host(
         default_cwd: app.path().home_dir().ok(),
         client_name: app.package_info().name.clone(),
         client_version: app.package_info().version.to_string(),
+        oauth_token_provider: Some(Arc::new(crate::mcp_oauth::AppOAuthProvider::new(
+            store,
+            secrets.clone(),
+            ua,
+        ))),
         ..HostOptions::default()
     };
     let host = Host::new(opts);
@@ -75,6 +83,8 @@ pub async fn build_host(
     )));
     // The "Search" group (0.0.4): web search with numbered sources an answer can cite.
     host.add_builtin(Arc::new(crate::search_cmd::SearchServer::new(app.clone())));
+    // The "Pictures and speech" group (0.7.0 C6, off by default): local pictures, clips & voice.
+    host.add_builtin(Arc::new(crate::media_tools::MediaServer::new(app.clone())));
     // Lists `find_tools` and `call_tool` (0.0.4, adaptive tool selection); the turn runs them.
     host.add_builtin(Arc::new(crate::tool_select::ToolFinderServer));
     // `read_output` (0.0.4): more of a shortened result, offered with any other tool.

@@ -37,7 +37,11 @@ fn tiny_pdf(text: &str) -> Vec<u8> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some(tools::pdf::WORKER_FLAG) {
-        tools::pdf::worker_main(args.get(2).map(String::as_str).unwrap_or(""));
+        let path = args.get(2).map(String::as_str).unwrap_or("");
+        if args.get(3).map(String::as_str) == Some(tools::pdf::PAGES_MODE) {
+            tools::pdf::worker_pages_main(path);
+        }
+        tools::pdf::worker_main(path);
     }
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     rt.block_on(async {
@@ -50,6 +54,12 @@ fn main() {
             .await
             .expect("extract");
         assert!(text.contains("Hello PDF world"), "got {text:?}");
+
+        let pages = tools::pdf::extract_pages(&exe, &good, Duration::from_secs(20))
+            .await
+            .expect("extract pages");
+        assert_eq!(pages.pages.len(), 1);
+        assert!(pages.pages[0].contains("Hello PDF world"), "got {pages:?}");
 
         let bad = dir.path().join("bad.pdf");
         std::fs::write(&bad, b"%PDF-1.4\nnot really a pdf").expect("write");

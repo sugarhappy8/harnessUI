@@ -24,4 +24,4 @@ pub mod run;
 #[doc(hidden)]
 pub mod testing;
 
-pub use run::{RunEvent, RunLimits, RunOutput, list_devices, run_job};
+pub use run::{RunEvent, RunLimits, RunOutput, list_devices, run_job, run_upscale};

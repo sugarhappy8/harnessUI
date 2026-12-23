@@ -399,6 +399,54 @@ pub struct LaunchConfig {
     /// Which server role to run (0.6.5 C1.4). Defaults to [`ServerRole::Chat`].
     #[serde(default)]
     pub role: ServerRole,
+    /// Optional folder for saving/restoring chat KV cache snapshots (`--slot-save-path <dir>`
+    /// and `--cache-reuse 256`, 0.7.0 D3.4). Only emitted when `role == ServerRole::Chat`;
+    /// `--no-slots` stays enabled.
+    #[serde(default)]
+    pub slot_save_path: Option<PathBuf>,
+    /// The other computer's memory helper, reached through the paired tunnel's loopback port
+    /// (`--rpc 127.0.0.1:<port>` and `--tensor-split`, 1.0.0 plan 2.2 CN4). `None` for every
+    /// load on this computer alone.
+    #[serde(default)]
+    pub rpc: Option<RpcSplit>,
+}
+
+/// A model split across this computer and a paired one (CN4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RpcSplit {
+    /// The tunnel's loopback port on this computer; the address is always `127.0.0.1`.
+    pub port: u16,
+    /// How much of the model each side holds, this computer's devices first then the
+    /// helper's, as whole-number weights (`--tensor-split 3,2`). Empty leaves the split to
+    /// llama.cpp (proportional to each device's free memory).
+    #[serde(default)]
+    pub weights: Vec<u32>,
+}
+
+/// The name the pinned build gives the first device of the first `--rpc` server
+/// (`ggml-rpc.cpp`: `"RPC" + dev_id`). The helper's other devices, if any, are not used.
+pub const RPC_DEVICE: &str = "RPC0";
+
+impl RpcSplit {
+    /// The `--rpc` and `--tensor-split` words. Weights that are all 0 give no
+    /// `--tensor-split` (a split of nothing is not a split).
+    fn args(&self) -> Vec<String> {
+        let mut args = vec![
+            "--rpc".to_owned(),
+            format!("{}:{}", Ipv4Addr::LOCALHOST, self.port),
+        ];
+        if !self.weights.is_empty() && self.weights.iter().any(|w| *w > 0) {
+            args.push("--tensor-split".to_owned());
+            args.push(
+                self.weights
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        args
+    }
 }
 
 fn default_alias() -> String {
@@ -434,11 +482,21 @@ impl Default for LaunchConfig {
             speculation: Speculation::None,
             chat_template: None,
             role: ServerRole::Chat,
+            slot_save_path: None,
+            rpc: None,
         }
     }
 }
 
 impl LaunchConfig {
+    /// The split this launch really makes: a chat server, a non-zero port, and a device of
+    /// this computer's own (a load on the processor alone is never split, CN4).
+    pub fn rpc_split(&self) -> Option<&RpcSplit> {
+        self.rpc
+            .as_ref()
+            .filter(|s| s.port != 0 && self.role == ServerRole::Chat && self.uses_device())
+    }
+
     /// A launch of `model` with `ctx` tokens of context on `port` with `api_key`, and the
     /// defaults of [`LaunchConfig::default`] for everything else (CPU device, every layer).
     pub fn new(model: PathBuf, ctx: u32, port: u16, api_key: String) -> Self {
@@ -496,6 +554,8 @@ impl std::fmt::Debug for LaunchConfig {
             .field("speculation", &self.speculation)
             .field("chat_template", &self.chat_template)
             .field("role", &self.role)
+            .field("slot_save_path", &self.slot_save_path)
+            .field("rpc", &self.rpc)
             .finish()
     }
 }
@@ -584,6 +644,10 @@ pub const LLAMA_FLAGS: &[&str] = &[
     "--reranking",
     "--batch-size",
     "--ubatch-size",
+    "--slot-save-path",
+    "--cache-reuse",
+    "--rpc",
+    "--tensor-split",
 ];
 
 /// The exact argument list for `cfg`:
@@ -672,7 +736,10 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         args.push(mmproj.to_string_lossy().into_owned());
     }
     args.extend(cfg.role.args());
-    let device = cfg.device_arg();
+    let device = match cfg.rpc_split() {
+        Some(_) => format!("{},{RPC_DEVICE}", cfg.device_arg()),
+        None => cfg.device_arg().to_owned(),
+    };
     args.extend([
         "-c".to_owned(),
         cfg.ctx.to_string(),
@@ -683,7 +750,7 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
             .clamp(1, MAX_CTX_CHECKPOINTS)
             .to_string(),
         "--device".to_owned(),
-        device.to_owned(),
+        device,
     ]);
     args.extend(placement_args(cfg));
     if let Some(threads) = cfg.fine.threads_arg() {
@@ -718,7 +785,19 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         args.push("--reasoning-budget".to_owned());
         args.push(budget.to_string());
     }
+    if cfg.role == ServerRole::Chat
+        && let Some(dir) = &cfg.slot_save_path
+    {
+        args.push("--slot-save-path".to_owned());
+        args.push(dir.to_string_lossy().into_owned());
+        args.push("--cache-reuse".to_owned());
+        args.push("256".to_owned());
+    }
     args.extend(cfg.speculation.args());
+    // CN4: only a chat model on this computer's own device is ever split.
+    if let Some(split) = cfg.rpc_split() {
+        args.extend(split.args());
+    }
     args
 }
 
@@ -1505,7 +1584,63 @@ mod tests {
         ] {
             configs.push(LaunchConfig { role, ..config() });
         }
+        configs.push(LaunchConfig {
+            slot_save_path: Some(PathBuf::from("/tmp/slots")),
+            ..config()
+        });
+        configs.push(LaunchConfig {
+            rpc: Some(RpcSplit {
+                port: 50_100,
+                weights: vec![3, 2],
+            }),
+            device: Some("Vulkan0".into()),
+            ..config()
+        });
         configs
+    }
+
+    #[test]
+    fn a_split_model_reaches_the_helper_through_loopback_only() {
+        let split = |port, weights: Vec<u32>| LaunchConfig {
+            rpc: Some(RpcSplit { port, weights }),
+            device: Some("Vulkan0".into()),
+            ..config()
+        };
+        let args = build_args(&split(50_100, vec![3, 2]));
+        let dev = args.iter().position(|a| a == "--device").unwrap();
+        assert_eq!(args[dev + 1], "Vulkan0,RPC0");
+        let at = args.iter().position(|a| a == "--rpc").unwrap();
+        assert_eq!(args[at + 1], "127.0.0.1:50100");
+        let ts = args.iter().position(|a| a == "--tensor-split").unwrap();
+        assert_eq!(args[ts + 1], "3,2");
+        // No weights: llama.cpp splits by free memory.
+        let args = build_args(&split(50_100, vec![]));
+        assert!(args.iter().any(|a| a == "--rpc"));
+        assert!(!args.iter().any(|a| a == "--tensor-split"));
+        let args = build_args(&split(50_100, vec![0, 0]));
+        assert!(!args.iter().any(|a| a == "--tensor-split"));
+        // Port 0 is no split at all.
+        assert!(
+            !build_args(&split(0, vec![1, 1]))
+                .iter()
+                .any(|a| a == "--rpc")
+        );
+        // Never for an embedding or reranking server.
+        let embed = LaunchConfig {
+            role: ServerRole::Rerank,
+            ..split(50_100, vec![1, 1])
+        };
+        assert!(!build_args(&embed).iter().any(|a| a == "--rpc"));
+        // Never on the processor alone.
+        let cpu = LaunchConfig {
+            device: None,
+            ..split(50_100, vec![1, 1])
+        };
+        let args = build_args(&cpu);
+        assert!(!args.iter().any(|a| a == "--rpc"));
+        assert!(!args.iter().any(|a| a.contains("RPC0")));
+        // Without a split nothing changes.
+        assert!(!build_args(&config()).iter().any(|a| a == "--rpc"));
     }
 
     /// One entry of `llama-server --help`: its option names (`-h`, `--help`, `--usage`) and its
@@ -2616,5 +2751,28 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--embedding"));
         assert!(args.windows(2).any(|w| w == ["--batch-size", "2048"]));
         assert!(args.windows(2).any(|w| w == ["--ubatch-size", "2048"]));
+    }
+
+    #[test]
+    fn slot_save_path_emits_cache_reuse_and_keeps_no_slots() {
+        let mut cfg = config();
+        let plain = build_args(&cfg);
+        assert!(!plain.iter().any(|a| a == "--slot-save-path"));
+        assert!(!plain.iter().any(|a| a == "--cache-reuse"));
+
+        cfg.slot_save_path = Some(PathBuf::from("/tmp/chat-memory"));
+        let args = build_args(&cfg);
+        assert!(args.iter().any(|a| a == "--no-slots"));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--slot-save-path", "/tmp/chat-memory"])
+        );
+        assert!(args.windows(2).any(|w| w == ["--cache-reuse", "256"]));
+
+        // Non-chat server roles never emit slot-save-path.
+        cfg.role = ServerRole::Embed { pooling: None };
+        let emb = build_args(&cfg);
+        assert!(!emb.iter().any(|a| a == "--slot-save-path"));
+        assert!(!emb.iter().any(|a| a == "--cache-reuse"));
     }
 }

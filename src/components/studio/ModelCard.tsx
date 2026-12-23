@@ -265,6 +265,7 @@ function verdictTone(verdict: Verdict): VerdictTone {
   if ("works" in verdict) return "works";
   if ("needsFiles" in verdict) return "needsFiles";
   if ("lora" in verdict) return "lora";
+  if ("upscaler" in verdict) return "works";
   return "cantRun";
 }
 

@@ -1551,6 +1551,7 @@ mod calls {
                 untrusted_in_turn: true,
                 allow_all: mode == "allow_all",
                 full_access: mode == "full",
+                scheduled: false,
             };
             let grants = BTreeSet::new();
             let open = p

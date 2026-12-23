@@ -407,6 +407,7 @@ describe("ChatView header (0.5.0 B1.1)", () => {
     expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent?.trim())).toEqual([
       "System prompt…",
       "Export chat…",
+      "Repeat on a schedule…",
     ]);
     const panelItem = within(menu).getByRole("menuitemcheckbox", { name: "Panel beside the chat" });
     expect(panelItem.getAttribute("aria-checked")).toBe("false");

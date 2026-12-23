@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Cpu, Plus } from "lucide-react";
 import * as ipc from "../../lib/ipc";
-import type { ErrorInfo } from "../../lib/types";
-import { VOICE_SETTINGS } from "../../lib/words";
+import type { DeviceDto, ErrorInfo } from "../../lib/types";
+import { DISK_WORDS, VOICE_SETTINGS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
+import { useConnect } from "../../store/connect";
 import { processorNote, useVoice, voiceProblem, voiceToUse } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
@@ -15,6 +16,7 @@ import { SwitchField } from "../ui/SwitchField";
 import { AdvancedFold } from "./SettingsPage";
 import { modelDoes } from "../voice/ModelSheet";
 import type { TalkPausePref, Voice, VoiceChoice, VoiceModel, VoicePrefs, VoicePrefsPatch } from "../voice/types";
+import { VoiceFolderWarning } from "../voice/VoiceFolderWarning";
 import { voiceWords } from "../voice/VoicePicker";
 import { VoicesList } from "../voice/VoicesList";
 
@@ -47,7 +49,7 @@ const TALK_PAUSES: readonly { value: TalkPausePref; label: string }[] = [
 ];
 
 /** The control a change came from, so its refusal is said beside it. */
-type Field = "model" | "voice" | "readAloud" | "speed" | "keepLoaded" | "runOn" | "folder" | "talkPause";
+type Field = "model" | "voice" | "readAloud" | "readOn" | "speed" | "keepLoaded" | "runOn" | "folder" | "talkPause";
 
 /** A select row's value for a voice, as the voice picker has them: the model's default voice is
  *  its own row when it has a name, else the "Default voice" row. */
@@ -71,7 +73,7 @@ function choiceOf(value: string): VoiceChoice {
 function voiceOptions(model: VoiceModel, voices: readonly Voice[]): { value: string; label: string }[] {
   const own = model.clones ? voices.map((v) => ({ value: `${OWN}${v.id}`, label: v.name })) : [];
   const builtIn = model.voices ?? [];
-  const named = builtIn.map((v) => ({ value: `${BUILT_IN}${v}`, label: voiceWords(v) }));
+  const named = builtIn.map((v) => ({ value: `${BUILT_IN}${v}`, label: voiceWords(v, model.family) }));
   const unnamedDefault =
     model.voices === null || (builtIn.length > 0 && model.defaultVoice === null)
       ? [{ value: DEFAULT, label: VOICE_SETTINGS.voice }]
@@ -103,6 +105,8 @@ export function VoiceSettings() {
   const models = useVoice((s) => s.models);
   const voices = useVoice((s) => s.voices);
   const engine = useVoice((s) => s.engine);
+  const pairedDevices = useConnect((s) => s.status?.devices);
+  const readOnComputers = (pairedDevices ?? []).filter((d) => d.iUseTheirs);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [refused, setRefused] = useState<{ field: Field; error: ErrorInfo } | null>(null);
   const [folderChanged, setFolderChanged] = useState(false);
@@ -186,6 +190,14 @@ export function VoiceSettings() {
               />
               <Refusal error={refusal("readAloud")} />
             </div>
+            {(readOnComputers.length > 0 || prefs.readOn !== null) && (
+              <ReadOnField
+                value={prefs.readOn}
+                computers={readOnComputers}
+                error={refusal("readOn")}
+                onChange={(readOn) => void change("readOn", { readOn })}
+              />
+            )}
             <Speed value={prefs.readSpeed} error={refusal("speed")} onChange={(v) => void change("speed", { readSpeed: v })} />
           </section>
           <section aria-labelledby="voice-talk" className="space-y-3">
@@ -233,6 +245,7 @@ export function VoiceSettings() {
             <h3 id="voice-folder" className={HEADING}>
               {VOICE_SETTINGS.folder}
             </h3>
+            <VoiceFolderWarning />
             <p className="break-words">
               {VOICE_SETTINGS.folderIntro}{" "}
               <span className="font-medium">{prefs.folder !== null ? visiblePath(prefs.folder) : VOICE_SETTINGS.defaultFolder}</span>
@@ -246,6 +259,13 @@ export function VoiceSettings() {
                   {VOICE_SETTINGS.useDefault}
                 </button>
               )}
+              <button
+                type="button"
+                className="text-xs text-fg-muted underline hover:text-fg"
+                onClick={() => window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "disk" }))}
+              >
+                {DISK_WORDS.seeAll}
+              </button>
             </div>
             {/* Said as the folder changes; always here, so it is a live region before the words come. */}
             <div aria-live="polite">{folderChanged && <p className={HELP}>{VOICE_SETTINGS.folderChanged}</p>}</div>
@@ -364,6 +384,36 @@ function DefaultVoice(props: {
           {problem === "notCloning" ? VOICE_SETTINGS.notCloning : VOICE_SETTINGS.pickVoiceFirst}
         </p>
       )}
+      <Refusal error={props.error} />
+    </div>
+  );
+}
+
+const THIS_COMPUTER = "this";
+
+/** *Read aloud on* (0.7.0 CN3): this computer, or a paired computer this one uses. */
+function ReadOnField(props: {
+  value: string | null;
+  computers: readonly DeviceDto[];
+  error: ErrorInfo | null;
+  onChange: (computerId: string | null) => void;
+}) {
+  const options = [
+    { value: THIS_COMPUTER, label: VOICE_SETTINGS.thisComputer },
+    ...props.computers.map((c) => ({ value: c.id, label: c.name })),
+  ];
+  if (props.value !== null && !options.some((o) => o.value === props.value)) {
+    options.push({ value: props.value, label: `${props.value.slice(0, 8)}…` });
+  }
+  return (
+    <div className="max-w-sm">
+      <SelectField
+        label={VOICE_SETTINGS.readOn}
+        value={props.value ?? THIS_COMPUTER}
+        options={options}
+        onChange={(v) => props.onChange(v === THIS_COMPUTER ? null : v)}
+      />
+      <p className={`mt-1 ${HELP}`}>{VOICE_SETTINGS.readOnHelp}</p>
       <Refusal error={props.error} />
     </div>
   );

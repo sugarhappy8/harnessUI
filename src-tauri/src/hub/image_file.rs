@@ -749,6 +749,7 @@ pub async fn download_image_file(
         file_only: false,
         lora: None,
         voice: None,
+        upscaler: None,
     };
     manager
         .start(

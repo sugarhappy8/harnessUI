@@ -12,6 +12,8 @@ mod browser_cmd;
 mod carry_over;
 mod chat;
 mod chat_export;
+// 0.7.0 D3.3-D3.5: saved chat KV cache snapshots on disk.
+mod chat_memory;
 mod checkpoints;
 mod children;
 mod commands;
@@ -21,6 +23,7 @@ mod context_cmd;
 mod daily_copy;
 mod diagnostics;
 mod dictate;
+mod disk;
 mod downloads;
 mod dto;
 mod engine_speed;
@@ -41,7 +44,11 @@ mod load_settings;
 mod load_tracker;
 mod logging;
 mod mcp_cmd;
+// 0.7.0 C19: OAuth 2.1 sign-in for hosted MCP servers.
+mod mcp_oauth;
 mod mcp_prompts;
+// 0.7.0 C6: built-in chat tools for making pictures, video clips, and voice clips locally.
+mod media_tools;
 mod mentions;
 mod mic_permission;
 mod model_options;
@@ -58,11 +65,16 @@ mod permissions;
 mod pinned;
 mod projects;
 mod providers;
+// 0.7.0 C15: Quick ask floating window and its narrowed command surface.
+mod quickask;
+mod quickask_cmd;
 mod restore_rules;
 mod reverse_cmd;
 mod reverse_drop;
 mod runtime_manager;
 mod saved_prompts;
+// 0.7.0 C14: scheduled tasks on local wall-clock time while the app is open.
+mod schedule;
 mod search_cmd;
 mod set_aside;
 mod settings;
@@ -87,13 +99,14 @@ mod usage_cmd;
 mod voice;
 // 0.6.5 E5: refusing loopback proxy and webview network sealing.
 mod webview_net;
+// 0.7.0 C15.2a: single webview window builder shared by start-up and lazy windows.
+mod windows;
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::webview::NewWindowResponse;
-use tauri::{Manager, RunEvent, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent};
 
 pub use attachments::{PICTURE_WORKER_FLAG, picture_worker_main};
 pub use children::REAPER_FLAG;
@@ -102,8 +115,12 @@ pub use children::REAPER_FLAG;
 pub const MAIN_WINDOW: &str = "main";
 pub const OVERLAY_WINDOW: &str = "overlay";
 /// The windows whose size and place are not remembered: the transparent, click-through ones
-/// of computer use (0.4.0).
-const UNTRACKED_WINDOWS: &[&str] = &[OVERLAY_WINDOW, overlay::INDICATOR_WINDOW];
+/// of computer use (0.4.0) and the Quick ask floating box (0.7.0).
+const UNTRACKED_WINDOWS: &[&str] = &[
+    OVERLAY_WINDOW,
+    overlay::INDICATOR_WINDOW,
+    quickask::QUICKASK_WINDOW,
+];
 
 /// WebView2 switches. The first is wry's default (setting any arguments replaces it):
 /// no Office UI, no PDF UI, no SmartScreen lookups. The others ask the runtime not to
@@ -266,6 +283,8 @@ pub fn run() {
             chat::switch_branch,
             chat::send_message,
             chat::regenerate,
+            chat::answer_with,
+            chat::compare_differences,
             checkpoints::undo_reply_changes,
             chat::stop_generation,
             chat::running_turn,
@@ -331,12 +350,25 @@ pub fn run() {
             packs_cmd::remove_pack,
             hotkey::stop_hotkey_status,
             hotkey::set_stop_hotkey,
+            hotkey::quickask_settings,
+            hotkey::set_quickask_hotkey,
+            hotkey::set_quickask_include_copied,
+            hotkey::quickask_open,
+            quickask_cmd::quickask_peek,
+            quickask_cmd::quickask_ask,
+            quickask_cmd::quickask_stop,
+            quickask_cmd::quickask_continue,
+            quickask_cmd::quickask_hide,
             permissions::list_approved_folders,
             permissions::approve_folder,
             permissions::remove_approved_folder,
             permissions::set_chat_working_folder,
             permissions::list_audit,
             permissions::export_audit,
+            permissions::get_audit_keep_days,
+            permissions::set_audit_keep_days,
+            permissions::erase_audit_history,
+            disk::disk_overview,
             turns::resolve_approval,
             // [0.0.7 P6] The approval cards waiting, for a window that reloaded.
             turns::pending_approvals,
@@ -535,9 +567,20 @@ pub fn run() {
             voice::commands::voice_clips,
             voice::commands::voice_clip_delete,
             voice::commands::voice_clip_bytes,
+            voice::commands::voice_clip_piece_bytes,
             voice::commands::voice_clip_save_as,
             voice::commands::voice_speak,
             voice::commands::voice_speak_cancel,
+            voice::commands::voice_folder_owner,
+            voice::commands::voice_use_folder_here,
+            voice::commands::voice_book_open,
+            voice::commands::voice_books,
+            voice::commands::voice_book_update,
+            voice::commands::voice_book_start,
+            voice::commands::voice_book_pause,
+            voice::commands::voice_book_resume,
+            voice::commands::voice_book_delete,
+            voice::commands::voice_book_export,
             voice::models::voice_models,
             voice::models::voice_download_suggested,
             voice::models::voice_model_prepare,
@@ -556,6 +599,10 @@ pub fn run() {
             dictate::commands::dictate_live_append,
             dictate::commands::dictate_live_commit,
             dictate::commands::dictate_live_cancel,
+            dictate::commands::dictate_transcribe_file,
+            dictate::commands::dictate_save_transcript,
+            dictate::commands::dictate_hold_quit,
+            dictate::commands::dictate_quit_now,
             hub::speedup_file::download_speedup_file,
             hub::speedup_file::forget_unreadable_speedup_file,
             engine_speed::test_engine_speeds,
@@ -584,6 +631,8 @@ pub fn run() {
             connect::commands::connect_set_device_allowed,
             connect::commands::connect_stop_now,
             connect::commands::connect_load_on,
+            connect::commands::connect_list_engines,
+            connect::commands::connect_clear_rpc_cache,
             // 0.6.5 Wave 1: pinned chats and start notices.
             chat::set_chat_pinned,
             start_notice::take_start_notices,
@@ -635,6 +684,29 @@ pub fn run() {
             toolset::set_terminal_unconfined,
             webview_net::preview_network_status,
             computer_cmd::test_clicks,
+            // 0.7.0 C14: scheduled tasks.
+            schedule::schedules_list,
+            schedule::schedule_save,
+            schedule::schedule_delete,
+            schedule::schedule_set_paused,
+            schedule::schedule_runs,
+            schedule::schedule_run_now,
+            // 0.7.0 D3.3-D3.5: saved chat KV cache snapshots on disk.
+            chat_memory::chat_memory_status,
+            chat_memory::set_chat_memory_enabled,
+            chat_memory::clear_chat_memory,
+            // 0.7.0 C19: MCP OAuth 2.1 sign-in.
+            mcp_oauth::mcp_sign_in,
+            mcp_oauth::mcp_cancel_sign_in,
+            mcp_oauth::mcp_sign_out,
+            // 0.7.0 C6 & C9: Studio live preview, upscalers, and chat media lookup.
+            studio::commands::studio_run,
+            studio::commands::studio_run_preview,
+            studio::upscalers::studio_upscalers,
+            studio::upscalers::studio_upscaler_download,
+            studio::upscalers::studio_upscaler_delete,
+            studio::upscalers::studio_upscale,
+            voice::commands::voice_clip,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -823,12 +895,23 @@ pub fn run() {
                     clear_replaced_dir.clone(),
                 );
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) =
-                        voice::clips::sweep_with_mode(&store, &folder, started, &mode).await
-                    {
-                        tracing::warn!("the Voice folder's clip files could not be swept: {e}");
+                    let actual_folder = voice::clips::voice_folder(&store, &folder).await;
+                    let owner = voice::owner::claim_or_check(&store, &actual_folder).await;
+                    if owner.state == voice::owner::OwnerState::Ours {
+                        if let Err(e) =
+                            voice::clips::sweep_with_mode(&store, &folder, started, &mode).await
+                        {
+                            tracing::warn!(
+                                "the Voice folder's clip files could not be swept: {e}"
+                            );
+                        }
+                        voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
+                    } else {
+                        tracing::info!(
+                            state = ?owner.state,
+                            "skipping Voice folder sweeps because this install does not own the folder"
+                        );
                     }
-                    voice::voices::sweep_orphans_with_mode(&store, &folder, &mode).await;
                     finish_sweep(&sweeps_left, &clear_dir);
                 });
             }
@@ -844,6 +927,8 @@ pub fn run() {
             }
             // 0.6.5 A1.5a: rolling daily copies of app.db in <data>/backups/.
             daily_copy::start(handle.clone(), store.clone(), data_dir.clone(), db_path.clone());
+            // 0.7.0 E2.6: prune audit log rows older than the configured retention period.
+            permissions::start_audit_retention_task(store.clone());
             // So does a send's file the app closed on before it was given its name (Task RW2),
             // off this thread: the attachments folder holds every attached file.
             if let Ok(attached) = attachments::store_dir(&handle) {
@@ -857,6 +942,18 @@ pub fn run() {
                 sink: Arc::new(voice::clips::AppClipSink(handle.clone())),
                 default_folder: voice_folder.clone(),
             }));
+            let app_exe = std::env::current_exe().unwrap_or_default();
+            let books = voice::books::Books::new(voice::books::BookDeps {
+                store: store.clone(),
+                speaker: voice_engine.clone(),
+                sink: Arc::new(voice::books::AppBookSink(handle.clone())),
+                default_folder: voice_folder.clone(),
+                app_exe,
+            });
+            if let Err(e) = tauri::async_runtime::block_on(books.repair()) {
+                tracing::warn!("interrupted audiobooks could not be marked as paused: {e}");
+            }
+            app.manage(books);
             app.manage(Arc::new(voice::speak::Reading::new(
                 store.clone(),
                 voice_engine.clone(),
@@ -869,6 +966,7 @@ pub fn run() {
             )));
             app.manage(dictate::transcribe::Cancels::default());
             app.manage(dictate::live::LiveSessions::default());
+            app.manage(dictate::quit::QuitHold::default());
             app.manage(engine_speed::EngineSpeedRunner::default());
             let skills = Arc::new(tools::SkillsServer::new());
             let pass_through: Vec<String> =
@@ -913,6 +1011,7 @@ pub fn run() {
             }
             let host = tauri::async_runtime::block_on(toolset::build_host(
                 &handle,
+                store.clone(),
                 secrets.clone(),
                 skills.clone(),
                 pass_through,
@@ -920,6 +1019,7 @@ pub fn run() {
                 identity,
                 checkpoints.clone(),
             ));
+            app.manage(mcp_oauth::McpOAuthFlows::default());
             let browser = tauri::async_runtime::block_on(browser_cmd::build(&handle, &store));
             host.add_builtin(browser.clone());
             app.manage(browser_cmd::BrowserHandle(browser));
@@ -1022,6 +1122,10 @@ pub fn run() {
                 let handle = handle.clone();
                 tauri::async_runtime::spawn(async move { hotkey::init(&handle).await });
             }
+            // 0.7.0 C14: start the wall-clock task scheduler loop.
+            schedule::start(handle.clone());
+            // 0.7.0 D3.4: manage saved chat KV cache coordination state.
+            app.manage(chat_memory::ChatMemoryState::default());
             let downloads = Arc::new(downloads::DownloadManager::default());
             app.manage(downloads.clone());
             {
@@ -1082,14 +1186,20 @@ pub fn run() {
         // quitting from the app menu or with ⌘Q, asks first while one works (*Quit and stop*
         // exits with a code, which is not asked again).
         match &event {
-            RunEvent::ExitRequested { code, api, .. } if studio::quit::hold_back(handle, *code) => {
+            RunEvent::ExitRequested { code, api, .. }
+                if dictate::quit::hold_back(handle, *code)
+                    || studio::quit::hold_back(handle, *code) =>
+            {
                 api.prevent_exit();
             }
             RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
-            } if label == MAIN_WINDOW && studio::quit::hold_back(handle, None) => {
+            } if label == MAIN_WINDOW
+                && (dictate::quit::hold_back(handle, None)
+                    || studio::quit::hold_back(handle, None)) =>
+            {
                 api.prevent_close();
             }
             _ => {}
@@ -1191,10 +1301,6 @@ fn create_windows(
         .clone()
         .unwrap_or_else(|| "App".to_string());
     let window_configs = app.config().app.windows.clone();
-    let dev = cfg!(debug_assertions);
-    let scan_gate = app
-        .try_state::<Arc<connect::ConnectState>>()
-        .map(|c| c.scan_gate().clone());
     let proxy_port = webview_net.port();
 
     // [0.6.5 E5.4] macOS 14+: set proxy on the default WKWebsiteDataStore before windows
@@ -1216,39 +1322,19 @@ fn create_windows(
     };
 
     for config in &window_configs {
-        // A frame inside the main window may load an artifact preview (artifacts.rs).
-        let previews = config.label == MAIN_WINDOW;
-        let main = previews;
-        let scan_gate = scan_gate.clone();
-        let mut builder = WebviewWindowBuilder::from_config(app.handle(), config)?
-            .on_navigation(move |url| {
-                navigation::is_allowed(url, dev)
-                    || (previews && artifacts::is_frame_navigation(url))
-            })
-            .on_new_window(|_url, _features| NewWindowResponse::Deny)
-            // 0.4.0 / 0.6.0: microphone for main page; camera ONLY while Connect QR scan is open.
-            .on_permission_request(move |webview, kind| {
-                let scan_open = scan_gate.as_ref().is_some_and(|g| g.is_open());
-                mic_permission::answer(main, kind, webview.url().ok().as_ref(), dev, scan_open)
-            });
-        if config.label == MAIN_WINDOW {
-            // Created hidden and shown below with the theme's background: a window is
-            // white until its page has painted, which is a flash on a dark system.
-            builder = builder.title(&product_name).visible(false);
+        // 0.7.0 C15: Quick ask is built lazily on first open through the same
+        // `windows::build_webview_window` helper.
+        if config.label == quickask::QUICKASK_WINDOW {
+            continue;
         }
-        #[cfg(windows)]
-        {
-            builder = builder.additional_browser_args(&win_args);
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(port) = proxy_port {
-            builder = builder.proxy_url(webview_net::proxy_url_for(port));
-        }
-        let window = builder.build()?;
-        #[cfg(all(target_os = "linux", debug_assertions))]
-        if let Some(port) = proxy_port {
-            webview_net::allow_linux_dev_loopback(&window, port);
-        }
+        let window = windows::build_webview_window(
+            app.handle(),
+            config,
+            &product_name,
+            proxy_port,
+            #[cfg(windows)]
+            &win_args,
+        )?;
         if config.label == MAIN_WINDOW {
             #[cfg(target_os = "macos")]
             webview_net::macos::seal_main_window(&window, webview_net, macos_proxy_ok);
@@ -1357,6 +1443,7 @@ mod tests {
             include_str!("../capabilities/main.json"),
             include_str!("../capabilities/overlay.json"),
             include_str!("../capabilities/indicator.json"),
+            include_str!("../capabilities/quickask.json"),
         ] {
             assert!(!caps.contains("notification:"));
             assert!(!caps.contains("window-state:"));
@@ -1423,7 +1510,8 @@ mod tests {
     #[test]
     fn every_window_gets_the_same_arguments() {
         // Every window shares one WebView2 environment, so `create_windows` computes
-        // `win_args` once before iterating over `window_configs` and applies it to every window.
+        // `win_args` once before iterating over `window_configs` and delegates to
+        // `windows::build_webview_window` (shared with `quickask.rs`).
         let src = include_str!("lib.rs");
         let fn_body = src
             .split("fn create_windows(")
@@ -1437,19 +1525,18 @@ mod tests {
             .find("for config in &window_configs")
             .expect("window loop");
         assert!(win_args_pos < loop_pos);
-        assert!(fn_body[loop_pos..].contains("additional_browser_args(&win_args)"));
+        assert!(fn_body[loop_pos..].contains("windows::build_webview_window("));
+        let win_src = include_str!("windows.rs");
+        assert!(win_src.contains("additional_browser_args(win_args)"));
+        let qa_src = include_str!("quickask.rs");
+        assert!(qa_src.contains("windows::build_webview_window("));
     }
 
     #[test]
     fn linux_windows_get_the_proxy_url() {
         let url = crate::webview_net::proxy_url_for(41234);
         assert_eq!(url.as_str(), "http://127.0.0.1:41234/");
-        let src = include_str!("lib.rs");
-        let fn_body = src
-            .split("fn create_windows(")
-            .nth(1)
-            .and_then(|s| s.split("#[cfg(test)]").next())
-            .unwrap();
-        assert!(fn_body.contains("builder.proxy_url(webview_net::proxy_url_for(port))"));
+        let win_src = include_str!("windows.rs");
+        assert!(win_src.contains("builder.proxy_url(webview_net::proxy_url_for(port))"));
     }
 }

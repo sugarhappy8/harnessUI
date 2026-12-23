@@ -305,6 +305,10 @@ pub struct VoiceEntry {
     /// shape; `None` until a run marks it. Older builds ignore the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested: Option<Tested>,
+    /// Marked as the quickest suggested voice for Talk (0.7.0 D8.2b); at most one entry in
+    /// rank order keeps this true.
+    #[serde(default)]
+    pub talk: bool,
 }
 
 impl VoiceEntry {
@@ -376,11 +380,14 @@ struct VoiceEntryRaw {
     licence: Option<GenLicence>,
     #[serde(default)]
     tested: Option<Tested>,
+    #[serde(default)]
+    talk: bool,
 }
 
 /// Reads the catalog's suggested voice models, in the catalog's order (`order`, then id).
 /// Never fails: an entry that cannot be used is listed in `hidden` with a reason, and a
-/// catalog without `voices` has none.
+/// catalog without `voices` has none. At most one entry (the first marked in rank order)
+/// keeps `talk = true`.
 pub fn voice_catalog(catalog: &Catalog) -> VoiceCatalog {
     let mut ranked = Vec::new();
     let mut hidden = Vec::new();
@@ -395,10 +402,21 @@ pub fn voice_catalog(catalog: &Catalog) -> VoiceCatalog {
     }
     // Stable, and the ids come sorted: entries of one place stay in the order of their ids.
     ranked.sort_by_key(|(order, _)| order.unwrap_or(u32::MAX));
-    VoiceCatalog {
-        entries: ranked.into_iter().map(|(_, entry)| entry).collect(),
-        hidden,
-    }
+    let mut seen_talk = false;
+    let entries = ranked
+        .into_iter()
+        .map(|(_, mut entry)| {
+            if entry.talk {
+                if seen_talk {
+                    entry.talk = false;
+                } else {
+                    seen_talk = true;
+                }
+            }
+            entry
+        })
+        .collect();
+    VoiceCatalog { entries, hidden }
 }
 
 /// One entry with its place, or why it cannot be offered.
@@ -435,6 +453,7 @@ fn read_entry(id: &str, raw: &Value) -> Result<(Option<u32>, VoiceEntry), String
         mmproj: raw.mmproj,
         licence,
         tested: raw.tested,
+        talk: raw.talk,
     };
     Ok((raw.order, entry))
 }
@@ -1284,6 +1303,7 @@ mod tests {
                 "name",
                 "repo",
                 "revision",
+                "talk",
                 "voicesNote",
                 "why"
             ]
@@ -1735,6 +1755,36 @@ mod tests {
             assert!(!e.languages.is_empty(), "{}", e.id);
             assert!(e.backbone.path != e.mmproj.path, "{}", e.id);
         }
+        assert!(
+            voice_catalog(&Catalog::bundled())
+                .entries
+                .iter()
+                .filter(|e| e.talk)
+                .count()
+                <= 1,
+            "at most one bundled voice may carry talk=true"
+        );
+    }
+
+    #[test]
+    fn talk_mark_kept_only_on_first_in_rank_order() {
+        let mut catalog = Catalog::bundled();
+        let ids: Vec<String> = catalog.voices.keys().cloned().collect();
+        assert!(ids.len() >= 2);
+        for id in &ids {
+            if let Some(obj) = catalog.voices.get_mut(id).and_then(|v| v.as_object_mut()) {
+                obj.insert("talk".into(), Value::Bool(true));
+            }
+        }
+        let parsed = voice_catalog(&catalog);
+        let marked: Vec<&str> = parsed
+            .entries
+            .iter()
+            .filter(|e| e.talk)
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0], parsed.entries[0].id);
     }
 
     /// The pinned files, where they are on this computer (they are not in CI): each is the

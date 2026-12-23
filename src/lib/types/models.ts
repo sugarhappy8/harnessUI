@@ -478,3 +478,37 @@ export interface MeasuredSpeed {
   fasterRepliesWithout?: number;
 }
 
+/** [0.7.0 B19] Category in Settings -> Models and disk (`disk_overview`). */
+export type DiskKind = "chat" | "pictures" | "voice" | "speech";
+
+/** [0.7.0 B19] One model, LoRA, or upscaler row in `disk_overview`. */
+export interface DiskItem {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  shared: boolean;
+  outside: boolean;
+  lastUsedAt: number | null;
+  lastUseRecorded: boolean;
+  inUse: boolean;
+  lora: boolean;
+  upscaler: boolean;
+}
+
+/** [0.7.0 B19] One category group in `disk_overview`. */
+export interface DiskGroup {
+  kind: DiskKind;
+  bytes: number;
+  items: DiskItem[];
+}
+
+/** [0.7.0 B19] Complete disk usage overview returned by `disk_overview`. */
+export interface DiskOverview {
+  modelsDir: string;
+  freeBytes: number | null;
+  totalBytes: number;
+  otherBytes: number;
+  groups: DiskGroup[];
+}
+
+

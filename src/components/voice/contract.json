@@ -62,7 +62,8 @@
         "sizeBytes": "number",
         "licence": "Licence",
         "installedId": "string | null",
-        "downloadGroup": "string | null"
+        "downloadGroup": "string | null",
+        "talk": "boolean"
       }
     },
     "VoiceModels": {
@@ -139,7 +140,9 @@
         "keepLoadedMinutes": "number",
         "runOn": "\"auto\" | \"processor\"",
         "folder": "string | null",
-        "talkPause": "TalkPausePref"
+        "talkPause": "TalkPausePref",
+        "voiceNamesHintClosed": "boolean",
+        "readOn": "string | null"
       }
     },
     "VoicePrefsPatch": {
@@ -254,6 +257,67 @@
         "voiceModelId?": "string | null",
         "voiceBackbone?": "string | null",
         "voiceMmproj?": "string | null"
+      }
+    },
+    "VoiceFolderOwner": {
+      "fields": {
+        "state": "\"ours\" | \"other\" | \"unclaimed\"",
+        "since?": "string"
+      }
+    },
+    "VoiceBookPronunciation": {
+      "fields": {
+        "from": "string",
+        "to": "string"
+      }
+    },
+    "VoiceBookChapter": {
+      "fields": {
+        "id": "string",
+        "idx": "number",
+        "title": "string",
+        "chars": "number",
+        "skipped": "boolean",
+        "state": "\"pending\" | \"working\" | \"done\" | \"failed\"",
+        "partsDone": "number",
+        "partsTotal": "number",
+        "seconds": "number"
+      }
+    },
+    "VoiceBook": {
+      "fields": {
+        "id": "string",
+        "title": "string",
+        "sourceName": "string",
+        "modelId": "string | null",
+        "modelName": "string",
+        "voiceLabel": "string",
+        "state": "\"draft\" | \"working\" | \"paused\" | \"done\" | \"stopped\" | \"failed\"",
+        "pronunciations": "VoiceBookPronunciation[]",
+        "chapters": "VoiceBookChapter[]",
+        "partsDone": "number",
+        "partsTotal": "number",
+        "totalSeconds": "number",
+        "error": "ErrorInfo | null",
+        "createdAt": "string",
+        "updatedAt": "string"
+      }
+    },
+    "VoiceBookChapterPatch": {
+      "fields": {
+        "id": "string",
+        "title?": "string",
+        "text?": "string",
+        "skipped?": "boolean"
+      }
+    },
+    "VoiceBookUpdatePatch": {
+      "fields": {
+        "title?": "string",
+        "modelId?": "string",
+        "voice?": "VoiceChoice",
+        "pronunciations?": "VoiceBookPronunciation[]",
+        "chapters?": "VoiceBookChapterPatch[]"
       }
     }
   },
@@ -405,6 +469,12 @@
       },
       "returns": "VoiceClipsPage"
     },
+    "voice_clip": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "VoiceClip | null"
+    },
     "voice_clip_delete": {
       "args": {
         "id": "string"
@@ -414,6 +484,13 @@
     "voice_clip_bytes": {
       "args": {
         "id": "string"
+      },
+      "returns": "bytes"
+    },
+    "voice_clip_piece_bytes": {
+      "args": {
+        "id": "string",
+        "index": "number"
       },
       "returns": "bytes"
     },
@@ -438,6 +515,62 @@
         "requestId": "string | null"
       },
       "returns": "void"
+    },
+    "voice_folder_owner": {
+      "args": {},
+      "returns": "VoiceFolderOwner"
+    },
+    "voice_use_folder_here": {
+      "args": {},
+      "returns": "void"
+    },
+    "voice_book_open": {
+      "args": {
+        "path": "string"
+      },
+      "returns": "VoiceBook"
+    },
+    "voice_books": {
+      "args": {},
+      "returns": "VoiceBook[]"
+    },
+    "voice_book_update": {
+      "args": {
+        "id": "string",
+        "patch": "VoiceBookUpdatePatch"
+      },
+      "returns": "VoiceBook"
+    },
+    "voice_book_start": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "VoiceBook"
+    },
+    "voice_book_pause": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "VoiceBook"
+    },
+    "voice_book_resume": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "VoiceBook"
+    },
+    "voice_book_delete": {
+      "args": {
+        "id": "string"
+      },
+      "returns": "void"
+    },
+    "voice_book_export": {
+      "args": {
+        "id": "string",
+        "folder": "string"
+      },
+      "returns": "number"
     },
     "voice_search": {
       "args": {
@@ -478,6 +611,7 @@
   "events": {
     "voice-engine": "VoiceEngineStatus",
     "voice-clip": "VoiceClip",
+    "voice-book": "VoiceBook",
     "voice-models-changed": null
   },
   "errorCodes": {
@@ -523,6 +657,7 @@
       "VOICE.make.partsFull"
     ],
     "voice_audio_unreadable": [],
+    "voice_piece_not_ready": [],
     "voice_clip_missing": [],
     "voice_clip_too_big": [],
     "voice_clip_not_saved": [],

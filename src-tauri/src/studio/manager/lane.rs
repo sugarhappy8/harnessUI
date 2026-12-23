@@ -110,6 +110,18 @@ impl LocalStep {
     }
 }
 
+/// An ESRGAN Make-bigger run queued on the local lane (0.7.0 C9.4b).
+pub(super) struct UpscaleStep {
+    pub(super) source_path: std::path::PathBuf,
+    pub(super) source_stem: String,
+    pub(super) in_w: u32,
+    pub(super) in_h: u32,
+    pub(super) target_scale: u8,
+    pub(super) upscaler_name: String,
+    pub(super) upscaler_path: std::path::PathBuf,
+    pub(super) net_scale: u8,
+}
+
 /// The ids of the LoRAs `request` attaches: its `loras` value (`local::key::LORAS`),
 /// `[{"id": …, "weight": …, "highNoise": …}, …]` (`LoraUse`). A value of another shape
 /// attaches none, and the run's own check refuses it.
@@ -147,6 +159,23 @@ pub(super) struct LocalLive {
     answer: Option<bool>,
     /// Woken when an answer is given.
     answered: Arc<Notify>,
+    /// [0.7.0 C9.1] Monotonic version bumped whenever a new whole preview PNG is read.
+    preview_version: u32,
+    /// [0.7.0 C9.1] Latest accepted whole preview PNG bytes (memory only; dropped when run ends).
+    preview_bytes: Option<Vec<u8>>,
+}
+
+/// Cap on an in-progress preview PNG read from `.partial/<run>/preview.png` (16 MiB).
+const MAX_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
+const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+const PNG_IEND: &[u8; 12] = &[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
+
+/// True only when `bytes` starts with the PNG signature and ends with the exact 12-byte IEND
+/// chunk, preventing half-written files from being served to the webview.
+pub(crate) fn is_whole_png(bytes: &[u8]) -> bool {
+    bytes.len() >= PNG_SIG.len() + PNG_IEND.len()
+        && bytes.starts_with(PNG_SIG)
+        && bytes.ends_with(PNG_IEND)
 }
 
 /// A local request checked against its installed model, before it is recorded or estimated.
@@ -914,13 +943,14 @@ impl Inner {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(path.clone());
         }
-        let opts = job_options(
+        let mut opts = job_options(
             &grant,
             &verdict.fit,
             &step.request,
             verdict.description.as_deref(),
             lane.hardware.logical_cores(),
         );
+        opts.show_preview = self.prefs().show_preview;
         let device = if opts.processor_only {
             PROCESSOR.to_owned()
         } else {
@@ -1114,6 +1144,9 @@ impl Inner {
         let mut last_event = Instant::now();
         // The engine's load (the time until it first tells it is drawing) is recorded once.
         let mut load_recorded = false;
+        let preview_file = t.scratch.join(runtime::sd::args::PREVIEW_FILE);
+        let mut last_preview_meta: Option<(u64, std::time::SystemTime)> = None;
+        let mut preview_pending = false;
         loop {
             match self
                 .until_stopped(t.token, tokio::time::sleep(LOCAL_CHECK_EVERY))
@@ -1180,27 +1213,50 @@ impl Inner {
                     return;
                 }
             };
+            // [0.7.0 C9.1] Check preview.png for a new whole PNG (signature + IEND, <= 16 MiB).
+            if let Ok(meta) = tokio::fs::metadata(&preview_file).await
+                && meta.is_file()
+                && meta.len() > 0
+                && meta.len() <= MAX_PREVIEW_BYTES
+                && let Ok(modified) = meta.modified()
+            {
+                let stamp = (meta.len(), modified);
+                if last_preview_meta != Some(stamp)
+                    && let Ok(bytes) = tokio::fs::read(&preview_file).await
+                    && is_whole_png(&bytes)
+                {
+                    last_preview_meta = Some(stamp);
+                    self.with_live(&job.run_id, |live| {
+                        live.preview_bytes = Some(bytes);
+                        live.preview_version = live.preview_version.saturating_add(1);
+                    });
+                    preview_pending = true;
+                }
+            }
             // Still going: its progress, written and sent at most every PROGRESS_EVERY.
             let changed = self.with_live(&job.run_id, |live| {
                 let changed = live.status != status;
                 live.status = status;
                 changed
             });
-            if changed && last_event.elapsed() >= PROGRESS_EVERY {
-                let patch = store::CreationPatch {
-                    progress: Some(progress),
-                    ..Default::default()
-                };
-                if let Err(e) = self
-                    .deps
-                    .store
-                    .update_creation_run(&job.run_id, patch)
-                    .await
-                {
-                    tracing::debug!(run = %job.run_id, "a local Studio run's progress was not written: {e}");
+            if (changed || preview_pending) && last_event.elapsed() >= PROGRESS_EVERY {
+                if changed {
+                    let patch = store::CreationPatch {
+                        progress: Some(progress),
+                        ..Default::default()
+                    };
+                    if let Err(e) = self
+                        .deps
+                        .store
+                        .update_creation_run(&job.run_id, patch)
+                        .await
+                    {
+                        tracing::debug!(run = %job.run_id, "a local Studio run's progress was not written: {e}");
+                    }
                 }
                 self.emit(&job.run_id).await;
                 last_event = Instant::now();
+                preview_pending = false;
             }
         }
     }
@@ -1393,10 +1449,379 @@ impl Inner {
             labelled: run.status == store::CreationStatus::Done && !run.outputs.is_empty(),
             alongside: live.is_some_and(|l| l.alongside),
             on_processor: live.is_some_and(|l| l.on_processor),
+            preview_version: live.map_or(0, |l| l.preview_version),
         });
         dto.eta = live
             .and_then(|l| l.eta.as_ref())
             .map(|eta| eta_dto(eta, progress.and_then(left_of)));
+    }
+
+    /// Executes one queued ESRGAN Make-bigger run on the local lane (0.7.0 C9.4b).
+    pub(super) async fn run_upscale_step(&self, t: &Task<'_>, step: &UpscaleStep) {
+        let job = t.job;
+        let Some(lane) = &self.deps.local else {
+            self.end_run(
+                job,
+                Ending::failed(errors::no_local_engine(), Some(false)),
+                None,
+            )
+            .await;
+            return;
+        };
+        let Some(engine) = lane.provider.sd_engine() else {
+            self.end_run(
+                job,
+                Ending::failed(errors::no_local_engine(), Some(false)),
+                None,
+            )
+            .await;
+            return;
+        };
+        let started = self.deps.clock.now_ms();
+        let clock = Instant::now();
+        let running = store::CreationPatch {
+            status: Some(store::CreationStatus::Running),
+            started_at: Some(Some(started)),
+            ..Default::default()
+        };
+        let _ = self
+            .deps
+            .store
+            .update_creation_run(&job.run_id, running)
+            .await;
+        self.with_live(&job.run_id, |live| live.started = Some(clock));
+        self.emit(&job.run_id).await;
+
+        let ujob = runtime::sd::args::UpscaleJob {
+            model: step.upscaler_path.clone(),
+            input: step.source_path.clone(),
+            out_dir: t.scratch.clone(),
+            out_stem: job.run_id.clone(),
+            backend: None,
+            processor_only: false,
+            threads: None,
+        };
+        let run_id = job.run_id.clone();
+        let live_map = self.local_live.lock().ok().map(|_| ());
+        let _ = live_map;
+        let result = runtime::sd::run_upscale(
+            &engine,
+            &ujob,
+            runtime::sd::RunLimits::default(),
+            t.token.clone(),
+            &|_ev| {},
+        )
+        .await;
+        let files = match result {
+            Ok(out) => out.files,
+            Err(runtime::sd::failure::SdFailure::Cancelled) => {
+                self.end_run(job, Ending::stopped(job, Some(false)), Some(started))
+                    .await;
+                return;
+            }
+            Err(_) => {
+                self.end_run(
+                    job,
+                    Ending::failed(errors::upscale_failed(), Some(false)),
+                    Some(started),
+                )
+                .await;
+                return;
+            }
+        };
+        let Some(out_png) = files.into_iter().next() else {
+            self.end_run(
+                job,
+                Ending::failed(errors::upscale_failed(), Some(false)),
+                Some(started),
+            )
+            .await;
+            return;
+        };
+        let (in_w, in_h, target_scale, net_scale) =
+            (step.in_w, step.in_h, step.target_scale, step.net_scale);
+        let verify_path = out_png.clone();
+        let verified = tokio::task::spawn_blocking(move || {
+            crate::studio::upscalers::verify_and_finalize_upscale(
+                in_w,
+                in_h,
+                target_scale,
+                net_scale,
+                &verify_path,
+            )
+        })
+        .await
+        .map_err(AppError::internal)
+        .and_then(|r| r);
+        let (final_w, final_h) = match verified {
+            Ok(dims) => dims,
+            Err(err) => {
+                self.end_run(job, Ending::failed(err, Some(false)), Some(started))
+                    .await;
+                return;
+            }
+        };
+        let output_id = uuid::Uuid::new_v4().to_string();
+        let dest_dir = step
+            .source_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| t.gallery.root().to_path_buf());
+        let mut final_name = format!("{} ({}x).png", step.source_stem, step.target_scale);
+        let mut final_path = dest_dir.join(&final_name);
+        if final_path.exists() {
+            for n in 2..=999 {
+                final_name = format!("{} ({}x) ({n}).png", step.source_stem, step.target_scale);
+                final_path = dest_dir.join(&final_name);
+                if !final_path.exists() {
+                    break;
+                }
+            }
+        }
+        let created = Timestamp::from_millisecond(self.deps.clock.now_ms())
+            .map(|at| at.to_string())
+            .unwrap_or_default();
+        let label = AiLabel {
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            model: step.upscaler_name.clone(),
+            revision: String::new(),
+            id: output_id.clone(),
+            created,
+        };
+        let label_path = out_png.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || label_file(&label_path, "image/png", &label)).await;
+        if let Err(e) = tokio::fs::copy(&out_png, &final_path).await {
+            let err = AppError::new(
+                "studio_upscale_failed",
+                "Could not save the enlarged picture.",
+                "Check free disk space and try again.",
+                e.to_string(),
+            );
+            self.end_run(job, Ending::failed(err, Some(false)), Some(started))
+                .await;
+            return;
+        }
+        let size_bytes = tokio::fs::metadata(&final_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let stored_path = final_path
+            .strip_prefix(t.gallery.root())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| final_path.to_string_lossy().into_owned());
+        let row = store::NewCreationOutput {
+            id: output_id,
+            run_id: run_id.clone(),
+            idx: 0,
+            mime: "image/png".to_owned(),
+            size_bytes,
+            width: Some(final_w),
+            height: Some(final_h),
+            duration_ms: None,
+            seed: None,
+            path: stored_path,
+            thumb_path: None,
+            created_at: self.deps.clock.now_ms(),
+        };
+        if let Err(e) = self.deps.store.insert_creation_output(row).await {
+            tracing::warn!(run = %run_id, "upscaled output row insert failed: {e}");
+            self.end_run(
+                job,
+                Ending::failed(errors::upscale_failed(), Some(false)),
+                Some(started),
+            )
+            .await;
+            return;
+        }
+        let elapsed = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let _ = self
+            .deps
+            .store
+            .update_creation_run(
+                &run_id,
+                store::CreationPatch {
+                    elapsed_ms: Some(Some(elapsed)),
+                    ..Default::default()
+                },
+            )
+            .await;
+        self.finish(job, &t.gallery, Some(0.0), Some(started)).await;
+    }
+}
+
+impl StudioManager {
+    /// Reads one run by id (0.7.0 C6).
+    pub async fn get_run(&self, run_id: &str) -> AppResult<Option<RunDto>> {
+        let seq = self.inner.next_seq();
+        let Some(run) = self.inner.deps.store.get_creation_run(run_id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(self.inner.dto_of(&run, seq)))
+    }
+
+    /// Returns the latest whole forming preview PNG bytes for running local job `run_id` (0.7.0 C9.1).
+    pub fn run_preview(&self, run_id: &str) -> AppResult<Vec<u8>> {
+        let live = self
+            .inner
+            .local_live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        live.get(run_id)
+            .and_then(|l| l.preview_bytes.clone())
+            .ok_or_else(errors::no_preview)
+    }
+
+    /// Queues a local ESRGAN Make-bigger run for gallery picture `output_id` (0.7.0 C9.4b).
+    pub async fn start_upscale(
+        &self,
+        output_id: &str,
+        scale: u8,
+        upscaler_id: Option<&str>,
+        models_dir: &Path,
+    ) -> AppResult<RunDto> {
+        let lane = self
+            .inner
+            .deps
+            .local
+            .as_ref()
+            .ok_or_else(errors::no_local_engine)?;
+        let out = self
+            .inner
+            .deps
+            .store
+            .get_creation_output(output_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::new(
+                    "studio_output_missing",
+                    "That picture is no longer in the gallery.",
+                    String::new(),
+                    output_id.to_owned(),
+                )
+            })?;
+        if !out.mime.starts_with("image/") {
+            return Err(AppError::new(
+                "studio_bad_upscale",
+                "Make bigger works on pictures only.",
+                String::new(),
+                out.mime,
+            ));
+        }
+        let gallery = self.inner.gallery();
+        let src_path = {
+            let p = Path::new(&out.path);
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                gallery.root().join(p)
+            }
+        };
+        if !src_path.is_file() {
+            return Err(AppError::new(
+                "studio_output_missing",
+                "That picture file is no longer on disk.",
+                String::new(),
+                out.path,
+            ));
+        }
+        let (in_w, in_h) = match (out.width, out.height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
+            _ => image::image_dimensions(&src_path).map_err(|_| errors::upscale_failed())?,
+        };
+        let installed = self.inner.deps.store.list_gen_upscalers().await?;
+        let chosen = crate::studio::upscalers::pick_upscaler(&installed, scale, upscaler_id)
+            .ok_or_else(errors::no_upscaler)?;
+        let net_scale = chosen.scale;
+        crate::studio::upscalers::validate_upscale_dimensions(in_w, in_h, scale, net_scale)?;
+        let upscaler_path = {
+            let p = Path::new(&chosen.file);
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                models_dir.join(p)
+            }
+        };
+        if !upscaler_path.is_file() {
+            return Err(errors::no_upscaler());
+        }
+        let source_stem = src_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("picture")
+            .to_owned();
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let created_at = self.inner.deps.clock.now_ms();
+        let endpoint = this_computer();
+        let params = json!({
+            "mode": "upscale",
+            "scale": scale,
+            "sourceOutput": output_id,
+            "sourceName": source_stem,
+            "upscaler": chosen.id,
+        });
+        let run = store::NewCreationRun {
+            id: run_id.clone(),
+            kind: store::CreationKind::Image,
+            runs_on: store::RunsOn::Local,
+            provider_id: None,
+            provider_name: endpoint.name.clone(),
+            provider_host: endpoint.host.clone(),
+            model: chosen.id.clone(),
+            model_label: chosen.name.clone(),
+            prompt: format!("Making {source_stem} {scale} times bigger"),
+            params: params.clone(),
+            refs: serde_json::Value::Array(Vec::new()),
+            estimate_usd: Some(0.0),
+            gen_model_id: None,
+            engine_build: lane.provider.engine_build(),
+            device: None,
+            created_at,
+        };
+        let audit_row = store::AuditEntry {
+            ts: Some(created_at),
+            chat_id: None,
+            server: "studio".to_owned(),
+            tool: "upscale".to_owned(),
+            arguments: params,
+            preview: format!(
+                "Made {source_stem} {scale} times bigger with {}",
+                chosen.name
+            ),
+            risk: "normal".to_owned(),
+            decision: store::AuditDecision::AllowedWithoutPrompt,
+            decided_by: "user".to_owned(),
+            note: None,
+            parent_audit_id: None,
+            result: None,
+        };
+        let provider: Arc<dyn MediaProvider> = lane.provider.clone();
+        let job = Job {
+            run_id: run_id.clone(),
+            created_at,
+            kind: MediaKind::Image,
+            lane: LaneKey::Local,
+            provider,
+            endpoint,
+            seed: None,
+            audit_id: None,
+            step: Step::Upscale(Box::new(UpscaleStep {
+                source_path: src_path,
+                source_stem,
+                in_w,
+                in_h,
+                target_scale: scale,
+                upscaler_name: chosen.name,
+                upscaler_path,
+                net_scale,
+            })),
+        };
+        let job = self
+            .inner
+            .insert_and_audit(run, audit_row, job, store::CreationPatch::default())
+            .await?;
+        let dto = self.inner.enqueue(job).await?;
+        Ok(dto)
     }
 }
 

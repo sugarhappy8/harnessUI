@@ -52,11 +52,23 @@ const COMMANDS: [name: string, send: () => Promise<unknown>, args: Record<string
   ["voice_clip_start", () => api.voiceClipStart("Hello.", "catalog:kokoro-82m", OWN), { text: "Hello.", modelId: "catalog:kokoro-82m", voice: OWN }],
   ["voice_clip_cancel", () => api.voiceClipCancel("clip-1"), { id: "clip-1" }],
   ["voice_clips", () => api.voiceClips(null), { before: null }],
+  ["voice_clip", () => api.voiceClip("clip-1"), { id: "clip-1" }],
   ["voice_clip_delete", () => api.voiceClipDelete("clip-1"), { id: "clip-1" }],
   ["voice_clip_bytes", () => api.voiceClipBytes("clip-1"), { id: "clip-1" }],
+  ["voice_clip_piece_bytes", () => api.voiceClipPieceBytes("clip-1", 0), { id: "clip-1", index: 0 }],
   ["voice_clip_save_as", () => api.voiceClipSaveAs("clip-1", "/home/me/hello.wav"), { id: "clip-1", path: "/home/me/hello.wav" }],
   ["voice_speak", () => api.voiceSpeak("req-1", "Hello.", null, null), { requestId: "req-1", text: "Hello.", modelId: null, voice: null }],
   ["voice_speak_cancel", () => api.voiceSpeakCancel(null), { requestId: null }],
+  ["voice_folder_owner", () => api.voiceFolderOwner(), undefined],
+  ["voice_use_folder_here", () => api.useVoiceFolderHere(), undefined],
+  ["voice_book_open", () => api.voiceBookOpen("/home/me/book.epub"), { path: "/home/me/book.epub" }],
+  ["voice_books", () => api.voiceBooks(), undefined],
+  ["voice_book_update", () => api.voiceBookUpdate("book-1", { title: "New" }), { id: "book-1", patch: { title: "New" } }],
+  ["voice_book_start", () => api.voiceBookStart("book-1"), { id: "book-1" }],
+  ["voice_book_pause", () => api.voiceBookPause("book-1"), { id: "book-1" }],
+  ["voice_book_resume", () => api.voiceBookResume("book-1"), { id: "book-1" }],
+  ["voice_book_delete", () => api.voiceBookDelete("book-1"), { id: "book-1" }],
+  ["voice_book_export", () => api.voiceBookExport("book-1", "/home/me/out"), { id: "book-1", folder: "/home/me/out" }],
   ["voice_search", () => api.voiceSearch("kokoro"), { text: "kokoro" }],
   ["voice_repo", () => api.voiceRepo("ggml-org/Kokoro-82M-GGUF"), { repo: "ggml-org/Kokoro-82M-GGUF" }],
   [
@@ -107,7 +119,7 @@ describe("the wrapper file", () => {
     const source = voiceSources()["api.ts"] ?? "";
     const sent = [...source.matchAll(/invoke(?:<[^>]*>)?\(\s*"([a-z_]+)"/g)].map((m) => m[1]);
     expect(sent.sort()).toEqual(COMMANDS.map(([name]) => name).sort());
-    expect(sent).toHaveLength(31);
+    expect(sent).toHaveLength(43);
   });
 
   it("is the only Voice file that reaches the backend", () => {

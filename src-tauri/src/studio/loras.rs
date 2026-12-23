@@ -292,6 +292,7 @@ pub async fn list_loras(store: &store::Store, models_dir: &Path) -> AppResult<Ve
 fn lora_of(facts: &FileFacts) -> AppResult<(LoraFormat, Option<SdVersion>)> {
     let is = match &facts.kind {
         FileKind::Lora { format, base } => return Ok((*format, *base)),
+        FileKind::Upscaler { scale } => format!("a {scale}x upscaler"),
         FileKind::Model { version, .. } => format!("a model for {}", version.word()),
         FileKind::Extra { slot } => format!("a {} part", slot.word()),
         FileKind::CannotRun { reason, .. } => format!("a file Studio cannot run ({reason:?})"),
@@ -450,6 +451,7 @@ pub(crate) async fn prepare_lora_download(
             sha256,
         }),
         voice: None,
+        upscaler: None,
     };
     Ok(PreparedLora {
         meta,

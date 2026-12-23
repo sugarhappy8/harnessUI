@@ -22,8 +22,11 @@ pub mod commands;
 pub mod dto;
 pub mod engine;
 pub mod errors;
+pub mod file;
 pub mod live;
 pub mod models;
+pub mod quit;
+pub mod subtitles;
 pub mod transcribe;
 
 use std::sync::Arc;

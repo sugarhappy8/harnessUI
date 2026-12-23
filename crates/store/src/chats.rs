@@ -119,6 +119,8 @@ pub struct ChatSummary {
     pub pinned_at: Option<i64>,
     /// The project this chat belongs to, if any.
     pub project_id: Option<ProjectId>,
+    /// Optional origin tag from `tool_prefs.startedBy` (`"schedule"` or `"quickAsk"`).
+    pub started_by: Option<String>,
 }
 
 /// Result of [`Store::messages_after_on_path`] (0.6.5 D6.2).
@@ -355,7 +357,8 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
 
     let Some(query) = query else {
         let mut stmt = conn.prepare_cached(
-            "SELECT id, title, updated_at, pinned_at, project_id FROM chats \
+            "SELECT id, title, updated_at, pinned_at, project_id, \
+             json_extract(tool_prefs, '$.startedBy') FROM chats \
              WHERE (:all OR archived = 0) \
              ORDER BY (pinned_at IS NULL), pinned_at DESC, updated_at DESC, id DESC \
              LIMIT :limit OFFSET :offset",
@@ -370,6 +373,7 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
                     snippet: None,
                     pinned_at: r.get(3)?,
                     project_id: r.get(4)?,
+                    started_by: r.get(5)?,
                 })
             },
         )?;
@@ -393,7 +397,8 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
     };
     let sql = format!(
         "WITH hits AS ({hits}) \
-         SELECT c.id, c.title, c.updated_at, hm.search_text, c.pinned_at, c.project_id \
+         SELECT c.id, c.title, c.updated_at, hm.search_text, c.pinned_at, c.project_id, \
+         json_extract(c.tool_prefs, '$.startedBy') \
          FROM chats c \
          LEFT JOIN hits h ON h.chat_id = c.id \
          LEFT JOIN messages hm ON hm.id = h.message_id \
@@ -419,6 +424,7 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
                 snippet: text.map(|t| snippet(&t, &query)),
                 pinned_at: r.get(4)?,
                 project_id: r.get(5)?,
+                started_by: r.get(6)?,
             })
         },
     )?;
@@ -970,6 +976,70 @@ impl Store {
         self.call(move |c| messages_after_on_path(c, chat_id, after_id))
             .await
     }
+
+    /// Inserts a message without moving `chats.leaf_message_id` (0.7.0 C10 Compare answers
+    /// side by side). Still bumps `chats.updated_at`.
+    pub async fn insert_message_keeping_leaf(
+        &self,
+        new: NewMessage,
+    ) -> Result<MessageId, StoreError> {
+        self.call(move |c| insert_message_keeping_leaf(c, new))
+            .await
+    }
+
+    /// Most recent message `created_at` (Unix ms) per non-empty `model_ref` across all chats
+    /// (0.7.0 B19 Models and disk).
+    pub async fn chat_model_last_used(&self) -> Result<HashMap<String, i64>, StoreError> {
+        self.call(|c| chat_model_last_used(c)).await
+    }
+}
+
+fn insert_message_keeping_leaf(
+    conn: &mut Connection,
+    new: NewMessage,
+) -> Result<MessageId, StoreError> {
+    let tx = conn.transaction()?;
+    ensure_chat(&tx, new.chat_id)?;
+    if let Some(parent) = new.parent_id {
+        ensure_message_in_chat(&tx, new.chat_id, parent)?;
+    }
+    let now = now_ms();
+    tx.execute(
+        "INSERT INTO messages (chat_id, parent_id, role, content, reasoning, status, model_ref, \
+         search_text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            new.chat_id,
+            new.parent_id,
+            new.role,
+            json_text(&new.content)?,
+            new.reasoning,
+            new.status,
+            new.model_ref,
+            new.search_text,
+            now
+        ],
+    )?;
+    let id = MessageId(tx.last_insert_rowid());
+    tx.execute(
+        "UPDATE chats SET updated_at = max(updated_at, ?1) WHERE id = ?2",
+        params![now, new.chat_id],
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+fn chat_model_last_used(conn: &Connection) -> Result<HashMap<String, i64>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT model_ref, MAX(created_at) FROM messages \
+         WHERE role = 'assistant' AND model_ref IS NOT NULL AND model_ref != '' GROUP BY model_ref",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (model_ref, ts) = row?;
+        out.insert(model_ref, ts);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

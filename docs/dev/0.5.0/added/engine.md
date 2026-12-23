@@ -1144,7 +1144,7 @@ dictation area, the fallback and the T4 read are more than an M.
   - **A folder that cannot be written** (read-only, refused, a full disk) stays Unclaimed: no sweep
     of any kind runs in it this session, no warning shows (nothing needs a choice), everything
     else works, and the next start or folder change tries again.
-  - **Taking over.** `use_voice_folder_here` replaces the mark on purpose (temporary file, then
+  - **Taking over.** `voice_use_folder_here` replaces the mark on purpose (temporary file, then
     rename over it) and reads it back.
   - At start, before the sweeps, and after a folder change: NoMark is claimed; Ours runs the sweeps
     as today; Other and Unclaimed run no sweep of any kind in that folder. All file calls go
@@ -1152,7 +1152,7 @@ dictation area, the fallback and the T4 read are more than an M.
     the same sweeps a mode (delete as today, or set files aside after a restore); the ownership
     check stands in front of both modes, and once A1.5c has landed the no-sweep tests run per mode.
   - **New commands `voice_folder_owner () -> { state: ours | other | unclaimed, since? }` and
-    `use_voice_folder_here () -> ()`**, in every place of the Voice area including
+    `voice_use_folder_here () -> ()`**, in every place of the Voice area including
     `src/components/voice/contract.json`. SECURITY.md's Voice section (:741) says the mark holds a
     random id only.
 - **D8.3b**: the warning on the Voice page and in *Settings, Voice* when the state is `other`, with

@@ -714,6 +714,7 @@ async fn start_group(
         file_only: false,
         lora: None,
         voice: None,
+        upscaler: None,
     };
     let manager = app.state::<Arc<DownloadManager>>().inner().clone();
     manager.start(app, meta, files).await
@@ -1953,7 +1954,7 @@ fn files_used(m: &store::ModelRecord) -> Vec<PathBuf> {
 /// review): spelled as the file is (`-OF-`, `.GGUF`), so on a system whose names keep case
 /// every part is found; comparing paths ([`crate::model_options::same_file`]) ignores case
 /// only where the system does.
-fn shard_siblings(path: &Path) -> Vec<PathBuf> {
+pub(crate) fn shard_siblings(path: &Path) -> Vec<PathBuf> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())

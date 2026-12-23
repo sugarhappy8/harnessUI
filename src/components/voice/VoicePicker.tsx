@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { AudioLines, Check, ChevronDown, CircleAlert, Loader2, Plus, RotateCcw, Settings2 } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
+import { kokoroVoiceName } from "../../lib/voiceNames";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useVoice, voicesUnsure, voiceToUse } from "../../store/voice";
@@ -42,9 +43,15 @@ export function chosenModel(s: { models: { installed: VoiceModel[] } | null; mod
   return s.models?.installed.find((m) => m.id === s.modelId) ?? null;
 }
 
-/** A built-in voice's name as shown: a model's voice called "default" is "Default voice". */
-export function voiceWords(name: string): string {
-  return name.trim().toLowerCase() === "default" ? VOICE.picker.defaultVoice : name;
+/** A built-in voice's name as shown: a model's voice called "default" is "Default voice", and
+ *  Kokoro voice codes (`af_heart`) are formatted as friendly names (`Heart · US English, female`). */
+export function voiceWords(name: string, family?: string | null): string {
+  if (name.trim().toLowerCase() === "default") return VOICE.picker.defaultVoice;
+  if (family?.toLowerCase().includes("kokoro")) {
+    const pretty = kokoroVoiceName(name);
+    if (pretty !== null) return pretty;
+  }
+  return name;
 }
 
 /** Whether `model` has one voice and nothing to pick: no voice to name, and no cloning. */
@@ -65,8 +72,8 @@ export function voiceName(voice: VoiceChoice, voices: readonly Voice[], model: V
   const used = voiceToUse(voice, voices, model);
   if (used.kind === "own") return voices.find((v) => v.id === used.voiceId)?.name ?? null;
   if (needsOwnVoice(model) || voicesUnsure(voice, voices, model)) return null;
-  if (used.kind === "builtIn") return voiceWords(used.name);
-  return model?.defaultVoice != null ? voiceWords(model.defaultVoice) : VOICE.picker.defaultVoice;
+  if (used.kind === "builtIn") return voiceWords(used.name, model?.family);
+  return model?.defaultVoice != null ? voiceWords(model.defaultVoice, model.family) : VOICE.picker.defaultVoice;
 }
 
 /** A menu row's value for a voice. The model's default voice is its row when it has a name,
@@ -251,7 +258,7 @@ export function VoicePicker(props: { onMakeVoice?: () => void; onManageVoices?: 
               {/* The model's default voice, when it is none of those it names. */}
               {builtIn.length > 0 && model.defaultVoice === null && <VoiceRow value={DEFAULT} name={VOICE.picker.defaultVoice} />}
               {builtIn.map((v) => (
-                <VoiceRow key={v} value={`${BUILT_IN}${v}`} name={voiceWords(v)} />
+                <VoiceRow key={v} value={`${BUILT_IN}${v}`} name={voiceWords(v, model.family)} />
               ))}
             </DropdownMenu.RadioGroup>
           )}

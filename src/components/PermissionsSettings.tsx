@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { FolderPlus, Trash2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ApprovedFolder, AuditRow, ErrorInfo, HotkeyStatus } from "../lib/types";
-import { AUDIT_REDACTED, CONFINE, PROJECT_WORDS, SETTINGS_PLAIN_WORDS } from "../lib/words";
+import { AUDIT_REDACTED, AUDIT_RETENTION, CONFINE, PROJECT_WORDS, SETTINGS_PLAIN_WORDS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { useTerminalConfinement } from "../store/terminalConfinement";
 import { useApprovalMode, type ApprovalModeName } from "../lib/approvalMode";
@@ -10,6 +10,7 @@ import { APPROVAL_MODES, MODE_LOOK } from "./AllowAllButton";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
 import { AdvancedFold } from "./settings/SettingsPage";
+import { ConfirmDialog } from "./studio/ConfirmDialog";
 import { RadioField } from "./ui/RadioField";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
@@ -300,9 +301,15 @@ const DECISIONS = [
  *  src-tauri/src/approvals.rs; keep the two in step). */
 export const FULL_ACCESS_NOTE = "Full access";
 
+/** [0.7.0 C14] Note on an audit row auto-allowed during a scheduled turn. */
+export const SCHEDULE_NOTE = "Scheduled task";
+
 /** Whether the row's note only names the mode that let the call through. */
 function noteNamesMode(decision: string, note: string | null): boolean {
-  return decision === "allowed_by_mode" && note === FULL_ACCESS_NOTE;
+  return (
+    (decision === "allowed_by_mode" && note === FULL_ACCESS_NOTE) ||
+    (decision === "allowed_without_prompt" && note === SCHEDULE_NOTE)
+  );
 }
 
 /** How a stored decision reads in the table. */
@@ -310,14 +317,27 @@ export function decisionLabel(decision: string, note: string | null = null): str
   if (decision === "allowed_by_mode") {
     return noteNamesMode(decision, note) ? "allowed by Full access" : "allowed by Allow all";
   }
+  if (decision === "allowed_without_prompt" && note === SCHEDULE_NOTE) {
+    return AUDIT_RETENTION.scheduledDecision;
+  }
   return decision.replaceAll("_", " ");
 }
 
-/** Every tool call with its decision and result (13.7). */
+const RETENTION_OPTIONS = [
+  { value: "forever", label: AUDIT_RETENTION.forever },
+  { value: "30", label: AUDIT_RETENTION.days(30) },
+  { value: "90", label: AUDIT_RETENTION.days(90) },
+  { value: "365", label: AUDIT_RETENTION.days(365) },
+];
+
+/** Every tool call with its decision and result (13.7), plus E2.6 retention & erase controls. */
 export function AuditLogView() {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [tool, setTool] = useState("");
   const [decision, setDecision] = useState("");
+  const [keepDays, setKeepDays] = useState<string>("forever");
+  const [eraseOpen, setEraseOpen] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
@@ -332,6 +352,44 @@ export function AuditLogView() {
     };
   }, [tool, decision]);
 
+  useEffect(() => {
+    let alive = true;
+    try {
+      const fn = ipc.getAuditKeepDays;
+      if (typeof fn !== "function") return;
+      Promise.resolve(fn())
+        .then((d) => alive && setKeepDays(d == null ? "forever" : String(d)))
+        .catch(() => undefined);
+    } catch {
+      return;
+    }
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function onRetentionChange(next: string) {
+    const days = next === "forever" ? null : Number(next);
+    try {
+      const savedDays = await ipc.setAuditKeepDays(days);
+      setKeepDays(savedDays == null ? "forever" : String(savedDays));
+      setRows(await ipc.listAudit({ tool: tool || null, decision: decision || null, limit: 500 }));
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
+  }
+
+  async function confirmErase() {
+    setEraseOpen(false);
+    try {
+      const count = await ipc.eraseAuditHistory();
+      setRows([]);
+      setStatusNote(AUDIT_RETENTION.erased(count));
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
+  }
+
   async function exportAs(format: "jsonl" | "csv") {
     try {
       const path = await ipc.exportAudit({ tool: tool || null, decision: decision || null }, format);
@@ -344,6 +402,28 @@ export function AuditLogView() {
   return (
     <div className="space-y-3 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg-subtle/60 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <SelectField
+            label={AUDIT_RETENTION.keepLabel}
+            value={keepDays}
+            options={RETENTION_OPTIONS}
+            onChange={(v) => void onRetentionChange(v)}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setEraseOpen(true)}
+          className="rounded-md border border-danger/40 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger/10"
+        >
+          {AUDIT_RETENTION.eraseButton}
+        </button>
+      </div>
+      {statusNote && (
+        <p role="status" className="text-xs text-fg-muted">
+          {statusNote}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <label className="sr-only" htmlFor="audit-tool">
           Tool
@@ -415,6 +495,16 @@ export function AuditLogView() {
           </tbody>
         </table>
       </div>
+      <ConfirmDialog
+        open={eraseOpen}
+        onOpenChange={setEraseOpen}
+        title={AUDIT_RETENTION.eraseTitle}
+        body={AUDIT_RETENTION.eraseBody}
+        cancelLabel="Cancel"
+        actionLabel={AUDIT_RETENTION.eraseConfirm}
+        destructive
+        onConfirm={() => void confirmErase()}
+      />
     </div>
   );
 }

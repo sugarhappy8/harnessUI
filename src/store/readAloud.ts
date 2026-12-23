@@ -45,6 +45,8 @@ export interface ReadAloudState {
   /** Why a reply could not be read, by its key (`String(key)`), until it is read again or the
    *  failure is dismissed. */
   failed: Record<string, ErrorInfo>;
+  /** [0.7.0 C11] The piece currently being spoken, for live sentence highlighting in Chat. */
+  current: { key: ReadKey; text: string } | null;
   /** Reads stored reply `messageId`, whose markdown is `text`; whatever was read stops. */
   play(messageId: number, text: string): void;
   /** Stops reading, also the reply being written (until the next one). */
@@ -227,6 +229,7 @@ export const useReadAloud = create<ReadAloudState>()((set) => ({
   reading: null,
   playing: false,
   failed: {},
+  current: null,
   play: (messageId, text) => {
     talkStopped();
     following = null;
@@ -324,9 +327,9 @@ async function run(s: Session): Promise<void> {
     readEngine();
     let next = ask(s);
     for (;;) {
-      const sound = await next;
+      const item = await next;
       if (s.over) return;
-      if (sound === null) {
+      if (item === null) {
         s.done = true;
         break;
       }
@@ -334,7 +337,7 @@ async function run(s: Session): Promise<void> {
       next = ask(s);
       // Its failure is taken once this piece has played (below), not as unhandled meanwhile.
       next.catch(() => undefined);
-      await play(s, sound);
+      await play(s, item.sound, item.text);
       if (s.over) return;
     }
     end(s);
@@ -343,9 +346,9 @@ async function run(s: Session): Promise<void> {
   }
 }
 
-/** The next piece's sound; `null` once nothing is left to read. Waits while the reply being
- *  written has no new sentence yet. */
-async function ask(s: Session): Promise<ArrayBuffer | null> {
+/** The next piece's sound and text; `null` once nothing is left to read. Waits while the reply
+ *  being written has no new sentence yet. */
+async function ask(s: Session): Promise<{ sound: ArrayBuffer; text: string } | null> {
   while (s.queue.length === 0 && s.open && !s.over) {
     await new Promise<void>((resolve) => (s.wake = resolve));
     s.wake = null;
@@ -364,14 +367,15 @@ async function ask(s: Session): Promise<ArrayBuffer | null> {
   s.asking = id;
   try {
     // The model and the voice are Settings → Voice's: the backend's defaults.
-    return await useVoice.getState().speak(id, piece, null, null);
+    const sound = await useVoice.getState().speak(id, piece, null, null);
+    return { sound, text: piece };
   } finally {
     if (s.asking === id) s.asking = null;
   }
 }
 
 /** Plays one piece's sound to its end at the read-aloud speed; its address is let go after. */
-function play(s: Session, sound: ArrayBuffer): Promise<void> {
+function play(s: Session, sound: ArrayBuffer, text: string): Promise<void> {
   const el = (element ??= document.createElement("audio"));
   const url = URL.createObjectURL(new Blob([sound], { type: "audio/wav" }));
   const piece = { envelope: envelopeOf(sound) };
@@ -397,7 +401,7 @@ function play(s: Session, sound: ArrayBuffer): Promise<void> {
     el.play().then(
       () => {
         if (s.over) return;
-        useReadAloud.setState({ playing: true });
+        useReadAloud.setState({ playing: true, current: { key: s.key, text } });
         if (!s.sounding) {
           s.sounding = true;
           if (s.live && talkTurn !== null && !talkTurn.unfollowed) tell(startedListeners, talkTurn.chatId);
@@ -439,7 +443,7 @@ function end(s: Session, error?: ErrorInfo): void {
   }
   settleTalk();
   useReadAloud.setState((st) => ({
-    ...(current ? { reading: null, playing: false } : {}),
+    ...(current ? { reading: null, playing: false, current: null } : {}),
     ...(error && !s.unstored ? { failed: { ...st.failed, [String(key)]: error } } : {}),
   }));
 }
@@ -510,7 +514,10 @@ function turnEnded(): void {
     s.wake?.();
     if (last) {
       s.key = last.id;
-      useReadAloud.setState((st) => ({ reading: st.reading === LIVE ? last.id : st.reading }));
+      useReadAloud.setState((st) => ({
+        reading: st.reading === LIVE ? last.id : st.reading,
+        current: st.current && st.current.key === LIVE ? { ...st.current, key: last.id } : st.current,
+      }));
     } else s.unstored = true;
   }
   moveLiveFailure(after);

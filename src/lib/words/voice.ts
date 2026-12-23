@@ -572,6 +572,10 @@ export const VOICE_SETTINGS = {
   talkPauseShort: "Short",
   talkPauseNormal: "Normal",
   talkPauseLong: "Long",
+  // [0.7.0 CN3] *Read aloud on*: read chat replies on this computer or a paired one.
+  readOn: "Read aloud on",
+  readOnHelp: "Speak chat replies on this computer, or on a paired computer that has a voice model.",
+  thisComputer: "This computer",
 } as const;
 
 /** Speaking instead of typing (0.4.0, roadmap B2): the microphone button in the chat box and in
@@ -734,5 +738,81 @@ export const TALK = {
   askFirstHere: "Ask first for this chat",
   /** [0.6.0 D7.3] Screen-reader label for the partial live words shown under the circle. */
   liveWordsLabel: "Words heard so far",
+} as const;
+
+/** [0.7.0 D8] Voice folder ownership, Quickest for Talk, and Diagnostics Talk timings. */
+export const VOICE_D8 = {
+  quickestForTalk: "Quickest for Talk",
+  folderWarningTitle: (appName: string) => `This Voice folder belongs to another copy of ${appName}`,
+  folderWarningBody:
+    "To keep that copy's clips and voices safe, nothing in this folder is cleaned up here. Take the folder over only if that copy is gone, or pick another folder.",
+  useFolderHere: "Use this folder here",
+  pickAnotherFolder: "Pick another folder",
+  confirmTakeOver:
+    "Make this the Voice folder of this copy? The other copy will then see this warning instead.",
+  talkTimingsNone: "Talk has not been used since the app started.",
+  talkTimingsLine: (heard: string, reply: string, spoken: string) =>
+    `Last Talk turn: heard in ${heard}, reply started after ${reply}, first spoken word after ${spoken}.`,
+} as const;
+
+/** [0.7.0 C11] Voice polish: multi-speaker name tip, Save as clip, Hear a sample, live play. */
+export const VOICE_POLISH = {
+  namesTip: 'Tip: start lines with "Name:" to switch between your saved voices in one clip.',
+  dismissTip: "Got it",
+  saveAsClip: "Save as clip",
+  savedAsClip: "Making a clip in Voice.",
+  openVoice: "Open Voice",
+  clipTooLong: "This reply is longer than 20,000 characters, which is the limit for one clip.",
+  hearSample: "Hear a sample",
+  stopSample: "Stop",
+  sampleSentence: "Here is a quick sample of how this voice sounds.",
+  playWhileMaking: "Play so far",
+  stopPlaying: "Stop",
+} as const;
+
+/** [0.7.0 C12] Transcribe a recording view and unsaved-transcript quit dialog. */
+export const TRANSCRIBE_WORDS = {
+  button: "Transcribe",
+  title: "Transcribe a recording",
+  subtitle: "Turns a recording up to 3 hours (2 GB) into text or subtitles on this computer. Nothing is written to disk until you save.",
+  chooseFile: "Choose a recording",
+  dropHint: "Drop an MP3, WAV, FLAC or OGG recording here, or choose a file.",
+  cancel: "Stop",
+  clear: "Start over",
+  saveText: "Save as text",
+  saveSrt: "Save subtitles (.srt)",
+  saveVtt: "Save subtitles (.vtt)",
+  summariseInChat: "Summarise this in a chat",
+  summarisePrompt: (text: string) => `Please summarise this transcript:\n\n${text}`,
+  saved: "Transcript saved.",
+  unsavedNote: "Not saved yet.",
+  progress: (doneSeconds: number) => `Transcribed ${Math.floor(doneSeconds / 60)}m ${Math.floor(doneSeconds % 60)}s so far…`,
+  quitTitle: "Leave without saving this transcript?",
+  quitBody: "Your transcript has not been saved yet. If you quit now, it will be lost.",
+  quitKeep: "Stay and save",
+  quitAnyway: "Quit anyway",
+} as const;
+
+/** [0.7.0 C21] Long documents read aloud / Audiobooks. */
+export const AUDIOBOOK_WORDS = {
+  button: "Read a document",
+  title: "Read a document",
+  subtitle: "Open an EPUB, PDF, text or Markdown file to read chapters aloud into WAV files in the background.",
+  openDocument: "Open a document",
+  dropHint: "Drop an EPUB, PDF, TXT or Markdown file here, or choose one.",
+  chapters: "Chapters",
+  pronunciations: "Say it this way",
+  pronunciationFrom: "Written as",
+  pronunciationTo: "Say as",
+  addRule: "Add word",
+  copyRulesFrom: "Copy from another document",
+  start: "Start reading",
+  pause: "Pause",
+  resume: "Resume",
+  exportChapters: "Export chapters",
+  exported: (count: number) => `Exported ${count} ${count === 1 ? "chapter" : "chapters"}.`,
+  deleteBook: "Delete",
+  confirmDelete: "Delete this document and its generated chapter audio files?",
+  noBooks: "No documents opened yet.",
 } as const;
 

@@ -115,6 +115,209 @@ pub async fn init(app: &AppHandle) {
             error: result.err(),
         },
     );
+
+    // [0.7.0 C15.2b] Register saved Quick ask shortcut if the user chose one (off by default).
+    if let Ok(Some(qa)) = state
+        .store
+        .get_setting::<String>(crate::quickask::QUICKASK_HOTKEY_SETTING)
+        .await
+        && !qa.trim().is_empty()
+        && let Err(e) = register_quickask(app, &qa)
+    {
+        tracing::warn!("quick ask hotkey not registered: {e}");
+    }
+}
+
+/// Settings returned by `quickask_settings` (0.7.0 C15.2b).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAskSettingsDto {
+    pub shortcut: Option<String>,
+    pub include_copied: bool,
+}
+
+/// True when `accelerator` is Ctrl+Alt+<single ASCII letter>, which collides with AltGr typing.
+pub(crate) fn is_altgr_letter_combo(accelerator: &str) -> bool {
+    let parts: Vec<String> = accelerator
+        .split('+')
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let has_ctrl = parts.iter().any(|p| p == "control" || p == "ctrl");
+    let has_alt = parts.iter().any(|p| p == "alt" || p == "option");
+    let key = parts
+        .iter()
+        .find(|p| !matches!(p.as_str(), "control" | "ctrl" | "alt" | "option"));
+    has_ctrl
+        && has_alt
+        && key.is_some_and(|k| k.len() == 1 && k.chars().all(|c| c.is_ascii_alphabetic()))
+}
+
+fn register_quickask(app: &AppHandle, accelerator: &str) -> Result<(), String> {
+    let shortcut: Shortcut = accelerator
+        .parse()
+        .map_err(|e| format!("\"{accelerator}\" is not a valid key combination: {e}"))?;
+    app.global_shortcut()
+        .on_shortcut(shortcut, |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::quickask::toggle(&handle).await;
+                });
+            }
+        })
+        .map_err(|e| format!("Another app uses that shortcut. Choose another. ({e})"))
+}
+
+#[tauri::command]
+pub async fn quickask_settings(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> AppResult<QuickAskSettingsDto> {
+    crate::commands::only_main_window(window.label())?;
+    let shortcut: Option<String> = state
+        .store
+        .get_setting(crate::quickask::QUICKASK_HOTKEY_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .filter(|s: &String| !s.trim().is_empty());
+    let include_copied: bool = state
+        .store
+        .get_setting(crate::quickask::QUICKASK_INCLUDE_COPIED_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    Ok(QuickAskSettingsDto {
+        shortcut,
+        include_copied,
+    })
+}
+
+#[tauri::command]
+pub async fn set_quickask_hotkey(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hotkey: State<'_, Hotkey>,
+    combo: Option<String>,
+) -> AppResult<QuickAskSettingsDto> {
+    crate::commands::only_main_window(window.label())?;
+    let previous: Option<String> = state
+        .store
+        .get_setting(crate::quickask::QUICKASK_HOTKEY_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .filter(|s: &String| !s.trim().is_empty());
+
+    let next = combo
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty());
+    if let Some(ref candidate) = next {
+        if is_altgr_letter_combo(candidate) {
+            return Err(AppError::new(
+                "hotkey_altgr",
+                "That combination types letters on some keyboards. Choose another.",
+                "Try Alt+Space, Option+Space, or a Ctrl+Shift combination.",
+                String::new(),
+            ));
+        }
+        let stop_combo = hotkey
+            .0
+            .lock()
+            .map(|s| s.accelerator.clone())
+            .unwrap_or_default();
+        if !stop_combo.is_empty() && candidate.eq_ignore_ascii_case(&stop_combo) {
+            return Err(AppError::new(
+                "hotkey_same_as_stop",
+                "That's the Stop shortcut. Choose another.",
+                "Pick a different key combination for Quick ask.",
+                String::new(),
+            ));
+        }
+    }
+
+    if let Some(ref old_str) = previous
+        && let Ok(old_sc) = old_str.parse::<Shortcut>()
+    {
+        let _ = app.global_shortcut().unregister(old_sc);
+    }
+
+    match next {
+        None => {
+            state
+                .store
+                .set_setting(
+                    crate::quickask::QUICKASK_HOTKEY_SETTING,
+                    &Option::<String>::None,
+                )
+                .await?;
+        }
+        Some(ref candidate) => {
+            if let Err(err) = register_quickask(&app, candidate) {
+                if let Some(ref old_str) = previous {
+                    let _ = register_quickask(&app, old_str);
+                }
+                return Err(AppError::new(
+                    "hotkey_unavailable",
+                    "Another app uses that shortcut. Choose another.",
+                    "Pick a different key combination.",
+                    err,
+                ));
+            }
+            state
+                .store
+                .set_setting(crate::quickask::QUICKASK_HOTKEY_SETTING, &Some(candidate))
+                .await?;
+        }
+    }
+
+    let include_copied: bool = state
+        .store
+        .get_setting(crate::quickask::QUICKASK_INCLUDE_COPIED_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    Ok(QuickAskSettingsDto {
+        shortcut: next,
+        include_copied,
+    })
+}
+
+#[tauri::command]
+pub async fn set_quickask_include_copied(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    on: bool,
+) -> AppResult<QuickAskSettingsDto> {
+    crate::commands::only_main_window(window.label())?;
+    state
+        .store
+        .set_setting(crate::quickask::QUICKASK_INCLUDE_COPIED_SETTING, &on)
+        .await?;
+    let shortcut: Option<String> = state
+        .store
+        .get_setting(crate::quickask::QUICKASK_HOTKEY_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .filter(|s: &String| !s.trim().is_empty());
+    Ok(QuickAskSettingsDto {
+        shortcut,
+        include_copied: on,
+    })
+}
+
+#[tauri::command]
+pub async fn quickask_open(window: tauri::WebviewWindow, app: AppHandle) -> AppResult<()> {
+    crate::commands::only_main_window(window.label())?;
+    crate::quickask::show(&app).await
 }
 
 #[tauri::command]

@@ -12,7 +12,12 @@ fn main() {
         }
         // PDF parsing runs in this binary as a short-lived worker (ARCHITECTURE.md 8.6).
         Some(flag) if flag == tools::pdf::WORKER_FLAG => {
-            tools::pdf::worker_main(&args.next().unwrap_or_default());
+            let path = args.next().unwrap_or_default();
+            if args.next().as_deref() == Some(tools::pdf::PAGES_MODE) {
+                tools::pdf::worker_pages_main(&path);
+            } else {
+                tools::pdf::worker_main(&path);
+            }
         }
         // [0.6.5 C1.5b] Word (.docx) extraction runs in this binary as a short-lived worker.
         Some(flag) if flag == tools::docx::WORKER_FLAG => {

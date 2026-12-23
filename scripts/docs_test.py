@@ -1309,8 +1309,10 @@ class VoiceDocs(unittest.TestCase):
         self.assertLess(studio, voice)
         self.assertLess(voice, lines.index("## Download"))
         text = self.part("README.md")
-        names = [entry["name"] for entry in json.loads(read("catalog/models.json"))["voices"].values()]
+        voices_map = json.loads(read("catalog/models.json"))["voices"]
+        names = [entry["name"] for entry in voices_map.values()]
         self.assertEqual(len(names), 4)
+        self.assertLessEqual(sum(1 for entry in voices_map.values() if entry.get("talk") is True), 1)
         for name in names:
             self.assertIn(name, text)
         for words in ("*Make a voice*", "*Read aloud*", "*Read replies aloud*", "Settings → Voice", "Ctrl+J", "*Get models*", "*Add a model file*"):
@@ -1367,7 +1369,7 @@ class Notifications0_4_0Docs(unittest.TestCase):
 
     def notices(self) -> dict[str, str]:
         found = dict(re.findall(r'pub const (NOTICE_\w+): &str = "([^"]+)";', read("src-tauri/src/attention.rs")))
-        self.assertEqual(len(found), 6, found)
+        self.assertEqual(len(found), 8, found)
         return found
 
     def test_every_notice_the_docs_quote_is_the_codes(self):
@@ -1539,6 +1541,10 @@ class DictationDocs(unittest.TestCase):
                 "dictate_live_append",
                 "dictate_live_commit",
                 "dictate_live_cancel",
+                "dictate_transcribe_file",
+                "dictate_save_transcript",
+                "dictate_hold_quit",
+                "dictate_quit_now",
             ],
         )
         main = read("src-tauri/capabilities/main.json")
@@ -2116,9 +2122,17 @@ class MacEntitlements(unittest.TestCase):
         known = doc_section("CHANGELOG.md", heading[0]).split("### Known limits", 1)[-1]
         limit = [line for line in known.split("- **") if line.startswith("The engines beside the Mac app")]
         self.assertEqual(len(limit), 1, "CHANGELOG.md 0.5.0: one Known limit about the engines beside the Mac app")
-        for engine in self.engines():
-            with self.subTest(engine):
+        for engine in ("llama-server", "llama-fit-params", "sd-cli"):
+            with self.subTest(("0.5.0", engine)):
                 self.assertIn(f"`{engine}`", limit[0])
+        heading_07 = [line for line in read("CHANGELOG.md").splitlines() if line.startswith("## 0.7.0 (")]
+        self.assertEqual(len(heading_07), 1, "CHANGELOG.md: one entry for 0.7.0")
+        known_07 = doc_section("CHANGELOG.md", heading_07[0]).split("### Known limits", 1)[-1]
+        limit_07 = [line for line in known_07.split("- **") if line.startswith("The engines beside the Mac app")]
+        self.assertEqual(len(limit_07), 1, "CHANGELOG.md 0.7.0: one Known limit about the engines beside the Mac app")
+        for engine in self.engines():
+            with self.subTest(("0.7.0", engine)):
+                self.assertIn(f"`{engine}`", limit_07[0])
 
 
 class IntelKnownLimit(unittest.TestCase):
@@ -2619,7 +2633,8 @@ class McpSignInGuideDocs(unittest.TestCase):
         self.assertIn("Restart", rows[0], "that row tells the person to press Restart")
 
     def test_the_state_words_are_the_ones_settings_shows(self):
-        self.assertIn('text: "Running"', read("src/components/McpSettings.tsx"), "Settings shows Running")
+        self.assertIn("MCP_SIGN_IN.running", read("src/components/McpSettings.tsx"), "Settings shows MCP_SIGN_IN.running")
+        self.assertIn('running: "Running"', read("src/lib/words/settings.ts"), "MCP_SIGN_IN.running is Running")
         intro = doc_section(self.GUIDE, self.TROUBLESHOOTING)
         self.assertIn("**Running**", intro, "the guide names the state Settings shows as Running")
         self.assertNotIn("**Ready**", intro, "Settings never shows Ready")

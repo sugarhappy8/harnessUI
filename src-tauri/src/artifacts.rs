@@ -664,6 +664,33 @@ pub(crate) fn export_target(
     Ok(target)
 }
 
+/// Atomically writes user-requested exported text (`content`) to a validated `export_target`
+/// path via a sibling `.partial` file + rename, refusing app folders via `forbidden`.
+pub(crate) fn export_text_file(
+    path: &str,
+    ext: &str,
+    forbidden: &[PathBuf],
+    content: &str,
+) -> AppResult<PathBuf> {
+    let dest = export_target(path, ext, forbidden).map_err(AppError::bad_request)?;
+    let parent = dest
+        .parent()
+        .ok_or_else(|| AppError::bad_request("Pick a full path."))?;
+    let tmp = parent.join(format!(".export-{}.partial", uuid::Uuid::new_v4().simple()));
+    let written =
+        std::fs::write(&tmp, content.as_bytes()).and_then(|()| std::fs::rename(&tmp, &dest));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(AppError::new(
+            "io_error",
+            "The file could not be saved.",
+            "Choose another folder and try again.",
+            e.to_string(),
+        ));
+    }
+    Ok(dest)
+}
+
 /// Writes one version's content to the file the user chose in the save dialog, and
 /// returns where it was written.
 #[tauri::command]

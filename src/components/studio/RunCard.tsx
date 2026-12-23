@@ -1,20 +1,23 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowDownToLine, ChevronDown, CircleAlert, Info, MessageSquare, RotateCcw } from "lucide-react";
 import clsx from "clsx";
 import type { ErrorInfo } from "../../lib/types";
 import {
   engineDownloadWords,
+  MAKE_BIGGER,
   SETUP,
   STUDIO_ACTIONS,
   STUDIO_CARD,
   STUDIO_CHAT_LINK,
   STUDIO_DOCK,
+  STUDIO_FORMING,
   STUDIO_PRICE,
   STUDIO_QUEUE,
 } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { switchModel } from "../../store/modelChange";
 import { listedModel, useStudio, type StudioState } from "../../store/studio";
+import * as api from "./api";
 import { COST_TONE_CLASS, costTone, formatUsd } from "./cost";
 import { etaText, timeWords } from "./eta";
 import { cardTileStyle, ResultTile, resultsOf } from "./results";
@@ -269,6 +272,59 @@ function EndNote(props: {
   );
 }
 
+/** [0.7.0 C9] Shows the picture forming while a local run runs (`previewVersion > 0`).
+ *  Fetches at most once every 500 ms and revokes every previous blob URL. */
+function FormingPreview(props: { runId: string; version: number }) {
+  const { runId, version } = props;
+  const [url, setUrl] = useState<string | null>(null);
+  const lastAt = useRef(0);
+  const urlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const wait = Math.max(0, 500 - (Date.now() - lastAt.current));
+    const timer = window.setTimeout(() => {
+      if (!alive) return;
+      lastAt.current = Date.now();
+      api
+        .studioRunPreview(runId)
+        .then((buf) => {
+          if (!alive) return;
+          const next = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
+          if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+          urlRef.current = next;
+          setUrl(next);
+        })
+        .catch(() => {
+          // Preview disappears once the run ends or if a frame is mid-write; ignore quietly.
+        });
+    }, wait);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [runId, version]);
+
+  useEffect(() => {
+    return () => {
+      if (urlRef.current) {
+        URL.revokeObjectURL(urlRef.current);
+        urlRef.current = null;
+      }
+    };
+  }, []);
+
+  if (!url) return null;
+  return (
+    <div data-forming-preview className="relative inline-flex max-w-64 overflow-hidden rounded-xl border border-border bg-bg-subtle">
+      <img src={url} alt={STUDIO_FORMING.alt} className="max-h-64 w-auto object-contain" />
+      <span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-0.5 text-xs font-medium text-white">
+        {STUDIO_FORMING.alt}
+      </span>
+    </div>
+  );
+}
+
 /** One run's card. */
 export function RunCard(props: { run: Run }) {
   const run = useStudio((s) => s.live[props.run.id] ?? s.runs.find((r) => r.id === props.run.id)) ?? props.run;
@@ -351,9 +407,13 @@ export function RunCard(props: { run: Run }) {
     window.dispatchEvent(new Event("app:focus-studio-prompt"));
   };
 
-  const settings = [run.modelLabel, local ? STUDIO_CARD.here : run.providerName, ...settingsParts(run, model, loras)].join(
-    STUDIO_CARD.joiner,
-  );
+  const isUpscale = run.params.mode === "upscale";
+  const upscaleScale = typeof run.params.scale === "number" ? run.params.scale : 2;
+  const settings = isUpscale
+    ? MAKE_BIGGER.runLine(run.modelLabel, upscaleScale)
+    : [run.modelLabel, local ? STUDIO_CARD.here : run.providerName, ...settingsParts(run, model, loras)].join(
+        STUDIO_CARD.joiner,
+      );
   const figure = figureOf(run);
   const error = run.error;
   // A waiting video has not ended: Studio follows it, will follow it again, or stopped checking
@@ -366,6 +426,7 @@ export function RunCard(props: { run: Run }) {
   const fileBad = local && run.status === "failed" && error?.code === "studio_model_file_bad";
   // Send to chat: the card's one picture.
   const forChat = run.kind === "image" && run.status === "done" && run.outputs.length === 1 ? run.outputs[0] : null;
+  const previewVersion = run.status === "running" ? (run.local?.previewVersion ?? 0) : 0;
 
   const failed = run.status === "failed" || run.status === "blocked";
   // The card's actions once it is done or has ended: in the alert that says why it ended, else
@@ -446,7 +507,7 @@ export function RunCard(props: { run: Run }) {
 
   return (
     <article data-run-card={run.id} aria-labelledby={run.prompt ? headingId : undefined} className={RUN_CARD}>
-      {run.outputs.length > 0 && (
+      {run.outputs.length > 0 ? (
         <div data-run-pictures className="flex flex-wrap gap-2">
           {resultsOf(run).map((output) => (
             <ResultTile
@@ -460,7 +521,9 @@ export function RunCard(props: { run: Run }) {
             />
           ))}
         </div>
-      )}
+      ) : previewVersion > 0 ? (
+        <FormingPreview runId={run.id} version={previewVersion} />
+      ) : null}
       <div className="flex min-w-0 flex-col gap-0.5">
         {/* The prompt, and at its right what the run cost or how long it took. */}
         <div className="flex items-baseline gap-3">

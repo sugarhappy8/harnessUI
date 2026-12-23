@@ -48,7 +48,7 @@ pub use llama::fit_params::{
     measurable, measure, parse_measure_output,
 };
 pub use llama::launch::{
-    EmbedPooling, ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS,
+    EmbedPooling, ExpertsOnCpu, FineLaunch, FlashAttn, GpuUse, LaunchConfig, MODEL_ALIAS, RpcSplit,
     ServerRole, Speculation, build_args, build_env, free_loopback_port, random_api_key,
 };
 pub use llama::lock::{LlamaLock, PackFile, PackSpec};
@@ -56,6 +56,10 @@ pub use llama::props::{Modalities, Props, TemplateCaps};
 pub use llama::protocol::{
     ChildState, LogEvent, LogInfo, MemoryReport, MemoryRow, MemoryRowKind, parse_child_line,
     scan_log_line,
+};
+pub use llama::rpc::{
+    RPC_READY_TIMEOUT, RpcServer, cache_bytes as rpc_cache_bytes, clear_cache as clear_rpc_cache,
+    rpc_cache_dir, rpc_server_path, trim_cache as trim_rpc_cache,
 };
 pub use llama::server::{
     Candidate, RunningServer, ServerEvent, ServerState, StartError, StartSpec, Supervisor,

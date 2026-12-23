@@ -163,6 +163,7 @@ fn picture_job(gallery: &Path) -> SdJob {
         tiling_allowed: true,
         processor_only: false,
         threads: None,
+        preview: None,
         out_dir: gallery.join(".partial").join("r1"),
         out_stem: "r1".into(),
         format: OutputFormat::Png,

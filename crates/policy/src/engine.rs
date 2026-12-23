@@ -124,6 +124,10 @@ pub enum Scope {
     /// Read-only and non-network, so Allow all runs it without a card while Ask first
     /// asks once; its results still count as outside content for later outbound actions.
     Library,
+    /// Creating a local picture, video clip, or voice clip from a chat (0.7.0 C6:
+    /// `make_picture`, `make_clip`, `make_voice_clip`). Always asks once-only in Ask first
+    /// and Allow all, and is never covered by a chat grant; Full access runs without a card.
+    MakeMedia,
 }
 
 impl Scope {
@@ -214,6 +218,10 @@ pub struct TurnContext {
     /// The chat is in Full access (0.0.5): nothing asks. Only steps 1 and 2 (a tool that is
     /// off or not ready, and hard limits such as the app's own folders) still hold.
     pub full_access: bool,
+    /// [0.7.0 C14] The turn was triggered by a scheduled task: runs in Ask-first posture,
+    /// auto-allowing only local read-only file/git/library/skill/app-data scopes and asking
+    /// once-only for everything else (never honoring Full access or Allow all).
+    pub scheduled: bool,
 }
 
 /// The buttons a card offers.
@@ -239,6 +247,8 @@ pub enum AskReason {
     StillAsksInAllowAll,
     /// [0.6.5 E3.8a] Confined terminal command wants internet access; always once-only.
     NeedsInternet,
+    /// [0.7.0 C14] Scheduled task requested an action outside local read-only scopes.
+    Scheduled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,6 +264,8 @@ pub enum Decision {
     AllowedByMode,
     /// The chat is in Full access (0.0.5): nothing asks.
     AllowedByFullAccess,
+    /// [0.7.0 C14] Scheduled task auto-allowed local read-only scope.
+    AllowedBySchedule,
     /// Steps 3, 4, 5, 7.
     Ask { card: CardKind, reason: AskReason },
 }
@@ -265,8 +277,8 @@ pub trait Grants {
 
 impl Grants for std::collections::BTreeSet<Scope> {
     fn covers(&self, scope: &Scope) -> bool {
-        // A task for a coding app is never covered, even by a grant for exactly it (D11).
-        if scope.names_coding_app() {
+        // A task for a coding app or local media creation is never covered by a grant.
+        if scope.names_coding_app() || matches!(scope, Scope::MakeMedia) {
             return false;
         }
         // rea's work on a chat's open file never asks, so nothing grants it (item 5).
@@ -312,6 +324,27 @@ pub fn evaluate(action: &Action, turn: &TurnContext, grants: &dyn Grants) -> Dec
             reason: reason.clone(),
         };
     }
+    // [0.7.0 C14] Scheduled runs never bypass approval via Full access or Allow all.
+    // Only local read-only file/git/library/skill/app-data scopes run automatically;
+    // everything else asks once-only with `AskReason::Scheduled`.
+    if turn.scheduled {
+        let local_read_only = matches!(
+            action.scope,
+            Scope::FileRead { .. }
+                | Scope::GitRead { .. }
+                | Scope::Library
+                | Scope::Skill
+                | Scope::AppData
+                | Scope::FileAnalysisSession
+        );
+        if local_read_only && action.read_only && !action.outbound && action.risk == Risk::Normal {
+            return Decision::AllowedBySchedule;
+        }
+        return Decision::Ask {
+            card: CardKind::OnceOnly,
+            reason: AskReason::Scheduled,
+        };
+    }
     // Full access (0.0.5): the user chose that nothing asks. Hard limits still hold. This
     // also covers a task for a coding app (D11, as amended for 0.0.6): in Full access the
     // terminal could start those apps without a card, so a card here would protect nothing,
@@ -328,9 +361,9 @@ pub fn evaluate(action: &Action, turn: &TurnContext, grants: &dyn Grants) -> Dec
             reason: AskReason::NeedsInternet,
         };
     }
-    // A task for a coding app always asks with Allow once / Deny in Ask first and Allow all,
-    // whatever the describer said (D11).
-    if action.scope.names_coding_app() {
+    // A task for a coding app or local media creation always asks once-only in Ask first
+    // and Allow all, whatever the describer said.
+    if action.scope.names_coding_app() || matches!(action.scope, Scope::MakeMedia) {
         return Decision::Ask {
             card: CardKind::OnceOnly,
             reason: if turn.allow_all {
@@ -1482,6 +1515,90 @@ mod tests {
         assert_eq!(
             serde_json::to_value(AskReason::NeedsInternet).unwrap(),
             serde_json::json!("needsInternet")
+        );
+    }
+
+    #[test]
+    fn make_media_always_asks_once_only_except_in_full_access() {
+        let act = action(Scope::MakeMedia, Risk::Normal, false, false);
+        let granted: BTreeSet<Scope> = BTreeSet::from([Scope::MakeMedia]);
+        assert!(!granted.covers(&Scope::MakeMedia));
+        assert_eq!(
+            evaluate(&act, &ready(), &granted),
+            Decision::Ask {
+                card: CardKind::OnceOnly,
+                reason: AskReason::AlwaysAsk,
+            }
+        );
+        let allow_all = TurnContext {
+            allow_all: true,
+            ..ready()
+        };
+        assert_eq!(
+            evaluate(&act, &allow_all, &granted),
+            Decision::Ask {
+                card: CardKind::OnceOnly,
+                reason: AskReason::StillAsksInAllowAll,
+            }
+        );
+        let full = TurnContext {
+            full_access: true,
+            ..ready()
+        };
+        assert_eq!(
+            evaluate(&act, &full, &granted),
+            Decision::AllowedByFullAccess
+        );
+    }
+
+    #[test]
+    fn scheduled_turn_auto_allows_only_local_read_only_and_ignores_full_access() {
+        let sched = TurnContext {
+            scheduled: true,
+            allow_all: true,
+            full_access: true,
+            ..ready()
+        };
+        let none = BTreeSet::new();
+        let file_read = action(
+            Scope::FileRead {
+                folder: "/p".into(),
+            },
+            Risk::Normal,
+            true,
+            false,
+        );
+        assert_eq!(
+            evaluate(&file_read, &sched, &none),
+            Decision::AllowedBySchedule
+        );
+
+        let lib = action(Scope::Library, Risk::Normal, true, false);
+        assert_eq!(evaluate(&lib, &sched, &none), Decision::AllowedBySchedule);
+
+        let file_write = action(
+            Scope::FileWrite {
+                folder: "/p".into(),
+            },
+            Risk::Normal,
+            false,
+            false,
+        );
+        assert_eq!(
+            evaluate(&file_write, &sched, &none),
+            Decision::Ask {
+                card: CardKind::OnceOnly,
+                reason: AskReason::Scheduled,
+            }
+        );
+
+        let web = action(Scope::WebSearch, Risk::Normal, true, true);
+        assert_eq!(
+            evaluate(&web, &sched, &none),
+            Decision::Ask {
+                card: CardKind::OnceOnly,
+                reason: AskReason::Scheduled,
+            }
         );
     }
 }

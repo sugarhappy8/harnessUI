@@ -84,5 +84,6 @@ pub mod setup_plan;
 pub mod spend;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod upscalers;
 #[cfg(test)]
 mod wire_tests;

@@ -31,6 +31,15 @@ pub enum StoreError {
         id: i64,
     },
 
+    /// The string-keyed row the call refers to does not exist.
+    #[error("{what} {key} not found")]
+    NotFoundKey {
+        /// Which kind of row, e.g. "voice book" or "upscaler".
+        what: &'static str,
+        /// The key that was looked up.
+        key: String,
+    },
+
     /// The caller passed a value the store refuses (for example a parent message from
     /// another chat, or `tool_prefs` that are not a JSON object).
     #[error("invalid input: {0}")]
@@ -76,6 +85,14 @@ impl StoreError {
     /// Shorthand for [`StoreError::NotFound`].
     pub(crate) fn not_found(what: &'static str, id: i64) -> Self {
         Self::NotFound { what, id }
+    }
+
+    /// Shorthand for [`StoreError::NotFoundKey`].
+    pub(crate) fn not_found_key(what: &'static str, key: impl Into<String>) -> Self {
+        Self::NotFoundKey {
+            what,
+            key: key.into(),
+        }
     }
 
     /// True when the error is SQLite reporting a `UNIQUE` constraint failure.

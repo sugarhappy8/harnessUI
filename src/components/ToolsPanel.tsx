@@ -26,6 +26,7 @@ const SERVER_LABEL: Record<string, string> = {
   artifacts: "Artifacts",
   search: "Web search",
   library: "Library",
+  media: "Pictures and speech",
   reverse: "Reverse engineering",
 };
 
@@ -34,6 +35,8 @@ const SERVER_NOTE: Record<string, string> = {
   subagents:
     "Lets the model hand a task to a helper that works in its own context with the same tools and the same approvals.",
   library: LIBRARY_SOURCE_WORDS.toolsNote,
+  media:
+    "Lets the model ask to make a picture, short video clip, or spoken clip on this computer. Always asks you first and never spends money online.",
   // In Ask first and Allow all; Full access has its own line below.
   reverse: "Lets the model look inside program files in this chat's folders with rea. It never runs them.",
 };

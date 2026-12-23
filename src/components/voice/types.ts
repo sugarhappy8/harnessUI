@@ -51,6 +51,8 @@ export interface SuggestedVoiceModel {
   installedId: string | null;
   /** The download group while it downloads. */
   downloadGroup: string | null;
+  /** Marked as the quickest suggested voice for Talk (0.7.0 D8.2b). */
+  talk: boolean;
 }
 
 export interface VoiceModels {
@@ -123,6 +125,10 @@ export interface VoicePrefs {
   folder: string | null;
   /** Normal for settings saved before it existed. */
   talkPause: TalkPausePref;
+  /** Dismissed the "Name:" multi-speaker tip in Voice composer (0.7.0 C11). */
+  voiceNamesHintClosed: boolean;
+  /** *Read aloud on* (0.7.0 CN3): a paired computer's id, or `null` for this computer. */
+  readOn: string | null;
 }
 
 export type VoicePrefsPatch = Partial<Omit<VoicePrefs, "prefsVersion">>;
@@ -236,3 +242,62 @@ export type VoiceDownloadGroup = DownloadGroup & {
   voiceBackbone?: string | null;
   voiceMmproj?: string | null;
 };
+
+// ---- folder ownership (0.7.0 D8.3) --------------------------------------------------------
+
+export interface VoiceFolderOwner {
+  state: "ours" | "other" | "unclaimed";
+  since?: string;
+}
+
+// ---- long documents / audiobooks (0.7.0 C21) ----------------------------------------------
+
+export interface VoiceBookPronunciation {
+  from: string;
+  to: string;
+}
+
+export interface VoiceBookChapter {
+  id: string;
+  idx: number;
+  title: string;
+  chars: number;
+  skipped: boolean;
+  state: "pending" | "working" | "done" | "failed";
+  partsDone: number;
+  partsTotal: number;
+  seconds: number;
+}
+
+export interface VoiceBook {
+  id: string;
+  title: string;
+  sourceName: string;
+  modelId: string | null;
+  modelName: string;
+  voiceLabel: string;
+  state: "draft" | "working" | "paused" | "done" | "stopped" | "failed";
+  pronunciations: VoiceBookPronunciation[];
+  chapters: VoiceBookChapter[];
+  partsDone: number;
+  partsTotal: number;
+  totalSeconds: number;
+  error: ErrorInfo | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VoiceBookChapterPatch {
+  id: string;
+  title?: string;
+  text?: string;
+  skipped?: boolean;
+}
+
+export interface VoiceBookUpdatePatch {
+  title?: string;
+  modelId?: string;
+  voice?: VoiceChoice;
+  pronunciations?: VoiceBookPronunciation[];
+  chapters?: VoiceBookChapterPatch[];
+}
