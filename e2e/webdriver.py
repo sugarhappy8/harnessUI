@@ -353,9 +353,9 @@ def close_settings(s):
 
 
 def studio_tab(s, label: str):
-    """Studio's [Pictures | Video] tab `label` (the top bar's), with a real pointer click, once
-    it is chosen."""
-    tabs = '[data-studio-view] header [role=tablist][aria-label="Pictures or video"] [role=tab]'
+    """Studio's [Pictures | Video | Remix] tab `label` (the top bar's), with a real pointer click,
+    once it is chosen."""
+    tabs = '[data-studio-view] header [role=tablist][aria-label="Pictures, video, or remix"] [role=tab]'
 
     def find():
         el = s.execute(

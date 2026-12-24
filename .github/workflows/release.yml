@@ -119,7 +119,7 @@ jobs:
             pattern: "*-setup.exe"
           # Apple silicon macOS disk image (Intel Macs were dropped in 0.6.0; last Intel release is 0.5.2).
           - name: macOS
-            github-os: macos-26
+            github-os: macos-15
             local-os: '["self-hosted", "macOS", "ARM64", "local-mac"]'
             target: aarch64-apple-darwin
             rust-targets: aarch64-apple-darwin
