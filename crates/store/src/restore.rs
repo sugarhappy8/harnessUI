@@ -88,6 +88,9 @@ const CLASSIFIED_TABLES: &[&str] = &[
     "voice_books",
     "voice_book_chapters",
     "voice_book_parts",
+    "remix_projects",
+    "remix_ingredients",
+    "remix_clips",
     // Rebuilt locally (cleared on restore; re-indexed from folders):
     "library_docs",
     "library_chunks",

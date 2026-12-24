@@ -710,6 +710,11 @@ pub(crate) mod tests {
             min_build: 1106,
             runs_on_apple: true,
             tested: None,
+            quality_tier: None,
+            power_tier: None,
+            min_vram_gb: None,
+            capabilities: Vec::new(),
+            similar_to: None,
         }
     }
 

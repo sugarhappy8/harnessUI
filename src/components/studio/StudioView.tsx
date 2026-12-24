@@ -15,6 +15,7 @@ import { GetModelsView } from "./GetModels";
 import { Grid } from "./Grid";
 import { ImportDialog } from "./ImportDialog";
 import { useNativePictureDrops } from "./RefTray";
+import { RemixView } from "./remix/RemixView";
 import { queueSummary, RunCard } from "./RunCard";
 import { SettingsPanel } from "./SettingsPanel";
 import { CARD_BUTTON } from "./styles";
@@ -77,6 +78,8 @@ function showCard(id: string) {
 export function StudioView() {
   const tab = useStudio((s) => s.tab);
   const setTab = useStudio((s) => s.setTab);
+  const remixView = useStudio((s) => s.remixView);
+  const showRemix = useStudio((s) => s.showRemix);
   const loaded = useStudio((s) => s.loaded);
   const shown = useStudio((s) => s.view === "studio");
   const runs = useStudio((s) => s.runs);
@@ -146,12 +149,13 @@ export function StudioView() {
   // The cards read the tab's own gallery: a tab changed (by its tab, Reuse, Animate, a viewer's
   // Again) reads its first page. The grid has its own filters.
   useEffect(() => {
-    if (!loaded || grid) return;
+    if (!loaded || grid || remixView) return;
     const s = useStudio.getState();
     if (s.filter.kind !== tab) s.setFilter({ kind: tab }).catch(fail);
-  }, [loaded, grid, tab]);
+  }, [loaded, grid, remixView, tab]);
 
-  const cards = !localView && !grid;
+  const fullPage = localView || remixView;
+  const cards = !fullPage && !grid;
   // The stream opens at its newest card, just above the composer, as a chat does: when Studio has
   // read what is saved, on another tab, and back from the grid or Get models.
   useLayoutEffect(() => {
@@ -196,79 +200,90 @@ export function StudioView() {
       });
   };
 
+  const tabValue = remixView ? "remix" : tab;
+
   return (
     <Tabs.Root
-      value={tab}
-      onValueChange={(value) => setTab(value as StudioTab)}
+      value={tabValue}
+      onValueChange={(value) => {
+        if (value === "remix") showRemix(true);
+        else setTab(value as StudioTab);
+      }}
       className="studio-page flex min-w-0 flex-1 flex-col"
       data-studio-view
     >
       <TopBar onError={fail} />
-      <Tabs.Content value={tab} className="flex min-h-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
-        {/* [0.5.0 E1.1] In a short window the column scrolls as a whole and `main` is as tall as
-            what it holds (at least the room above the composer): the pictures get the whole
-            height when scrolled to, and the composer comes back at the column's end. */}
-        <div
-          ref={column}
-          data-results
-          className="flex min-w-0 flex-1 flex-col [@media(max-height:28rem)]:overflow-y-auto"
-        >
-          <main
-            ref={scroller}
-            className="min-h-0 flex-1 overflow-y-auto [@media(max-height:28rem)]:flex-[1_0_auto] [@media(max-height:28rem)]:overflow-y-visible"
-          >
-            {localView ? (
-              <>
-                {error && (
-                  <div className="mx-auto max-w-5xl px-6 pt-4 max-sm:px-4">
-                    <ErrorBanner error={error.info} onDismiss={() => setError(null)} />
-                  </div>
-                )}
-                <GetModelsView />
-              </>
-            ) : (
-              <div className={`mx-auto flex min-h-full flex-col gap-3 px-4 pt-4 pb-3 ${grid ? "max-w-6xl" : "max-w-4xl"}`}>
-                {error && <ErrorBanner error={error.info} onDismiss={() => setError(null)} />}
-                {loaded && (
-                  // With no card under them, the notices and empty states sit in the middle of the
-                  // page (a third of the way down), narrower; above cards, at the top, as wide.
-                  <div className={`flex flex-col gap-3 ${!grid && stream.length === 0 ? "mx-auto my-auto w-full max-w-2xl" : ""}`}>
-                    <Notices tab={tab} onError={fail} />
-                  </div>
-                )}
-                {grid ? (
-                  <Grid onOpen={openViewer} />
+      <Tabs.Content value={tabValue} className="flex min-h-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+        {remixView && !localView ? (
+          <RemixView />
+        ) : (
+          <>
+            {/* [0.5.0 E1.1] In a short window the column scrolls as a whole and `main` is as tall as
+                what it holds (at least the room above the composer): the pictures get the whole
+                height when scrolled to, and the composer comes back at the column's end. */}
+            <div
+              ref={column}
+              data-results
+              className="flex min-w-0 flex-1 flex-col [@media(max-height:28rem)]:overflow-y-auto"
+            >
+              <main
+                ref={scroller}
+                className="min-h-0 flex-1 overflow-y-auto [@media(max-height:28rem)]:flex-[1_0_auto] [@media(max-height:28rem)]:overflow-y-visible"
+              >
+                {localView ? (
+                  <>
+                    {error && (
+                      <div className="mx-auto max-w-5xl px-6 pt-4 max-sm:px-4">
+                        <ErrorBanner error={error.info} onDismiss={() => setError(null)} />
+                      </div>
+                    )}
+                    <GetModelsView />
+                  </>
                 ) : (
-                  // The cards sit just above the composer, however few there are.
-                  <div data-card-stream className="mt-auto flex flex-col gap-3">
-                    {more && (
-                      <button type="button" className={`${CARD_BUTTON} self-center`} onClick={loadMore}>
-                        {STUDIO_GRID.loadMore}
-                      </button>
+                  <div className={`mx-auto flex min-h-full flex-col gap-3 px-4 pt-4 pb-3 ${grid ? "max-w-6xl" : "max-w-4xl"}`}>
+                    {error && <ErrorBanner error={error.info} onDismiss={() => setError(null)} />}
+                    {loaded && (
+                      // With no card under them, the notices and empty states sit in the middle of the
+                      // page (a third of the way down), narrower; above cards, at the top, as wide.
+                      <div className={`flex flex-col gap-3 ${!grid && stream.length === 0 ? "mx-auto my-auto w-full max-w-2xl" : ""}`}>
+                        <Notices tab={tab} onError={fail} />
+                      </div>
                     )}
-                    {stream.map((run) => (
-                      <RunCard key={run.id} run={run} />
-                    ))}
-                    {queue && (
-                      <p data-queue-strip className="text-xs text-fg-muted" aria-live="polite">
-                        {queue}
-                      </p>
+                    {grid ? (
+                      <Grid onOpen={openViewer} />
+                    ) : (
+                      // The cards sit just above the composer, however few there are.
+                      <div data-card-stream className="mt-auto flex flex-col gap-3">
+                        {more && (
+                          <button type="button" className={`${CARD_BUTTON} self-center`} onClick={loadMore}>
+                            {STUDIO_GRID.loadMore}
+                          </button>
+                        )}
+                        {stream.map((run) => (
+                          <RunCard key={run.id} run={run} />
+                        ))}
+                        {queue && (
+                          <p data-queue-strip className="text-xs text-fg-muted" aria-live="polite">
+                            {queue}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
-            )}
-          </main>
-          {/* Get models is a full view: no composer, and no side panel below. */}
-          {!localView && (
-            <div className="shrink-0 px-4 pt-1 pb-3">
-              <Composer tab={tab} />
+              </main>
+              {/* Get models is a full view: no composer, and no side panel below. */}
+              {!fullPage && (
+                <div className="shrink-0 px-4 pt-1 pb-3">
+                  <Composer tab={tab} />
+                </div>
+              )}
             </div>
-          )}
-        </div>
-        {docked && !localView && <DockedPanel tab={tab} focusIn={panelOpenedHere} onClose={() => setSettingsOpen(false)} />}
+            {docked && !fullPage && <DockedPanel tab={tab} focusIn={panelOpenedHere} onClose={() => setSettingsOpen(false)} />}
+          </>
+        )}
       </Tabs.Content>
-      {!wide && !localView && (
+      {!wide && !fullPage && (
         <SlideOver open={settingsOpen} onOpenChange={setSettingsOpen} title={STUDIO_PANEL.title} width="panel">
           <SettingsPanel tab={tab} />
         </SlideOver>

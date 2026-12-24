@@ -1,8 +1,30 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, FilePlus2, HardDrive, Layers, Sparkles, Trash2, TrendingUp, type LucideIcon } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import clsx from "clsx";
+import {
+  ArrowLeft,
+  AudioLines,
+  Clapperboard,
+  Cpu,
+  Crown,
+  FilePlus2,
+  Film,
+  Flame,
+  HardDrive,
+  Laptop,
+  Layers,
+  Server,
+  Sparkles,
+  Trash2,
+  TrendingUp,
+  Type,
+  Volume2,
+  Wand2,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import type { ErrorInfo } from "../../lib/types";
-import { GET_MODELS, LOCAL_MODELS, MAKE_BIGGER } from "../../lib/words";
+import { GET_MODELS, LOCAL_MODELS, MAKE_BIGGER, MODEL_TIERS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
@@ -22,28 +44,123 @@ import type {
   LocalRepo,
   LocalSearchHit,
   MediaKind,
+  PowerTier,
+  QualityTier,
   SearchFilter,
 } from "./types";
 
 export { hardwareChips };
 
-// Get models (0.1.0 Task B13; since 0.2.0 Task U5, design 10.3): Studio's full view for finding
+/** 0.8.0: How Recommended models are organized in Get models. */
+export type CatalogGroupBy = "power" | "quality" | "all";
+
+/** Power tiers in ascending hardware order. */
+const POWER_ORDER: readonly PowerTier[] = ["light", "everyday", "heavy", "workstation"];
+/** Quality tiers in descending output-quality order. */
+const QUALITY_ORDER: readonly QualityTier[] = ["flagship", "high", "fast"];
+
+const POWER_ICON: Record<PowerTier, LucideIcon> = {
+  light: Laptop,
+  everyday: Cpu,
+  heavy: Flame,
+  workstation: Server,
+};
+
+const QUALITY_ICON: Record<QualityTier, LucideIcon> = {
+  flagship: Crown,
+  high: Sparkles,
+  fast: Zap,
+};
+
+/** Capability filter pills offered for each media kind, in user-friendly order. */
+const CAPABILITY_FILTERS: Record<MediaKind, readonly { id: keyof typeof MODEL_TIERS.capability; icon: LucideIcon }[]> = {
+  video: [
+    { id: "nativeAudio", icon: Volume2 },
+    { id: "motionRemix", icon: Film },
+    { id: "omniRef", icon: Layers },
+    { id: "startEndFrames", icon: Clapperboard },
+    { id: "audioDriven", icon: AudioLines },
+    { id: "fast", icon: Zap },
+  ],
+  image: [
+    { id: "imageEdit", icon: Wand2 },
+    { id: "typography", icon: Type },
+    { id: "fast", icon: Zap },
+  ],
+};
+
+/** One grouped subsection of Recommended catalog cards. */
+export interface CatalogGroup {
+  id: string;
+  title: string;
+  subtitle: string;
+  icon: LucideIcon;
+  entries: LocalEntry[];
+}
+
+const QUALITY_RANK: Record<QualityTier, number> = { flagship: 0, high: 1, fast: 2 };
+
+function sortWithinGroup(entries: LocalEntry[]): LocalEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+    const qa = a.qualityTier ? QUALITY_RANK[a.qualityTier] : 9;
+    const qb = b.qualityTier ? QUALITY_RANK[b.qualityTier] : 9;
+    return qa - qb;
+  });
+}
+
+/** Groups `entries` by hardware power needed or output quality tier (skipping empty tiers).
+ *  Entries without tier metadata fall back cleanly so legacy fixtures still render. */
+export function groupCatalogEntries(entries: LocalEntry[], mode: CatalogGroupBy): CatalogGroup[] {
+  if (mode === "all") return [];
+  if (mode === "power") {
+    const groups: CatalogGroup[] = [];
+    for (const tier of POWER_ORDER) {
+      const matched = entries.filter((e) => e.powerTier === tier);
+      if (matched.length === 0) continue;
+      groups.push({
+        id: `power-${tier}`,
+        title: MODEL_TIERS.power[tier].title,
+        subtitle: MODEL_TIERS.power[tier].subtitle,
+        icon: POWER_ICON[tier],
+        entries: sortWithinGroup(matched),
+      });
+    }
+    const rest = entries.filter((e) => !e.powerTier);
+    if (rest.length > 0 && groups.length > 0) {
+      groups.push({ id: "power-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Sparkles, entries: rest });
+    }
+    return groups;
+  }
+  const groups: CatalogGroup[] = [];
+  for (const tier of QUALITY_ORDER) {
+    const matched = entries.filter((e) => e.qualityTier === tier);
+    if (matched.length === 0) continue;
+    groups.push({
+      id: `quality-${tier}`,
+      title: MODEL_TIERS.quality[tier].title,
+      subtitle: MODEL_TIERS.quality[tier].subtitle,
+      icon: QUALITY_ICON[tier],
+      entries: sortWithinGroup(matched),
+    });
+  }
+  const rest = entries.filter((e) => !e.qualityTier);
+  if (rest.length > 0 && groups.length > 0) {
+    groups.push({ id: "quality-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Sparkles, entries: rest });
+  }
+  return groups;
+}
+
+// Get models (0.1.0 Task B13; since 0.2.0 Task U5, design 10.3; 0.8.0 tiered catalog): Studio's full view for finding
 // and downloading models, in place of the results, the composer and the side panel, opened at
 // its top. The header says what this computer has, as quiet chips (so the fit and time can be
 // checked), with the Studio engine's line, *Add a model file*, *Add a LoRA file* and Back. Then
 // one large Hugging Face search (ModelSearch.tsx) with Pictures · Video · LoRAs (starting from
 // the tab) and *Fits this computer* (off by default, ruling P35). Without a query it shows
-// *Recommended for this computer* (Studio's list, the models that may not fit included while
-// the switch is off: a warning, never a refusal, design 9.2), *Popular on Hugging Face* (the
-// most downloaded of the filter's kind, asked once each time the view opens) and *On this
-// computer* (installed models and LoRAs, with Repair and Delete); with one, what Hugging Face
-// found. All are cards in one grid of two or three columns (ModelCard.tsx). A result, or a
-// catalog model's *Download*, opens the detail panel (ModelDetail.tsx, Task U6): the review
-// before a download, with one Download (the content notice comes first while it was never
-// accepted); the footer's *What that means* shows the notice again, read only. A card and the
-// panel show how far a model got, with Pause and Cancel, and *Use it* once it is done (Task U7):
-// Studio follows the app's downloads whatever it shows (`followStudioDownloads`), so a model
-// done after Back is listed too.
+// *Recommended for this computer* (categorized by Power needed or Quality with capability filters),
+// *Popular on Hugging Face* (the most downloaded of the filter's kind, asked once each time the
+// view opens) and *On this computer* (installed models and LoRAs, with Repair and Delete); with
+// one, what Hugging Face found.
 
 /** How many of the Popular list show before *Show all*: two rows of three. */
 const POPULAR_SHOWN = 6;
@@ -93,10 +210,20 @@ export function GetModelsView() {
   const setNoticeOpen = useStudio((s) => s.setNoticeOpen);
   const pendingSearch = useStudio((s) => s.pendingSearch);
   const clearPendingSearch = useStudio((s) => s.clearPendingSearch);
+  const pendingCapability = useStudio((s) => s.pendingCapability);
+  const clearPendingCapability = useStudio((s) => s.clearPendingCapability);
   const titleId = useId();
   // The words asked for ("" without a query) and what asking them gave.
   const [query, setQuery] = useState(() => pendingSearch ?? "");
   const [queryError, setQueryError] = useState<ErrorInfo | null>(null);
+  // 0.8.0: Organize Recommended models by Power needed, Quality, or flat All + capability filter.
+  const [groupBy, setGroupBy] = useState<CatalogGroupBy>("power");
+  const [capability, setCapability] = useState<string | null>(() => pendingCapability ?? null);
+  const [seenPendingCap, setSeenPendingCap] = useState<string | null>(pendingCapability);
+  if (pendingCapability !== null && pendingCapability !== seenPendingCap) {
+    setSeenPendingCap(pendingCapability);
+    setCapability(pendingCapability);
+  }
   // The Popular list of each filter, as asked while the view is open, and the filters whose
   // request is on its way (so one is never asked twice at once).
   const [popular, setPopular] = useState<Partial<Record<SearchFilter, Popular>>>({});
@@ -115,6 +242,12 @@ export function GetModelsView() {
     clearPendingSearch();
     search(initial, filter).catch((e: unknown) => setQueryError(toErrorInfo(e)));
   }, [pendingSearch, clearPendingSearch, search, filter]);
+
+  // Clear consumed pending capability flag in the store.
+  useEffect(() => {
+    if (!pendingCapability) return;
+    clearPendingCapability();
+  }, [pendingCapability, clearPendingCapability]);
 
   // The Popular list of the filter, once per filter while the view is open (each opening mounts
   // it). Each filter keeps its own list or failure. An answer the store dropped (a search was
@@ -153,6 +286,7 @@ export function GetModelsView() {
   function onFilter(f: SearchFilter) {
     setSearchFilter(f);
     setAllPopular(false);
+    setCapability(null);
     if (query !== "") ask(query, f);
   }
 
@@ -170,6 +304,14 @@ export function GetModelsView() {
   const results = query !== "" && found !== null && found.text === query && found.filter === filter ? found.hits : null;
   const shownPopular = popular[filter];
   const popularHits = shownPopular && "hits" in shownPopular ? shownPopular.hits.filter((h) => resultShown(h, repos, fitsOnly)) : null;
+  const catalogEntries = useMemo(
+    () => (local && kind ? catalogShown(local, kind, fitsOnly) : []),
+    [local, kind, fitsOnly],
+  );
+  const hasTiers = useMemo(
+    () => catalogEntries.some((e) => e.powerTier !== undefined || e.qualityTier !== undefined),
+    [catalogEntries],
+  );
 
   return (
     <section
@@ -190,8 +332,20 @@ export function GetModelsView() {
       ) : (
         <>
           {local && kind && (
-            <Section title={GET_MODELS.recommended} icon={Sparkles} note={kind === "video" ? GET_MODELS.videoNote : undefined}>
-              <Catalog entries={catalogShown(local, kind, fitsOnly)} kind={kind} tokenSaved={tokenSaved} />
+            <Section
+              title={GET_MODELS.recommended}
+              icon={Sparkles}
+              note={kind === "video" ? GET_MODELS.videoNote : undefined}
+              action={hasTiers ? <GroupByToggle value={groupBy} onChange={setGroupBy} /> : undefined}
+            >
+              <Catalog
+                entries={catalogEntries}
+                kind={kind}
+                tokenSaved={tokenSaved}
+                groupBy={hasTiers ? groupBy : "all"}
+                capability={capability}
+                onCapability={setCapability}
+              />
             </Section>
           )}
           <Section
@@ -333,14 +487,145 @@ export function Quiet(props: { children: ReactNode; status?: boolean }) {
   );
 }
 
-/** Catalog models as cards, or that none of the kind is left. */
-function Catalog(props: { entries: LocalEntry[]; kind: MediaKind; tokenSaved: boolean | null }) {
-  if (props.entries.length === 0) return <Quiet>{GET_MODELS.noneFit[props.kind]}</Quiet>;
+/** Segmented control to organize Recommended models by Power needed, Quality, or flat All. */
+function GroupByToggle(props: { value: CatalogGroupBy; onChange(mode: CatalogGroupBy): void }) {
+  const options: readonly CatalogGroupBy[] = ["power", "quality", "all"];
   return (
-    <div className={MODEL_GRID}>
-      {props.entries.map((entry) => (
-        <CatalogCard key={entry.id} entry={entry} tokenSaved={props.tokenSaved} />
-      ))}
+    <div
+      role="group"
+      aria-label={MODEL_TIERS.groupByLabel}
+      data-catalog-group-by
+      className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-bg-muted/80 p-0.5"
+    >
+      {options.map((mode) => {
+        const active = props.value === mode;
+        return (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={active}
+            onClick={() => props.onChange(mode)}
+            className={clsx(
+              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              active ? "bg-surface text-fg shadow-soft" : "text-fg-muted hover:text-fg",
+              FOCUS_RING,
+            )}
+          >
+            {MODEL_TIERS.groupBy[mode]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Catalog models as cards, organized by Power needed or Quality with optional capability filters. */
+function Catalog(props: {
+  entries: LocalEntry[];
+  kind: MediaKind;
+  tokenSaved: boolean | null;
+  groupBy: CatalogGroupBy;
+  capability: string | null;
+  onCapability(cap: string | null): void;
+}) {
+  if (props.entries.length === 0) return <Quiet>{GET_MODELS.noneFit[props.kind]}</Quiet>;
+  const availableCaps = CAPABILITY_FILTERS[props.kind].filter((cap) =>
+    props.entries.some((e) => e.capabilities?.includes(cap.id)),
+  );
+  const filtered = props.capability
+    ? props.entries.filter((e) => e.capabilities?.includes(props.capability!))
+    : props.entries;
+  const groups = props.groupBy === "all" ? [] : groupCatalogEntries(filtered, props.groupBy);
+
+  return (
+    <div className="flex flex-col gap-4">
+      {availableCaps.length > 0 && (
+        <div
+          role="group"
+          aria-label={MODEL_TIERS.filterLabel}
+          data-capability-filters
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            aria-pressed={props.capability === null}
+            onClick={() => props.onCapability(null)}
+            className={clsx(
+              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+              props.capability === null
+                ? "border-accent bg-accent/10 text-accent"
+                : "border-border bg-surface text-fg-muted hover:border-border-strong hover:text-fg",
+              FOCUS_RING,
+            )}
+          >
+            {MODEL_TIERS.allCapabilities}
+          </button>
+          {availableCaps.map(({ id, icon: Icon }) => {
+            const active = props.capability === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => props.onCapability(active ? null : id)}
+                className={clsx(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  active
+                    ? "border-accent bg-accent/10 text-accent"
+                    : "border-border bg-surface text-fg-muted hover:border-border-strong hover:text-fg",
+                  FOCUS_RING,
+                )}
+              >
+                <Icon size={12} aria-hidden />
+                {MODEL_TIERS.capability[id].filter}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {filtered.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Quiet>{MODEL_TIERS.noneMatchFilter}</Quiet>
+          <button
+            type="button"
+            className={`${SECONDARY_BUTTON} text-xs ${FOCUS_RING}`}
+            onClick={() => props.onCapability(null)}
+          >
+            {MODEL_TIERS.clearFilter}
+          </button>
+        </div>
+      ) : groups.length > 0 ? (
+        <div className="flex flex-col gap-5">
+          {groups.map((group) => {
+            const Icon = group.icon;
+            return (
+              <div key={group.id} data-catalog-group={group.id} className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <h4 className="inline-flex items-center gap-1.5 text-sm font-semibold text-fg">
+                    <Icon size={14} aria-hidden className="text-accent" />
+                    {group.title}
+                  </h4>
+                  <span className="rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted tabular-nums">
+                    {group.entries.length}
+                  </span>
+                  {group.subtitle && <p className="text-xs text-fg-muted">{group.subtitle}</p>}
+                </div>
+                <div className={MODEL_GRID}>
+                  {group.entries.map((entry) => (
+                    <CatalogCard key={entry.id} entry={entry} tokenSaved={props.tokenSaved} />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className={MODEL_GRID}>
+          {filtered.map((entry) => (
+            <CatalogCard key={entry.id} entry={entry} tokenSaved={props.tokenSaved} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

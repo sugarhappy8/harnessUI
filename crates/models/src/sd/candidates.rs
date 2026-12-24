@@ -119,9 +119,9 @@ pub fn group_key(path: &str) -> String {
     .to_lowercase()
 }
 
-/// The words of a name the matching table refuses whatever its header says: VACE, which
-/// needs control frames, and S2V, which needs audio (`matching::OUT_OF_SCOPE`).
-const REFUSED_WORDS: [&str; 2] = ["vace", "s2v"];
+/// Words of a name the matching table refuses regardless of header (none since 0.8.0 enabled
+/// VACE and S2V).
+const REFUSED_WORDS: [&str; 0] = [];
 
 /// The order the read budget is spent in (final review, area 1, I-2), as `(tier, round)`:
 /// - tier 0: model groups; tier 1: LoRA-named groups; tier 2: what a read cannot make
@@ -537,17 +537,19 @@ mod tests {
                 role: GenRole::ClipL
             }
         );
-        // A name the matching table refuses (VACE needs a folder of control frames).
-        assert_eq!(
+        // VACE is runnable since 0.8.0 (motion/video remix via --control-video).
+        assert!(matches!(
             label_for(
                 &inspect(&fixture("wan21-t2v-1.3b")),
                 "Wan-AI/Wan2.1-VACE-1.3B/x.safetensors"
             ),
-            FileLabel::CannotRun {
-                reason: CannotRunReason::NeedsControlFrames,
-                version: Some(SdVersion::Wan2)
-            }
-        );
+            FileLabel::Works {
+                version: SdVersion::Wan2,
+                ref recipe,
+                kind: RecipeKind::Video,
+                ..
+            } if recipe == "wan21-vace"
+        ));
     }
 
     #[test]
@@ -976,13 +978,13 @@ mod tests {
         let last_first = firsts.iter().map(|n| at(n)).max().unwrap();
         let first_second = seconds.iter().map(|n| at(n)).min().unwrap();
         assert!(last_first < first_second, "{order:#?}");
-        // LoRAs after every model file Studio may run, and before what it refuses by name.
+        // LoRAs come after every runnable model file (including VACE and S2V since 0.8.0).
         let loras = order.iter().filter(|p| p.contains("/loras/")).count();
         assert_eq!(loras, 6);
         let first_lora = order.iter().position(|p| p.contains("/loras/")).unwrap();
         assert!(seconds.iter().all(|n| at(n) < first_lora), "{order:#?}");
         assert!(
-            at("fun_vace") > first_lora && at("s2v") > first_lora,
+            at("fun_vace") < first_lora && at("s2v") < first_lora,
             "{order:#?}"
         );
     }
@@ -999,8 +1001,8 @@ mod tests {
             reads(&c),
             [
                 "b-model.safetensors",
-                "a-lora.safetensors",
-                "c_vace_model.safetensors"
+                "c_vace_model.safetensors",
+                "a-lora.safetensors"
             ]
         );
     }

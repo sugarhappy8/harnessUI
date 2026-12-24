@@ -288,10 +288,7 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
             &[Wan2],
             To("wan21-t2v"),
             &[
-                (
-                    &[Is(W("vace"))],
-                    Refuse(CannotRunReason::NeedsControlFrames),
-                ),
+                (&[Is(W("vace"))], To("wan21-vace")),
                 (&[Any(&[ImgEmbPos, W("flf2v")])], To("wan21-flf2v")),
                 (&[Is(HasImgEmb)], To("wan21-i2v")),
                 (
@@ -303,6 +300,7 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
         ),
         (&[Wan22I2v], To("wan22-i2v"), &[]),
         (&[Wan22Ti2v], To("wan22-ti2v-5b"), &[]),
+        (&[Wan22S2v], To("wan22-s2v"), &[]),
         (
             &[LingbotVideo],
             To("lingbot-video-dense"),
@@ -347,22 +345,19 @@ const TABLE: &[(&[SdVersion], Outcome, &[Rule])] = {
         ),
         // Versions Studio does not run (design section 3).
         (&[Svd], Refuse(CannotRunReason::NotThisEngine), &[]),
-        (&[Wan22S2v], Refuse(CannotRunReason::NeedsAudio), &[]),
         (&[Pid], Refuse(CannotRunReason::Upscaler), &[]),
         (&[SensenovaU15], Refuse(CannotRunReason::FolderModel), &[]),
     ]
 };
 
-/// The recipes Studio leaves out, and why: 13 of the engine's 108. Adapter files, upscalers
-/// and audio-driven video are out (design section 3); so is VACE, which needs a folder of
-/// control frames rather than a picture (a plan decision).
+/// The recipes Studio leaves out, and why: 11 of the engine's 108. Adapter files, upscalers
+/// and folder-only models are out (design section 3); VACE (`wan21-vace`) and S2V
+/// (`wan22-s2v`) run in Studio since 0.8.0.
 const OUT_OF_SCOPE: &[(CannotRunReason, &[&str])] = &[
     (
         CannotRunReason::Adapter,
         &["sd1-controlnet", "sdxl-controlnet"],
     ),
-    (CannotRunReason::NeedsControlFrames, &["wan21-vace"]),
-    (CannotRunReason::NeedsAudio, &["wan22-s2v"]),
     (
         CannotRunReason::Upscaler,
         &[
@@ -404,9 +399,13 @@ const PICTURE_EDITS: [&str; 20] = [
     "flux1-fill",
 ];
 
-/// At most this many reference pictures (`-r`): 0.1.x's limit, for every model Studio runs
-/// (a catalog entry's reference field too, `studio::local::LocalMediaProvider::params_for`).
+/// At most this many reference pictures (`-r`): 0.1.x's limit for single-modality models.
+/// Omni-reference video models (`minimax-h3-ref2va`, `hyperflow-h3-flash-ref2va`) accept up
+/// to [`MAX_OMNI_REFERENCES`] reference pictures plus video and audio references.
 pub const MAX_REFERENCES: u32 = 4;
+
+/// Maximum reference pictures for omni-reference video models (MiniMax H3 Ref2VA).
+pub const MAX_OMNI_REFERENCES: u32 = 9;
 
 const fn input(role: GenInput, min: u32, max: u32) -> RecipeInput {
     RecipeInput { role, min, max }
@@ -450,6 +449,25 @@ const INPUTS: &[(&[&str], &[RecipeInput])] = {
         (
             &["wan21-flf2v"],
             &[input(StartFrame, 1, 1), input(EndFrame, 1, 1)],
+        ),
+        // Wan 2.1 VACE: motion transfer & video remix via --control-video and optional start frame.
+        (
+            &["wan21-vace"],
+            &[input(StartFrame, 0, 1), input(ControlVideo, 0, 1)],
+        ),
+        // Wan 2.2 S2V: audio-driven video via --audio and optional start/reference frame.
+        (
+            &["wan22-s2v"],
+            &[input(StartFrame, 0, 1), input(DrivingAudio, 1, 1)],
+        ),
+        // MiniMax H3 Ref2VA & HyperFlow H3 Flash Ref2VA: omni-reference images, videos, and audio.
+        (
+            &["minimax-h3-ref2va", "hyperflow-h3-flash-ref2va"],
+            &[
+                input(Reference, 0, MAX_OMNI_REFERENCES),
+                input(RefVideo, 0, 3),
+                input(RefAudio, 0, 3),
+            ],
         ),
     ]
 };
@@ -819,7 +837,17 @@ mod tests {
         );
         assert_eq!(
             m(SdVersion::Wan2, "o/Wan2.1-VACE-14B/x.gguf"),
-            Match::Refused(CannotRunReason::NeedsControlFrames)
+            Match::Recipe {
+                id: "wan21-vace",
+                part: None
+            }
+        );
+        assert_eq!(
+            m(SdVersion::Wan22S2v, "o/Wan2.2-S2V-14B/x.gguf"),
+            Match::Recipe {
+                id: "wan22-s2v",
+                part: None
+            }
         );
     }
 
@@ -893,7 +921,7 @@ mod tests {
 
     #[test]
     fn every_in_scope_recipe_is_reachable_and_exists() {
-        assert_eq!(in_scope_recipes().len(), 95);
+        assert_eq!(in_scope_recipes().len(), 97);
         let reached: BTreeSet<_> = SdVersion::ALL
             .iter()
             .flat_map(|v| recipes_for(*v))
@@ -989,6 +1017,22 @@ mod tests {
             [(GenInput::StartFrame, 1, 1), (GenInput::EndFrame, 1, 1)]
         );
         assert_eq!(
+            ins("wan21-vace"),
+            [(GenInput::StartFrame, 0, 1), (GenInput::ControlVideo, 0, 1)]
+        );
+        assert_eq!(
+            ins("wan22-s2v"),
+            [(GenInput::StartFrame, 0, 1), (GenInput::DrivingAudio, 1, 1)]
+        );
+        assert_eq!(
+            ins("minimax-h3-ref2va"),
+            [
+                (GenInput::Reference, 0, MAX_OMNI_REFERENCES),
+                (GenInput::RefVideo, 0, 3),
+                (GenInput::RefAudio, 0, 3)
+            ]
+        );
+        assert_eq!(
             (out_of_scope("sd1-controlnet"), out_of_scope("flux1-fill")),
             (Some(CannotRunReason::Adapter), None)
         );
@@ -1019,7 +1063,6 @@ mod tests {
     fn versions_studio_does_not_run_are_refused_with_no_recipes() {
         for (v, reason) in [
             (SdVersion::Svd, CannotRunReason::NotThisEngine),
-            (SdVersion::Wan22S2v, CannotRunReason::NeedsAudio),
             (SdVersion::Pid, CannotRunReason::Upscaler),
             (SdVersion::SensenovaU15, CannotRunReason::FolderModel),
         ] {
@@ -1474,7 +1517,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(ins("flux2-klein-4b"), [(GenInput::Reference, 0, 4)]);
-        assert_eq!(ins("minimax-h3-ref2va"), [(GenInput::Reference, 0, 4)]);
+        assert_eq!(
+            ins("minimax-h3-ref2va"),
+            [
+                (GenInput::Reference, 0, MAX_OMNI_REFERENCES),
+                (GenInput::RefVideo, 0, 3),
+                (GenInput::RefAudio, 0, 3),
+            ]
+        );
         assert_eq!(ins("wan21-i2v"), [(GenInput::StartFrame, 1, 1)]);
         assert_eq!(
             ins("ltx23-dev"),

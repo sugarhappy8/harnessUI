@@ -671,6 +671,11 @@ fn from_record(model: &store::GenModel, record: &FamilyRecord, diffusion: &GenPa
         min_build: record.min_build,
         runs_on_apple: record.runs_on_apple,
         tested: None,
+        quality_tier: None,
+        power_tier: None,
+        min_vram_gb: None,
+        capabilities: Vec::new(),
+        similar_to: None,
     }
 }
 

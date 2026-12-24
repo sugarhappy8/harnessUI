@@ -42,7 +42,7 @@ vi.mock("./api");
 const api = await import("./api");
 const { click, flush, showLocal } = await import("./testing/local");
 const { useDownloads } = await import("../../store/downloads");
-const { catalogShown, hardwareChips, resultShown } = await import("./GetModels");
+const { catalogShown, groupCatalogEntries, hardwareChips, resultShown } = await import("./GetModels");
 const { gateProblem, licenceBadge } = await import("./ModelCard");
 const { activeDownload } = await import("./DownloadState");
 const { useStudio } = await import("../../store/studio");
@@ -273,7 +273,11 @@ describe("the pieces", () => {
   });
 
   it("the catalog shown: its picks first, then while Fits this computer is off those that may not fit", () => {
-    const local = { ...LOCAL, notHere: [tooBig({ ...wan, id: "big-video" })] };
+    const local = {
+      ...LOCAL,
+      recommended: [klein, zimage, wan],
+      notHere: [tooBig({ ...wan, id: "big-video" })],
+    };
     expect(catalogShown(local, "image", false)).toEqual([zimage, klein]);
     expect(catalogShown(local, "video", false)).toEqual([wan, ...local.notHere]);
     expect(catalogShown(local, "video", true)).toEqual([wan]);
@@ -355,10 +359,15 @@ describe("Get models", () => {
     ]);
     // Recommended: the picture models of Studio's list, its pick first, each in its card.
     const recommended = section("Recommended for this computer");
-    expect(within(recommended).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
-      "Z-Image Turbo",
-      "FLUX.2 klein 4B",
-    ]);
+    const expectedNames = groupCatalogEntries(catalogShown(LOCAL, "image", false), "power")
+      .flatMap((g) => g.entries)
+      .map((e) => e.name);
+    expect(expectedNames[0]).toBe("Z-Image Turbo");
+    expect(expectedNames).toContain("FLUX.2 klein 4B");
+    expect(expectedNames.length).toBeGreaterThanOrEqual(10);
+    expect(within(recommended).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(
+      expectedNames,
+    );
     within(within(recommended).getByRole("article", { name: "Z-Image Turbo" })).getByText("Top pick");
     // Popular: the cards of Hugging Face's most downloaded.
     within(section("Popular on Hugging Face")).getByRole("article", { name: sdxlHit.repo });
@@ -1221,3 +1230,108 @@ describe("Use it (Task U7)", () => {
     expect(document.querySelector("[data-download-indicator]")).toBeNull();
   });
 });
+
+describe("0.8.0 power & quality catalog tiers and capability filters", () => {
+  const lightFast: LocalEntry = {
+    ...wan,
+    id: "wan21-vace-1.3b-q4",
+    name: "Wan 2.1 VACE 1.3B",
+    recommended: false,
+    qualityTier: "fast",
+    powerTier: "light",
+    minVramGb: 8,
+    capabilities: ["motionRemix", "fast"],
+    similarTo: "Lightweight open Genjutsu alt · motion transfer",
+  };
+  const everydayAudio: LocalEntry = {
+    ...wan,
+    id: "hyperflow-h3-flash-ref2va-q4",
+    name: "HyperFlow H3 Flash (Omni Audio-Video)",
+    recommended: true,
+    qualityTier: "high",
+    powerTier: "everyday",
+    minVramGb: 12,
+    capabilities: ["nativeAudio", "omniRef", "motionRemix", "fast"],
+    similarTo: "Fast HappyWan & Genjutsu open alt · stereo audio + omni-ref",
+  };
+  const heavyFlagship: LocalEntry = {
+    ...wan,
+    id: "minimax-h3-ref2va-q4",
+    name: "MiniMax H3 Omni (Audio-Video)",
+    recommended: false,
+    qualityTier: "flagship",
+    powerTier: "heavy",
+    minVramGb: 20,
+    capabilities: ["nativeAudio", "omniRef", "motionRemix"],
+    similarTo: "Flagship HappyWan, Genjutsu & Flow Ingredients alt · stereo audio",
+  };
+  const workstationFlagship: LocalEntry = {
+    ...wan,
+    id: "ltx25-dev-q4",
+    name: "LTX-2.5 22B (Cinema Audio-Video)",
+    recommended: false,
+    qualityTier: "flagship",
+    powerTier: "workstation",
+    minVramGb: 32,
+    capabilities: ["nativeAudio", "startEndFrames"],
+    similarTo: "Workstation US/EU commercial Veo 3.1 alt · cinema + stereo audio",
+  };
+
+  it("groupCatalogEntries orders Power tiers ascending and Quality tiers descending", () => {
+    const all = [workstationFlagship, everydayAudio, lightFast, heavyFlagship];
+    expect(groupCatalogEntries(all, "power").map((g) => g.id)).toEqual([
+      "power-light",
+      "power-everyday",
+      "power-heavy",
+      "power-workstation",
+    ]);
+    expect(groupCatalogEntries(all, "quality").map((g) => g.id)).toEqual([
+      "quality-flagship",
+      "quality-high",
+      "quality-fast",
+    ]);
+    expect(groupCatalogEntries(all, "all")).toEqual([]);
+  });
+
+  it("renders Power & Quality groups, capability filter pills, and CatalogCard tier badges", async () => {
+    const tieredLocal: LocalModels = {
+      ...LOCAL,
+      recommended: [lightFast, everydayAudio, heavyFlagship],
+      notHere: [workstationFlagship],
+    };
+    await showLocal(tieredLocal);
+    await click(screen.getByRole("button", { name: "Video" }));
+    const rec = section("Recommended for this computer");
+
+    // Default grouping is by Power needed (Light, Everyday, High power, Workstation).
+    expect(rec.querySelector('[data-catalog-group="power-light"]')).not.toBeNull();
+    expect(rec.querySelector('[data-catalog-group="power-everyday"]')).not.toBeNull();
+    expect(rec.querySelector('[data-catalog-group="power-heavy"]')).not.toBeNull();
+    expect(rec.querySelector('[data-catalog-group="power-workstation"]')).not.toBeNull();
+
+    // CatalogCard shows VRAM power badge, capability badge, and similarTo hint.
+    const flagshipCard = within(rec).getByRole("article", { name: heavyFlagship.name });
+    within(flagshipCard).getByText("High power · 20 GB+");
+    within(flagshipCard).getByText("Stereo audio");
+    within(flagshipCard).getByText(heavyFlagship.similarTo!);
+
+    // Switch to Quality grouping.
+    const groupBar = within(rec).getByRole("group", { name: "Organize by" });
+    await click(within(groupBar).getByRole("button", { name: "Quality" }));
+    expect(rec.querySelector('[data-catalog-group="quality-flagship"]')).not.toBeNull();
+    expect(rec.querySelector('[data-catalog-group="quality-high"]')).not.toBeNull();
+    expect(rec.querySelector('[data-catalog-group="quality-fast"]')).not.toBeNull();
+
+    // Filter by "With sound" capability — hides Wan 2.1 VACE 1.3B (no nativeAudio).
+    const capBar = within(rec).getByRole("group", { name: "Filter by capability" });
+    await click(within(capBar).getByRole("button", { name: "With sound" }));
+    expect(within(rec).queryByRole("article", { name: lightFast.name })).toBeNull();
+    within(rec).getByRole("article", { name: heavyFlagship.name });
+    within(rec).getByRole("article", { name: workstationFlagship.name });
+
+    // Clicking the active capability filter again clears it.
+    await click(within(capBar).getByRole("button", { name: "With sound" }));
+    within(rec).getByRole("article", { name: lightFast.name });
+  });
+});
+

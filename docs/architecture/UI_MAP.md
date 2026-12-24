@@ -8,7 +8,7 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 - **Global styling & motion:** `src/styles.css` (Light & Dark CSS tokens, `--ease-out`, `--ease-spring`, `.enter`, `.tab-enter`, `.workbench-enter`, `.menu-up-in`, `.skeleton`, `[data-slide-over]`, Radix popover/select/tooltip animations, reduced-motion overrides).
 - **Primary Sections** (switched in `src/components/Sidebar.tsx`):
   1. **Chat:** `src/components/Welcome.tsx` / `src/components/EmptyState.tsx` / `src/components/Starters.tsx` (no active chat) or `src/components/ChatView.tsx` + `src/components/chat/ChatParts.tsx` + `src/components/Composer.tsx` + `src/components/composer/attachments.ts` + `src/components/MessageItem.tsx` + `src/components/CompareAnswers.tsx` + `src/components/MediaRunCard.tsx` + `src/components/Workbench.tsx`.
-  2. **Studio:** `src/components/studio/StudioView.tsx` (`StudioComposer`, `MaskPainter`, `StudioGallery`, `StudioViewer`, `GetModels`, `ModelDetail`, `ModelSheet`).
+  2. **Studio:** `src/components/studio/StudioView.tsx` (`StudioComposer`, `MaskPainter`, `StudioGallery`, `StudioViewer`, `GetModels`, `ModelDetail`, `ModelSheet`, plus `src/components/studio/remix/{RemixView,IngredientsBin,ScenePlayer,SceneTimeline,RemixComposer,GalleryPickerDialog}.tsx`).
   3. **Voice:** `src/components/voice/VoiceView.tsx` (`VoiceComposer`, `VoiceGallery`, `VoicePicker`, `VoiceGetModels`, `ReadDocument`, `Transcribe`, `VoiceFolderWarning`, `QuitWithTranscript`).
 
 ## 2. Primary Dialogs & Slide-Overs
@@ -42,6 +42,6 @@ Pure, accessible Radix UI + Tailwind primitives (must not import domain stores o
 | `src/store/header.ts` | Transient chat header popovers and Tools panel open requests. |
 | `src/store/projects.ts` | Project list, active project filter, and project folder metadata. |
 | `src/store/terminalConfinement.ts` | Terminal Seatbelt/confinement status and user override flag. |
-| `src/store/studio.ts`, `studioLocal.ts`, `studioResults.ts`, `studioRun.ts` | Studio composer state, local model catalog/setup, gallery results, and active generation jobs. |
+| `src/store/studio.ts`, `studioLocal.ts`, `studioResults.ts`, `studioRun.ts`, `remix.ts` | Studio composer state, local model catalog/setup, gallery results, active generation jobs, and Studio Remix projects, ingredients, SceneBuilder clips, Flow mode, and Director controls. |
 | `src/store/voice.ts`, `books.ts`, `transcribe.ts`, `dictate.ts`, `readAloud.ts`, `talk.ts` | Voice studio state, long-text audiobooks, long-recording transcription, microphone dictation/live transcript, chat Read Aloud queue, and Talk mode state machine. |
 | `src/store/connect.ts` | My computers pairing code, discovered LAN peers, paired computers, CN4 memory switches/cache cleanup, and sharing status. |

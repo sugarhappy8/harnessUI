@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.7.0",
+  "appVersion": "0.8.0",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
-    "tauriCommandCount": 419,
-    "registeredTauriCommandCount": 419,
-    "storeCount": 20,
-    "componentFileCount": 206,
-    "frontendTestFiles": 251,
+    "tauriCommandCount": 433,
+    "registeredTauriCommandCount": 433,
+    "storeCount": 21,
+    "componentFileCount": 212,
+    "frontendTestFiles": 252,
     "oversizedOver1000": 79,
     "oversizedOver2000": 14
   },
@@ -19,7 +19,7 @@
       "purpose": "Turn loop runner, streaming OpenAI/Anthropic/Ollama/llama.cpp HTTP clients, tool-call parsing, prompt assembly, and media providers.",
       "internalDeps": [],
       "fileCount": 34,
-      "prodLines": 20148,
+      "prodLines": 20167,
       "testLines": 10898,
       "topModules": [
         {
@@ -491,8 +491,8 @@
         "net"
       ],
       "fileCount": 34,
-      "prodLines": 18296,
-      "testLines": 21889,
+      "prodLines": 18475,
+      "testLines": 21969,
       "topModules": [
         {
           "path": "crates/models/src/arch.rs",
@@ -531,8 +531,8 @@
         },
         {
           "path": "crates/models/src/gen_catalog.rs",
-          "prodLines": 1237,
-          "testLines": 1175
+          "prodLines": 1391,
+          "testLines": 1179
         },
         {
           "path": "crates/models/src/gen_eta.rs",
@@ -542,12 +542,12 @@
         {
           "path": "crates/models/src/gen_fit.rs",
           "prodLines": 572,
-          "testLines": 913
+          "testLines": 918
         },
         {
           "path": "crates/models/src/gen_search.rs",
           "prodLines": 606,
-          "testLines": 851
+          "testLines": 884
         },
         {
           "path": "crates/models/src/gguf.rs",
@@ -782,8 +782,8 @@
       "purpose": "Local inference process supervision (llama-server, sd-cli), GPU/hardware probing, macOS Seatbelt spawn confinement, and audio/ASR runtime.",
       "internalDeps": [],
       "fileCount": 38,
-      "prodLines": 14739,
-      "testLines": 15729,
+      "prodLines": 14775,
+      "testLines": 15747,
       "topModules": [
         {
           "path": "crates/runtime/src/lib.rs",
@@ -896,9 +896,9 @@
       "path": "crates/store",
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
-      "fileCount": 28,
-      "prodLines": 16207,
-      "testLines": 12474,
+      "fileCount": 29,
+      "prodLines": 17002,
+      "testLines": 12593,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -967,7 +967,7 @@
         },
         {
           "path": "crates/store/src/lib.rs",
-          "prodLines": 122,
+          "prodLines": 129,
           "testLines": 0
         },
         {
@@ -996,13 +996,18 @@
           "testLines": 173
         },
         {
+          "path": "crates/store/src/remix.rs",
+          "prodLines": 731,
+          "testLines": 116
+        },
+        {
           "path": "crates/store/src/restore.rs",
           "prodLines": 677,
-          "testLines": 422
+          "testLines": 425
         },
         {
           "path": "crates/store/src/restore_check.rs",
-          "prodLines": 722,
+          "prodLines": 737,
           "testLines": 329
         },
         {
@@ -1012,7 +1017,7 @@
         },
         {
           "path": "crates/store/src/schema.rs",
-          "prodLines": 1118,
+          "prodLines": 1160,
           "testLines": 1681
         },
         {
@@ -1232,9 +1237,9 @@
         "usage",
         "voice"
       ],
-      "fileCount": 250,
-      "prodLines": 118731,
-      "testLines": 109329,
+      "fileCount": 251,
+      "prodLines": 119667,
+      "testLines": 109426,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1388,7 +1393,7 @@
         },
         {
           "path": "src-tauri/src/lib.rs",
-          "prodLines": 1366,
+          "prodLines": 1381,
           "testLines": 176
         },
         {
@@ -4024,49 +4029,56 @@
     {
       "name": "studio_accept_local_notice",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1305,
+      "line": 1316,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_add_dropped",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 370,
+      "line": 405,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_add_media_ref",
+      "file": "src-tauri/src/studio/commands.rs",
+      "line": 371,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_add_ref",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 355,
+      "line": 358,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_answer_unload",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 424,
+      "line": 471,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_cancel",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 230,
+      "line": 233,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_delete",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 277,
+      "line": 280,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_delete_unfinished",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 288,
+      "line": 291,
       "subsystem": "studio",
       "registered": true
     },
@@ -4101,98 +4113,98 @@
     {
       "name": "studio_estimate",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 102,
+      "line": 105,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_export",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 299,
+      "line": 302,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_fetch_anyway",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 242,
+      "line": 245,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_get_prefs",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 207,
+      "line": 210,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_import_inspect",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1277,
+      "line": 1288,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_import_model",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1292,
+      "line": 1303,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_live",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 138,
+      "line": 141,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_delete",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1264,
+      "line": 1275,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_download",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1239,
+      "line": 1250,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_download_file",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1251,
+      "line": 1262,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_fit",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1205,
+      "line": 1216,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_models",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1150,
+      "line": 1161,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_repo",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1191,
+      "line": 1202,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_local_search",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1177,
+      "line": 1188,
       "subsystem": "studio",
       "registered": true
     },
@@ -4225,6 +4237,13 @@
       "registered": true
     },
     {
+      "name": "studio_media_ref_from_output",
+      "file": "src-tauri/src/studio/commands.rs",
+      "line": 438,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
       "name": "studio_model_files",
       "file": "src-tauri/src/studio/setup_cmd.rs",
       "line": 285,
@@ -4234,98 +4253,182 @@
     {
       "name": "studio_model_price",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 90,
+      "line": 93,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_models",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 62,
+      "line": 65,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_open_folder",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 337,
+      "line": 340,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_output_bytes",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 172,
+      "line": 175,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_output_for_chat",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 402,
+      "line": 449,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_preview",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 114,
+      "line": 117,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_quit_now",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 437,
+      "line": 484,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_ref_bytes",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 185,
+      "line": 188,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_ref_from_output",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 391,
+      "line": 426,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_refresh_models",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 74,
+      "line": 77,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_add_clip",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 276,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_add_ingredient",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 189,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_create_project",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 120,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_delete_ingredient",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 259,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_delete_project",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 175,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_export_scene",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 401,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_list_projects",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 110,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_remove_clip",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 388,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_reorder_clips",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 363,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_update_clip",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 329,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_update_ingredient",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 236,
+      "subsystem": "studio",
+      "registered": true
+    },
+    {
+      "name": "studio_remix_update_project",
+      "file": "src-tauri/src/studio/remix.rs",
+      "line": 147,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_run",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 148,
+      "line": 151,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_run_preview",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 159,
+      "line": 162,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_runs",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 125,
+      "line": 128,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_save_thumb",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 253,
+      "line": 256,
       "subsystem": "studio",
       "registered": true
     },
@@ -4339,7 +4442,7 @@
     {
       "name": "studio_set_prefs",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 413,
+      "line": 460,
       "subsystem": "studio",
       "registered": true
     },
@@ -4353,21 +4456,21 @@
     {
       "name": "studio_show_in_folder",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 316,
+      "line": 319,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_star",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 265,
+      "line": 268,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "studio_start",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 218,
+      "line": 221,
       "subsystem": "studio",
       "registered": true
     },
@@ -4402,14 +4505,14 @@
     {
       "name": "studio_usage",
       "file": "src-tauri/src/studio/commands.rs",
-      "line": 197,
+      "line": 200,
       "subsystem": "studio",
       "registered": true
     },
     {
       "name": "this_computer",
       "file": "src-tauri/src/studio/local_cmd.rs",
-      "line": 1162,
+      "line": 1173,
       "subsystem": "studio",
       "registered": true
     },
@@ -5012,8 +5115,19 @@
         ]
       },
       {
+        "path": "src/store/remix.ts",
+        "lines": 691,
+        "exports": [
+          "buildRemixPlanPrompt",
+          "composeRemixPrompt",
+          "matchingRemixModels",
+          "useActiveRemixProject",
+          "useRemix"
+        ]
+      },
+      {
         "path": "src/store/studio.ts",
-        "lines": 1585,
+        "lines": 1600,
         "exports": [
           "DOCK_MIN_WIDTH",
           "FITTING",
@@ -5047,7 +5161,7 @@
       },
       {
         "path": "src/store/studioLocal.ts",
-        "lines": 343,
+        "lines": 360,
         "exports": [
           "createLocal"
         ]
@@ -5190,6 +5304,7 @@
         "commands": [
           "studio_accept_local_notice",
           "studio_add_dropped",
+          "studio_add_media_ref",
           "studio_add_ref",
           "studio_answer_unload",
           "studio_cancel",
@@ -5217,6 +5332,7 @@
           "studio_lora_download",
           "studio_lora_import",
           "studio_loras",
+          "studio_media_ref_from_output",
           "studio_model_files",
           "studio_model_price",
           "studio_models",
@@ -5228,6 +5344,18 @@
           "studio_ref_bytes",
           "studio_ref_from_output",
           "studio_refresh_models",
+          "studio_remix_add_clip",
+          "studio_remix_add_ingredient",
+          "studio_remix_create_project",
+          "studio_remix_delete_ingredient",
+          "studio_remix_delete_project",
+          "studio_remix_export_scene",
+          "studio_remix_list_projects",
+          "studio_remix_remove_clip",
+          "studio_remix_reorder_clips",
+          "studio_remix_update_clip",
+          "studio_remix_update_ingredient",
+          "studio_remix_update_project",
           "studio_run",
           "studio_run_preview",
           "studio_runs",
@@ -6691,7 +6819,7 @@
       {
         "path": "src/components/studio/GetModels.tsx",
         "domain": "studio",
-        "lines": 425,
+        "lines": 710,
         "components": [
           "GetModelsHeader",
           "GetModelsView",
@@ -6723,7 +6851,7 @@
       {
         "path": "src/components/studio/InputZones.tsx",
         "domain": "studio",
-        "lines": 221,
+        "lines": 331,
         "components": [
           "InputZone",
           "InputZones"
@@ -6732,7 +6860,7 @@
       {
         "path": "src/components/studio/KindTabs.tsx",
         "domain": "studio",
-        "lines": 29,
+        "lines": 34,
         "components": [
           "KindTabs"
         ]
@@ -6774,7 +6902,7 @@
       {
         "path": "src/components/studio/ModelCard.tsx",
         "domain": "studio",
-        "lines": 714,
+        "lines": 781,
         "components": [
           "CatalogCard",
           "FIT_DOT",
@@ -6880,19 +7008,21 @@
       {
         "path": "src/components/studio/RefTray.tsx",
         "domain": "studio",
-        "lines": 388,
+        "lines": 427,
         "components": [
+          "AUDIO_TYPES",
           "NATIVE_DROP_SETTLE_MS",
           "PICTURE_TYPES",
           "RefThumb",
           "RefTray",
-          "RefusalWords"
+          "RefusalWords",
+          "VIDEO_TYPES"
         ]
       },
       {
         "path": "src/components/studio/RunCard.tsx",
         "domain": "studio",
-        "lines": 633,
+        "lines": 647,
         "components": [
           "RunCard"
         ]
@@ -6932,7 +7062,7 @@
       {
         "path": "src/components/studio/StudioView.tsx",
         "domain": "studio",
-        "lines": 332,
+        "lines": 347,
         "components": [
           "StudioView"
         ]
@@ -6940,7 +7070,7 @@
       {
         "path": "src/components/studio/TopBar.tsx",
         "domain": "studio",
-        "lines": 303,
+        "lines": 313,
         "components": [
           "TopBar"
         ]
@@ -6948,7 +7078,7 @@
       {
         "path": "src/components/studio/Viewer.tsx",
         "domain": "studio",
-        "lines": 860,
+        "lines": 876,
         "components": [
           "Viewer"
         ]
@@ -6959,6 +7089,55 @@
         "lines": 146,
         "components": [
           "Working"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/GalleryPickerDialog.tsx",
+        "domain": "studio",
+        "lines": 160,
+        "components": [
+          "GalleryPickerDialog",
+          "OutputPreview"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/IngredientsBin.tsx",
+        "domain": "studio",
+        "lines": 313,
+        "components": [
+          "IngredientsBin"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/RemixComposer.tsx",
+        "domain": "studio",
+        "lines": 505,
+        "components": [
+          "RemixComposer"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/RemixView.tsx",
+        "domain": "studio",
+        "lines": 401,
+        "components": [
+          "RemixView"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/ScenePlayer.tsx",
+        "domain": "studio",
+        "lines": 337,
+        "components": [
+          "ScenePlayer"
+        ]
+      },
+      {
+        "path": "src/components/studio/remix/SceneTimeline.tsx",
+        "domain": "studio",
+        "lines": 371,
+        "components": [
+          "SceneTimeline"
         ]
       },
       {
@@ -7609,7 +7788,7 @@
       },
       {
         "path": "src/lib/words/models.ts",
-        "lines": 915
+        "lines": 979
       },
       {
         "path": "src/lib/words/runtime.ts",
@@ -7621,7 +7800,7 @@
       },
       {
         "path": "src/lib/words/studio.ts",
-        "lines": 1067
+        "lines": 1259
       },
       {
         "path": "src/lib/words/voice.ts",
@@ -7634,7 +7813,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 251,
+    "frontendUnitCount": 252,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -7754,8 +7933,15 @@
     {
       "path": "src-tauri/src/studio/manager.rs",
       "language": "rust",
-      "prodLines": 2469,
+      "prodLines": 2491,
       "testLines": 0,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/studio/local.rs",
+      "language": "rust",
+      "prodLines": 2477,
+      "testLines": 2716,
       "tier": "over_2000"
     },
     {
@@ -7763,13 +7949,6 @@
       "language": "rust",
       "prodLines": 2436,
       "testLines": 1224,
-      "tier": "over_2000"
-    },
-    {
-      "path": "src-tauri/src/studio/local.rs",
-      "language": "rust",
-      "prodLines": 2416,
-      "testLines": 2716,
       "tier": "over_2000"
     },
     {
@@ -7810,7 +7989,7 @@
     {
       "path": "src-tauri/src/studio/errors.rs",
       "language": "rust",
-      "prodLines": 2112,
+      "prodLines": 2120,
       "testLines": 1274,
       "tier": "over_2000"
     },
@@ -7920,17 +8099,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/store/studio.ts",
+      "language": "typescript",
+      "prodLines": 1600,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/browser/src/page.rs",
       "language": "rust",
       "prodLines": 1590,
       "testLines": 63,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/store/studio.ts",
-      "language": "typescript",
-      "prodLines": 1585,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -7997,9 +8176,16 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/models/src/gen_catalog.rs",
+      "language": "rust",
+      "prodLines": 1391,
+      "testLines": 1179,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/lib.rs",
       "language": "rust",
-      "prodLines": 1366,
+      "prodLines": 1381,
       "testLines": 176,
       "tier": "over_1000"
     },
@@ -8011,17 +8197,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/studio/local_cmd.rs",
+      "language": "rust",
+      "prodLines": 1323,
+      "testLines": 2820,
+      "tier": "over_1000"
+    },
+    {
       "path": "src/components/studio/ModelDetail.tsx",
       "language": "typescript",
       "prodLines": 1320,
       "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/studio/local_cmd.rs",
-      "language": "rust",
-      "prodLines": 1312,
-      "testLines": 2815,
       "tier": "over_1000"
     },
     {
@@ -8041,7 +8227,7 @@
     {
       "path": "src-tauri/src/studio/local_models.rs",
       "language": "rust",
-      "prodLines": 1284,
+      "prodLines": 1289,
       "testLines": 2032,
       "tier": "over_1000"
     },
@@ -8053,17 +8239,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/lib/words/studio.ts",
+      "language": "typescript",
+      "prodLines": 1259,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/search_cmd.rs",
       "language": "rust",
       "prodLines": 1249,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "crates/models/src/gen_catalog.rs",
-      "language": "rust",
-      "prodLines": 1237,
-      "testLines": 1175,
       "tier": "over_1000"
     },
     {
@@ -8078,6 +8264,13 @@
       "language": "rust",
       "prodLines": 1218,
       "testLines": 232,
+      "tier": "over_1000"
+    },
+    {
+      "path": "crates/runtime/src/sd/args.rs",
+      "language": "rust",
+      "prodLines": 1214,
+      "testLines": 1489,
       "tier": "over_1000"
     },
     {
@@ -8102,13 +8295,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "crates/runtime/src/sd/args.rs",
-      "language": "rust",
-      "prodLines": 1178,
-      "testLines": 1477,
-      "tier": "over_1000"
-    },
-    {
       "path": "src-tauri/src/voice/voices.rs",
       "language": "rust",
       "prodLines": 1178,
@@ -8130,6 +8316,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/store/src/schema.rs",
+      "language": "rust",
+      "prodLines": 1160,
+      "testLines": 1681,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/models/src/sd/lora.rs",
       "language": "rust",
       "prodLines": 1147,
@@ -8140,6 +8333,13 @@
       "path": "src-tauri/src/studio/setup_plan.rs",
       "language": "rust",
       "prodLines": 1146,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/studio/types.ts",
+      "language": "typescript",
+      "prodLines": 1142,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8162,13 +8362,6 @@
       "language": "rust",
       "prodLines": 1128,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "crates/store/src/schema.rs",
-      "language": "rust",
-      "prodLines": 1118,
-      "testLines": 1681,
       "tier": "over_1000"
     },
     {
@@ -8200,13 +8393,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/lib/words/studio.ts",
-      "language": "typescript",
-      "prodLines": 1067,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "crates/agent/src/cloud.rs",
       "language": "rust",
       "prodLines": 1054,
@@ -8217,13 +8403,6 @@
       "path": "src/store/voice.ts",
       "language": "typescript",
       "prodLines": 1053,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/studio/types.ts",
-      "language": "typescript",
-      "prodLines": 1051,
       "testLines": 0,
       "tier": "over_1000"
     },

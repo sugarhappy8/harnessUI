@@ -447,6 +447,14 @@ fn pictures(role: RefRole, count: u32) -> &'static str {
         (RefRole::Mask, false) => "masks",
         (RefRole::Control, true) => "control picture",
         (RefRole::Control, false) => "control pictures",
+        (RefRole::RefVideo, true) => "reference video",
+        (RefRole::RefVideo, false) => "reference videos",
+        (RefRole::RefAudio, true) => "reference audio clip",
+        (RefRole::RefAudio, false) => "reference audio clips",
+        (RefRole::ControlVideo, true) => "motion video",
+        (RefRole::ControlVideo, false) => "motion videos",
+        (RefRole::DrivingAudio, true) => "driving audio track",
+        (RefRole::DrivingAudio, false) => "driving audio tracks",
     }
 }
 

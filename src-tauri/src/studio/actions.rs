@@ -298,6 +298,51 @@ pub async fn ref_from_output(
     Ok(ref_dto(stored))
 }
 
+/// Adds any Studio output (picture or video) to the gallery's `refs/` so it can be reused
+/// as a Remix ingredient, motion video, or reference clip. Pictures go through [`ref_from_output`];
+/// videos are checked against [`super::gallery::MAX_MEDIA_REF_BYTES`] and magic-byte sniffing.
+pub async fn media_ref_from_output(
+    studio: &StudioManager,
+    worker: &PictureWorker,
+    output_id: &str,
+) -> AppResult<RefDto> {
+    let output = output_of(studio, output_id).await?;
+    if output.mime.starts_with("image/") {
+        return ref_from_output(studio, worker, output_id).await;
+    }
+    if !output.mime.starts_with("video/") {
+        return Err(AppError::bad_request(
+            "Only pictures and videos can be added as Studio references.",
+        ));
+    }
+    let cap = super::gallery::MAX_MEDIA_REF_BYTES;
+    if output.size_bytes > cap {
+        return Err(errors::from_gallery(
+            &super::gallery::GalleryError::TooLarge(cap),
+        ));
+    }
+    let path = PathBuf::from(&output.path);
+    let bytes = tokio::task::spawn_blocking(move || {
+        let unreachable = |e: std::io::Error| errors::from_gallery(&io_error(e));
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(unreachable)?
+            .take(cap + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unreachable)?;
+        Ok::<_, AppError>(bytes)
+    })
+    .await
+    .map_err(AppError::internal)??;
+    if bytes.len() as u64 > cap {
+        return Err(errors::from_gallery(
+            &super::gallery::GalleryError::TooLarge(cap),
+        ));
+    }
+    let stored = studio.add_media_ref_bytes(bytes, Some("video/")).await?;
+    Ok(ref_dto(stored))
+}
+
 /// An added picture as kept, before any run records what it is for.
 pub(super) fn ref_dto(stored: RefStored) -> RefDto {
     RefDto {

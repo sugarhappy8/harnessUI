@@ -190,13 +190,19 @@ pub async fn local_models(deps: &LocalCmdDeps) -> AppResult<LocalModelsDto> {
         }
     }
     let marked = recommended_for(&catalog.tiers, &words, usable_gb(&device));
-    let (recommended, not_here): (Vec<_>, Vec<_>) = entries
+    let (mut recommended, mut not_here): (Vec<_>, Vec<_>) = entries
         .into_iter()
         .map(|mut e| {
             e.recommended = marked.contains(&e.id);
             e
         })
         .partition(|e| words.get(&e.id) != Some(&FitWord::NotHere));
+    let by_power = |a: &LocalEntryDto, b: &LocalEntryDto| {
+        (a.min_vram_gb.unwrap_or(u32::MAX), a.id.as_str())
+            .cmp(&(b.min_vram_gb.unwrap_or(u32::MAX), b.id.as_str()))
+    };
+    recommended.sort_by(by_power);
+    not_here.sort_by(by_power);
     // "N more fit this computer": the recommended entries not installed whose word is "Fits"
     // or "Fits after the chat model is unloaded" (the two words Studio's default local model
     // may have); one that is only "Slow here" does not count.
@@ -494,6 +500,11 @@ fn entry_dto(
         to_fetch_bytes: plan.to_fetch_bytes,
         needs_engine: plan.needs_engine,
         low_disk: plan.low_disk(),
+        quality_tier: entry.quality_tier,
+        power_tier: entry.power_tier,
+        min_vram_gb: entry.min_vram_gb,
+        capabilities: entry.capabilities.clone(),
+        similar_to: entry.similar_to.clone(),
     })
 }
 
@@ -1499,6 +1510,11 @@ pub(crate) mod tests {
             min_build: 1106,
             runs_on_apple: true,
             tested: None,
+            quality_tier: None,
+            power_tier: None,
+            min_vram_gb: None,
+            capabilities: Vec::new(),
+            similar_to: None,
         }
     }
 

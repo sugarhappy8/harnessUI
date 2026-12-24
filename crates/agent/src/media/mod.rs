@@ -114,17 +114,29 @@ pub enum RefRole {
     Mask,
     /// A control picture (`--control-image`), such as edges or depth.
     Control,
+    /// A reference video clip (`--ref-video`, MiniMax H3 / HyperFlow H3 Ref2VA).
+    RefVideo,
+    /// A reference audio clip (`--ref-audio`, MiniMax H3 / HyperFlow H3 Ref2VA).
+    RefAudio,
+    /// A motion/control video (`--control-video`, Wan 2.1 VACE).
+    ControlVideo,
+    /// A driving audio track (`--audio`, Wan 2.2 S2V).
+    DrivingAudio,
 }
 
 impl RefRole {
     /// Every role, in declaration order.
-    pub const ALL: [RefRole; 6] = [
+    pub const ALL: [RefRole; 10] = [
         RefRole::Reference,
         RefRole::StartFrame,
         RefRole::EndFrame,
         RefRole::Source,
         RefRole::Mask,
         RefRole::Control,
+        RefRole::RefVideo,
+        RefRole::RefAudio,
+        RefRole::ControlVideo,
+        RefRole::DrivingAudio,
     ];
 }
 

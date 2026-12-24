@@ -10,7 +10,7 @@ HarnessUI is a local-first desktop AI workbench built on **Tauri v2**, a **16-cr
 flowchart TB
     UI["React 19 Frontend (src/components, src/store)"]
     IPC["Typed IPC Boundary (src/lib/ipc.ts + Tauri Channel/Events)"]
-    HOST["Tauri Desktop Host (src-tauri / app crate, 419 IPC commands)"]
+    HOST["Tauri Desktop Host (src-tauri / app crate, 433 IPC commands)"]
 
     subgraph L3["Layer 2–3: Agent, Tools & Feature Crates"]
         AGENT["crates/agent"]
@@ -72,11 +72,11 @@ flowchart TB
 - **State ownership:** `crates/store` owns approved folders, MCP server definitions, skills, `audit_log_v2`, and `audit_erase_ticket`; `turns.rs::Grants` owns per-chat session approvals; `PendingApprovals` owns in-flight approval promises.
 - **Security:** Policy is strictly read-only to the agent loop; approval resolution is clamped in Rust (`clamp_approval_for_card`); git hooks are disabled and push always asks; MCP OAuth tokens are stored in OS keychain only.
 
-### 4. Studio (Local & Cloud Media Generation)
-- **Purpose:** Image, image-edit (with Mask Painter & Live Preview), ESRGAN upscaling, and video generation via local `sd-cli` models/LoRAs or opt-in cloud endpoints (OpenRouter, OpenAI, Ideogram 4), chat media tools (`media_tools.rs`), gallery browsing, lightbox viewer, and cloud spending caps.
-- **Public interfaces:** `src-tauri/src/studio/{commands,engine_cmd,local_cmd,loras,setup_cmd,upscalers}.rs`, `src-tauri/src/media_tools.rs`, `src-tauri/src/dto/{studio_runs,studio_models}.rs`.
-- **Important files:** `src-tauri/src/studio/manager.rs`, `src-tauri/src/studio/errors.rs`, `src-tauri/src/gpu_lease.rs`, `crates/models/src/sd/*`, `crates/agent/src/media/*`, `src/store/{studio,studioLocal,studioResults,studioRun}.ts`, `src/components/studio/*` (`MaskPainter.tsx`), `src/components/MediaRunCard.tsx`.
-- **State ownership:** SQLite `creation_runs`, `creation_outputs`, `gen_models_v4`, `gen_loras`, `gen_upscalers`, `license_acceptances`; `src-tauri/src/studio/manager.rs` owns job queue and engine execution.
+### 4. Studio (Local & Cloud Media Generation + Remix Workbench)
+- **Purpose:** Image, image-edit (with Mask Painter & Live Preview), ESRGAN upscaling, video generation (including native stereo audio, omni-reference video/audio, VACE motion remix, and S2V audio-driven video across 22 curated open-weights models grouped by Power & Quality), opt-in cloud endpoints (OpenRouter, OpenAI, Ideogram 4), the persistent Google Flow–style **Studio Remix** filmmaking workbench (projects, Visual Bible, Ingredients Bin, ScenePlayer, SceneBuilder timeline, Extend/Jump To/Remix/Trim, safe folder export), chat media tools (`media_tools.rs`), gallery browsing, lightbox viewer, and cloud spending caps.
+- **Public interfaces:** `src-tauri/src/studio/{commands,engine_cmd,local_cmd,loras,remix,setup_cmd,upscalers}.rs`, `src-tauri/src/media_tools.rs`, `src-tauri/src/dto/{studio_runs,studio_models}.rs`.
+- **Important files:** `src-tauri/src/studio/manager.rs`, `src-tauri/src/studio/remix.rs`, `src-tauri/src/studio/errors.rs`, `src-tauri/src/gpu_lease.rs`, `crates/models/src/sd/*`, `crates/agent/src/media/*`, `crates/store/src/remix.rs`, `src/store/{studio,studioLocal,studioResults,studioRun,remix}.ts`, `src/components/studio/*` (`MaskPainter.tsx`, `remix/*`), `src/components/MediaRunCard.tsx`.
+- **State ownership:** SQLite `creation_runs`, `creation_outputs`, `gen_models_v4`, `gen_loras`, `gen_upscalers`, `license_acceptances`, `remix_projects`, `remix_ingredients`, `remix_clips`; `src-tauri/src/studio/manager.rs` owns job queue and engine execution.
 
 ### 5. Voice, Books, Read Aloud, Dictation & Talk Mode
 - **Purpose:** Local text-to-speech clip studio, long-text audiobooks, voice cloning with explicit consent, chat Read Aloud (local or over Connect), push-to-talk/live/long-recording file dictation (`.txt`/`.srt`/`.vtt` export), folder ownership guard, and full-duplex Talk mode.

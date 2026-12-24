@@ -18,10 +18,12 @@ import {
   STUDIO_COMPANY,
   STUDIO_OFFER,
   STUDIO_PRICE,
+  STUDIO_REMIX,
   STUDIO_TIME,
   STUDIO_VIEWER,
 } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
+import { useRemix } from "../../store/remix";
 import {
   fileNameOf,
   listedModel,
@@ -633,6 +635,20 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                     </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!run || !output) return;
+                    perform(async () => {
+                      await useRemix.getState().addStudioOutputToRemix(run, output);
+                      closeTo(false);
+                    });
+                  }}
+                  className={ACTION}
+                >
+                  {STUDIO_REMIX.addToRemix}
+                </button>
                 <button type="button" disabled={busy} onClick={saveAs} className={ACTION}>
                   {STUDIO_VIEWER.saveAs}
                 </button>

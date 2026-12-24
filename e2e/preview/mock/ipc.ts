@@ -294,6 +294,104 @@ const state = {
   createdChats: [] as { id: number; title: string; updatedAt: number; modelRef: string | null }[],
 };
 
+const previewVideoOutputs = RUNS.filter((r) => r.kind === "video").flatMap((r) =>
+  r.outputs.map((o) => ({ run: r, output: o })),
+);
+
+let remixProjects: {
+  project: {
+    id: string;
+    name: string;
+    visualBible: string;
+    aspectRatio: string;
+    createdAt: number;
+    updatedAt: number;
+  };
+  ingredients: {
+    id: string;
+    projectId: string;
+    kind: string;
+    role: string;
+    name: string;
+    refSha256: string;
+    mime: string;
+    outputId: string | null;
+    createdAt: number;
+  }[];
+  clips: {
+    id: string;
+    projectId: string;
+    position: number;
+    runId: string | null;
+    outputId: string;
+    label: string;
+    trimStartMs: number;
+    trimEndMs: number | null;
+    muted: boolean;
+    notes: string;
+    createdAt: number;
+  }[];
+}[] = [
+  {
+    project: {
+      id: "remix-demo-1",
+      name: "Cyber Noir Short",
+      visualBible: "35mm anamorphic lens, rainy neon Tokyo alley, teal shadows & warm amber highlights",
+      aspectRatio: "16:9",
+      createdAt: Date.now() - 300_000,
+      updatedAt: Date.now() - 60_000,
+    },
+    ingredients: [
+      {
+        id: "ing-demo-1",
+        projectId: "remix-demo-1",
+        kind: "image",
+        role: "character",
+        name: "Maya",
+        refSha256: "a".repeat(64),
+        mime: "image/png",
+        outputId: null,
+        createdAt: Date.now() - 250_000,
+      },
+      {
+        id: "ing-demo-2",
+        projectId: "remix-demo-1",
+        kind: "image",
+        role: "location",
+        name: "RainyAlley",
+        refSha256: "c".repeat(64),
+        mime: "image/png",
+        outputId: null,
+        createdAt: Date.now() - 240_000,
+      },
+      {
+        id: "ing-demo-3",
+        projectId: "remix-demo-1",
+        kind: "audio",
+        role: "audio",
+        name: "SynthScore",
+        refSha256: "d".repeat(64),
+        mime: "audio/wav",
+        outputId: null,
+        createdAt: Date.now() - 230_000,
+      },
+    ],
+    clips: previewVideoOutputs.slice(0, 2).map(({ run, output }, idx) => ({
+      id: `clip-demo-${idx + 1}`,
+      projectId: "remix-demo-1",
+      position: idx,
+      runId: run.id,
+      outputId: output.id,
+      label: idx === 0 ? "Opening Establishing Shot" : "Close-up Reaction",
+      trimStartMs: 0,
+      trimEndMs: idx === 0 ? 4200 : null,
+      muted: false,
+      notes: run.prompt,
+      createdAt: Date.now() - 200_000 + idx * 10_000,
+    })),
+  },
+];
+
 // ---- Connect Parts 1 & 2 (0.6.0 CN1, 0.6.5 CN2) ------------------------------------------------
 const connectFlag = new URLSearchParams(location.search).get("connect");
 const relayFlag = new URLSearchParams(location.search).get("relay");
@@ -1239,6 +1337,112 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "studio_lora_delete":
       state.local = { ...state.local, loras: state.local.loras.filter((l) => l.id !== a.id) };
       return null;
+    case "studio_add_media_ref":
+    case "studio_media_ref_from_output":
+      return {
+        sha256: "b".repeat(64),
+        mime: "video/webm",
+        sizeBytes: 420_000,
+        role: null,
+      };
+    case "studio_remix_list_projects":
+      return remixProjects;
+    case "studio_remix_create_project": {
+      const created = {
+        project: {
+          id: `remix-${Date.now()}`,
+          name: String(a.name || "Untitled Film"),
+          visualBible: String(a.visualBible || ""),
+          aspectRatio: String(a.aspectRatio || "16:9"),
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+        ingredients: [],
+        clips: [],
+      };
+      remixProjects = [created, ...remixProjects];
+      return created;
+    }
+    case "studio_remix_update_project": {
+      const target = remixProjects.find((p) => p.project.id === a.id);
+      if (!target) throw new Error("not found");
+      if (a.name != null) target.project.name = String(a.name);
+      if (a.visualBible != null) target.project.visualBible = String(a.visualBible);
+      if (a.aspectRatio != null) target.project.aspectRatio = String(a.aspectRatio);
+      target.project.updatedAt = Date.now();
+      return { ...target.project };
+    }
+    case "studio_remix_delete_project":
+      remixProjects = remixProjects.filter((p) => p.project.id !== a.id);
+      return null;
+    case "studio_remix_add_ingredient": {
+      const target = remixProjects.find((p) => p.project.id === a.projectId);
+      if (!target) throw new Error("not found");
+      const ing = {
+        id: `ing-${Date.now()}`,
+        projectId: String(a.projectId),
+        kind: a.kind,
+        role: a.role,
+        name: String(a.name),
+        refSha256: String(a.refSha256),
+        mime: String(a.mime),
+        outputId: a.outputId ?? null,
+        createdAt: Date.now(),
+      };
+      target.ingredients = [...target.ingredients, ing];
+      return ing;
+    }
+    case "studio_remix_delete_ingredient":
+      for (const p of remixProjects) {
+        p.ingredients = p.ingredients.filter((i) => i.id !== a.id);
+      }
+      return null;
+    case "studio_remix_add_clip": {
+      const target = remixProjects.find((p) => p.project.id === a.projectId);
+      if (!target) throw new Error("not found");
+      const clip = {
+        id: `clip-${Date.now()}`,
+        projectId: String(a.projectId),
+        position: target.clips.length,
+        runId: a.runId ?? null,
+        outputId: String(a.outputId),
+        label: String(a.label || `Shot ${target.clips.length + 1}`),
+        trimStartMs: Number(a.trimStartMs ?? 0),
+        trimEndMs: a.trimEndMs ?? null,
+        muted: Boolean(a.muted ?? false),
+        notes: String(a.notes || ""),
+        createdAt: Date.now(),
+      };
+      target.clips = [...target.clips, clip];
+      return clip;
+    }
+    case "studio_remix_update_clip": {
+      for (const p of remixProjects) {
+        const clip = p.clips.find((c) => c.id === a.id);
+        if (clip) {
+          Object.assign(clip, a.patch ?? {});
+          return { ...clip };
+        }
+      }
+      throw new Error("not found");
+    }
+    case "studio_remix_reorder_clips": {
+      const target = remixProjects.find((p) => p.project.id === a.projectId);
+      if (!target) throw new Error("not found");
+      const order = (a.clipIds as string[]) ?? [];
+      target.clips.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+      target.clips.forEach((c, idx) => {
+        c.position = idx;
+      });
+      return [...target.clips];
+    }
+    case "studio_remix_remove_clip":
+      for (const p of remixProjects) {
+        p.clips = p.clips.filter((c) => c.id !== a.id).map((c, idx) => ({ ...c, position: idx }));
+      }
+      return null;
+    case "studio_remix_export_scene":
+      return { dir: "/tmp/cyber-noir-scene", clipCount: 1, manifestPath: "/tmp/cyber-noir-scene/storyboard.json" };
     case "studio_local_delete":
       state.local = { ...state.local, installed: state.local.installed.filter((m) => m.id !== a.genModelId) };
       return null;

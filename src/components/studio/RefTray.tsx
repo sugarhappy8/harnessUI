@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type DragEvent, type RefObject } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Check, ChevronDown, Image as ImageIcon, ImagePlus, X } from "lucide-react";
+import { AudioLines, Check, ChevronDown, Film, Image as ImageIcon, ImagePlus, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { STUDIO_COMPOSER, STUDIO_REFS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -27,6 +27,12 @@ import type { RefItem, RefRole } from "./types";
 
 /** The picture types the file chooser offers (`readImage` checks each file again). */
 export const PICTURE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
+/** The video types the file chooser offers for motion/omni reference video inputs. */
+export const VIDEO_TYPES = "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov";
+/** The audio types the file chooser offers for omni/driving audio inputs. */
+export const AUDIO_TYPES = "audio/wav,audio/mpeg,audio/ogg,audio/flac,audio/mp4,audio/x-m4a,.wav,.mp3,.ogg,.flac,.m4a";
+/** Matches backend `MAX_MEDIA_REF_BYTES` (100 MiB). */
+const MAX_MEDIA_REF_BYTES = 100 * 1024 * 1024;
 
 /** Why a picture was not added, and what to do about it when there is a next step. */
 interface Refusal {
@@ -54,13 +60,23 @@ export function RefusalWords(props: { error: Refusal }) {
   );
 }
 
-/** A picture to add, kept by the backend once it is asked for (after the model's limit was
- *  checked): a file read here, or a file of the native drop. */
+/** A picture or media clip to add, kept by the backend once it is asked for (after the model's
+ *  limit was checked): a file read here, or a file of the native drop. */
 type Source = () => Promise<RefItem>;
 
 /** `files` as pictures to add: each read as the composer reads one, then kept. */
 export function fromFiles(files: File[]): Source[] {
   return files.map((file) => async () => api.studioAddRef(await readImage(file)));
+}
+
+/** `files` as video or audio reference clips to add via raw binary IPC (`studio_add_media_ref`). */
+export function fromMediaFiles(files: File[], kind: "video" | "audio"): Source[] {
+  return files.map((file) => async () => {
+    if (file.size === 0) throw new Error("That file is empty.");
+    if (file.size > MAX_MEDIA_REF_BYTES) throw new Error("Media references must be 100 MB or smaller.");
+    const bytes = await file.arrayBuffer();
+    return api.studioAddMediaRef(bytes, kind);
+  });
 }
 
 /** The first `count` files of the native drop just made, as pictures to add. */
@@ -193,13 +209,15 @@ export function useNativePictureDrops(active: boolean) {
   }, [active]);
 }
 
-/** An added picture from its bytes in the gallery folder, as a `blob:` URL let go with it; a
- *  picture icon until then (and if its bytes cannot be read). A video's tile shows its start
- *  frame this way until its poster frame is saved (Task B9). */
+/** An added picture, video, or audio clip from its bytes in the gallery folder, as a `blob:` URL
+ *  let go with it; an appropriate media icon until then (and if its bytes cannot be read). */
 export function RefThumb(props: { sha256: string; mime: string; alt: string; className: string }) {
   const { sha256, mime } = props;
+  const isAudio = mime.startsWith("audio/");
+  const isVideo = mime.startsWith("video/");
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
+    if (isAudio) return;
     let alive = true;
     let url: string | null = null;
     Promise.resolve()
@@ -209,20 +227,41 @@ export function RefThumb(props: { sha256: string; mime: string; alt: string; cla
         url = URL.createObjectURL(new Blob([bytes], { type: mime }));
         setSrc(url);
       })
-      // The icon stays: the picture is still added, and the run reads it from the folder.
+      // The icon stays: the reference is still added, and the run reads it from the folder.
       .catch(() => undefined);
     return () => {
       alive = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [sha256, mime]);
-  if (!src) {
-    // Named as the picture will be, so a screen reader meets it before its bytes are read.
+  }, [sha256, mime, isAudio]);
+  if (isAudio) {
     const named = props.alt ? { role: "img", "aria-label": props.alt } : { "aria-hidden": true };
     return (
-      <span {...named} className={`flex items-center justify-center bg-bg-muted text-fg-muted ${props.className}`}>
-        <ImageIcon size={16} aria-hidden />
+      <span {...named} className={`flex items-center justify-center bg-accent/10 text-accent ${props.className}`}>
+        <AudioLines size={16} aria-hidden />
       </span>
+    );
+  }
+  if (!src) {
+    // Named as the media will be, so a screen reader meets it before its bytes are read.
+    const named = props.alt ? { role: "img", "aria-label": props.alt } : { "aria-hidden": true };
+    const FallbackIcon = isVideo ? Film : ImageIcon;
+    return (
+      <span {...named} className={`flex items-center justify-center bg-bg-muted text-fg-muted ${props.className}`}>
+        <FallbackIcon size={16} aria-hidden />
+      </span>
+    );
+  }
+  if (isVideo) {
+    return (
+      <video
+        src={src}
+        muted
+        playsInline
+        preload="metadata"
+        aria-label={props.alt || undefined}
+        className={`object-cover ${props.className}`}
+      />
     );
   }
   return <img src={src} alt={props.alt} className={`object-cover ${props.className}`} />;

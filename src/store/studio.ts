@@ -227,6 +227,9 @@ export interface StudioState extends StudioRunState, StudioResultsState, StudioL
   usage: Usage | null;
   /** The gallery's grid in place of the card stream. */
   grid: boolean;
+  /** 0.8.0: Studio's Google Flow-style Remix workbench in place of Pictures/Video stream. */
+  remixView: boolean;
+  showRemix(open: boolean): void;
   /** Reads what is saved: the lists, local models, the gallery's first page, the runs still
    *  working, preferences and today's spending. Never fetches a list or a price; asked again
    *  while reading, it gives the same read. Each tab without a model then gets its first. */
@@ -718,7 +721,12 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
     readyNotice: null,
     // The finished video is on its card in Studio now. A tab asked for is shown on its cards.
     showStudio: (tab) =>
-      set((s) => ({ view: "studio", tab: tab ?? s.tab, readyNotice: null, ...(tab ? { localView: false } : {}) })),
+      set((s) => ({
+        view: "studio",
+        tab: tab ?? s.tab,
+        readyNotice: null,
+        ...(tab ? { localView: false, remixView: false } : {}),
+      })),
     showChat: () => set({ view: "chat", viewer: null }),
     showVoice: () => set({ view: "voice", viewer: null }),
     openInStudio: async (image) => {
@@ -791,6 +799,13 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
     prefs: null,
     usage: null,
     grid: false,
+    remixView: false,
+    showRemix: (open) =>
+      set((s) =>
+        open
+          ? { view: "studio", remixView: true, localView: false, grid: false, viewer: null }
+          : { remixView: false, tab: s.tab },
+      ),
     load: () => {
       loading ??= (async () => {
         try {
@@ -869,7 +884,7 @@ export const useStudio: UseBoundStore<StoreApi<StudioState>> = create<StudioStat
       // A read of Studio's that came first is newer.
       if (get().local === null) set({ local, loras: local.loras });
     },
-    setTab: (tab) => set({ tab }),
+    setTab: (tab) => set({ tab, remixView: false }),
     selectInitialModel: (tab) => {
       // The draft starts again: nothing is held aside for a model it no longer has.
       setHeld(tab, null);

@@ -30,6 +30,13 @@ import type {
   Output,
   RefItem,
   RefRole,
+  RemixClip,
+  RemixExportResult,
+  RemixIngredient,
+  RemixIngredientKind,
+  RemixIngredientRole,
+  RemixProject,
+  RemixProjectFull,
   RequestPreview,
   Run,
   RunsCursor,
@@ -39,6 +46,7 @@ import type {
   StudioEndpoint,
   StudioPrefs,
   StudioPrefsPatch,
+  UpdateRemixClipInput,
   Upscaler,
   Usage,
 } from "./types";
@@ -100,8 +108,22 @@ export const studioAddRef = (image: ImageInput) => invoke<RefItem>("studio_add_r
  *  picture. The backend reads only the paths it recorded; the webview never sends one. */
 export const studioAddDropped = (index: number, role: RefRole | null) =>
   invoke<RefItem>("studio_add_dropped", { index, role });
-/** *Use in prompt*. */
+/** Header telling `studio_add_media_ref` which media family (`video` or `audio`) the bytes must sniff as. */
+export const MEDIA_KIND_HEADER = "x-media-kind";
+/** Keeps a video, audio or image reference clip sent as raw binary bytes in the gallery's `refs/`. */
+export const studioAddMediaRef = (bytes: Uint8Array | ArrayBuffer, kind?: "video" | "audio" | "image") => {
+  const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return invoke<RefItem>(
+    "studio_add_media_ref",
+    body,
+    kind ? { headers: { [MEDIA_KIND_HEADER]: kind } } : undefined,
+  );
+};
+/** *Use in prompt* (picture output). */
 export const studioRefFromOutput = (outputId: string) => invoke<RefItem>("studio_ref_from_output", { outputId });
+/** Keeps an existing Studio picture or video output in `refs/` for motion remix or Remix projects. */
+export const studioMediaRefFromOutput = (outputId: string) =>
+  invoke<RefItem>("studio_media_ref_from_output", { outputId });
 /** *Send to chat*: the picture as the composer takes one. */
 export const studioOutputForChat = (outputId: string) => invoke<ImageInput>("studio_output_for_chat", { outputId });
 /** Changes only the fields `patch` sends. */
@@ -191,6 +213,95 @@ export const studioUpscalerDelete = (id: string) => invoke<void>("studio_upscale
 /** Starts a local Make bigger (upscale) run for an existing picture output. */
 export const studioUpscale = (outputId: string, scale: 2 | 4, upscalerId?: string | null) =>
   invoke<Run>("studio_upscale", { outputId, scale, upscalerId: upscalerId ?? null });
+
+// ---- 0.8.0: Studio Remix workbench ---------------------------------------------------------
+
+export const studioRemixListProjects = () => invoke<RemixProjectFull[]>("studio_remix_list_projects");
+
+export const studioRemixCreateProject = (name: string, visualBible?: string, aspectRatio?: string) =>
+  invoke<RemixProjectFull>("studio_remix_create_project", {
+    name,
+    visualBible: visualBible ?? null,
+    aspectRatio: aspectRatio ?? null,
+  });
+
+export const studioRemixUpdateProject = (
+  id: string,
+  patch: { name?: string; visualBible?: string; aspectRatio?: string },
+) =>
+  invoke<RemixProject>("studio_remix_update_project", {
+    id,
+    name: patch.name ?? null,
+    visualBible: patch.visualBible ?? null,
+    aspectRatio: patch.aspectRatio ?? null,
+  });
+
+export const studioRemixDeleteProject = (id: string) => invoke<void>("studio_remix_delete_project", { id });
+
+export const studioRemixAddIngredient = (input: {
+  projectId: string;
+  kind: RemixIngredientKind;
+  role: RemixIngredientRole;
+  name: string;
+  refSha256: string;
+  mime: string;
+  outputId?: string | null;
+}) =>
+  invoke<RemixIngredient>("studio_remix_add_ingredient", {
+    projectId: input.projectId,
+    kind: input.kind,
+    role: input.role,
+    name: input.name,
+    refSha256: input.refSha256,
+    mime: input.mime,
+    outputId: input.outputId ?? null,
+  });
+
+export const studioRemixUpdateIngredient = (
+  id: string,
+  patch: { name?: string; role?: RemixIngredientRole },
+) =>
+  invoke<RemixIngredient>("studio_remix_update_ingredient", {
+    id,
+    name: patch.name ?? null,
+    role: patch.role ?? null,
+  });
+
+export const studioRemixDeleteIngredient = (id: string) => invoke<void>("studio_remix_delete_ingredient", { id });
+
+export const studioRemixAddClip = (input: {
+  projectId: string;
+  position?: number | null;
+  runId?: string | null;
+  outputId: string;
+  label?: string;
+  trimStartMs?: number;
+  trimEndMs?: number | null;
+  muted?: boolean;
+  notes?: string;
+}) =>
+  invoke<RemixClip>("studio_remix_add_clip", {
+    projectId: input.projectId,
+    position: input.position ?? null,
+    runId: input.runId ?? null,
+    outputId: input.outputId,
+    label: input.label ?? null,
+    trimStartMs: input.trimStartMs ?? null,
+    trimEndMs: input.trimEndMs ?? null,
+    muted: input.muted ?? null,
+    notes: input.notes ?? null,
+  });
+
+export const studioRemixUpdateClip = (id: string, patch: UpdateRemixClipInput) =>
+  invoke<RemixClip>("studio_remix_update_clip", { id, patch });
+
+export const studioRemixReorderClips = (projectId: string, clipIds: string[]) =>
+  invoke<RemixClip[]>("studio_remix_reorder_clips", { projectId, clipIds });
+
+export const studioRemixRemoveClip = (id: string) => invoke<void>("studio_remix_remove_clip", { id });
+
+export const studioRemixExportScene = (projectId: string, dirPath: string) =>
+  invoke<RemixExportResult>("studio_remix_export_scene", { projectId, dirPath });
 
 // ---- events -------------------------------------------------------------------------------
 

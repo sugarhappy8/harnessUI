@@ -785,9 +785,9 @@ class Studio0_2_0Docs(unittest.TestCase):
         self.assertIn(f"`{lock['tag'].rsplit('-', 1)[1]}`", text)
         vendored = json.loads(read("catalog/sd-recipes.json"))
         self.assertEqual(vendored["sdCommit"], lock["commit"])
-        # 95 run in Studio and 13 do not: the engine's 108.
+        # 97 run in Studio and 11 do not: the engine's 108.
         self.assertEqual(len(vendored["recipes"]), 108)
-        for words in ("95 of the engine's 108 recipes", "the other 13"):
+        for words in ("97 of the engine's 108 recipes", "the other 11"):
             self.assertIn(words, text)
 
     def test_7_10_reads_one_header_per_group_of_quantisations(self):

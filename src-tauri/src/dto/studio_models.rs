@@ -140,6 +140,22 @@ pub struct LocalEntryDto {
     pub needs_engine: bool,
     /// Less than 10 GB would be left on the disk after the download.
     pub low_disk: bool,
+    /// 0.8.0: output quality tier (`fast`, `high`, `flagship`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality_tier: Option<models::gen_catalog::GenQualityTier>,
+    /// 0.8.0: hardware power tier (`light`, `everyday`, `heavy`, `workstation`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_tier: Option<models::gen_catalog::GenPowerTier>,
+    /// 0.8.0: suggested minimum graphics / unified memory in GB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_vram_gb: Option<u32>,
+    /// 0.8.0: structured capability tags (`nativeAudio`, `omniRef`, `motionRemix`, `audioDriven`,
+    /// `startEndFrames`, `imageEdit`, `typography`, `fast`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    /// 0.8.0: short plain-language comparison note (e.g. open alternative hint).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub similar_to: Option<String>,
 }
 
 /// An installed picture or video model. One this build cannot read (its family record hidden

@@ -3375,7 +3375,106 @@ export const LOCAL: LocalModels = {
       ],
       "toFetchBytes": 5293871164,
       "needsEngine": false,
-      "lowDisk": false
+      "lowDisk": false,
+      "qualityTier": "fast",
+      "powerTier": "light",
+      "minVramGb": 6,
+      "capabilities": [
+        "imageEdit",
+        "fast"
+      ],
+      "similarTo": "Fast everyday image generation & reference editing"
+    },
+    {
+      "id": "wan21-vace-1.3b-q4",
+      "name": "Wan 2.1 VACE 1.3B — Motion Remix",
+      "summary": "Lightweight video-to-video motion transfer and restyling on everyday cards.",
+      "publisher": "Alibaba Tongyi Wanxiang",
+      "kind": "video",
+      "sizeBytes": 5871576214,
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "badge": "green",
+        "commercial": "yes",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for any use, including commercial.",
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ]
+      },
+      "licences": [
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "fits",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "moonbox-dev/Wan2.1-VACE-1.3B-GGUF",
+          "path": "wan2-1-vace-Q4_K_M.gguf",
+          "sizeBytes": 1471882016,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "t5xxl",
+          "repo": "city96/umt5-xxl-encoder-gguf",
+          "path": "umt5-xxl-encoder-Q5_K_M.gguf",
+          "sizeBytes": 4145878880,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Wan-2.1",
+          "path": "split_files/vae/wan_2.1_vae.safetensors",
+          "sizeBytes": 253815318,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 5871576214,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "fast",
+      "powerTier": "light",
+      "minVramGb": 8,
+      "capabilities": [
+        "motionRemix",
+        "fast"
+      ],
+      "similarTo": "Lightweight open Genjutsu alt · motion transfer (Apache 2.0)"
     },
     {
       "id": "wan22-ti2v-5b-fast-q6",
@@ -3458,7 +3557,14 @@ export const LOCAL: LocalModels = {
       ],
       "toFetchBytes": 9765527040,
       "needsEngine": false,
-      "lowDisk": false
+      "lowDisk": false,
+      "qualityTier": "fast",
+      "powerTier": "light",
+      "minVramGb": 8,
+      "capabilities": [
+        "fast"
+      ],
+      "similarTo": "Lightweight 4-step clips from text or a start frame"
     },
     {
       "id": "z-image-turbo-q4",
@@ -3541,14 +3647,2005 @@ export const LOCAL: LocalModels = {
       ],
       "toFetchBytes": 6696835812,
       "needsEngine": false,
-      "lowDisk": false
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "light",
+      "minVramGb": 8,
+      "capabilities": [
+        "fast"
+      ],
+      "similarTo": "Fast, sharp Apache 2.0 photoreal & illustration"
+    },
+    {
+      "id": "flux3-image-klein-q4",
+      "name": "FLUX.3 Image Klein",
+      "summary": "Next-gen 5.6B photorealism and multi-reference image editing with commercial terms under $5M.",
+      "publisher": "Black Forest Labs",
+      "kind": "image",
+      "sizeBytes": 6500401020,
+      "licence": {
+        "id": "flux-kommunity-license",
+        "name": "FLUX Kommunity License v1.0",
+        "url": "https://huggingface.co/unsloth/flux-3-image-klein-GGUF/blob/12ef13ce920d53f45fe805093910c899668b9e76/LICENSE.md",
+        "sha256": "100a3a5af8f1a2943dca0d127671bcaa93ad894a63330825219f1a0a44451f22",
+        "badge": "amber",
+        "commercial": "underRevenue",
+        "revenueLimitUsd": 5000000,
+        "plainWords": "Commercial use is subject to the publisher’s revenue limit and other conditions.",
+        "obligations": [
+          "Review the publisher’s conditions for commercial use and distribution."
+        ]
+      },
+      "licences": [
+        {
+          "id": "flux-kommunity-license",
+          "name": "FLUX Kommunity License v1.0",
+          "url": "https://huggingface.co/unsloth/flux-3-image-klein-GGUF/blob/12ef13ce920d53f45fe805093910c899668b9e76/LICENSE.md",
+          "sha256": "100a3a5af8f1a2943dca0d127671bcaa93ad894a63330825219f1a0a44451f22",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 5000000,
+          "plainWords": "Commercial use is subject to the publisher’s revenue limit and other conditions.",
+          "obligations": [
+            "Review the publisher’s conditions for commercial use and distribution."
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "fits",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/flux-3-image-klein-GGUF",
+          "path": "flux-3-image-klein-Q4_K_M.gguf",
+          "sizeBytes": 3666908064,
+          "licenceId": "flux-kommunity-license",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+          "path": "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+          "sizeBytes": 2497281664,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Flux-2-Klein-4B",
+          "path": "split_files/vae/flux2-vae.safetensors",
+          "sizeBytes": 336211292,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 6500401020,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "everyday",
+      "minVramGb": 12,
+      "capabilities": [
+        "imageEdit"
+      ],
+      "similarTo": "Top all-round photoreal & Nano Banana–style editing"
+    },
+    {
+      "id": "hunyuan-video-15-i2v-q4",
+      "name": "HunyuanVideo 1.5 — 720p Image to Video",
+      "summary": "Compact 8.3B 720p image-to-video with smooth, realistic motion.",
+      "publisher": "Tencent Hunyuan",
+      "kind": "video",
+      "sizeBytes": 16148867622,
+      "licence": {
+        "id": "tencent-hunyuan-community",
+        "name": "Tencent Hunyuan Community License",
+        "url": "https://huggingface.co/tencent/HunyuanVideo-1.5/blob/9b49404b3f5df2a8f0b31df27a0c7ab872e7b038/LICENSE",
+        "sha256": "c38236952096107a4adbc164f44cd1768745b0a20090ea858e0954c96a6b8391",
+        "badge": "green",
+        "commercial": "yes",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for commercial use, except in the European Union, the United Kingdom and South Korea.",
+        "obligations": [
+          "Keep to Tencent's rules for acceptable use.",
+          "Companies with over 100 million monthly users need a licence from Tencent."
+        ],
+        "excludedRegions": [
+          "the European Union",
+          "the United Kingdom",
+          "South Korea"
+        ]
+      },
+      "licences": [
+        {
+          "id": "tencent-hunyuan-community",
+          "name": "Tencent Hunyuan Community License",
+          "url": "https://huggingface.co/tencent/HunyuanVideo-1.5/blob/9b49404b3f5df2a8f0b31df27a0c7ab872e7b038/LICENSE",
+          "sha256": "c38236952096107a4adbc164f44cd1768745b0a20090ea858e0954c96a6b8391",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for commercial use, except in the European Union, the United Kingdom and South Korea.",
+          "obligations": [
+            "Keep to Tencent's rules for acceptable use.",
+            "Companies with over 100 million monthly users need a licence from Tencent."
+          ],
+          "excludedRegions": [
+            "the European Union",
+            "the United Kingdom",
+            "South Korea"
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "jayn7/HunyuanVideo-1.5_I2V_720p-GGUF",
+          "path": "720p_distilled/hunyuanvideo1.5_720p_i2v_cfg_distilled-Q4_K_M.gguf",
+          "sizeBytes": 5090407648,
+          "licenceId": "tencent-hunyuan-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "unsloth/Qwen2.5-VL-7B-Instruct-GGUF",
+          "path": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+          "sizeBytes": 8098524032,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "t5xxl",
+          "repo": "Comfy-Org/Hunyuan-Video-1.5",
+          "path": "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors",
+          "sizeBytes": 438643184,
+          "licenceId": "tencent-hunyuan-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Hunyuan-Video-1.5",
+          "path": "split_files/vae/hunyuanvideo15_vae_fp16.safetensors",
+          "sizeBytes": 2521292758,
+          "licenceId": "tencent-hunyuan-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 16148867622,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "everyday",
+      "minVramGb": 12,
+      "capabilities": [
+        "fast"
+      ],
+      "similarTo": "Compact 720p animation from any photo"
+    },
+    {
+      "id": "hyperflow-h3-flash-fl2va-q4",
+      "name": "HyperFlow H3 Flash — Frames + Audio",
+      "summary": "Fast 6-step HD clips with synchronized stereo sound and start/end frame transitions.",
+      "publisher": "MiniMax / VideoRebirthAI",
+      "kind": "video",
+      "sizeBytes": 19987390288,
+      "licence": {
+        "id": "minimax-h3-community",
+        "name": "MiniMax H3 Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+        "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+        "badge": "amber",
+        "commercial": "underRevenue",
+        "revenueLimitUsd": 20000000,
+        "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+        "obligations": [
+          "Ask MiniMax first if your products earn over $20 million a year.",
+          "Show the name MiniMax H3 in any commercial product that uses it.",
+          "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+        ],
+        "excludedRegions": [
+          "the European Union",
+          "the United Kingdom",
+          "South Korea",
+          "the United States"
+        ]
+      },
+      "licences": [
+        {
+          "id": "minimax-h3-community",
+          "name": "MiniMax H3 Community License Agreement",
+          "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+          "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 20000000,
+          "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+          "obligations": [
+            "Ask MiniMax first if your products earn over $20 million a year.",
+            "Show the name MiniMax H3 in any commercial product that uses it.",
+            "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+          ],
+          "excludedRegions": [
+            "the European Union",
+            "the United Kingdom",
+            "South Korea",
+            "the United States"
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "VideoRebirthAI/hyperflow-h3-flash",
+          "path": "fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q4_K_M.gguf",
+          "sizeBytes": 9053456480,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "PrunaAI/P-Image-OSS-Comfy",
+          "path": "text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors",
+          "sizeBytes": 5120870504,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "path": "vae/minimax_h3_video_vae_fp16.safetensors",
+          "sizeBytes": 5207808496,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "audio-vae",
+          "repo": "unsloth/MiniMax-H3-GGUF",
+          "path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+          "sizeBytes": 605254808,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 19987390288,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "everyday",
+      "minVramGb": 12,
+      "capabilities": [
+        "nativeAudio",
+        "startEndFrames",
+        "fast"
+      ],
+      "similarTo": "Fast Kling & Veo frames alt · start/end frames + stereo audio"
+    },
+    {
+      "id": "hyperflow-h3-flash-ref2va-q4",
+      "name": "HyperFlow H3 Flash — Remix + Audio",
+      "summary": "Fast 6-step video with stereo sound from reference photos, video clips, and audio.",
+      "publisher": "MiniMax / VideoRebirthAI",
+      "kind": "video",
+      "sizeBytes": 20154286320,
+      "licence": {
+        "id": "minimax-h3-community",
+        "name": "MiniMax H3 Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+        "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+        "badge": "amber",
+        "commercial": "underRevenue",
+        "revenueLimitUsd": 20000000,
+        "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+        "obligations": [
+          "Ask MiniMax first if your products earn over $20 million a year.",
+          "Show the name MiniMax H3 in any commercial product that uses it.",
+          "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+        ],
+        "excludedRegions": [
+          "the European Union",
+          "the United Kingdom",
+          "South Korea",
+          "the United States"
+        ]
+      },
+      "licences": [
+        {
+          "id": "minimax-h3-community",
+          "name": "MiniMax H3 Community License Agreement",
+          "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+          "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 20000000,
+          "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+          "obligations": [
+            "Ask MiniMax first if your products earn over $20 million a year.",
+            "Show the name MiniMax H3 in any commercial product that uses it.",
+            "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+          ],
+          "excludedRegions": [
+            "the European Union",
+            "the United Kingdom",
+            "South Korea",
+            "the United States"
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "VideoRebirthAI/hyperflow-h3-flash",
+          "path": "ref2va_gguf/minimax_h3_ref2va_hyperflow_flash_14b-Q4_K_M.gguf",
+          "sizeBytes": 9220352512,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "PrunaAI/P-Image-OSS-Comfy",
+          "path": "text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors",
+          "sizeBytes": 5120870504,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "path": "vae/minimax_h3_video_vae_fp16.safetensors",
+          "sizeBytes": 5207808496,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "audio-vae",
+          "repo": "unsloth/MiniMax-H3-GGUF",
+          "path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+          "sizeBytes": 605254808,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 20154286320,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "everyday",
+      "minVramGb": 12,
+      "capabilities": [
+        "nativeAudio",
+        "omniRef",
+        "motionRemix",
+        "fast"
+      ],
+      "similarTo": "Fast HappyWan & Genjutsu open alt · stereo audio + omni-ref"
+    },
+    {
+      "id": "qwen-image-21-turbo-q4",
+      "name": "Qwen Image 2.1 Turbo",
+      "summary": "Fast 8-step generation, crisp typography, and accurate multi-reference image editing.",
+      "publisher": "Alibaba Qwen",
+      "kind": "image",
+      "sizeBytes": 11061889432,
+      "licence": {
+        "id": "qwen-research",
+        "name": "Qwen Research License Agreement",
+        "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+        "sha256": "8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d",
+        "badge": "red",
+        "commercial": "no",
+        "revenueLimitUsd": null,
+        "plainWords": "For research and testing only. Using it to make money needs a separate licence from Qwen.",
+        "obligations": [
+          "Give a copy of the licence to anyone you pass the files to.",
+          "Keep Qwen's copyright notice with the files."
+        ]
+      },
+      "licences": [
+        {
+          "id": "qwen-research",
+          "name": "Qwen Research License Agreement",
+          "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+          "sha256": "8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d",
+          "badge": "red",
+          "commercial": "no",
+          "revenueLimitUsd": null,
+          "plainWords": "For research and testing only. Using it to make money needs a separate licence from Qwen.",
+          "obligations": [
+            "Give a copy of the licence to anyone you pass the files to.",
+            "Keep Qwen's copyright notice with the files."
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "fits",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+          "path": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+          "sizeBytes": 4199565120,
+          "licenceId": "qwen-research",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+          "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+          "sizeBytes": 5027784800,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm-vision",
+          "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+          "path": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+          "sizeBytes": 1159029824,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Qwen-Image-2.1",
+          "path": "vae/qwen_image_2.1_vae_bf16.safetensors",
+          "sizeBytes": 675509688,
+          "licenceId": "qwen-research",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 11061889432,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "everyday",
+      "minVramGb": 12,
+      "capabilities": [
+        "imageEdit",
+        "typography",
+        "fast"
+      ],
+      "similarTo": "Fast Nano Banana & Ideogram alt · text + multi-ref editing"
+    },
+    {
+      "id": "flux2-klein-9b-q4",
+      "name": "FLUX.2 Klein 9B",
+      "summary": "4-step high-detail image generation and reference editing with clean lighting and skin textures.",
+      "publisher": "Black Forest Labs",
+      "kind": "image",
+      "sizeBytes": 14719630780,
+      "licence": {
+        "id": "flux-non-commercial",
+        "name": "FLUX Non-Commercial License",
+        "url": "https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF/blob/6db9b2d0479c98795589c94c9beef5cc818c6966/LICENSE.md",
+        "sha256": "468d9f4332c0c895e9132c035982a40a12750092603a2e910913cb49aa887d3b",
+        "badge": "red",
+        "commercial": "no",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for personal and non-commercial use. Commercial use requires a separate licence.",
+        "obligations": [
+          "Non-commercial research and personal use unless you hold a commercial licence from Black Forest Labs."
+        ]
+      },
+      "licences": [
+        {
+          "id": "flux-non-commercial",
+          "name": "FLUX Non-Commercial License",
+          "url": "https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF/blob/6db9b2d0479c98795589c94c9beef5cc818c6966/LICENSE.md",
+          "sha256": "468d9f4332c0c895e9132c035982a40a12750092603a2e910913cb49aa887d3b",
+          "badge": "red",
+          "commercial": "no",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for personal and non-commercial use. Commercial use requires a separate licence.",
+          "obligations": [
+            "Non-commercial research and personal use unless you hold a commercial licence from Black Forest Labs."
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+          "path": "flux-2-klein-9b-Q4_K_M.gguf",
+          "sizeBytes": 5673900320,
+          "licenceId": "flux-non-commercial",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "unsloth/Qwen3-8B-GGUF",
+          "path": "Qwen3-8B-Q8_0.gguf",
+          "sizeBytes": 8709519168,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Flux-2-Klein-4B",
+          "path": "split_files/vae/flux2-vae.safetensors",
+          "sizeBytes": 336211292,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 14719630780,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "everyday",
+      "minVramGb": 16,
+      "capabilities": [
+        "imageEdit",
+        "fast"
+      ],
+      "similarTo": "Ultra-fast 4-step photoreal & editing"
+    },
+    {
+      "id": "ideogram4-6-q4",
+      "name": "Ideogram 4.6 dev",
+      "summary": "Leading open typography, posters, logos, layouts, and reference-guided graphic design.",
+      "publisher": "Ideogram",
+      "kind": "image",
+      "sizeBytes": 11546883900,
+      "licence": {
+        "id": "ideogram-4-6-nc",
+        "name": "Ideogram 4.6 Non-Commercial License",
+        "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+        "sha256": "695984e0fa8c3db1c824ddb526e7a9116159f7032833fd95823cf52875b56475",
+        "badge": "red",
+        "commercial": "no",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for personal and non-commercial use only.",
+        "obligations": [
+          "Non-commercial personal and research use only under Ideogram's licence."
+        ]
+      },
+      "licences": [
+        {
+          "id": "ideogram-4-6-nc",
+          "name": "Ideogram 4.6 Non-Commercial License",
+          "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+          "sha256": "695984e0fa8c3db1c824ddb526e7a9116159f7032833fd95823cf52875b56475",
+          "badge": "red",
+          "commercial": "no",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for personal and non-commercial use only.",
+          "obligations": [
+            "Non-commercial personal and research use only under Ideogram's licence."
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "fits",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "Abiray/Ideogram-4.6-dev-GGUF",
+          "path": "Ideogram-4.6-dev-Q4_K_M.gguf",
+          "sizeBytes": 6182887808,
+          "licenceId": "ideogram-4-6-nc",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+          "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+          "sizeBytes": 5027784800,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Flux-2-Klein-4B",
+          "path": "split_files/vae/flux2-vae.safetensors",
+          "sizeBytes": 336211292,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 11546883900,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "everyday",
+      "minVramGb": 16,
+      "capabilities": [
+        "typography",
+        "imageEdit"
+      ],
+      "similarTo": "Best open typography, posters & graphic design"
+    },
+    {
+      "id": "krea2-turbo-q4",
+      "name": "Krea 2 Turbo",
+      "summary": "8-step natural, un-plastic editorial photography with authentic film grain and skin texture.",
+      "publisher": "Krea",
+      "kind": "image",
+      "sizeBytes": 10237386166,
+      "licence": {
+        "id": "krea-2-community",
+        "name": "Krea 2 Community License",
+        "url": "https://huggingface.co/krea/Krea-2-Turbo/blob/main/LICENSE.pdf",
+        "sha256": "b51277aadc582502b4ab2fd4090fa27854c3b0be30fb738dea6c6c0494f651e1",
+        "badge": "amber",
+        "commercial": "withUseRules",
+        "revenueLimitUsd": null,
+        "plainWords": "Commercial outputs are allowed, subject to the Krea 2 Community License use rules.",
+        "obligations": [
+          "Follow Krea 2 Community License acceptable-use rules."
+        ]
+      },
+      "licences": [
+        {
+          "id": "krea-2-community",
+          "name": "Krea 2 Community License",
+          "url": "https://huggingface.co/krea/Krea-2-Turbo/blob/main/LICENSE.pdf",
+          "sha256": "b51277aadc582502b4ab2fd4090fa27854c3b0be30fb738dea6c6c0494f651e1",
+          "badge": "amber",
+          "commercial": "withUseRules",
+          "revenueLimitUsd": null,
+          "plainWords": "Commercial outputs are allowed, subject to the Krea 2 Community License use rules.",
+          "obligations": [
+            "Follow Krea 2 Community License acceptable-use rules."
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "vantagewithai/Krea-2-Turbo-GGUF",
+          "path": "krea2_turbo-Q4_K_M.gguf",
+          "sizeBytes": 7486289184,
+          "licenceId": "krea-2-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+          "path": "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+          "sizeBytes": 2497281664,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Wan-2.1",
+          "path": "split_files/vae/wan_2.1_vae.safetensors",
+          "sizeBytes": 253815318,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 10237386166,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "heavy",
+      "minVramGb": 16,
+      "capabilities": [
+        "fast"
+      ],
+      "similarTo": "Higgsfield Soul open alt · natural editorial photography"
+    },
+    {
+      "id": "ltx23-distilled-q4",
+      "name": "LTX 2.3 Distilled — Fast + Audio",
+      "summary": "8-step synchronized video and stereo audio with start/end frames and worldwide commercial terms.",
+      "publisher": "Lightricks",
+      "kind": "video",
+      "sizeBytes": 25624473958,
+      "licence": {
+        "id": "gemma-terms-of-use",
+        "name": "Gemma Terms of Use",
+        "url": "https://huggingface.co/unsloth/gemma-3-12b-it-GGUF/blob/d15e4c7dc21dc55d56bf8549db57a71ad8a2a35d/README.md",
+        "sha256": "5a5435b4b5586d651573549827240348cb457b27e713432500433915408e30b5",
+        "badge": "amber",
+        "commercial": "withUseRules",
+        "revenueLimitUsd": null,
+        "plainWords": "Commercial use is allowed, except for the uses Google's policy bans.",
+        "obligations": [
+          "Keep to Google's list of banned uses.",
+          "Pass the Gemma terms on with any copy you share."
+        ]
+      },
+      "licences": [
+        {
+          "id": "ltx-2-community",
+          "name": "LTX-2 Community License Agreement",
+          "url": "https://huggingface.co/unsloth/LTX-2.3-GGUF/blob/96e8ed4925ead3db9ff4d0084f165ef6a74f28d0/LICENSE",
+          "sha256": "e28ef68d90e17b06308e4c5cba5c9a967b70c3d67f87ddc3dfc46a312cb6a134",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 10000000,
+          "plainWords": "Commercial use only under $10,000,000 a year in revenue.",
+          "obligations": [
+            "Companies with $10,000,000 a year in revenue or more need a paid licence from Lightricks.",
+            "Keep to the licence's list of banned uses."
+          ]
+        },
+        {
+          "id": "gemma-terms-of-use",
+          "name": "Gemma Terms of Use",
+          "url": "https://huggingface.co/unsloth/gemma-3-12b-it-GGUF/blob/d15e4c7dc21dc55d56bf8549db57a71ad8a2a35d/README.md",
+          "sha256": "5a5435b4b5586d651573549827240348cb457b27e713432500433915408e30b5",
+          "badge": "amber",
+          "commercial": "withUseRules",
+          "revenueLimitUsd": null,
+          "plainWords": "Commercial use is allowed, except for the uses Google's policy bans.",
+          "obligations": [
+            "Keep to Google's list of banned uses.",
+            "Pass the Gemma terms on with any copy you share."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/LTX-2.3-GGUF",
+          "path": "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf",
+          "sizeBytes": 14194441248,
+          "licenceId": "ltx-2-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "unsloth/gemma-3-12b-it-GGUF",
+          "path": "gemma-3-12b-it-Q4_K_M.gguf",
+          "sizeBytes": 7300778336,
+          "licenceId": "gemma-terms-of-use",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "embeddings-connectors",
+          "repo": "unsloth/LTX-2.3-GGUF",
+          "path": "text_encoders/ltx-2.3-22b-dev_embeddings_connectors.safetensors",
+          "sizeBytes": 2312144712,
+          "licenceId": "ltx-2-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "unsloth/LTX-2.3-GGUF",
+          "path": "vae/ltx-2.3-22b-dev_video_vae.safetensors",
+          "sizeBytes": 1452256522,
+          "licenceId": "ltx-2-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "audio-vae",
+          "repo": "unsloth/LTX-2.3-GGUF",
+          "path": "vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
+          "sizeBytes": 364853140,
+          "licenceId": "ltx-2-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 25624473958,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "everyday",
+      "minVramGb": 16,
+      "capabilities": [
+        "nativeAudio",
+        "startEndFrames",
+        "fast"
+      ],
+      "similarTo": "Fast US/EU commercial Veo & Kling alt · video + stereo audio"
+    },
+    {
+      "id": "wan21-vace-14b-q4",
+      "name": "Wan 2.1 VACE 14B — Motion Remix",
+      "summary": "Flagship Apache 2.0 video-to-video motion transfer, character swap, and scene restyling.",
+      "publisher": "Alibaba Tongyi Wanxiang",
+      "kind": "video",
+      "sizeBytes": 16039147798,
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "badge": "green",
+        "commercial": "yes",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for any use, including commercial.",
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ]
+      },
+      "licences": [
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "QuantStack/Wan2.1_14B_VACE-GGUF",
+          "path": "Wan2.1_14B_VACE-Q4_K_M.gguf",
+          "sizeBytes": 11639453600,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "t5xxl",
+          "repo": "city96/umt5-xxl-encoder-gguf",
+          "path": "umt5-xxl-encoder-Q5_K_M.gguf",
+          "sizeBytes": 4145878880,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Wan-2.1",
+          "path": "split_files/vae/wan_2.1_vae.safetensors",
+          "sizeBytes": 253815318,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 16039147798,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "heavy",
+      "minVramGb": 16,
+      "capabilities": [
+        "motionRemix"
+      ],
+      "similarTo": "Flagship Apache 2.0 Genjutsu alt · video-to-video motion transfer"
+    },
+    {
+      "id": "wan22-s2v-14b-q4",
+      "name": "Wan 2.2 S2V 14B — Sound to Video",
+      "summary": "Drive lip sync, singing, and expressive performance directly from any voice or audio track.",
+      "publisher": "Alibaba Tongyi Wanxiang",
+      "kind": "video",
+      "sizeBytes": 18892388640,
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "badge": "green",
+        "commercial": "yes",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for any use, including commercial.",
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ]
+      },
+      "licences": [
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "QuantStack/Wan2.2-S2V-14B-GGUF",
+          "path": "Wan2.2-S2V-14B-Q4_K_M.gguf",
+          "sizeBytes": 13861697120,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "t5xxl",
+          "repo": "city96/umt5-xxl-encoder-gguf",
+          "path": "umt5-xxl-encoder-Q5_K_M.gguf",
+          "sizeBytes": 4145878880,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "audio-encoder",
+          "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+          "path": "split_files/audio_encoders/wav2vec2_large_english_fp16.safetensors",
+          "sizeBytes": 630997322,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Wan-2.1",
+          "path": "split_files/vae/wan_2.1_vae.safetensors",
+          "sizeBytes": 253815318,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 18892388640,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "high",
+      "powerTier": "heavy",
+      "minVramGb": 16,
+      "capabilities": [
+        "audioDriven"
+      ],
+      "similarTo": "Apache 2.0 talking avatar & audio-driven performance"
+    },
+    {
+      "id": "minimax-h3-fl2va-q4",
+      "name": "MiniMax H3 — Cinema Frames + Audio",
+      "summary": "Flagship 1344×768 cinematic video with synchronized dialogue, SFX, and start/end frame transitions.",
+      "publisher": "MiniMax",
+      "kind": "video",
+      "sizeBytes": 22354597712,
+      "licence": {
+        "id": "minimax-h3-community",
+        "name": "MiniMax H3 Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+        "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+        "badge": "amber",
+        "commercial": "underRevenue",
+        "revenueLimitUsd": 20000000,
+        "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+        "obligations": [
+          "Ask MiniMax first if your products earn over $20 million a year.",
+          "Show the name MiniMax H3 in any commercial product that uses it.",
+          "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+        ],
+        "excludedRegions": [
+          "the European Union",
+          "the United Kingdom",
+          "South Korea",
+          "the United States"
+        ]
+      },
+      "licences": [
+        {
+          "id": "minimax-h3-community",
+          "name": "MiniMax H3 Community License Agreement",
+          "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+          "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 20000000,
+          "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+          "obligations": [
+            "Ask MiniMax first if your products earn over $20 million a year.",
+            "Show the name MiniMax H3 in any commercial product that uses it.",
+            "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+          ],
+          "excludedRegions": [
+            "the European Union",
+            "the United Kingdom",
+            "South Korea",
+            "the United States"
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/MiniMax-H3-GGUF",
+          "path": "minimax_h3_fl2va_pruned-Q4_K.gguf",
+          "sizeBytes": 11420663904,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "PrunaAI/P-Image-OSS-Comfy",
+          "path": "text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors",
+          "sizeBytes": 5120870504,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "path": "vae/minimax_h3_video_vae_fp16.safetensors",
+          "sizeBytes": 5207808496,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "audio-vae",
+          "repo": "unsloth/MiniMax-H3-GGUF",
+          "path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+          "sizeBytes": 605254808,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 22354597712,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "heavy",
+      "minVramGb": 20,
+      "capabilities": [
+        "nativeAudio",
+        "startEndFrames"
+      ],
+      "similarTo": "Flagship Seedance & Veo frames alt · cinema video + stereo audio"
+    },
+    {
+      "id": "minimax-h3-image-q4",
+      "name": "MiniMax H3 Image",
+      "summary": "6-step cinematic photorealism and subject-consistent multi-reference editing.",
+      "publisher": "MiniMax",
+      "kind": "image",
+      "sizeBytes": 17862482120,
+      "licence": {
+        "id": "minimax-h3-image-community",
+        "name": "MiniMax-H3-Image Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/8ced60068623def5b74b4d10558117cb61d6482d/LICENSE",
+        "sha256": "0ec3bb5e6d9e885fa2aaf15e84689e50fd51f42b53fa24d3a64ed9d8c76d423b",
+        "badge": "amber",
+        "commercial": "underRevenue",
+        "revenueLimitUsd": 1000000,
+        "plainWords": "Commercial use only under $1,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+        "obligations": [
+          "Ask MiniMax first if you or your affiliates earn over $1 million a year, or if you offer it to others as a service.",
+          "Show the name MiniMax-H3-Image in any commercial product that uses it.",
+          "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+        ],
+        "excludedRegions": [
+          "the European Union",
+          "the United Kingdom",
+          "South Korea",
+          "the United States"
+        ]
+      },
+      "licences": [
+        {
+          "id": "minimax-h3-image-community",
+          "name": "MiniMax-H3-Image Community License Agreement",
+          "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/8ced60068623def5b74b4d10558117cb61d6482d/LICENSE",
+          "sha256": "0ec3bb5e6d9e885fa2aaf15e84689e50fd51f42b53fa24d3a64ed9d8c76d423b",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 1000000,
+          "plainWords": "Commercial use only under $1,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+          "obligations": [
+            "Ask MiniMax first if you or your affiliates earn over $1 million a year, or if you offer it to others as a service.",
+            "Show the name MiniMax-H3-Image in any commercial product that uses it.",
+            "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+          ],
+          "excludedRegions": [
+            "the European Union",
+            "the United Kingdom",
+            "South Korea",
+            "the United States"
+          ]
+        },
+        {
+          "id": "minimax-h3-community",
+          "name": "MiniMax H3 Community License Agreement",
+          "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+          "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 20000000,
+          "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+          "obligations": [
+            "Ask MiniMax first if your products earn over $20 million a year.",
+            "Show the name MiniMax H3 in any commercial product that uses it.",
+            "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+          ],
+          "excludedRegions": [
+            "the European Union",
+            "the United Kingdom",
+            "South Korea",
+            "the United States"
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "Abiray/MiniMax-H3-Image-GGUF",
+          "path": "MiniMax-H3-Image-Pruned-Q4_K_M.gguf",
+          "sizeBytes": 11573106304,
+          "licenceId": "minimax-h3-image-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "PrunaAI/P-Image-OSS-Comfy",
+          "path": "text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors",
+          "sizeBytes": 5120870504,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/MiniMax-H3-Image",
+          "path": "vae/minimax_h3_image_vae_fp16.safetensors",
+          "sizeBytes": 1168505312,
+          "licenceId": "minimax-h3-image-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 17862482120,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "heavy",
+      "minVramGb": 20,
+      "capabilities": [
+        "imageEdit",
+        "fast"
+      ],
+      "similarTo": "Higgsfield Soul & Seedream alt · cinematic portraits + multi-ref"
+    },
+    {
+      "id": "minimax-h3-ref2va-q4",
+      "name": "MiniMax H3 — Omni-Ref + Audio",
+      "summary": "Flagship open audio-video director: mix up to 9 images, 3 videos, and 3 audio clips with stereo sound.",
+      "publisher": "MiniMax",
+      "kind": "video",
+      "sizeBytes": 22315030352,
+      "licence": {
+        "id": "minimax-h3-community",
+        "name": "MiniMax H3 Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+        "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+        "badge": "amber",
+        "commercial": "underRevenue",
+        "revenueLimitUsd": 20000000,
+        "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+        "obligations": [
+          "Ask MiniMax first if your products earn over $20 million a year.",
+          "Show the name MiniMax H3 in any commercial product that uses it.",
+          "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+        ],
+        "excludedRegions": [
+          "the European Union",
+          "the United Kingdom",
+          "South Korea",
+          "the United States"
+        ]
+      },
+      "licences": [
+        {
+          "id": "minimax-h3-community",
+          "name": "MiniMax H3 Community License Agreement",
+          "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/12253298adb81e36757eabebb81d2ba1c0cc70cc/LICENSE",
+          "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 20000000,
+          "plainWords": "Commercial use only under $20,000,000 a year in revenue. Not for use in the European Union, the United Kingdom, South Korea or the United States.",
+          "obligations": [
+            "Ask MiniMax first if your products earn over $20 million a year.",
+            "Show the name MiniMax H3 in any commercial product that uses it.",
+            "Follow MiniMax's use policy and pass it on to anyone you share the files with."
+          ],
+          "excludedRegions": [
+            "the European Union",
+            "the United Kingdom",
+            "South Korea",
+            "the United States"
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/MiniMax-H3-GGUF",
+          "path": "minimax_h3_ref2va_pruned-Q4_K.gguf",
+          "sizeBytes": 11381096544,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "PrunaAI/P-Image-OSS-Comfy",
+          "path": "text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors",
+          "sizeBytes": 5120870504,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "path": "vae/minimax_h3_video_vae_fp16.safetensors",
+          "sizeBytes": 5207808496,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "audio-vae",
+          "repo": "unsloth/MiniMax-H3-GGUF",
+          "path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+          "sizeBytes": 605254808,
+          "licenceId": "minimax-h3-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 22315030352,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "heavy",
+      "minVramGb": 20,
+      "capabilities": [
+        "nativeAudio",
+        "omniRef",
+        "motionRemix"
+      ],
+      "similarTo": "Flagship HappyWan, Genjutsu & Flow Ingredients alt · stereo audio"
+    },
+    {
+      "id": "qwen-image-21-q4",
+      "name": "Qwen Image 2.1",
+      "summary": "Full 20-step studio-grade prompt fidelity, dense typography, and multi-image editing.",
+      "publisher": "Alibaba Qwen",
+      "kind": "image",
+      "sizeBytes": 11061889336,
+      "licence": {
+        "id": "qwen-research",
+        "name": "Qwen Research License Agreement",
+        "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+        "sha256": "8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d",
+        "badge": "red",
+        "commercial": "no",
+        "revenueLimitUsd": null,
+        "plainWords": "For research and testing only. Using it to make money needs a separate licence from Qwen.",
+        "obligations": [
+          "Give a copy of the licence to anyone you pass the files to.",
+          "Keep Qwen's copyright notice with the files."
+        ]
+      },
+      "licences": [
+        {
+          "id": "qwen-research",
+          "name": "Qwen Research License Agreement",
+          "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+          "sha256": "8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d",
+          "badge": "red",
+          "commercial": "no",
+          "revenueLimitUsd": null,
+          "plainWords": "For research and testing only. Using it to make money needs a separate licence from Qwen.",
+          "obligations": [
+            "Give a copy of the licence to anyone you pass the files to.",
+            "Keep Qwen's copyright notice with the files."
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "fits",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/Qwen-Image-2.1-GGUF",
+          "path": "qwen-image-2.1-Q4_K_M.gguf",
+          "sizeBytes": 4199565024,
+          "licenceId": "qwen-research",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+          "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+          "sizeBytes": 5027784800,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm-vision",
+          "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+          "path": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+          "sizeBytes": 1159029824,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Qwen-Image-2.1",
+          "path": "vae/qwen_image_2.1_vae_bf16.safetensors",
+          "sizeBytes": 675509688,
+          "licenceId": "qwen-research",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 11061889336,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "heavy",
+      "minVramGb": 20,
+      "capabilities": [
+        "imageEdit",
+        "typography"
+      ],
+      "similarTo": "Studio-grade Nano Banana & GPT Image open alt"
+    },
+    {
+      "id": "wan22-i2v-a14b-q4",
+      "name": "Wan 2.2 A14B — Cinema Image to Video",
+      "summary": "Flagship Apache 2.0 27B Mixture-of-Experts video model with crisp 720p motion and start/end frames.",
+      "publisher": "Alibaba Tongyi Wanxiang",
+      "kind": "video",
+      "sizeBytes": 23703151990,
+      "licence": {
+        "id": "apache-2.0",
+        "name": "Apache License 2.0",
+        "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "badge": "green",
+        "commercial": "yes",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for any use, including commercial.",
+        "obligations": [
+          "Keep the licence and copyright notices with the files."
+        ]
+      },
+      "licences": [
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
+          "path": "LowNoise/Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf",
+          "sizeBytes": 9651728896,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "high-noise-diffusion",
+          "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
+          "path": "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf",
+          "sizeBytes": 9651728896,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "t5xxl",
+          "repo": "city96/umt5-xxl-encoder-gguf",
+          "path": "umt5-xxl-encoder-Q5_K_M.gguf",
+          "sizeBytes": 4145878880,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Wan-2.1",
+          "path": "split_files/vae/wan_2.1_vae.safetensors",
+          "sizeBytes": 253815318,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 23703151990,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "heavy",
+      "minVramGb": 20,
+      "capabilities": [
+        "startEndFrames"
+      ],
+      "similarTo": "Apache 2.0 flagship Kling & Wan cinema motion"
+    },
+    {
+      "id": "flux2-dev-q4",
+      "name": "FLUX.2 dev",
+      "summary": "Workstation-class 32B flagship for maximum photographic realism, lighting, and fine detail.",
+      "publisher": "Black Forest Labs",
+      "kind": "image",
+      "sizeBytes": 34629865308,
+      "licence": {
+        "id": "flux-dev-non-commercial",
+        "name": "FLUX.2 [dev] Non-Commercial License",
+        "url": "https://huggingface.co/unsloth/FLUX.2-dev-GGUF/blob/d9105cfeb7c59853ba7b1857c7f53d1371e38ade/LICENSE.txt",
+        "sha256": "49d6e28784b26ba85d2849a68c2d1144600f0bf52136878cd152f604c65580a8",
+        "badge": "red",
+        "commercial": "no",
+        "revenueLimitUsd": null,
+        "plainWords": "Free for personal and non-commercial use. Commercial use requires a separate licence.",
+        "obligations": [
+          "Non-commercial research and personal use unless you hold a commercial licence from Black Forest Labs."
+        ]
+      },
+      "licences": [
+        {
+          "id": "flux-dev-non-commercial",
+          "name": "FLUX.2 [dev] Non-Commercial License",
+          "url": "https://huggingface.co/unsloth/FLUX.2-dev-GGUF/blob/d9105cfeb7c59853ba7b1857c7f53d1371e38ade/LICENSE.txt",
+          "sha256": "49d6e28784b26ba85d2849a68c2d1144600f0bf52136878cd152f604c65580a8",
+          "badge": "red",
+          "commercial": "no",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for personal and non-commercial use. Commercial use requires a separate licence.",
+          "obligations": [
+            "Non-commercial research and personal use unless you hold a commercial licence from Black Forest Labs."
+          ]
+        },
+        {
+          "id": "apache-2.0",
+          "name": "Apache License 2.0",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/LICENSE.md",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "badge": "green",
+          "commercial": "yes",
+          "revenueLimitUsd": null,
+          "plainWords": "Free for any use, including commercial.",
+          "obligations": [
+            "Keep the licence and copyright notices with the files."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/FLUX.2-dev-GGUF",
+          "path": "flux2-dev-Q4_K_M.gguf",
+          "sizeBytes": 19959731168,
+          "licenceId": "flux-dev-non-commercial",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF",
+          "path": "Mistral-Small-3.2-24B-Instruct-2506-Q4_K_M.gguf",
+          "sizeBytes": 14333922848,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "Comfy-Org/Flux-2-Klein-4B",
+          "path": "split_files/vae/flux2-vae.safetensors",
+          "sizeBytes": 336211292,
+          "licenceId": "apache-2.0",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 34629865308,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "workstation",
+      "minVramGb": 24,
+      "capabilities": [
+        "imageEdit"
+      ],
+      "similarTo": "Workstation maximum photorealism & complex scene detail"
+    },
+    {
+      "id": "ltx25-dev-q4",
+      "name": "LTX 2.5 22B — Cinema + Audio",
+      "summary": "Workstation-class Lightricks 22B audio-video flagship with rich stereo sound and worldwide commercial terms.",
+      "publisher": "Lightricks",
+      "kind": "video",
+      "sizeBytes": 41665698516,
+      "licence": {
+        "id": "ltx-2x-community",
+        "name": "LTX-2.x Community License Agreement",
+        "url": "https://huggingface.co/unsloth/LTX-2.5-GGUF/blob/ac3c540c6025903784336e99b2dc179385c4c3b7/LICENSE",
+        "sha256": "be75acae5c99b0fb16ed6cfbf8f731e5121a729bef112d20337699407e796451",
+        "badge": "amber",
+        "commercial": "underRevenue",
+        "revenueLimitUsd": 10000000,
+        "plainWords": "Commercial use only under $10,000,000 a year in revenue.",
+        "obligations": [
+          "Companies with $10,000,000 a year in revenue or more need a paid licence from Lightricks.",
+          "Keep to the licence's list of banned uses."
+        ]
+      },
+      "licences": [
+        {
+          "id": "ltx-2x-community",
+          "name": "LTX-2.x Community License Agreement",
+          "url": "https://huggingface.co/unsloth/LTX-2.5-GGUF/blob/ac3c540c6025903784336e99b2dc179385c4c3b7/LICENSE",
+          "sha256": "be75acae5c99b0fb16ed6cfbf8f731e5121a729bef112d20337699407e796451",
+          "badge": "amber",
+          "commercial": "underRevenue",
+          "revenueLimitUsd": 10000000,
+          "plainWords": "Commercial use only under $10,000,000 a year in revenue.",
+          "obligations": [
+            "Companies with $10,000,000 a year in revenue or more need a paid licence from Lightricks.",
+            "Keep to the licence's list of banned uses."
+          ]
+        }
+      ],
+      "gate": {
+        "mode": "none",
+        "collects": []
+      },
+      "fit": {
+        "word": "slow",
+        "verdict": "yellow",
+        "reason": null,
+        "suggestion": null,
+        "eta": null,
+        "verySlow": false,
+        "videoOnProcessor": false
+      },
+      "recommended": false,
+      "installed": false,
+      "parts": [
+        {
+          "role": "diffusion",
+          "repo": "unsloth/LTX-2.5-GGUF",
+          "path": "ltx-2.5-22b-dev-Q4_K_M.gguf",
+          "sizeBytes": 13584703872,
+          "licenceId": "ltx-2x-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "llm",
+          "repo": "unsloth/LTX-2.5-GGUF",
+          "path": "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
+          "sizeBytes": 26263858182,
+          "licenceId": "ltx-2x-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "vae",
+          "repo": "unsloth/LTX-2.5-GGUF",
+          "path": "vae/ltx-2.5-video-vae-conv-bf16.safetensors",
+          "sizeBytes": 1452269922,
+          "licenceId": "ltx-2x-community",
+          "alreadyHere": false,
+          "local": false
+        },
+        {
+          "role": "audio-vae",
+          "repo": "unsloth/LTX-2.5-GGUF",
+          "path": "vae/ltx-2.5-audio-vae-bf16.safetensors",
+          "sizeBytes": 364866540,
+          "licenceId": "ltx-2x-community",
+          "alreadyHere": false,
+          "local": false
+        }
+      ],
+      "toFetchBytes": 41665698516,
+      "needsEngine": false,
+      "lowDisk": false,
+      "qualityTier": "flagship",
+      "powerTier": "workstation",
+      "minVramGb": 32,
+      "capabilities": [
+        "nativeAudio",
+        "startEndFrames"
+      ],
+      "similarTo": "Workstation US/EU commercial Veo 3.1 alt · cinema + stereo audio"
     }
   ],
   "notHere": [],
   "noticeAccepted": true,
   "videoOnProcessor": false,
   "installedBytes": 35873633206,
-  "moreFit": 1,
+  "moreFit": 6,
   "loras": [
     {
       "id": "local:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",

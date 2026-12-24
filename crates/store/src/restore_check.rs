@@ -716,6 +716,21 @@ fn sanitize_rows(conn: &mut Connection, places: &RestorePlaces) -> Result<u32, R
     // 6. Mark every restored artifact version as after_outside = 1 so scripts wait for approval.
     tx.execute("UPDATE artifact_versions SET after_outside = 1", [])?;
 
+    // 7. Validate remix_ingredients ref_sha256 hashes (64 lowercase hex chars, no path traversal).
+    {
+        let mut stmt = tx.prepare("SELECT ref_sha256 FROM remix_ingredients")?;
+        let hashes: Vec<String> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for sha in hashes {
+            if sha.len() != 64 || !sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(RebuildError::Broken(format!(
+                    "remix_ingredients ref_sha256 is not a 64-char hex digest: {sha}"
+                )));
+            }
+        }
+    }
+
     tx.commit()?;
     Ok(paths_cleared)
 }

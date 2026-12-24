@@ -79,6 +79,7 @@ mod manager_tests;
 pub mod prefs;
 pub mod prompt_check;
 pub mod quit;
+pub mod remix;
 pub mod setup_cmd;
 pub mod setup_plan;
 pub mod spend;

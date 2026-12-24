@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, ChevronDown, CircleAlert, Info, MessageSquare, RotateCcw } from "lucide-react";
+import { ArrowDownToLine, ChevronDown, CircleAlert, Clapperboard, Info, MessageSquare, RotateCcw } from "lucide-react";
 import clsx from "clsx";
 import type { ErrorInfo } from "../../lib/types";
 import {
@@ -13,9 +13,11 @@ import {
   STUDIO_FORMING,
   STUDIO_PRICE,
   STUDIO_QUEUE,
+  STUDIO_REMIX,
 } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { switchModel } from "../../store/modelChange";
+import { useRemix } from "../../store/remix";
 import { listedModel, useStudio, type StudioState } from "../../store/studio";
 import * as api from "./api";
 import { COST_TONE_CLASS, costTone, formatUsd } from "./cost";
@@ -424,8 +426,9 @@ export function RunCard(props: { run: Run }) {
   const engineMissing = local && run.status === "failed" && error?.code === "studio_engine_missing";
   const offerEngine = engineMissing && (engine?.state === "notInstalled" || engine?.state === "partial");
   const fileBad = local && run.status === "failed" && error?.code === "studio_model_file_bad";
-  // Send to chat: the card's one picture.
+  // Send to chat: the card's one picture; Add to Remix: one picture or video output.
   const forChat = run.kind === "image" && run.status === "done" && run.outputs.length === 1 ? run.outputs[0] : null;
+  const forRemix = run.status === "done" && run.outputs.length === 1 ? run.outputs[0] : null;
   const previewVersion = run.status === "running" ? (run.local?.previewVersion ?? 0) : 0;
 
   const failed = run.status === "failed" || run.status === "blocked";
@@ -489,6 +492,17 @@ export function RunCard(props: { run: Run }) {
         >
           <MessageSquare size={14} aria-hidden />
           {STUDIO_CHAT_LINK.sendToChat}
+        </button>
+      )}
+      {forRemix && (
+        <button
+          type="button"
+          className={actionClass}
+          disabled={busy}
+          onClick={() => perform(() => useRemix.getState().addStudioOutputToRemix(run, forRemix))}
+        >
+          <Clapperboard size={14} aria-hidden />
+          {STUDIO_REMIX.addToRemix}
         </button>
       )}
       {ended && error?.details && (
