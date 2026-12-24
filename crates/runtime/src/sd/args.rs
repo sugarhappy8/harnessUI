@@ -504,8 +504,20 @@ pub struct SdJob {
     /// `--control-strength` is never sent: it is for ControlNet files, which Studio does not
     /// run.
     pub control_image: Option<PathBuf>,
+    /// A motion/control video for Wan 2.1 VACE (`--control-video`).
+    pub control_video: Option<PathBuf>,
+    /// Wan 2.1 VACE conditioning strength (`--vace-strength`).
+    pub vace_strength: Option<f32>,
     /// Reference pictures, each passed with its own `-r`.
     pub ref_images: Vec<PathBuf>,
+    /// Reference videos for MiniMax H3 / HyperFlow H3 Ref2VA (`--ref-video`).
+    pub ref_videos: Vec<PathBuf>,
+    /// Standalone reference audio clips for MiniMax H3 / HyperFlow H3 Ref2VA (`--ref-audio`).
+    pub ref_audios: Vec<PathBuf>,
+    /// Soundtrack overrides paired by index with `ref_videos` (`--ref-video-audio`).
+    pub ref_video_audios: Vec<PathBuf>,
+    /// Driving audio track for Wan 2.2 S2V (`--audio`).
+    pub audio: Option<PathBuf>,
     /// The recipe's VAE latent format; `None` lets the engine choose.
     pub vae_format: Option<VaeFormat>,
     /// The recipe's extra model arguments (`--model-args`): `key=value` pairs joined by `,`.
@@ -641,6 +653,7 @@ pub const FLAGS: &[&str] = &[
     "--high-noise-steps",
     "--moe-boundary",
     "--strength",
+    "--vace-strength",
     "--seed",
     "--batch-count",
     "--video-frames",
@@ -649,7 +662,12 @@ pub const FLAGS: &[&str] = &[
     "--end-img",
     "--mask",
     "--control-image",
+    "--control-video",
     "-r",
+    "--ref-video",
+    "--ref-audio",
+    "--ref-video-audio",
+    "--audio",
     "--vae-format",
     "--model-args",
     "--lora-model-dir",
@@ -671,10 +689,11 @@ pub const FLAGS: &[&str] = &[
 /// 2. `-W`, `-H`, `--steps`, `--cfg-scale`;
 /// 3. `--guidance`, `--img-cfg-scale`, `--flow-shift`,
 ///    `--sampling-method` and `--scheduler`, each when set;
-/// 4. `--sigmas` (comma-joined), `--high-noise-steps`, `--moe-boundary` and `--strength`,
-///    each when set;
+/// 4. `--sigmas` (comma-joined), `--high-noise-steps`, `--moe-boundary`, `--strength` and
+///    `--vace-strength`, each when set;
 /// 5. `--seed`, `--batch-count`, then `--video-frames`, `--fps`, `-i`, `--end-img`, `--mask`,
-///    `--control-image` and each `-r`, each when set;
+///    `--control-image`, `--control-video`, each `-r`, `--ref-video`, `--ref-audio`,
+///    `--ref-video-audio`, and `--audio`, each when set;
 /// 6. `--vae-format`, `--model-args` and `--lora-model-dir`, each when set;
 /// 7. `--backend` (`cpu` when `processor_only`), `--threads` when set, `--vae-tiling` when
 ///    asked for and the recipe allows it (`vae_tiling && tiling_allowed`), `--offload-to-cpu`
@@ -796,6 +815,9 @@ pub fn build_args(job: &SdJob) -> Result<Vec<OsString>, ArgsError> {
     if let Some(strength) = job.strength {
         push("--strength", strength.to_string());
     }
+    if let Some(vace) = job.vace_strength {
+        push("--vace-strength", vace.to_string());
+    }
     push("--seed", job.seed.to_string());
     push("--batch-count", job.batch.to_string());
     if let Some(frames) = job.frames {
@@ -804,19 +826,32 @@ pub fn build_args(job: &SdJob) -> Result<Vec<OsString>, ArgsError> {
     if let Some(fps) = job.fps {
         push("--fps", fps.to_string());
     }
-    let pictures = [
+    let single_media = [
         ("-i", &job.init_image),
         ("--end-img", &job.end_image),
         ("--mask", &job.mask_image),
         ("--control-image", &job.control_image),
+        ("--control-video", &job.control_video),
     ];
-    for (flag, picture) in pictures {
-        if let Some(path) = picture {
+    for (flag, media) in single_media {
+        if let Some(path) = media {
             push(flag, unicode(path)?.to_owned());
         }
     }
     for reference in &job.ref_images {
         push("-r", unicode(reference)?.to_owned());
+    }
+    for video in &job.ref_videos {
+        push("--ref-video", unicode(video)?.to_owned());
+    }
+    for audio in &job.ref_audios {
+        push("--ref-audio", unicode(audio)?.to_owned());
+    }
+    for track in &job.ref_video_audios {
+        push("--ref-video-audio", unicode(track)?.to_owned());
+    }
+    if let Some(audio) = &job.audio {
+        push("--audio", unicode(audio)?.to_owned());
     }
     if let Some(format) = job.vae_format {
         push("--vae-format", format.as_str().to_owned());
@@ -1104,6 +1139,7 @@ fn readable_numbers(job: &SdJob) -> Result<(), ArgsError> {
         ("high_noise_cfg", job.high_noise.map(|high| high.cfg)),
         ("moe_boundary", job.moe_boundary),
         ("strength", job.strength),
+        ("vace_strength", job.vace_strength),
     ];
     for (field, value) in floats {
         if value.is_some_and(|x| !readable_float(x)) {
@@ -1239,7 +1275,13 @@ mod tests {
             end_image: None,
             mask_image: None,
             control_image: None,
+            control_video: None,
+            vace_strength: None,
             ref_images: Vec::new(),
+            ref_videos: Vec::new(),
+            ref_audios: Vec::new(),
+            ref_video_audios: Vec::new(),
+            audio: None,
             vae_format: None,
             model_args: None,
             lora_dir: None,
@@ -2036,10 +2078,16 @@ mod tests {
             }),
             moe_boundary: Some(0.875),
             strength: Some(0.75),
+            vace_strength: Some(1.0),
             end_image: Some(p("/g/refs/end.png")),
             mask_image: Some(p("/g/refs/mask.png")),
             control_image: Some(p("/g/refs/edges.png")),
+            control_video: Some(p("/g/refs/motion.webm")),
             ref_images: vec![p("/g/refs/a.png"), p("/g/refs/b.png")],
+            ref_videos: vec![p("/g/refs/clip.webm")],
+            ref_audios: vec![p("/g/refs/voice.wav")],
+            ref_video_audios: vec![p("/g/refs/override.wav")],
+            audio: Some(p("/g/refs/drive.wav")),
             vae_format: Some(VaeFormat::Wan),
             model_args: Some("qwen_image_zero_cond_t=true".into()),
             lora_dir: Some(p("/m/@loras")),

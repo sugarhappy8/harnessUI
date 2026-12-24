@@ -497,7 +497,13 @@ fn extra_slot(index: &TensorIndex) -> Option<SlotId> {
     if prefixed("wav2vec2.") || prefixed("feature_extractor.conv_layers.") {
         return Some(SlotId::AudioEncoder);
     }
-    if prefixed("audio_vae.") || prefixed("vocoder.") {
+    if prefixed("audio_vae.")
+        || prefixed("vocoder.")
+        || (named("dec_in_proj.weight")
+            && named("decoder.conv_pre.weight")
+            && named("decoder.conv_post.weight")
+            && !diffusion)
+    {
         return Some(SlotId::AudioVae);
     }
     if prefixed("connectors.") || names().any(|n| n.contains("embeddings_connector")) {

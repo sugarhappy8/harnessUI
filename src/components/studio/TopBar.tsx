@@ -41,6 +41,8 @@ const TOGGLE =
  *  *Get models*, cloud spending today while a limit is on, and the menu. */
 export function TopBar(props: { onError: (e: unknown) => void }) {
   const setTab = useStudio((s) => s.setTab);
+  const showRemix = useStudio((s) => s.showRemix);
+  const remixView = useStudio((s) => s.remixView);
   const starred = useStudio((s) => s.filter.starred ?? false);
   const grid = useStudio((s) => s.grid);
   const localView = useStudio((s) => s.localView);
@@ -51,6 +53,7 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
   // unmeasured test renders keep the buttons (0.5.0 B1.3).
   const wide = useWide(barRef, WIDE_REM, false);
   const wideControls = useWide(barRef, WIDE_REM, true);
+  const galleryControls = !localView && !remixView;
 
   return (
     <header
@@ -69,9 +72,16 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
       </Tip>
       <h1 className="mr-1 text-title">{STUDIO_NAV.name}</h1>
       {/* The grid's own kind toggles, or Get models' own filter, stand in for these. */}
-      {!grid && !localView && <KindTabs onSelect={setTab} />}
+      {!grid && !localView && (
+        <KindTabs
+          onSelect={(choice) => {
+            if (choice === "remix") showRemix(true);
+            else setTab(choice);
+          }}
+        />
+      )}
       <div className="ml-auto flex min-w-0 items-center gap-1">
-        {!localView && (
+        {galleryControls && (
           <>
             <SearchBox onError={props.onError} />
             {wideControls && (
@@ -103,7 +113,7 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
         <DownloadIndicator />
         <GetModels />
         {wide && <Spending />}
-        <StudioMenu onError={props.onError} wide={wide} narrowControls={!wideControls && !localView} />
+        <StudioMenu onError={props.onError} wide={wide} narrowControls={!wideControls && galleryControls} />
       </div>
     </header>
   );

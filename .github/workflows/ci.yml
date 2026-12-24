@@ -210,7 +210,7 @@ jobs:
             args: --bundles nsis --no-sign
           # Apple silicon macOS disk image (Intel Macs were dropped in 0.6.0; last Intel release is 0.5.2).
           - name: macOS
-            os: macos-26
+            os: macos-15
             target: aarch64-apple-darwin
             rust-targets: aarch64-apple-darwin
             test-target: aarch64-apple-darwin

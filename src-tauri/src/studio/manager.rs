@@ -1040,6 +1040,21 @@ impl StudioManager {
         self.gallery().add_ref(worker, img).await
     }
 
+    /// Checks raw video or audio reference bytes and keeps them content-addressed in `refs/`
+    /// ([`Gallery::add_media_ref_bytes`]), never beside the start-up sweep of unused refs.
+    pub async fn add_media_ref_bytes(
+        &self,
+        bytes: Vec<u8>,
+        expected_prefix: Option<&'static str>,
+    ) -> AppResult<super::gallery::RefStored> {
+        let _not_swept_now = self.inner.refs_sweep.read().await;
+        let gallery = self.gallery();
+        tokio::task::spawn_blocking(move || gallery.add_media_ref_bytes(&bytes, expected_prefix))
+            .await
+            .map_err(AppError::internal)?
+            .map_err(|e| errors::from_gallery(&e))
+    }
+
     /// Applies `patch` to the preferences held (only the fields it sends change), saves the
     /// result once it keeps the rules (refused as `bad_request`, see [`prefs::save`]), then
     /// holds it, so the next run reads it.
@@ -1167,13 +1182,20 @@ impl Inner {
     /// picture added meanwhile waits for this. A failure is only logged.
     async fn sweep_refs(&self, mode: &crate::set_aside::SweepMode) {
         let _alone = self.refs_sweep.write().await;
-        let in_use = match self.deps.store.creation_ref_hashes().await {
+        let mut in_use = match self.deps.store.creation_ref_hashes().await {
             Ok(in_use) => in_use,
             Err(e) => {
                 tracing::warn!("Studio's added pictures in use could not be read: {e}");
                 return;
             }
         };
+        match self.deps.store.remix_ref_hashes().await {
+            Ok(remix_hashes) => in_use.extend(remix_hashes),
+            Err(e) => {
+                tracing::warn!("Studio's Remix ingredients in use could not be read: {e}");
+                return;
+            }
+        }
         let galleries = self.galleries().await;
         let mode = mode.clone();
         let swept = tokio::task::spawn_blocking(move || {

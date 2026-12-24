@@ -17,10 +17,19 @@ export type MediaKind = "image" | "video";
 /** Who makes the pictures and video. */
 export type Company = "openrouter" | "openai" | "local";
 
-/** What an added picture is for. The last three only a model on this computer takes: the
- *  picture to change (inpainting), its mask (its white areas change) and a control picture
- *  (edges or depth). */
-export type RefRole = "reference" | "startFrame" | "endFrame" | "source" | "mask" | "control";
+/** What an added reference is for: pictures, start/end frames, inpainting source/mask, control
+ *  image/video, omni-reference videos/audios, or driving audio for audio-to-video models. */
+export type RefRole =
+  | "reference"
+  | "startFrame"
+  | "endFrame"
+  | "source"
+  | "mask"
+  | "control"
+  | "refVideo"
+  | "refAudio"
+  | "controlVideo"
+  | "drivingAudio";
 
 /** One value of a list field: the value sent (as the company lists it) and its name. */
 export interface Choice {
@@ -764,6 +773,12 @@ export interface LocalFit {
   videoOnProcessor: boolean;
 }
 
+/** 0.8.0: Output quality tier of a curated catalog model. */
+export type QualityTier = "fast" | "high" | "flagship";
+
+/** 0.8.0: Hardware power tier of a curated catalog model. */
+export type PowerTier = "light" | "everyday" | "heavy" | "workstation";
+
 /** A model of the recommended list. */
 export interface LocalEntry {
   id: string;
@@ -784,6 +799,16 @@ export interface LocalEntry {
   toFetchBytes: number;
   needsEngine: boolean;
   lowDisk: boolean;
+  /** 0.8.0: output quality tier (`fast`, `high`, `flagship`). */
+  qualityTier?: QualityTier;
+  /** 0.8.0: hardware power tier (`light`, `everyday`, `heavy`, `workstation`). */
+  powerTier?: PowerTier;
+  /** 0.8.0: suggested minimum graphics / unified memory in GB. */
+  minVramGb?: number;
+  /** 0.8.0: capability tags (`nativeAudio`, `omniRef`, `motionRemix`, `audioDriven`, `startEndFrames`, `imageEdit`, `typography`, `fast`). */
+  capabilities?: string[];
+  /** 0.8.0: plain-language comparison tagline (e.g. open alternative hint). */
+  similarTo?: string;
 }
 
 /** An installed picture or video model. */
@@ -1049,3 +1074,69 @@ export interface ImportProgress {
   doneBytes: number;
   totalBytes: number;
 }
+
+// ---- 0.8.0: Studio Remix (Google Flow-style filmmaking workbench) -------------------------
+
+export type RemixIngredientKind = "image" | "video" | "audio";
+
+export type RemixIngredientRole = "character" | "location" | "prop" | "style" | "motion" | "audio";
+
+export type RemixAspectRatio = "16:9" | "9:16" | "1:1" | "4:3" | "21:9";
+
+export type RemixFlowMode = "ingredients" | "frames" | "motion" | "sound" | "image";
+
+export interface RemixProject {
+  id: string;
+  name: string;
+  visualBible: string;
+  aspectRatio: RemixAspectRatio;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RemixIngredient {
+  id: string;
+  projectId: string;
+  kind: RemixIngredientKind;
+  role: RemixIngredientRole;
+  name: string;
+  refSha256: string;
+  mime: string;
+  outputId: string | null;
+  createdAt: number;
+}
+
+export interface RemixClip {
+  id: string;
+  projectId: string;
+  position: number;
+  runId: string | null;
+  outputId: string;
+  label: string;
+  trimStartMs: number;
+  trimEndMs: number | null;
+  muted: boolean;
+  notes: string;
+  createdAt: number;
+}
+
+export interface RemixProjectFull {
+  project: RemixProject;
+  ingredients: RemixIngredient[];
+  clips: RemixClip[];
+}
+
+export interface UpdateRemixClipInput {
+  label?: string;
+  trimStartMs?: number;
+  trimEndMs?: number | null;
+  muted?: boolean;
+  notes?: string;
+}
+
+export interface RemixExportResult {
+  dir: string;
+  clipCount: number;
+  manifestPath: string;
+}
+

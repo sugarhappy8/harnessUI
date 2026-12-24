@@ -123,8 +123,12 @@ export interface StudioLocalState {
   upscale(outputId: string, scale: 2 | 4, upscalerId?: string | null): Promise<Run>;
   /** Optional pre-filled search when Get models opens (e.g. "esrgan" from Find an upscaler). */
   pendingSearch: string | null;
+  /** 0.8.0: Optional pre-selected capability filter when Get models opens (e.g. "nativeAudio", "motionRemix"). */
+  pendingCapability: string | null;
   openFindUpscaler(): void;
+  openModelsForCapability(filter: SearchFilter, capability?: string | null): void;
   clearPendingSearch(): void;
+  clearPendingCapability(): void;
 }
 
 /** The filter Get models opens on, from the tab shown. */
@@ -329,15 +333,28 @@ export function createLocal(
       return run;
     },
     pendingSearch: null,
+    pendingCapability: null,
     openFindUpscaler: () =>
       set({
         localView: true,
         searchFilter: "pictures",
         pendingSearch: "esrgan",
+        pendingCapability: null,
+        detail: null,
+        detailError: null,
+        viewer: null,
+      }),
+    openModelsForCapability: (filter, capability = null) =>
+      set({
+        localView: true,
+        searchFilter: filter,
+        pendingSearch: null,
+        pendingCapability: capability,
         detail: null,
         detailError: null,
         viewer: null,
       }),
     clearPendingSearch: () => set({ pendingSearch: null }),
+    clearPendingCapability: () => set({ pendingCapability: null }),
   };
 }

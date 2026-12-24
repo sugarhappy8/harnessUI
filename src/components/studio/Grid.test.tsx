@@ -555,13 +555,14 @@ describe("Grid", () => {
 
   it("while the grid is open, its own kinds stand in for the top bar's Pictures and Video", async () => {
     await showGrid();
-    expect(screen.queryByRole("tablist", { name: "Pictures or video" })).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Pictures, video, or remix" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Pictures" })).toBeNull();
     screen.getByRole("group", { name: "Show" });
     await click(screen.getByRole("button", { name: "Grid" }));
-    screen.getByRole("tablist", { name: "Pictures or video" });
+    screen.getByRole("tablist", { name: "Pictures, video, or remix" });
     screen.getByRole("tab", { name: "Pictures" });
     screen.getByRole("tab", { name: "Video" });
+    screen.getByRole("tab", { name: "Remix" });
   });
 
   it("an SVG tile is an img element only", async () => {

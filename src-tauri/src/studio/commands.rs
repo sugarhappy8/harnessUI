@@ -29,10 +29,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent::media::{Company, MediaError, MediaKind, RequestPreview};
+use tauri::ipc::{InvokeBody, Request};
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::actions::{export, output_for_chat, output_of, ref_dto, ref_from_output, save_thumb};
+use super::actions::{
+    export, media_ref_from_output, output_for_chat, output_of, ref_dto, ref_from_output, save_thumb,
+};
 use super::catalog::{self, EndpointModels};
 use super::errors;
 use super::gallery::{GalleryError, io_error, ref_file_in};
@@ -362,6 +365,38 @@ pub async fn studio_add_ref(
     Ok(ref_dto(stored))
 }
 
+/// Keeps a video or audio reference clip sent as raw binary bytes in the gallery's `refs/`.
+/// Optional `x-media-kind` header (`video` or `audio`) requires the sniffed bytes to match.
+#[tauri::command]
+pub async fn studio_add_media_ref(
+    window: tauri::WebviewWindow,
+    studio: State<'_, Arc<StudioManager>>,
+    request: Request<'_>,
+) -> AppResult<RefDto> {
+    only_main_window(window.label())?;
+    let expected_prefix = match request
+        .headers()
+        .get("x-media-kind")
+        .and_then(|v| v.to_str().ok())
+    {
+        Some("video") => Some("video/"),
+        Some("audio") => Some("audio/"),
+        Some("image") => Some("image/"),
+        None | Some("") => None,
+        Some(_) => return Err(AppError::bad_request("Unknown media kind header.")),
+    };
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.clone(),
+        InvokeBody::Json(_) => {
+            return Err(AppError::bad_request(
+                "Media reference upload expects raw file bytes.",
+            ));
+        }
+    };
+    let stored = studio.add_media_ref_bytes(bytes, expected_prefix).await?;
+    Ok(ref_dto(stored))
+}
+
 /// *Drop a picture* (the native drop, which carries files on Windows too): adds file `index`
 /// of the files last dropped on the main window to the prompt, for `role`
 /// ([`super::dropped::add_dropped`]). The webview names the file by its place in the drop,
@@ -395,6 +430,18 @@ pub async fn studio_ref_from_output(
 ) -> AppResult<RefDto> {
     only_main_window(window.label())?;
     ref_from_output(&studio, &PictureWorker::app(), &output_id).await
+}
+
+/// Adds any Studio output (picture or video) to `refs/` for Remix ingredients, motion transfer,
+/// or reference video inputs.
+#[tauri::command]
+pub async fn studio_media_ref_from_output(
+    window: tauri::WebviewWindow,
+    studio: State<'_, Arc<StudioManager>>,
+    output_id: String,
+) -> AppResult<RefDto> {
+    only_main_window(window.label())?;
+    media_ref_from_output(&studio, &PictureWorker::app(), &output_id).await
 }
 
 /// *Send to chat*: picture output `output_id` as the composer takes a picture.
@@ -1519,8 +1566,10 @@ pub(crate) mod tests {
         "studio_show_in_folder",
         "studio_open_folder",
         "studio_add_ref",
+        "studio_add_media_ref",
         "studio_add_dropped",
         "studio_ref_from_output",
+        "studio_media_ref_from_output",
         "studio_output_for_chat",
         "studio_set_prefs",
         "studio_answer_unload",
@@ -1554,6 +1603,19 @@ pub(crate) mod tests {
         "studio_upscaler_download",
         "studio_upscaler_delete",
         "studio_upscale",
+        // Remix workbench (studio::remix).
+        "studio_remix_list_projects",
+        "studio_remix_create_project",
+        "studio_remix_update_project",
+        "studio_remix_delete_project",
+        "studio_remix_add_ingredient",
+        "studio_remix_update_ingredient",
+        "studio_remix_delete_ingredient",
+        "studio_remix_add_clip",
+        "studio_remix_update_clip",
+        "studio_remix_reorder_clips",
+        "studio_remix_remove_clip",
+        "studio_remix_export_scene",
     ];
 
     /// The modules Studio's commands live in.
@@ -1564,6 +1626,7 @@ pub(crate) mod tests {
         "setup_cmd",
         "loras",
         "upscalers",
+        "remix",
     ];
 
     #[test]

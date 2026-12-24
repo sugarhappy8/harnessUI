@@ -33,7 +33,7 @@ export function studioButtonLabel(working: number): string {
   return working > 0 ? `${STUDIO_NAV.name}, ${studioWorkingTip(working)}` : STUDIO_NAV.name;
 }
 
-/** What an added picture is, as the note after a model switch names it: one, then several. */
+/** What an added media reference is, as the note after a model switch names it: one, then several. */
 const PICTURE_NOUNS: Record<RefRole, readonly [string, string]> = {
   reference: ["added picture", "added pictures"],
   startFrame: ["start frame", "start frames"],
@@ -41,6 +41,10 @@ const PICTURE_NOUNS: Record<RefRole, readonly [string, string]> = {
   source: ["picture to change", "pictures to change"],
   mask: ["mask", "masks"],
   control: ["control picture", "control pictures"],
+  refVideo: ["reference video", "reference videos"],
+  refAudio: ["reference audio", "reference audio clips"],
+  controlVideo: ["motion video", "motion videos"],
+  drivingAudio: ["driving audio", "driving audio clips"],
 };
 
 /** How a setting and its value read inside Studio's sentences and chips (Tasks B4 and B6). */
@@ -96,11 +100,14 @@ export const CARRY_WORDS = {
 /** Studio's tabs. */
 export const STUDIO_TABS: Record<MediaKind, string> = { image: "Pictures", video: "Video" };
 
+/** 0.8.0: Studio's Remix tab label alongside Pictures and Video. */
+export const STUDIO_REMIX_TAB = "Remix";
+
 /** Studio's top bar and its menu (Task B2; the prompt box's words are `STUDIO_COMPOSER`'s). */
 export const STUDIO_BAR = {
   /** The button beside Studio's name that shows or hides the chat list (Ctrl/⌘ B too). */
   chatList: "Show or hide the chat list",
-  tabs: "Pictures or video",
+  tabs: "Pictures, video, or remix",
   search: "Search",
   searchPlaceholder: "Search…",
   starred: "Starred",
@@ -420,9 +427,10 @@ export const STUDIO_PLACE = {
 
 /** The strip's and input zones' file chooser. */
 const CHOOSE_PICTURE = "Choose a picture";
+const CHOOSE_VIDEO = "Choose a video";
+const CHOOSE_AUDIO = "Choose an audio clip";
 
-/** What a picture added to the prompt is for, and what the two files that need explaining
- *  are (Task S12): the role menu and the picture zones of Phase U's screens. */
+/** What a media reference added to the prompt is for, and hints for specialized inputs. */
 export const INPUT_ROLE = {
   label: {
     reference: "Reference",
@@ -431,25 +439,39 @@ export const INPUT_ROLE = {
     source: "Picture to change",
     mask: "Mask",
     control: "Control picture",
+    refVideo: "Reference video",
+    refAudio: "Reference audio",
+    controlVideo: "Motion video",
+    drivingAudio: "Driving audio",
   } satisfies Record<RefRole, string>,
   hint: {
     mask: "A black-and-white picture: white areas are changed, black areas are kept.",
     control: "An edge map for Canny models, a depth map for Depth models.",
+    refVideo: "A short video clip whose motion, camera, or subject style guides the new shot.",
+    refAudio: "A voice, soundtrack, or sound effect clip for the video to match.",
+    controlVideo: "A source video whose motion or layout is remixed into a new scene.",
+    drivingAudio: "Voice or music that drives lip-sync and performance in the video.",
   },
 } as const;
 
-/** Added pictures: the composer's strip, its input zones and the role chips (Task B5; the
- *  composer's own words are `STUDIO_COMPOSER`'s). */
+/** Added pictures and media clips: the composer's strip, its input zones and the role chips (Task B5;
+ *  the composer's own words are `STUDIO_COMPOSER`'s). */
 export const STUDIO_REFS = {
   choose: CHOOSE_PICTURE,
+  chooseVideo: CHOOSE_VIDEO,
+  chooseAudio: CHOOSE_AUDIO,
   /** The file chooser of an input zone, named by its field: "Start frame: Choose a picture". */
-  chooseFor: (label: string) => `${label}: ${CHOOSE_PICTURE}`,
+  chooseFor: (label: string, media: "image" | "video" | "audio" = "image") =>
+    `${label}: ${media === "video" ? CHOOSE_VIDEO : media === "audio" ? CHOOSE_AUDIO : CHOOSE_PICTURE}`,
   role: INPUT_ROLE.label,
-  roleMenu: "What this picture is for",
+  roleMenu: "What this reference is for",
   picture: (n: number) => `Picture ${n}`,
-  /** An input zone with its picture, which another replaces. */
-  change: (label: string) => `${label}: change the picture`,
-  /** The most pictures of `role` the model takes (`null`: of any role, together). */
+  video: (n: number) => `Video ${n}`,
+  audio: (n: number) => `Audio ${n}`,
+  /** An input zone with its file, which another replaces. */
+  change: (label: string, media: "image" | "video" | "audio" = "image") =>
+    `${label}: change the ${media === "video" ? "video" : media === "audio" ? "audio" : "picture"}`,
+  /** The most references of `role` the model takes (`null`: of any role, together). */
   takes(max: number, role: RefRole | null): string {
     const [one, many] = PICTURE_NOUNS[role ?? "reference"];
     if (max === 0) return `This model takes no ${many}.`;
@@ -1063,5 +1085,175 @@ export const UPSCALER_LABEL = {
   file: (scale: number) => `Upscaler · makes pictures ${scale} times bigger`,
   verdict: "Upscaler",
 } as const;
+
+// 0.8.0: Studio Remix (Google Flow-style filmmaking & remix workbench).
+export const STUDIO_REMIX = {
+  tab: STUDIO_REMIX_TAB,
+  title: "Remix",
+  subtitle: "Combine characters, locations, frames, motion, and sound into cohesive multi-shot scenes.",
+  defaultProjectName: "Untitled Film",
+  newProject: "New project",
+  projectNamePlaceholder: "Name your film or scene…",
+  renameProject: "Rename project",
+  deleteProject: "Delete project",
+  deleteProjectBody:
+    "Deletes this Remix project, its ingredient tags, and its timeline order. Your generated clips stay safe in Studio's gallery.",
+  aspectRatio: "Aspect ratio",
+  visualBible: "Visual bible",
+  visualBibleHint: "Shared style, cast appearance, lens, and lighting notes carried across shots.",
+  visualBiblePlaceholder:
+    "e.g. 35mm anamorphic film grain, rainy cyber-noir Tokyo street, teal shadows and warm sodium highlights…",
+  includeBible: "Apply visual bible to shots",
+  planInChat: "Plan in Chat",
+  exportScene: "Export scene",
+  exporting: "Exporting…",
+  exportedTo: (count: number, dir: string) =>
+    `Exported ${count === 1 ? "1 clip" : `${count} clips`} and storyboard.json to ${dir}`,
+  ingredients: {
+    title: "Ingredients",
+    subtitle: "Click to activate in your shot",
+    empty: "Drop characters, locations, props, motion clips, or audio here — or pick from your Studio gallery.",
+    upload: "Upload",
+    fromGallery: "From gallery",
+    all: "All",
+    roles: {
+      character: "Character",
+      location: "Location",
+      prop: "Prop",
+      style: "Style",
+      motion: "Motion",
+      audio: "Audio",
+    },
+    namePlaceholder: "Name this ingredient…",
+    remove: "Remove ingredient",
+    activeCount: (n: number) => (n === 1 ? "1 active" : `${n} active`),
+  },
+  modes: {
+    ingredients: {
+      label: "Ingredients to Video",
+      short: "Ingredients",
+      hint: "Direct shots using active characters, places, props, reference videos & audio",
+      capability: "omniRef",
+    },
+    frames: {
+      label: "Frames to Video",
+      short: "Frames",
+      hint: "Animate from a start frame — or smoothly bridge a start frame to an end frame",
+      capability: "startEndFrames",
+    },
+    motion: {
+      label: "Motion Remix",
+      short: "Motion Remix",
+      hint: "Transfer camera movement and choreography from a reference video (VACE / H3 Omni)",
+      capability: "motionRemix",
+    },
+    sound: {
+      label: "Sound to Video",
+      short: "Sound to Video",
+      hint: "Drive lip-sync and performance from a voice or music clip (Wan 2.2 S2V)",
+      capability: "audioDriven",
+    },
+    image: {
+      label: "Create Ingredient",
+      short: "New Asset",
+      hint: "Generate or edit consistent characters, sets, and props for your Ingredients Bin",
+      capability: "imageEdit",
+    },
+  },
+  director: {
+    camera: "Camera",
+    framing: "Framing",
+    sound: "Sound",
+    cameras: [
+      { id: "dolly-in", label: "Dolly In", prompt: "smooth slow dolly in camera move" },
+      { id: "dolly-out", label: "Dolly Out", prompt: "smooth dolly out revealing the scene" },
+      { id: "pan-left", label: "Pan Left", prompt: "steady cinematic pan left" },
+      { id: "pan-right", label: "Pan Right", prompt: "steady cinematic pan right" },
+      { id: "tilt-up", label: "Tilt Up", prompt: "slow tilt up" },
+      { id: "tilt-down", label: "Tilt Down", prompt: "slow tilt down" },
+      { id: "orbit", label: "Orbit", prompt: "360-degree orbiting camera around the subject" },
+      { id: "crane", label: "Crane Up", prompt: "sweeping crane shot rising upward" },
+      { id: "tracking", label: "Tracking", prompt: "dynamic tracking shot following the subject" },
+      { id: "handheld", label: "Handheld", prompt: "intimate handheld documentary camera" },
+      { id: "static", label: "Locked", prompt: "locked-off tripod shot" },
+    ],
+    framings: [
+      { id: "wide", label: "Wide", prompt: "wide establishing shot" },
+      { id: "medium", label: "Medium", prompt: "medium shot" },
+      { id: "closeup", label: "Close-up", prompt: "tight cinematic close-up" },
+      { id: "aerial", label: "Aerial", prompt: "sweeping aerial drone view" },
+    ],
+    sounds: [
+      { id: "dialogue", label: "Dialogue", prompt: "natural synchronized spoken dialogue" },
+      { id: "ambient", label: "Ambient SFX", prompt: "immersive realistic ambient environmental sound" },
+      { id: "score", label: "Cinematic Score", prompt: "atmospheric cinematic orchestral score" },
+      { id: "foley", label: "Crisp Foley", prompt: "detailed synchronized foley sound effects" },
+      { id: "silent", label: "Silent", prompt: "quiet minimal soundscape" },
+    ],
+  },
+  player: {
+    emptyTitle: "Your SceneBuilder stage is ready",
+    emptyBody:
+      "Generate your first shot below, or pull an existing clip from your Studio gallery to start cutting your scene.",
+    play: "Play scene",
+    pause: "Pause scene",
+    prevShot: "Previous shot",
+    nextShot: "Next shot",
+    captureFrame: "Capture frame",
+    capturedAsIngredient: "Frame saved to Ingredients",
+    capturedAsStart: "Frame set as Start Frame",
+    mute: "Mute playback",
+    unmute: "Unmute playback",
+    shotCounter: (idx: number, total: number) => `Shot ${idx} of ${total}`,
+  },
+  timeline: {
+    title: "SceneBuilder Timeline",
+    addFromGallery: "Add clip from gallery",
+    extend: "Extend",
+    extendTip: "Capture last frame as Start Frame to seamlessly continue this shot",
+    jumpTo: "Jump To",
+    jumpToTip: "Use last frame as Start Frame and pick an End Frame to bridge to a new scene",
+    remixClip: "Remix",
+    remixClipTip: "Load this clip into Motion Remix to restyle or transfer its movement",
+    trim: "Trim",
+    moveLeft: "Move shot earlier",
+    moveRight: "Move shot later",
+    muteClip: "Mute clip",
+    unmuteClip: "Unmute clip",
+    removeClip: "Remove from scene",
+    trimStart: "Start (sec)",
+    trimEnd: "End (sec)",
+    clearEnd: "Full length",
+    shotLabel: "Shot label",
+    shotNotes: "Director notes",
+    empty: "No clips on the timeline yet.",
+    clipCount: (n: number) => (n === 1 ? "1 shot" : `${n} shots`),
+  },
+  composer: {
+    promptPlaceholder: "Describe the action, emotion, dialogue, and sound for this shot…",
+    startFrame: "Start frame",
+    endFrame: "End frame",
+    motionVideo: "Motion video",
+    drivingAudio: "Driving audio",
+    model: "Model",
+    noMatchingModel: "No model installed for this mode yet",
+    getRecommended: "Get recommended model",
+    autoAddTimeline: "Add finished shot to timeline",
+    autoAddIngredient: "Save finished image to Ingredients",
+    generate: "Generate shot",
+    generating: "Generating…",
+    generateAsset: "Create asset",
+  },
+  addToRemix: "Add to Remix",
+  addedToRemix: "Added to Remix",
+  galleryPicker: {
+    title: "Pick from Studio gallery",
+    pictures: "Pictures",
+    videos: "Videos",
+    empty: "No matching items in your Studio gallery yet.",
+    close: "Done",
+  },
+} as const;
+
 
 

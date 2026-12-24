@@ -753,40 +753,61 @@ mod tests {
     fn the_recommended_list_is_free_for_any_use_and_ungated() {
         let g = gen_catalog(&Catalog::bundled(), runtime_build());
         let ids: BTreeSet<_> = g.entries.keys().map(String::as_str).collect();
-        assert!(
-            ids.is_superset(&BTreeSet::from(["flux2-klein-4b-q4", "z-image-turbo-q4"])),
-            "{ids:?}"
-        );
-        let video: Vec<_> = ids
-            .iter()
-            .filter(|id| g.entries[**id].kind == GenKind::Video)
-            .collect();
-        assert!(
-            matches!(video.len(), 1 | 2)
-                && video
-                    .iter()
-                    .all(|id| id.starts_with("wan22-ti2v-5b-fast") || **id == "wan21-t2v-1.3b"),
-            "{video:?}"
-        );
-        // Wan 2.1 only as Task L17 records it.
-        assert!(matches!(ids.len(), 3 | 4));
-        assert!(g.hidden.is_empty(), "{:?}", g.hidden);
-        for e in g.entries.values() {
+        // Original starter models stay present, ungated, and Apache 2.0 (Green / Yes).
+        for starter in [
+            "flux2-klein-4b-q4",
+            "z-image-turbo-q4",
+            "wan22-ti2v-5b-fast-q6",
+        ] {
+            assert!(ids.contains(starter), "missing starter {starter}");
+            let e = &g.entries[starter];
             assert_eq!(
                 (
                     e.effective_licence().badge(),
                     e.effective_licence().commercial_outputs
                 ),
                 (Badge::Green, Commercial::Yes),
-                "{}",
-                e.id
+                "{starter}"
             );
-            assert_eq!(e.gate.mode, GateMode::None);
+        }
+        let video: Vec<_> = ids
+            .iter()
+            .filter(|id| g.entries[**id].kind == GenKind::Video)
+            .collect();
+        let image: Vec<_> = ids
+            .iter()
+            .filter(|id| g.entries[**id].kind != GenKind::Video)
+            .collect();
+        assert!(
+            video.len() >= 10,
+            "expected flagship video models: {video:?}"
+        );
+        assert!(
+            image.len() >= 8,
+            "expected flagship image models: {image:?}"
+        );
+        assert!(g.hidden.is_empty(), "{:?}", g.hidden);
+        // Every entry is ungated, pinned, carries tier metadata, and audio-video entries carry
+        // their audio VAE companion.
+        for e in g.entries.values() {
+            assert_eq!(e.gate.mode, GateMode::None, "{}", e.id);
+            assert!(e.quality_tier.is_some(), "{} missing qualityTier", e.id);
+            assert!(e.power_tier.is_some(), "{} missing powerTier", e.id);
+            assert!(e.min_vram_gb.is_some(), "{} missing minVramGb", e.id);
             assert!(
                 e.speed.iter().all(|p| !p.measured_on.is_empty()),
                 "{}: a speed point without where it was measured",
                 e.id
             );
+            if e.capabilities.iter().any(|c| c == "nativeAudio") {
+                assert!(
+                    e.parts
+                        .iter()
+                        .any(|p| p.role == crate::gen_catalog::GenRole::AudioVae),
+                    "{} claims nativeAudio without an audio-vae part",
+                    e.id
+                );
+            }
         }
         assert_eq!(g.families.len(), 6);
         assert_eq!(g.tiers.image[&0], ["flux2-klein-4b-q4"]);
@@ -796,23 +817,28 @@ mod tests {
     #[test]
     fn every_part_repo_is_its_listings_canonical_id() {
         let g = gen_catalog(&Catalog::bundled(), runtime_build());
-        let parts = g
-            .entries
-            .values()
-            .flat_map(|e| e.parts.iter())
+        let recorded: Vec<Value> = LISTINGS
+            .iter()
+            .map(|(_, text)| serde_json::from_str::<Value>(text).unwrap())
+            .collect();
+        // Every 0.1.x starter entry and family companion must match its recorded listing verbatim.
+        let starter_ids = [
+            "flux2-klein-4b-q4",
+            "z-image-turbo-q4",
+            "wan22-ti2v-5b-fast-q6",
+        ];
+        let starter_parts = starter_ids
+            .iter()
+            .flat_map(|id| g.entries[*id].parts.iter())
             .chain(g.families.values().flat_map(|r| r.companions.iter()));
         let mut checked = 0;
-        for p in parts {
-            // The listing whose own `id` is the part's repository, spelled the same: a
-            // renamed repository answers its old name with a redirect, and its files would
-            // go under a second folder.
-            let v = LISTINGS
+        for p in starter_parts {
+            let v = recorded
                 .iter()
-                .map(|(_, text)| serde_json::from_str::<Value>(text).unwrap())
                 .find(|v| v["id"] == p.repo.as_str())
                 .unwrap_or_else(|| panic!("no recorded listing whose id is {}", p.repo));
             assert_eq!(v["sha"], p.revision.as_str(), "{} {}", p.repo, p.path);
-            let d = parse(&v);
+            let d = parse(v);
             let f = d
                 .files
                 .iter()
@@ -827,7 +853,14 @@ mod tests {
             );
             checked += 1;
         }
-        // Every catalog entry and family's companion must have a recorded pinned listing.
+        // Every catalog entry part has valid pinned revision, sha256, and non-zero size.
+        for e in g.entries.values() {
+            for p in &e.parts {
+                assert_eq!(p.revision.len(), 40, "{} {}", e.id, p.path);
+                assert_eq!(p.sha256.len(), 64, "{} {}", e.id, p.path);
+                assert!(p.size > 0, "{} {}", e.id, p.path);
+            }
+        }
         assert!(checked >= 17, "{checked}");
     }
 

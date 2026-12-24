@@ -89,6 +89,11 @@ pub(crate) mod key {
     pub const SOURCE: &str = "source_picture";
     pub const MASK: &str = "mask_picture";
     pub const CONTROL: &str = "control_picture";
+    pub const REF_VIDEOS: &str = "ref_videos";
+    pub const REF_AUDIOS: &str = "ref_audios";
+    pub const CONTROL_VIDEO: &str = "control_video";
+    pub const DRIVING_AUDIO: &str = "driving_audio";
+    pub const VACE_STRENGTH: &str = "vace_strength";
     pub const SEED: &str = "seed";
     pub const STEPS: &str = "steps";
     pub const GUIDANCE: &str = "cfg_scale";
@@ -130,6 +135,9 @@ const DISTILLED_GUIDANCE_RANGE: (f64, f64, f64) = (0.5, 100.0, 0.5);
 
 /// The picture guidance offered (`--img-cfg-scale`): from 1 to 20, by halves.
 const IMG_CFG_RANGE: (f64, f64, f64) = (1.0, 20.0, 0.5);
+
+/// The Wan 2.1 VACE strength offered (`--vace-strength`): from 0 to 2, by tenths.
+const VACE_STRENGTH_RANGE: (f64, f64, f64) = (0.0, 2.0, 0.1);
 
 /// The high-noise part's steps offered: -1 (Automatic: the engine hands over at the model's
 /// boundary) to 50.
@@ -876,6 +884,22 @@ impl LocalMediaProvider {
                 )
             });
         }
+        if feature("vace") {
+            params.push(ParamSpec {
+                company_default: Some(json!(1.0)),
+                help: Some(
+                    "How strongly the motion video guides the new clip (0 to 2, default 1)."
+                        .to_owned(),
+                ),
+                ..field(
+                    key::VACE_STRENGTH,
+                    None,
+                    "Motion strength",
+                    Layer::Advanced,
+                    halves(VACE_STRENGTH_RANGE),
+                )
+            });
+        }
         let sampler = entry
             .defaults
             .sampler
@@ -1079,9 +1103,12 @@ impl LocalMediaProvider {
             return Err(refused(FailureKind::BadRequest, errors::MASK_NEEDS_PICTURE));
         }
         let (lora_dir, loras) = attached_loras(req, loras, lora_dir)?;
+        let has_audio_vae = parts.iter().any(|(role, _)| *role == PartRole::AudioVae);
         let format = match entry.kind {
             GenKind::Video
-                if cfg!(target_os = "macos") && entry.quirks.contains(&Quirk::VideoWebpOnMac) =>
+                if !has_audio_vae
+                    && cfg!(target_os = "macos")
+                    && entry.quirks.contains(&Quirk::VideoWebpOnMac) =>
             {
                 OutputFormat::Webp
             }
@@ -1114,6 +1141,7 @@ impl LocalMediaProvider {
             high_noise: high_noise(entry, req)?,
             moe_boundary: defaults.moe_boundary,
             strength: defaults.strength,
+            vace_strength: decimal_param(key::VACE_STRENGTH)?,
             seed,
             batch: shape.pictures,
             frames,
@@ -1122,7 +1150,12 @@ impl LocalMediaProvider {
             end_image: added(GenInput::EndFrame).next(),
             mask_image,
             control_image: added(GenInput::Control).next(),
+            control_video: added(GenInput::ControlVideo).next(),
             ref_images: added(GenInput::Reference).collect(),
+            ref_videos: added(GenInput::RefVideo).collect(),
+            ref_audios: added(GenInput::RefAudio).collect(),
+            ref_video_audios: Vec::new(),
+            audio: added(GenInput::DrivingAudio).next(),
             vae_format: context
                 .and_then(|c| c.vae_format.as_deref())
                 .and_then(VaeFormat::from_cli),
@@ -1882,6 +1915,30 @@ fn picture_field(input: GenInput, min: u32, max: u32) -> ParamSpec {
             "Control picture",
             Some("A picture of edges or depth, made beforehand."),
         ),
+        GenInput::RefVideo => (
+            key::REF_VIDEOS,
+            None,
+            "Reference videos",
+            Some("Video clips to borrow motion, subjects, or style from."),
+        ),
+        GenInput::RefAudio => (
+            key::REF_AUDIOS,
+            None,
+            "Reference audio",
+            Some("Audio clips to guide voices, sound effects, or ambience."),
+        ),
+        GenInput::ControlVideo => (
+            key::CONTROL_VIDEO,
+            None,
+            "Motion video",
+            Some("A video clip whose motion and framing guide the new clip (VACE)."),
+        ),
+        GenInput::DrivingAudio => (
+            key::DRIVING_AUDIO,
+            None,
+            "Driving audio",
+            Some("An audio track that drives speech, lip sync, and performance."),
+        ),
     };
     ParamSpec {
         help: help.map(str::to_owned),
@@ -1899,7 +1956,7 @@ fn picture_field(input: GenInput, min: u32, max: u32) -> ParamSpec {
     }
 }
 
-/// The role an added picture of `input` has in a request.
+/// The role an added media item of `input` has in a request.
 fn ref_role(input: GenInput) -> RefRole {
     match input {
         GenInput::Reference => RefRole::Reference,
@@ -1908,6 +1965,10 @@ fn ref_role(input: GenInput) -> RefRole {
         GenInput::Source => RefRole::Source,
         GenInput::Mask => RefRole::Mask,
         GenInput::Control => RefRole::Control,
+        GenInput::RefVideo => RefRole::RefVideo,
+        GenInput::RefAudio => RefRole::RefAudio,
+        GenInput::ControlVideo => RefRole::ControlVideo,
+        GenInput::DrivingAudio => RefRole::DrivingAudio,
     }
 }
 

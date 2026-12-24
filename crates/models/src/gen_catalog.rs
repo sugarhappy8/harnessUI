@@ -24,8 +24,8 @@ use crate::catalog::{Catalog, is_hex};
 use crate::hf::{Gated, validate_repo_id, validate_repo_path};
 use crate::sd::companions::CompanionTable;
 use crate::sd::detect::SdVersion;
-use crate::sd::matching::{RecipeInput, RecipeKind, inputs_of, kind_of};
-use crate::sd::recipes::{FrameRounding, Recipe, SlotId, VideoRule};
+use crate::sd::matching::{RecipeInput, RecipeKind, inputs_of, kind_of, out_of_scope, recipes_for};
+use crate::sd::recipes::{FrameRounding, Recipe, SlotId, VideoRule, recipe};
 
 /// What a model makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -214,6 +214,40 @@ pub enum GenInput {
     Mask,
     /// A control picture (`--control-image`), such as edges or depth.
     Control,
+    /// A reference video clip (`--ref-video`, MiniMax H3 / HyperFlow H3 Ref2VA).
+    RefVideo,
+    /// A reference audio clip (`--ref-audio`, MiniMax H3 / HyperFlow H3 Ref2VA).
+    RefAudio,
+    /// A motion/control video (`--control-video`, Wan 2.1 VACE).
+    ControlVideo,
+    /// A driving audio track (`--audio`, Wan 2.2 S2V).
+    DrivingAudio,
+}
+
+/// Output quality tier for organizing recommended Studio models (0.8.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenQualityTier {
+    /// Fast, lightweight models suited for quick drafts and everyday cards.
+    Fast,
+    /// High-quality everyday production models.
+    High,
+    /// Flagship cinema / photoreal / omni-modal models.
+    Flagship,
+}
+
+/// Hardware power tier needed to run a recommended Studio model (0.8.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenPowerTier {
+    /// Runs comfortably on 6-8 GB graphics memory / entry Apple silicon.
+    Light,
+    /// Runs well on 12-16 GB graphics memory / mainstream Apple silicon.
+    Everyday,
+    /// Needs 16-24 GB graphics memory / high-memory cards.
+    Heavy,
+    /// Needs 24-32+ GB graphics memory / workstation GPUs or high-RAM Macs.
+    Workstation,
 }
 
 /// A compiled-in adjustment for one platform; never free text.
@@ -585,6 +619,22 @@ pub struct GenEntry {
     pub runs_on_apple: bool,
     /// The date it last passed the catalog test.
     pub tested: Option<String>,
+    /// 0.8.0: output quality tier for organizing Recommended models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality_tier: Option<GenQualityTier>,
+    /// 0.8.0: hardware power tier needed to run the model comfortably.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_tier: Option<GenPowerTier>,
+    /// 0.8.0: suggested minimum graphics / unified memory in GB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_vram_gb: Option<u32>,
+    /// 0.8.0: structured capability tags (`nativeAudio`, `omniRef`, `motionRemix`, `audioDriven`,
+    /// `startEndFrames`, `imageEdit`, `typography`, `fast`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    /// 0.8.0: short plain-language comparison note (e.g. open alternative hint).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similar_to: Option<String>,
 }
 
 impl GenEntry {
@@ -706,7 +756,9 @@ const NO_FAMILY_RECORD: &str = "its family record is missing";
 const VIDEO_AMONG_PICTURES: &str = "a video model listed among the picture models";
 const PICTURE_AMONG_VIDEOS: &str = "a picture model listed among the video models";
 
-/// An entry as the catalog writes it: the figures its family gives may be left out.
+/// An entry as the catalog writes it: either backed by a 0.1.x `family` (taking omitted
+/// figures from its family record) or by an in-scope engine `recipe` (0.8.0: taking omitted
+/// limits, fallback, input counts, and version from `catalog/sd-recipes.json`).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GenEntryRaw {
@@ -716,13 +768,19 @@ struct GenEntryRaw {
     #[serde(default)]
     publisher: String,
     kind: GenKind,
-    family: GenFamily,
+    #[serde(default)]
+    family: Option<GenFamily>,
+    #[serde(default)]
+    recipe: Option<String>,
+    #[serde(default)]
+    version: Option<SdVersion>,
     #[serde(default)]
     inputs: Vec<GenInput>,
     parts: Vec<GenPart>,
     licenses: BTreeMap<String, GenLicence>,
     gate: GenGate,
-    defaults: GenDefaults,
+    #[serde(default)]
+    defaults: Option<GenDefaults>,
     #[serde(default)]
     limits: Option<GenLimits>,
     #[serde(default)]
@@ -739,6 +797,16 @@ struct GenEntryRaw {
     runs_on_apple: Option<bool>,
     #[serde(default)]
     tested: Option<String>,
+    #[serde(default)]
+    quality_tier: Option<GenQualityTier>,
+    #[serde(default)]
+    power_tier: Option<GenPowerTier>,
+    #[serde(default)]
+    min_vram_gb: Option<u32>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    #[serde(default)]
+    similar_to: Option<String>,
 }
 
 /// A family record as the catalog writes it; its family is its key.
@@ -856,18 +924,94 @@ fn read_entry(
 ) -> Result<GenEntry, String> {
     let raw: GenEntryRaw =
         serde_json::from_value(raw.clone()).map_err(|e| unreadable(&e, "entry"))?;
-    let record = records.get(&raw.family);
-    let limits = own_or_family(raw.limits, record, |r| r.limits.clone())?;
-    let fallback = own_or_family(raw.fallback, record, |r| r.fallback.clone())?;
-    let min_build = own_or_family(raw.min_build, record, |r| r.min_build)?;
-    let speed = raw
-        .speed
-        .or_else(|| record.map(|r| r.speed.clone()))
-        .unwrap_or_default();
-    let runs_on_apple = raw
-        .runs_on_apple
-        .or_else(|| record.map(|r| r.runs_on_apple))
-        .unwrap_or(true);
+    let (
+        family,
+        recipe_id,
+        version,
+        limits,
+        fallback,
+        min_build,
+        speed,
+        runs_on_apple,
+        defaults,
+        inputs,
+        input_counts,
+    ) = if let Some(family) = raw.family {
+        let record = records.get(&family);
+        let limits = own_or_family(raw.limits, record, |r| r.limits.clone())?;
+        let fallback = own_or_family(raw.fallback, record, |r| r.fallback.clone())?;
+        let min_build = own_or_family(raw.min_build, record, |r| r.min_build)?;
+        let speed = raw
+            .speed
+            .or_else(|| record.map(|r| r.speed.clone()))
+            .unwrap_or_default();
+        let runs_on_apple = raw
+            .runs_on_apple
+            .or_else(|| record.map(|r| r.runs_on_apple))
+            .unwrap_or(true);
+        let defaults = raw
+            .defaults
+            .ok_or_else(|| "not a valid entry: missing field `defaults`".to_string())?;
+        (
+            Some(family),
+            family.recipe_id().to_owned(),
+            Some(family.version()),
+            limits,
+            fallback,
+            min_build,
+            speed,
+            runs_on_apple,
+            defaults,
+            raw.inputs,
+            Vec::new(),
+        )
+    } else {
+        let recipe_id = raw
+            .recipe
+            .as_deref()
+            .ok_or_else(|| "not a valid entry: missing `family` or `recipe`".to_string())?;
+        if out_of_scope(recipe_id).is_some() {
+            return Err(UNKNOWN.into());
+        }
+        let r = recipe(recipe_id).ok_or_else(|| UNKNOWN.to_string())?;
+        let version = raw.version.or_else(|| {
+            SdVersion::ALL
+                .into_iter()
+                .find(|v| recipes_for(*v).contains(&r.id.as_str()))
+        });
+        let video = r.video();
+        let limits = raw.limits.unwrap_or(GenLimits {
+            multiple_of: r.size_multiple(),
+            max_side: GENERIC_MAX_SIDE,
+            frame_rule: None,
+            max_frames: video.map(|v| v.max_frames),
+            video,
+        });
+        let fallback = raw.fallback.unwrap_or_else(|| fallback_for(r));
+        let min_build = raw.min_build.unwrap_or(GENERIC_MIN_BUILD);
+        let speed = raw.speed.unwrap_or_default();
+        let runs_on_apple = raw.runs_on_apple.unwrap_or(true);
+        let defaults = raw.defaults.unwrap_or_else(|| recipe_defaults(r, version));
+        let input_counts = inputs_of(&r.id);
+        let inputs = if raw.inputs.is_empty() {
+            input_counts.iter().map(|i| i.role).collect()
+        } else {
+            raw.inputs
+        };
+        (
+            None,
+            r.id.clone(),
+            version,
+            limits,
+            fallback,
+            min_build,
+            speed,
+            runs_on_apple,
+            defaults,
+            inputs,
+            input_counts,
+        )
+    };
     if min_build > engine_build {
         return Err(NEWER_ENGINE.into());
     }
@@ -885,16 +1029,16 @@ fn read_entry(
         summary: raw.summary,
         publisher: raw.publisher,
         kind: raw.kind,
-        family: Some(raw.family),
-        recipe: raw.family.recipe_id().to_owned(),
-        version: Some(raw.family.version()),
+        family,
+        recipe: recipe_id,
+        version,
         untested: false,
-        inputs: raw.inputs,
-        input_counts: Vec::new(),
+        inputs,
+        input_counts,
         parts: raw.parts,
         licenses,
         gate: raw.gate,
-        defaults: raw.defaults,
+        defaults,
         limits,
         fallback,
         memory: raw.memory,
@@ -903,6 +1047,11 @@ fn read_entry(
         min_build,
         runs_on_apple,
         tested: raw.tested,
+        quality_tier: raw.quality_tier,
+        power_tier: raw.power_tier,
+        min_vram_gb: raw.min_vram_gb,
+        capabilities: raw.capabilities,
+        similar_to: raw.similar_to,
     })
 }
 
@@ -1150,6 +1299,11 @@ pub fn generic_entry(spec: GenericSpec<'_>) -> GenEntry {
         min_build: GENERIC_MIN_BUILD,
         runs_on_apple: true,
         tested: None,
+        quality_tier: None,
+        power_tier: None,
+        min_vram_gb: None,
+        capabilities: Vec::new(),
+        similar_to: None,
     }
 }
 
@@ -1956,13 +2110,17 @@ mod tests {
         assert_eq!(klein.family, Some(GenFamily::Flux2Klein4b));
         assert!(!klein.untested && klein.input_counts.is_empty());
         for e in c.entries.values() {
-            let family = e.family.unwrap();
-            assert_eq!(
-                (e.recipe.as_str(), e.version),
-                (family.recipe_id(), Some(family.version())),
-                "{}",
-                e.id
-            );
+            if let Some(family) = e.family {
+                assert_eq!(
+                    (e.recipe.as_str(), e.version),
+                    (family.recipe_id(), Some(family.version())),
+                    "{}",
+                    e.id
+                );
+            } else {
+                assert!(recipe(&e.recipe).is_some(), "{}", e.id);
+                assert!(e.version.is_some(), "{}", e.id);
+            }
         }
     }
 

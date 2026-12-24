@@ -1714,12 +1714,12 @@ mod tests {
     #[test]
     fn every_lora_family_is_reachable_or_listed_as_not() {
         use SdVersion::*;
-        // R7's matching table refuses svd, wan2.2-s2v, pid and sensenova-u1.5, and every other
+        // R7's matching table refuses svd, pid and sensenova-u1.5, and every other
         // version has an in-scope recipe; every recipe takes LoRAs (`recipes.rs`, "lora" is a
         // default feature).
         let in_scope: BTreeSet<SdVersion> = SdVersion::ALL
             .into_iter()
-            .filter(|v| ![Svd, Wan22S2v, Pid, SensenovaU15].contains(v))
+            .filter(|v| ![Svd, Pid, SensenovaU15].contains(v))
             .map(SdVersion::lora_family)
             .collect();
         assert_eq!(in_scope.len(), 37);

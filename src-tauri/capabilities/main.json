@@ -447,6 +447,20 @@
     "allow-dictate-transcribe-file",
     "allow-dictate-save-transcript",
     "allow-dictate-hold-quit",
-    "allow-dictate-quit-now"
+    "allow-dictate-quit-now",
+    "allow-studio-add-media-ref",
+    "allow-studio-media-ref-from-output",
+    "allow-studio-remix-list-projects",
+    "allow-studio-remix-create-project",
+    "allow-studio-remix-update-project",
+    "allow-studio-remix-delete-project",
+    "allow-studio-remix-add-ingredient",
+    "allow-studio-remix-update-ingredient",
+    "allow-studio-remix-delete-ingredient",
+    "allow-studio-remix-add-clip",
+    "allow-studio-remix-update-clip",
+    "allow-studio-remix-reorder-clips",
+    "allow-studio-remix-remove-clip",
+    "allow-studio-remix-export-scene"
   ]
 }

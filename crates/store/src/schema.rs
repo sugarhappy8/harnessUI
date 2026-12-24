@@ -978,6 +978,47 @@ CREATE TABLE voice_book_parts (
 CREATE INDEX voice_book_parts_chapter ON voice_book_parts(chapter_id, idx);
 "#;
 
+/// 0.8.0: Studio Remix projects, ingredients bin, and SceneBuilder clip timeline.
+const STUDIO_REMIX: &str = r#"
+CREATE TABLE remix_projects (
+    id           TEXT    NOT NULL PRIMARY KEY,
+    name         TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+    visual_bible TEXT    NOT NULL DEFAULT '',
+    aspect_ratio TEXT    NOT NULL DEFAULT '16:9' CHECK (aspect_ratio IN ('16:9', '9:16', '1:1', '4:3', '21:9')),
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE INDEX remix_projects_updated ON remix_projects(updated_at DESC, id DESC);
+
+CREATE TABLE remix_ingredients (
+    id          TEXT    NOT NULL PRIMARY KEY,
+    project_id  TEXT    NOT NULL REFERENCES remix_projects(id) ON DELETE CASCADE,
+    kind        TEXT    NOT NULL CHECK (kind IN ('image', 'video', 'audio')),
+    role        TEXT    NOT NULL CHECK (role IN ('character', 'location', 'prop', 'style', 'motion', 'audio')),
+    name        TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+    ref_sha256  TEXT    NOT NULL,
+    mime        TEXT    NOT NULL,
+    output_id   TEXT,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX remix_ingredients_project ON remix_ingredients(project_id, created_at ASC, id ASC);
+
+CREATE TABLE remix_clips (
+    id            TEXT    NOT NULL PRIMARY KEY,
+    project_id    TEXT    NOT NULL REFERENCES remix_projects(id) ON DELETE CASCADE,
+    position      INTEGER NOT NULL CHECK (position >= 0),
+    run_id        TEXT,
+    output_id     TEXT    NOT NULL,
+    label         TEXT    NOT NULL DEFAULT '',
+    trim_start_ms INTEGER NOT NULL DEFAULT 0 CHECK (trim_start_ms >= 0),
+    trim_end_ms   INTEGER CHECK (trim_end_ms IS NULL OR trim_end_ms >= 0),
+    muted         INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0, 1)),
+    notes         TEXT    NOT NULL DEFAULT '',
+    created_at    INTEGER NOT NULL
+);
+CREATE INDEX remix_clips_project ON remix_clips(project_id, position ASC, id ASC);
+"#;
+
 /// One schema step: the SQL that takes `user_version` from its index to index + 1.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -1015,6 +1056,7 @@ pub const MIGRATIONS: Migrations = Migrations(&[
     Migration { sql: SCHEDULES },
     Migration { sql: GEN_UPSCALERS },
     Migration { sql: VOICE_BOOKS },
+    Migration { sql: STUDIO_REMIX },
 ]);
 
 /// Why bringing the schema up to date failed.

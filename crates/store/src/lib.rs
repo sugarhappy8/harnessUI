@@ -32,6 +32,7 @@ mod models;
 mod outputs;
 mod pinned;
 mod projects;
+mod remix;
 pub mod restore;
 pub mod restore_check;
 mod schedules;
@@ -92,6 +93,12 @@ pub use outputs::{
 };
 pub use pinned::{MAX_PIN_CHARS, MAX_PINS_PER_CHAT, Pin, PinScope, clean_pin_text};
 pub use projects::{MAX_PROJECT_NAME_CHARS, MAX_PROJECTS, Project, ProjectPatch};
+pub use remix::{
+    MAX_REMIX_INGREDIENT_NAME, MAX_REMIX_PROJECT_NAME, NewRemixClip, NewRemixIngredient,
+    NewRemixProject, REMIX_ASPECT_RATIOS, RemixClip, RemixClipPatch, RemixIngredient,
+    RemixIngredientKind, RemixIngredientPatch, RemixIngredientRole, RemixProject, RemixProjectFull,
+    RemixProjectPatch,
+};
 pub use schedules::{
     MAX_RUNS_PER_SCHEDULE, MAX_SCHEDULE_NAME_CHARS, MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES,
     NewSchedule, RecordRunOutcome, Schedule, SchedulePatch, ScheduleRule, ScheduleRuleKind,

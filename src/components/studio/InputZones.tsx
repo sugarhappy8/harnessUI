@@ -1,35 +1,64 @@
 import { useId, useRef, useState } from "react";
-import { Expand, ImagePlus, Paintbrush, X } from "lucide-react";
+import { AudioLines, Expand, Film, ImagePlus, Paintbrush, X } from "lucide-react";
 import { INPUT_ROLE, MASK_PAINTER, STUDIO_COMPOSER, STUDIO_REFS } from "../../lib/words";
 import { useStudio, type StudioTab } from "../../store/studio";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { ExtendPictureDialog, MaskPainter } from "./MaskPainter";
-import { dropTarget, fromDrop, fromFiles, PICTURE_TYPES, RefThumb, RefusalWords, useAdding, useNativeDropOn } from "./RefTray";
+import {
+  AUDIO_TYPES,
+  dropTarget,
+  fromDrop,
+  fromFiles,
+  fromMediaFiles,
+  PICTURE_TYPES,
+  RefThumb,
+  RefusalWords,
+  useAdding,
+  useNativeDropOn,
+  VIDEO_TYPES,
+} from "./RefTray";
 import { CARD_BUTTON, PICTURE_TILE } from "./styles";
 import type { MediaModel, ParamSpec, RefRole } from "./types";
 
-// The composer's input pictures (0.2.0 Task U3; design 11a): one zone per picture field of the
-// model whose role is not a reference picture (the picture to change and its mask for
-// inpainting, a control picture for Canny, Depth and Flex.2, a video's start and end frames).
-// Each is a labelled drop target and button ("Add the picture to change") that takes one
-// picture, dropped or chosen, a new one taking the place of the one there; once set it shows
-// the picture with Remove. Its hint is a tooltip, and "required" marks a field whose least is
-// one. Reference pictures are the strip's (RefTray.tsx), which shares the adding here.
-// [0.7.0 C8] Models with a mask field also get *Paint the mask* in the mask zone and *Extend the
-// picture* in the source zone.
+// The composer's input media zones (0.2.0 Task U3; 0.8.0 multimodal video/audio refs): one zone
+// per non-reference media field of the model (inpainting source/mask, control image, video
+// start/end frames, VACE motion control video, S2V driving audio, omni reference videos/audios).
+// Single-slot roles replace on drop/pick; multi-slot roles (refVideo, refAudio) allow up to `max`
+// chips with individual remove buttons. Reference pictures stay in the strip (RefTray.tsx).
 
 /** The roles that have a zone of their own. */
-const ZONE_ROLES: ReadonlySet<RefRole> = new Set<RefRole>(["source", "mask", "control", "startFrame", "endFrame"]);
+const ZONE_ROLES: ReadonlySet<RefRole> = new Set<RefRole>([
+  "source",
+  "mask",
+  "control",
+  "startFrame",
+  "endFrame",
+  "controlVideo",
+  "drivingAudio",
+  "refVideo",
+  "refAudio",
+]);
 
-/** What a zone's tooltip says: Studio's own hint for a mask or a control picture, else the
- *  field's help, if any. */
+function mediaKindOf(role: RefRole): "image" | "video" | "audio" {
+  if (role === "controlVideo" || role === "refVideo") return "video";
+  if (role === "drivingAudio" || role === "refAudio") return "audio";
+  return "image";
+}
+
+function acceptFor(media: "image" | "video" | "audio"): string {
+  if (media === "video") return VIDEO_TYPES;
+  if (media === "audio") return AUDIO_TYPES;
+  return PICTURE_TYPES;
+}
+
+/** What a zone's tooltip says: Studio's own hint for specialized roles, else the field's help. */
 function hintOf(spec: ParamSpec, role: RefRole): string | null {
-  if (role === "mask" || role === "control") return INPUT_ROLE.hint[role];
+  if (role in INPUT_ROLE.hint) return INPUT_ROLE.hint[role as keyof typeof INPUT_ROLE.hint];
   return spec.help;
 }
 
-/** One zone per input picture field of `model`, in its order; nothing when it has none. */
+/** One zone per input media field of `model`, in its order; nothing when it has none. */
 export function InputZones(props: { tab: StudioTab; model: MediaModel }) {
   const zones = props.model.params.filter((p) => p.kind.type === "images" && ZONE_ROLES.has(p.kind.role));
   if (zones.length === 0) return null;
@@ -40,21 +69,96 @@ export function InputZones(props: { tab: StudioTab; model: MediaModel }) {
   return (
     // `contents`: each zone is an item of the composer's row, beside the strip.
     <div data-input-zones className="contents">
-      {zones.map((spec) => (
-        <InputZone
-          key={spec.key}
-          tab={props.tab}
-          spec={spec}
-          hasMaskField={hasMaskField}
-          sizeMultiple={sizeMultiple}
-          maxSide={maxSide}
-        />
-      ))}
+      {zones.map((spec) =>
+        spec.kind.type === "images" && spec.kind.max > 1 ? (
+          <MultiMediaZone key={spec.key} tab={props.tab} spec={spec} />
+        ) : (
+          <InputZone
+            key={spec.key}
+            tab={props.tab}
+            spec={spec}
+            hasMaskField={hasMaskField}
+            sizeMultiple={sizeMultiple}
+            maxSide={maxSide}
+          />
+        ),
+      )}
     </div>
   );
 }
 
-/** The zone of picture field `spec` (one picture of its role) in `tab`'s draft. */
+/** Multi-clip zone for omni-reference videos (`refVideo`) or audios (`refAudio`). */
+function MultiMediaZone(props: { tab: StudioTab; spec: ParamSpec }) {
+  const { tab, spec } = props;
+  const role: RefRole = spec.kind.type === "images" ? spec.kind.role : "refVideo";
+  const max = spec.kind.type === "images" ? spec.kind.max : 3;
+  const media = mediaKindOf(role);
+  const refs = useStudio((s) => s.drafts[tab].refs);
+  const removeRef = useStudio((s) => s.removeRef);
+  const { add, error } = useAdding(tab);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const items = refs.flatMap((item, index) => ((item.role ?? "reference") === role ? [{ item, index }] : []));
+  const hint = hintOf(spec, role);
+  const Icon = media === "video" ? Film : media === "audio" ? AudioLines : ImagePlus;
+  const take = (files: File[]) => {
+    const sources = media === "image" ? fromFiles(files) : fromMediaFiles(files, media);
+    add(sources, role, false);
+  };
+  const addButton = (
+    <button
+      type="button"
+      data-input-zone
+      aria-label={STUDIO_COMPOSER.addInput(spec.label)}
+      onClick={() => fileInput.current?.click()}
+      className={`${PICTURE_TILE} border-dashed border-border-strong px-3 text-fg-muted hover:border-accent hover:text-fg ${FOCUS_RING}`}
+      {...dropTarget(take)}
+    >
+      <Icon size={16} aria-hidden className="shrink-0" />
+      <span>{spec.label}</span>
+    </button>
+  );
+  return (
+    <div data-param={spec.key} className="contents">
+      {items.map(({ item, index }, n) => {
+        const name = media === "video" ? STUDIO_REFS.video(n + 1) : media === "audio" ? STUDIO_REFS.audio(n + 1) : STUDIO_REFS.picture(n + 1);
+        return (
+          <div key={`${item.sha256}-${index}`} className={`${PICTURE_TILE} border-border bg-surface p-1 pr-1.5`}>
+            <RefThumb sha256={item.sha256} mime={item.mime} alt={name} className="size-10 rounded-lg" />
+            <span className="text-xs text-fg-muted">{name}</span>
+            <button
+              type="button"
+              aria-label={STUDIO_COMPOSER.remove(name)}
+              onClick={() => removeRef(tab, index)}
+              className={`rounded-full p-1 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+            >
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+        );
+      })}
+      {items.length < max && (hint ? <Tip content={hint}>{addButton}</Tip> : addButton)}
+      <input
+        ref={fileInput}
+        type="file"
+        accept={acceptFor(media)}
+        multiple
+        hidden
+        aria-label={STUDIO_REFS.chooseFor(spec.label, media)}
+        onChange={(e) => {
+          if (e.target.files) take([...e.target.files]);
+          e.target.value = "";
+        }}
+      />
+      {error && (
+        <p role="alert" className="basis-full text-xs text-danger">
+          <RefusalWords error={error} />
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The zone of single-file input field `spec` (picture, motion video, or driving audio) in `tab`'s draft. */
 export function InputZone(props: {
   tab: StudioTab;
   spec: ParamSpec;
@@ -64,6 +168,7 @@ export function InputZone(props: {
 }) {
   const { tab, spec } = props;
   const role: RefRole = spec.kind.type === "images" ? spec.kind.role : "source";
+  const media = mediaKindOf(role);
   const required = spec.kind.type === "images" && spec.kind.min >= 1;
   const refs = useStudio((s) => s.drafts[tab].refs);
   const maskStrokes = useStudio((s) => s.drafts[tab].maskStrokes ?? null);
@@ -78,8 +183,13 @@ export function InputZone(props: {
   const sourceItem = refs.find((r) => (r.role ?? "reference") === "source") ?? null;
   const [painterOpen, setPainterOpen] = useState(false);
   const [extendOpen, setExtendOpen] = useState(false);
+  const PlaceholderIcon = media === "video" ? Film : media === "audio" ? AudioLines : ImagePlus;
 
-  const take = (files: File[]) => add(fromFiles(files.slice(0, 1)), role, true);
+  const take = (files: File[]) => {
+    const first = files.slice(0, 1);
+    const sources = media === "image" ? fromFiles(first) : fromMediaFiles(first, media);
+    add(sources, role, true);
+  };
   useNativeDropOn(zone, () => add(fromDrop(1), role, true));
   const hint = hintOf(spec, role);
 
@@ -90,7 +200,7 @@ export function InputZone(props: {
       ref={zone}
       type="button"
       data-input-zone
-      aria-label={item ? STUDIO_REFS.change(spec.label) : STUDIO_COMPOSER.addInput(spec.label)}
+      aria-label={item ? STUDIO_REFS.change(spec.label, media) : STUDIO_COMPOSER.addInput(spec.label)}
       onClick={() => fileInput.current?.click()}
       className={`absolute inset-0 rounded-xl ${FOCUS_RING}`}
       {...dropTarget(take)}
@@ -109,7 +219,7 @@ export function InputZone(props: {
           {item ? (
             <RefThumb sha256={item.sha256} mime={item.mime} alt={spec.label} className="size-10 rounded-lg" />
           ) : (
-            <ImagePlus size={16} aria-hidden className="shrink-0" />
+            <PlaceholderIcon size={16} aria-hidden className="shrink-0" />
           )}
           <span className="flex flex-col leading-tight whitespace-nowrap">
             {/* Names the group; the button says what pressing it does. */}
@@ -132,9 +242,9 @@ export function InputZone(props: {
           <input
             ref={fileInput}
             type="file"
-            accept={PICTURE_TYPES}
+            accept={acceptFor(media)}
             hidden
-            aria-label={STUDIO_REFS.chooseFor(spec.label)}
+            aria-label={STUDIO_REFS.chooseFor(spec.label, media)}
             onChange={(e) => {
               if (e.target.files) take([...e.target.files]);
               e.target.value = "";

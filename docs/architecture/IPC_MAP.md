@@ -1,7 +1,7 @@
 # Tauri IPC & Event Contract Map
 
 All frontend-to-backend calls pass through the single typed wrapper [src/lib/ipc.ts](../../src/lib/ipc.ts) and execute `#[tauri::command]` handlers registered in [src-tauri/src/lib.rs](../../src-tauri/src/lib.rs).
-The exact live catalog of all **419 commands** is auto-extracted into [codebase-index.json](codebase-index.json).
+The exact live catalog of all **433 commands** is auto-extracted into [codebase-index.json](codebase-index.json).
 
 ## 1. Command Groups by Domain
 
@@ -11,7 +11,7 @@ The exact live catalog of all **419 commands** is auto-extracted into [codebase-
 | **Local Models, Hub & Runtime** | `models_cmd.rs`, `hub.rs`, `hub/{image_file,speedup_file}.rs`, `packs_cmd.rs`, `engine_speed.rs`, `evals/commands.rs`, `usage_cmd.rs` | 64 | `runtime_status`, `load_local_model`, `unload_model`, `offload_measure`, `hub_search`, `hub_repo`, `hardware_info`, `start_download`, `list_packs`, `usage_now` |
 | **Providers & Local Share** | `providers.rs`, `share/mod.rs` | 10 | `list_providers`, `save_provider`, `test_provider`, `share_status`, `set_share_enabled` |
 | **Tools, Permissions, MCP & Skills** | `approvals.rs`, `permissions.rs`, `tool_select.rs`, `toolset.rs`, `tools_refused.rs`, `mcp_cmd.rs`, `mcp_oauth.rs`, `mcp_prompts.rs`, `skills_cmd.rs`, `git_cmd.rs`, `outside_agent.rs`, `kill.rs` | 68 | `get_approval_mode`, `approve_folder`, `list_audit`, `list_mcp_servers`, `mcp_sign_in`, `list_skills`, `git_info`, `get_terminal_confinement`, `kill_command` |
-| **Studio (Pictures & Video)** | `studio/{commands,engine_cmd,local_cmd,loras,setup_cmd,upscalers}.rs` | 56 | `studio_models`, `studio_runs`, `studio_start_run`, `studio_engine_status`, `studio_local_search`, `studio_loras`, `studio_upscalers`, `studio_setup_plan` |
+| **Studio (Pictures, Video & Remix)** | `studio/{commands,engine_cmd,local_cmd,loras,remix,setup_cmd,upscalers}.rs` | 70 | `studio_models`, `studio_runs`, `studio_start_run`, `studio_add_media_ref`, `studio_remix_list_projects`, `studio_remix_export_scene`, `studio_engine_status`, `studio_local_search`, `studio_loras`, `studio_upscalers`, `studio_setup_plan` |
 | **Voice & Dictation** | `voice/{commands,import,models,search,voices}.rs`, `dictate/commands.rs`, `hotkey.rs` | 62 | `voice_engine_status`, `voice_clip_start`, `voice_books`, `voice_folder_owner`, `voice_use_folder_here`, `dictate_status`, `dictate_transcribe_file`, `set_stop_hotkey` |
 | **My Computers (Connect)** | `connect/commands.rs` | 20 | `connect_status`, `set_connect_sharing`, `connect_pair_open`, `set_connect_relay`, `connect_list_engines`, `connect_clear_rpc_cache` |
 | **Projects & Library** | `projects.rs`, `library/{commands,folders,libraries,open}.rs` | 20 | `list_projects`, `create_project`, `library_status`, `library_add_folder`, `library_rescan` |

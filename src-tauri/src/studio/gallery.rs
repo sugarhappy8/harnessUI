@@ -41,6 +41,25 @@ const MEDIA_TYPES: [(&str, &str); 7] = [
 const PICTURE_TYPES: [(&str, &str); 4] =
     [(PNG, "png"), (JPEG, "jpg"), (WEBP, "webp"), (GIF, "gif")];
 
+/// Every media type kept in `refs/`: pictures, video clips (for Ref2VA / VACE), and audio
+/// clips (for Ref2VA / Wan 2.2 S2V).
+const MEDIA_REF_TYPES: [(&str, &str); 11] = [
+    (PNG, "png"),
+    (JPEG, "jpg"),
+    (WEBP, "webp"),
+    (GIF, "gif"),
+    (MP4, "mp4"),
+    (WEBM, "webm"),
+    (WAV, "wav"),
+    (MP3, "mp3"),
+    (OGG, "ogg"),
+    (FLAC, "flac"),
+    (M4A, "m4a"),
+];
+
+/// Largest video or audio reference clip kept in `refs/`: 100 MiB.
+pub const MAX_MEDIA_REF_BYTES: u64 = 100 * 1024 * 1024;
+
 const PNG: &str = "image/png";
 const JPEG: &str = "image/jpeg";
 const WEBP: &str = "image/webp";
@@ -48,6 +67,14 @@ const GIF: &str = "image/gif";
 const SVG: &str = "image/svg+xml";
 const MP4: &str = "video/mp4";
 const WEBM: &str = "video/webm";
+const WAV: &str = "audio/wav";
+const MP3: &str = "audio/mpeg";
+const OGG: &str = "audio/ogg";
+const FLAC: &str = "audio/flac";
+const M4A: &str = "audio/mp4";
+
+/// ISO BMFF audio-only brands (bytes 8..12 after `ftyp`) kept as M4A audio refs.
+const M4A_BRANDS: [&[u8]; 3] = [b"M4A ", b"M4B ", b"M4P "];
 
 /// The major brands (bytes 8..12, after `ftyp` at byte 4) of ISO media files that are not
 /// MP4 video: HEIF and AVIF still pictures and image sequences, and QuickTime movies. Every
@@ -153,7 +180,49 @@ pub fn sniff_media(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// What the start of a file says about it being an SVG.
+/// The type a reference file is, read from its first bytes: PNG, JPEG, WebP, GIF, MP4, WebM,
+/// WAV, MP3, OGG, FLAC or M4A (never SVG).
+pub fn sniff_media_ref(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(PNG)
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(JPEG)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(GIF)
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(WEBP)
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        Some(WAV)
+    } else if bytes.starts_with(b"fLaC") {
+        Some(FLAC)
+    } else if bytes.starts_with(b"OggS") {
+        Some(OGG)
+    } else if bytes.starts_with(b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+    {
+        Some(MP3)
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if M4A_BRANDS.contains(&brand) {
+            Some(M4A)
+        } else if NOT_MP4_BRANDS.contains(&brand) {
+            None
+        } else {
+            Some(MP4)
+        }
+    } else if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        Some(WEBM)
+    } else {
+        None
+    }
+}
+
+fn ref_extension_of(mime: &str) -> Option<&'static str> {
+    MEDIA_REF_TYPES
+        .iter()
+        .find(|(m, _)| *m == mime)
+        .map(|(_, ext)| *ext)
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SvgStart {
     /// Its first element is `<svg`.
@@ -545,27 +614,68 @@ impl Gallery {
         })
     }
 
-    /// The file of the added picture named `sha256`, and its type. A name that is not 64
+    /// Checks raw video or audio reference bytes against [`MAX_MEDIA_REF_BYTES`] and magic-byte
+    /// sniffing ([`sniff_media_ref`]) and stores them content-addressed under `refs/<sha256>.<ext>`.
+    /// When `expected_prefix` is `Some("video/")` or `Some("audio/")`, bytes of another media class
+    /// are refused.
+    pub fn add_media_ref_bytes(
+        &self,
+        bytes: &[u8],
+        expected_prefix: Option<&str>,
+    ) -> Result<RefStored, GalleryError> {
+        let size_bytes = bytes.len() as u64;
+        if size_bytes == 0 {
+            return Err(GalleryError::NotMedia);
+        }
+        if size_bytes > MAX_MEDIA_REF_BYTES {
+            return Err(GalleryError::TooLarge(MAX_MEDIA_REF_BYTES));
+        }
+        let mime = sniff_media_ref(bytes).ok_or(GalleryError::NotMedia)?;
+        if let Some(prefix) = expected_prefix
+            && !mime.starts_with(prefix)
+        {
+            return Err(GalleryError::Mismatch {
+                claimed: prefix.to_owned(),
+                found: mime.to_owned(),
+            });
+        }
+        let ext = ref_extension_of(mime).ok_or(GalleryError::NotMedia)?;
+        let sha256: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let path = self.refs_dir().join(format!("{sha256}.{ext}"));
+        if !path.exists() {
+            write_whole(&path, bytes)?;
+        }
+        Ok(RefStored {
+            sha256,
+            mime: mime.to_owned(),
+            size_bytes,
+        })
+    }
+
+    /// The file of the added ref named `sha256`, and its type. A name that is not 64
     /// lowercase hex characters is refused, so it can never reach outside `refs/`; a name
-    /// with no file of any picture type is `GalleryError::Io` (the only `Io` it gives).
+    /// with no file of any kept ref type is `GalleryError::Io` (the only `Io` it gives).
     pub fn ref_file(&self, sha256: &str) -> Result<(PathBuf, String), GalleryError> {
         if !is_sha256(sha256) {
             return Err(GalleryError::BadName);
         }
         let dir = self.refs_dir();
-        PICTURE_TYPES
+        MEDIA_REF_TYPES
             .iter()
             .map(|(mime, ext)| (dir.join(format!("{sha256}.{ext}")), *mime))
             .find(|(path, _)| path.is_file())
             .map(|(path, mime)| (path, mime.to_owned()))
             .ok_or_else(|| {
                 GalleryError::Io(format!(
-                    "the added picture {sha256} is not in the gallery folder"
+                    "the added media {sha256} is not in the gallery folder"
                 ))
             })
     }
 
-    /// Whether `refs/` holds an added picture (a `<sha256>.<picture type>` file).
+    /// Whether `refs/` holds an added reference file (a `<sha256>.<ext>` file).
     pub fn holds_refs(&self) -> bool {
         let Ok(entries) = std::fs::read_dir(self.refs_dir()) else {
             return false;
@@ -577,7 +687,7 @@ impl Gallery {
                     .to_str()
                     .and_then(|name| name.split_once('.'))
                     .is_some_and(|(sha256, ext)| {
-                        is_sha256(sha256) && PICTURE_TYPES.iter().any(|(_, known)| *known == ext)
+                        is_sha256(sha256) && MEDIA_REF_TYPES.iter().any(|(_, known)| *known == ext)
                     })
         })
     }

@@ -145,7 +145,7 @@ impl SdVersion {
         }
         match self {
             Flux | Flex2 | Chroma | ChromaRadiance | FluxFill | FluxControls => Flux,
-            Wan22I2v => Wan2,
+            Wan22I2v | Wan22S2v => Wan2,
             ZImageL2p => ZImage,
             QwenImageLayered | QwenImage21 => QwenImage,
             Ideogram46 => Ideogram4,

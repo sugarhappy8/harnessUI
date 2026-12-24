@@ -2,17 +2,26 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import {
   ArrowRight,
+  AudioLines,
   CircleCheck,
   CircleHelp,
   CircleSlash,
+  Clapperboard,
+  Cpu,
+  Crown,
   Download,
+  Film,
   Heart,
   History,
   Layers,
   LockKeyhole,
   Trash2,
   TriangleAlert,
+  Type,
+  Volume2,
+  Wand2,
   Wrench,
+  Zap,
 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import * as ipc from "../../lib/ipc";
@@ -26,6 +35,7 @@ import {
   LOCAL_MODELS,
   LOCAL_WARNING,
   MODEL_SHEET,
+  MODEL_TIERS,
   REGIONAL_USE,
   revenueLimit,
   SAME_NAME,
@@ -404,9 +414,21 @@ function UseItButton(props: { genModelId: string; nameId: string }) {
   );
 }
 
-/** A model of Studio's list: name, publisher, what it is good at, fit and time, licence, size,
- *  and Download, which opens its detail panel (or how far its download got, "Ready" or
- *  "Installed" with *Use it*, or what a gated model needs first).
+/** A capability tag's icon and label from `MODEL_TIERS.capability`. */
+const CAPABILITY_ICON: Record<string, { icon: typeof Layers; highlight?: boolean }> = {
+  nativeAudio: { icon: Volume2, highlight: true },
+  motionRemix: { icon: Film, highlight: true },
+  omniRef: { icon: Layers },
+  startEndFrames: { icon: Clapperboard },
+  audioDriven: { icon: AudioLines, highlight: true },
+  imageEdit: { icon: Wand2 },
+  typography: { icon: Type },
+  fast: { icon: Zap },
+};
+
+/** A model of Studio's list: name, publisher, tier & capability badges, what it is good at, fit
+ *  and time, licence, size, and Download, which opens its detail panel (or how far its download
+ *  got, "Ready" or "Installed" with *Use it*, or what a gated model needs first).
  *  `tokenSaved`: whether a Hugging Face token is saved (`null` while not known). */
 export function CatalogCard(props: { entry: LocalEntry; tokenSaved: boolean | null }) {
   const { entry } = props;
@@ -416,6 +438,11 @@ export function CatalogCard(props: { entry: LocalEntry; tokenSaved: boolean | nu
   const nameId = useId();
   // Gated: Hugging Face refuses the files without a token (ruling S7).
   const gated = entry.gate.mode !== "none" && props.tokenSaved === false && !entry.installed;
+  const powerInfo = entry.powerTier ? MODEL_TIERS.power[entry.powerTier] : null;
+  const qualityInfo = entry.qualityTier ? MODEL_TIERS.quality[entry.qualityTier] : null;
+  const capabilities = (entry.capabilities ?? []).filter(
+    (c) => c in MODEL_TIERS.capability && !(c === "fast" && entry.qualityTier === "fast"),
+  );
   return (
     <article aria-label={entry.name} data-catalog-card={entry.id} className={MODEL_CARD}>
       <div className="flex items-start gap-2">
@@ -425,8 +452,48 @@ export function CatalogCard(props: { entry: LocalEntry; tokenSaved: boolean | nu
           </h3>
           <p className="text-meta">{entry.publisher}</p>
         </div>
-        {entry.recommended && <Pill tone="accent">{GET_MODELS.topPick}</Pill>}
+        {entry.recommended ? (
+          <Pill tone="accent">{GET_MODELS.topPick}</Pill>
+        ) : qualityInfo && entry.qualityTier === "flagship" ? (
+          <Pill tone="accent">
+            <Crown size={11} aria-hidden />
+            {qualityInfo.badge}
+          </Pill>
+        ) : null}
       </div>
+      {(powerInfo !== null || (qualityInfo !== null && (entry.recommended || entry.qualityTier !== "flagship")) || capabilities.length > 0) && (
+        <div data-catalog-badges className="flex flex-wrap items-center gap-1.5">
+          {powerInfo && (
+            <Pill>
+              <Cpu size={11} aria-hidden />
+              {entry.minVramGb !== undefined ? `${powerInfo.badge} · ${MODEL_TIERS.vramTag(entry.minVramGb)}` : powerInfo.badge}
+            </Pill>
+          )}
+          {qualityInfo && (entry.recommended || entry.qualityTier !== "flagship") && (
+            <Pill tone={entry.qualityTier === "flagship" ? "accent" : "plain"}>
+              {entry.qualityTier === "flagship" && <Crown size={11} aria-hidden />}
+              {qualityInfo.badge}
+            </Pill>
+          )}
+          {capabilities.map((cap) => {
+            const label = MODEL_TIERS.capability[cap as keyof typeof MODEL_TIERS.capability]?.badge;
+            const meta = CAPABILITY_ICON[cap];
+            if (!label || !meta) return null;
+            const Icon = meta.icon;
+            return (
+              <Pill key={cap} tone={meta.highlight ? "accent" : "plain"}>
+                <Icon size={11} aria-hidden />
+                {label}
+              </Pill>
+            );
+          })}
+        </div>
+      )}
+      {entry.similarTo && (
+        <p data-similar-to className="text-xs font-medium text-fg">
+          {entry.similarTo}
+        </p>
+      )}
       <p className="line-clamp-2 text-sm text-fg-muted">{entry.summary}</p>
       <FitLine fit={entry.fit} kind={entry.kind} />
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">

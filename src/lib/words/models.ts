@@ -551,6 +551,70 @@ export const GET_MODELS = {
   deleteLoraBody: "Its file is removed from this computer. Pictures and videos you made with it stay in the gallery.",
 } as const;
 
+/** 0.8.0: Power & Quality categorization and capability filters for Recommended models in Get models. */
+export const MODEL_TIERS = {
+  groupByLabel: "Organize by",
+  groupBy: {
+    power: "Power needed",
+    quality: "Quality",
+    all: "All",
+  },
+  filterLabel: "Filter by capability",
+  allCapabilities: "All",
+  clearFilter: "Show all models",
+  noneMatchFilter: "No recommended models match this filter right now.",
+  vramTag: (gb: number) => `${gb} GB+`,
+  power: {
+    light: {
+      title: "Light · 6–8 GB",
+      badge: "Light",
+      subtitle: "Runs on everyday laptops, 8 GB GPUs & 16 GB Apple Silicon",
+    },
+    everyday: {
+      title: "Everyday · 12–16 GB",
+      badge: "Everyday",
+      subtitle: "Great balance for 12–16 GB GPUs & 24 GB Apple Silicon",
+    },
+    heavy: {
+      title: "High power · 16–24 GB",
+      badge: "High power",
+      subtitle: "Built for RTX 4090 / 5090 & 32–48 GB Apple Silicon",
+    },
+    workstation: {
+      title: "Workstation · 24–32+ GB",
+      badge: "Workstation",
+      subtitle: "Maximum fidelity on 32+ GB GPUs & 64 GB+ unified memory",
+    },
+  },
+  quality: {
+    flagship: {
+      title: "Flagship quality",
+      badge: "Flagship",
+      subtitle: "Best-in-class open models rivaling top cloud studios",
+    },
+    high: {
+      title: "High quality",
+      badge: "High quality",
+      subtitle: "Crisp detail, strong motion, and faster turnaround",
+    },
+    fast: {
+      title: "Fast & lightweight",
+      badge: "Fast",
+      subtitle: "Rapid iterations and low hardware requirements",
+    },
+  },
+  capability: {
+    nativeAudio: { filter: "With sound", badge: "Stereo audio" },
+    motionRemix: { filter: "Video remix", badge: "Video remix" },
+    omniRef: { filter: "Multi-ref", badge: "Omni-ref" },
+    startEndFrames: { filter: "Start & end frames", badge: "Start/end frames" },
+    audioDriven: { filter: "Sound to video", badge: "Sound to video" },
+    imageEdit: { filter: "Photo editing", badge: "Photo edit" },
+    typography: { filter: "Text & posters", badge: "Sharp text" },
+    fast: { filter: "Fast", badge: "Fast" },
+  },
+} as const;
+
 /** What Studio can do with a model it does not run, as a badge says it in short. */
 const CANT_RUN_SHORT: Record<CannotRunReason, string> = {
   lumina2: "Lumina 2",

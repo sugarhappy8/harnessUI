@@ -313,7 +313,8 @@ pub fn plan_setup(input: &SetupInput<'_>) -> SetupPlan {
         }
         let required = needed(s);
         let vision = matches!(s, SlotId::LlmVision | SlotId::ClipVision);
-        let found = if required || (vision && takes_picture) {
+        let audio_vae = s == SlotId::AudioVae;
+        let found = if required || audio_vae || (vision && takes_picture) {
             planner.fill(s)
         } else {
             planner.embedded(s).then_some((PartSource::Embedded, None))
@@ -1648,9 +1649,9 @@ mod tests {
                 assert_eq!(hub_path(&p, slot_id), path, "{recipe_id} {slot_id:?}");
             }
         }
-        // LTX-2.5's encoder carries its own projection, so it takes no connectors file. The
-        // sound decoder is optional ("for silent video", say the engine's recipes) and the
-        // table gives no optional slot but the vision encoders, so a video is silent.
+        // LTX-2.5's encoder carries its own projection, so it takes no connectors file. Since
+        // 0.8.0, Studio auto-fills optional AudioVae slots from companions so audio-video models
+        // produce synchronized stereo sound out of the box.
         let p = plan(
             lone(SdVersion::Ltxav, "ltx-Q8_0.gguf"),
             "ltx25-dev",
@@ -1658,7 +1659,11 @@ mod tests {
             &[],
         );
         assert!(slot(&p, SlotId::EmbeddingsConnectors).is_none());
-        assert!(slot(&p, SlotId::AudioVae).is_none());
+        assert_eq!(source(&p, SlotId::AudioVae), PartSource::Companion);
+        assert_eq!(
+            hub_path(&p, SlotId::AudioVae),
+            "vae/ltx-2.5-audio-vae-bf16.safetensors"
+        );
     }
 
     #[test]
