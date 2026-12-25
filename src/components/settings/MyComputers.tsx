@@ -891,13 +891,13 @@ export function MyComputers() {
         {status?.thisId && (
           <div className="space-y-1 border-t border-border/60 pt-3 text-xs" data-connect-this-id>
             <span className="block font-medium text-fg-muted">{CONNECT.thisComputerId}</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="hidden min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-xs break-all sm:block">
+            <div className="flex flex-wrap items-start gap-2">
+              <code className="hidden min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1.5 font-mono text-xs leading-relaxed break-all sm:block">
                 {status.thisId}
               </code>
               <code
                 data-connect-this-id-short
-                className="min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1 font-mono text-xs sm:hidden"
+                className="min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1.5 font-mono text-xs leading-relaxed sm:hidden"
               >
                 {formatShortDeviceId(status.thisId)}
               </code>

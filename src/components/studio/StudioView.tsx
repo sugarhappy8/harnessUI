@@ -209,7 +209,7 @@ export function StudioView() {
         if (value === "remix") showRemix(true);
         else setTab(value as StudioTab);
       }}
-      className="studio-page flex min-w-0 flex-1 flex-col"
+      className="studio-page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       data-studio-view
     >
       <TopBar onError={fail} />

@@ -971,7 +971,7 @@ export function Composer(props: {
         )}
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
-        <div className="composer flex flex-col gap-2 rounded-2xl p-2.5">
+        <div className="composer flex flex-col gap-2 rounded-2xl p-2.5 hover:border-border-strong">
           {talking && <TalkPanel chatFix={props.talkChatFix} />}
           {/* `contents`: the box's parts are the card's own rows, as if this were not here. */}
           <div data-composer-box hidden={talking} className={talking ? "hidden" : "contents"}>

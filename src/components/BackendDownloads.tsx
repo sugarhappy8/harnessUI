@@ -9,6 +9,7 @@ import { formatBytes } from "../lib/format";
 import { PACK_OLDER, PACKS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { SettingsCard } from "./settings/SettingsPage";
 
 /**
  * CUDA and ROCm as optional, verified downloads (decisions D1, D2, D4). Each file is
@@ -87,12 +88,10 @@ export function BackendDownloads(props: { onChanged: () => void }) {
 
   if (packs.length === 0) return null;
   return (
-    <section>
-      <h3 className="mb-1 text-sm font-medium">Backend downloads</h3>
-      <p className="mb-2 text-xs text-fg-muted">
-        Optional GPU backends, downloaded from llama.cpp's GitHub releases and checked against
-        checksums built into the app before they are used.
-      </p>
+    <SettingsCard
+      title="Backend downloads"
+      description="Optional GPU backends, downloaded from llama.cpp's GitHub releases and checked against checksums built into the app before they are used."
+    >
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <ul className="space-y-2">
         {packs.map((p) => {
@@ -201,6 +200,6 @@ export function BackendDownloads(props: { onChanged: () => void }) {
           </AlertDialog.Content>
         </AlertDialog.Portal>
       </AlertDialog.Root>
-    </section>
+    </SettingsCard>
   );
 }
