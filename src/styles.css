@@ -777,3 +777,12 @@ body.overlay-body {
   background-color: color-mix(in srgb, var(--accent) 20%, transparent);
   color: inherit;
 }
+
+/* Subtle pulsing pill below actively streaming assistant replies (respects prefers-reduced-motion). */
+.live-caret {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: glow-pulse 1s ease-in-out infinite;
+}

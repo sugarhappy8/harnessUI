@@ -10,6 +10,7 @@ import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { SettingsCard } from "./SettingsPage";
 
 const SKIPPED_PAGE_SIZE = 200;
 
@@ -447,117 +448,122 @@ export function LibrarySettings() {
 
       {status && (
         <>
-          <ModelSection
-            model={status.model}
-            reranker={status.reranker}
-            busy={busy}
-            onDownload={(w) => void handleModelDownload(w)}
-            onRemove={(w) => void handleModelRemove(w)}
-          />
+          <SettingsCard title="Library model">
+            <ModelSection
+              model={status.model}
+              reranker={status.reranker}
+              busy={busy}
+              onDownload={(w) => void handleModelDownload(w)}
+              onRemove={(w) => void handleModelRemove(w)}
+            />
+          </SettingsCard>
 
-          <LibraryFolderList
-            libraryId={status.libraryId}
-            folders={status.folders}
-            onChanged={loadStatus}
-            disabled={busy}
-          />
+          <SettingsCard
+            title="Watched folders"
+            action={
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRescan()}
+                className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1.5 text-xs`}
+              >
+                <RefreshCw size={12} aria-hidden />
+                {LIBRARY_WORDS.rescan}
+              </button>
+            }
+          >
+            <LibraryFolderList
+              libraryId={status.libraryId}
+              folders={status.folders}
+              onChanged={loadStatus}
+              disabled={busy}
+            />
 
-          {/* Reading / paused progress */}
-          {(status.state === "reading" || status.state === "waitingForReply" || status.state === "paused") && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg-subtle px-3 py-2 text-xs">
-              <span className="tabular-nums">
-                {status.state === "reading"
-                  ? LIBRARY_WORDS.reading(status.done, status.total)
-                  : status.state === "waitingForReply"
-                    ? LIBRARY_WORDS.waitingForReply
-                    : LIBRARY_WORDS.paused}
-              </span>
-              {status.state === "paused" ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handlePauseToggle(false)}
-                  className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1 text-xs`}
-                >
-                  <Play size={12} aria-hidden />
-                  {LIBRARY_WORDS.resume}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handlePauseToggle(true)}
-                  className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1 text-xs`}
-                >
-                  <Pause size={12} aria-hidden />
-                  {LIBRARY_WORDS.pause}
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Skipped & failed files */}
-          {totalSkipped > 0 && (
-            <div className="space-y-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-fg-muted tabular-nums">{LIBRARY_WORDS.skipped(totalSkipped)}</span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleToggleSkipped()}
-                  className="min-h-7 rounded px-1.5 text-accent hover:underline"
-                >
-                  {skippedOpen ? LIBRARY_WORDS.hideSkipped : LIBRARY_WORDS.showWhich}
-                </button>
+            {/* Reading / paused progress */}
+            {(status.state === "reading" || status.state === "waitingForReply" || status.state === "paused") && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
+                <span className="tabular-nums">
+                  {status.state === "reading"
+                    ? LIBRARY_WORDS.reading(status.done, status.total)
+                    : status.state === "waitingForReply"
+                      ? LIBRARY_WORDS.waitingForReply
+                      : LIBRARY_WORDS.paused}
+                </span>
+                {status.state === "paused" ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handlePauseToggle(false)}
+                    className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1 text-xs`}
+                  >
+                    <Play size={12} aria-hidden />
+                    {LIBRARY_WORDS.resume}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handlePauseToggle(true)}
+                    className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1 text-xs`}
+                  >
+                    <Pause size={12} aria-hidden />
+                    {LIBRARY_WORDS.pause}
+                  </button>
+                )}
               </div>
-              {skippedOpen && (
-                <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-surface p-2">
-                  <ul className="divide-y divide-border">
-                    {skippedFiles.map((f) => (
-                      <li key={f.docId} className="py-1.5">
-                        <p className="font-mono text-xs break-all">
-                          {visiblePath(f.folderName)}/{visiblePath(f.relPath)}
-                        </p>
-                        <p className="text-xs text-fg-muted">{skipReasonText(f)}</p>
-                      </li>
-                    ))}
-                  </ul>
-                  {hasMoreSkipped && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleMoreSkipped()}
-                      className={`${SECONDARY_BUTTON} mt-2 min-h-7 text-xs`}
-                    >
-                      Show more
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+            )}
 
-          {/* Up to date + Rescan */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
-            <span className="tabular-nums">
+            {/* Skipped & failed files */}
+            {totalSkipped > 0 && (
+              <div className="space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-fg-muted tabular-nums">{LIBRARY_WORDS.skipped(totalSkipped)}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleToggleSkipped()}
+                    className="min-h-7 rounded px-1.5 text-accent hover:underline"
+                  >
+                    {skippedOpen ? LIBRARY_WORDS.hideSkipped : LIBRARY_WORDS.showWhich}
+                  </button>
+                </div>
+                {skippedOpen && (
+                  <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-surface p-2">
+                    <ul className="divide-y divide-border">
+                      {skippedFiles.map((f) => (
+                        <li key={f.docId} className="py-1.5">
+                          <p className="font-mono text-xs break-all">
+                            {visiblePath(f.folderName)}/{visiblePath(f.relPath)}
+                          </p>
+                          <p className="text-xs text-fg-muted">{skipReasonText(f)}</p>
+                        </li>
+                      ))}
+                    </ul>
+                    {hasMoreSkipped && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleMoreSkipped()}
+                        className={`${SECONDARY_BUTTON} mt-2 min-h-7 text-xs`}
+                      >
+                        Show more
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <p className="text-xs text-fg-muted tabular-nums">
               {status.lastCheckedAt !== null
                 ? LIBRARY_WORDS.upToDate(totalReady, relativeChecked(status.lastCheckedAt))
                 : LIBRARY_WORDS.ready(totalReady)}
-            </span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleRescan()}
-              className={`${SECONDARY_BUTTON} inline-flex min-h-7 items-center gap-1.5 text-xs`}
-            >
-              <RefreshCw size={12} aria-hidden />
-              {LIBRARY_WORDS.rescan}
-            </button>
-          </div>
+            </p>
+          </SettingsCard>
 
           {/* Index location + Delete the index */}
-          <div className="space-y-2 border-t border-border pt-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <SettingsCard title="Search index">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <p className="min-w-0 flex-1 text-fg-muted">{LIBRARY_WORDS.where}</p>
               <button
                 type="button"
@@ -570,7 +576,7 @@ export function LibrarySettings() {
               </button>
             </div>
             {confirmClear && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-bg-subtle p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface p-2.5 text-xs">
                 <p className="min-w-0 flex-1 text-fg">{LIBRARY_WORDS.deleteIndexAsk}</p>
                 <div className="flex shrink-0 gap-1.5">
                   <button
@@ -592,7 +598,7 @@ export function LibrarySettings() {
                 </div>
               </div>
             )}
-          </div>
+          </SettingsCard>
         </>
       )}
     </div>

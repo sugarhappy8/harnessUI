@@ -14,6 +14,7 @@ import { BROWSER_CHATS, OLD_BROWSER } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
+import { SettingsCard } from "./settings/SettingsPage";
 import { SwitchField } from "./ui/SwitchField";
 
 /** "about 200 MB": the download size to the nearest 10 MB. */
@@ -213,8 +214,7 @@ export function BrowserSettings() {
     <div className="space-y-4 text-sm">
       <p className="text-xs text-fg-muted">{BROWSER_CHATS.settingsLine}</p>
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <section className="space-y-1">
-        <h3 className="font-medium">Browser used</h3>
+      <SettingsCard title="Browser used">
         {status.found ? (
           <>
             <p>{status.kind}</p>
@@ -226,7 +226,7 @@ export function BrowserSettings() {
           // The reason can name the browser chosen in Settings: its path with hidden characters as codes.
           <p className="text-warning">{status.unavailable && visiblePath(status.unavailable)}</p>
         )}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() =>
@@ -235,7 +235,7 @@ export function BrowserSettings() {
                 .then(refresh)
                 .catch((e) => setError(toErrorInfo(e)))
             }
-            className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+            className="rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted"
           >
             Choose a browser…
           </button>
@@ -254,18 +254,18 @@ export function BrowserSettings() {
             </button>
           )}
         </div>
-      </section>
-      <section className="space-y-2 rounded-md border border-border p-3" aria-labelledby="saved-signins-title">
-        <h3 id="saved-signins-title" className="font-medium">
-          {BROWSER_CHATS.savedHeading}
-        </h3>
-        <p className="text-xs text-fg-muted">{BROWSER_CHATS.savedHelp}</p>
+      </SettingsCard>
+      <SettingsCard
+        headingId="saved-signins-title"
+        title={BROWSER_CHATS.savedHeading}
+        description={BROWSER_CHATS.savedHelp}
+      >
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             disabled={clearingSignins}
             onClick={() => void clearSavedSignins()}
-            className="flex items-center gap-1 rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
           >
             <Trash2 size={13} aria-hidden />
             {clearingSignins ? BROWSER_CHATS.clearing : BROWSER_CHATS.clearButton}
@@ -276,12 +276,9 @@ export function BrowserSettings() {
             </p>
           )}
         </div>
-      </section>
+      </SettingsCard>
       {showOwn && (
-        <section className="space-y-2 rounded-md border border-border p-3" aria-labelledby="own-browser-title">
-          <h3 id="own-browser-title" className="font-medium">
-            A browser for the agent
-          </h3>
+        <SettingsCard headingId="own-browser-title" title="A browser for the agent">
           {own.state === "installed" ? (
             <>
               <p>Installed (version {own.version}).</p>
@@ -307,7 +304,7 @@ export function BrowserSettings() {
                   <button
                     type="button"
                     disabled
-                    className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-accent-fg disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-accent-fg disabled:opacity-60"
                   >
                     <Download size={13} aria-hidden /> {OLD_BROWSER.downloading}
                   </button>
@@ -317,7 +314,7 @@ export function BrowserSettings() {
                 <button
                   type="button"
                   onClick={() => void updateOwn()}
-                  className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-accent-fg"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-accent-fg"
                 >
                   <Download size={13} aria-hidden /> {OLD_BROWSER.download}
                 </button>
@@ -335,7 +332,7 @@ export function BrowserSettings() {
               type="button"
               disabled={downloading}
               onClick={() => void removeOwn("Remove the agent's browser? You can download it again later.")}
-              className="flex items-center gap-1 rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
             >
               <Trash2 size={13} aria-hidden /> Remove
             </button>
@@ -347,7 +344,7 @@ export function BrowserSettings() {
                 <button
                   type="button"
                   onClick={() => void downloadOwn()}
-                  className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-accent-fg"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-accent-fg"
                 >
                   <Download size={13} aria-hidden />
                   {own.state === "partial"
@@ -366,35 +363,39 @@ export function BrowserSettings() {
               )}
             </div>
           )}
-        </section>
+        </SettingsCard>
       )}
-      <SwitchField
-        label="Allow pages on private networks (your router, a NAS, an intranet)."
-        description="This computer's own addresses stay blocked, including the local model server."
-        checked={s.allowPrivateNetworks}
-        onChange={(checked) => void save({ ...s, allowPrivateNetworks: checked })}
-      />
-      <SwitchField
-        label="Connect through a local port instead of a pipe, for sites that refuse automated browsers."
-        description={
-          s.loopbackPort ? (
-            <span className="mt-1 flex items-start gap-1 text-xs text-warning">
-              <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
-              While the agent&apos;s browser runs, any program on this computer can connect to that port and control it.
-            </span>
-          ) : undefined
-        }
-        checked={s.loopbackPort}
-        onChange={(checked) => void save({ ...s, loopbackPort: checked })}
-      />
-      <section className="space-y-1">
-        <label className="font-medium" htmlFor="strict-sites">
-          Strict sites
-        </label>
-        <p className="text-xs text-fg-muted">
-          On these sites, data a page sends in the background (not only form submissions) also asks first. One address
-          per line, e.g. https://bank.example.
-        </p>
+      <SettingsCard title="Network and connection">
+        <SwitchField
+          label="Allow pages on private networks (your router, a NAS, an intranet)."
+          description="This computer's own addresses stay blocked, including the local model server."
+          checked={s.allowPrivateNetworks}
+          onChange={(checked) => void save({ ...s, allowPrivateNetworks: checked })}
+        />
+        <SwitchField
+          label="Connect through a local port instead of a pipe, for sites that refuse automated browsers."
+          description={
+            s.loopbackPort ? (
+              <span className="mt-1 flex items-start gap-1 text-xs text-warning">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
+                While the agent&apos;s browser runs, any program on this computer can connect to that port and control it.
+              </span>
+            ) : undefined
+          }
+          checked={s.loopbackPort}
+          onChange={(checked) => void save({ ...s, loopbackPort: checked })}
+        />
+      </SettingsCard>
+      <SettingsCard ariaLabel="Strict sites">
+        <div className="space-y-1.5">
+          <label className="font-semibold text-fg" htmlFor="strict-sites">
+            Strict sites
+          </label>
+          <p className="text-xs text-fg-muted">
+            On these sites, data a page sends in the background (not only form submissions) also asks first. One address
+            per line, e.g. https://bank.example.
+          </p>
+        </div>
         <textarea
           id="strict-sites"
           value={strict}
@@ -405,11 +406,11 @@ export function BrowserSettings() {
         <button
           type="button"
           onClick={() => void save({ ...s, strictSites: strict.split(/\s+/).filter(Boolean) })}
-          className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+          className="rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted"
         >
           Save strict sites
         </button>
-      </section>
+      </SettingsCard>
     </div>
   );
 }

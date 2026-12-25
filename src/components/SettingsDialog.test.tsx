@@ -122,8 +122,8 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     expect(classes(list)).toContain("min-h-0");
     expect(classes(list)).toContain("overflow-y-auto");
     expect(classes(list)).toContain("gap-0.5");
-    // Wide enough that "Reverse engineering" fits on one line in most fonts.
-    expect(classes(list)).toContain("w-48");
+    // Wide enough that "Reverse engineering" fits on one line with its icon in most fonts.
+    expect(classes(list)).toContain("w-56");
     expect(classes(list)).not.toContain("w-44");
     // The column div holds the search box and list, and its parent row is the part that shrinks.
     const col = list.parentElement as HTMLElement;

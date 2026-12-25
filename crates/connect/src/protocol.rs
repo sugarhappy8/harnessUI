@@ -150,6 +150,9 @@ pub struct HostStatus {
     /// Canonical `https://...` URL of the relay this host currently uses, if any (CN2.1).
     #[serde(default)]
     pub relay: Option<String>,
+    /// Estimated free memory in bytes reported by the host for pre-load split previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_memory_bytes: Option<u64>,
 }
 
 /// Known control-stream messages on `ALPN_LINK`. Unknown fields are ignored automatically.
@@ -187,6 +190,12 @@ pub enum ControlMessage {
         addrs: Vec<String>,
         #[serde(default)]
         relay: Option<String>,
+        #[serde(
+            default,
+            rename = "freeMemoryBytes",
+            skip_serializing_if = "Option::is_none"
+        )]
+        free_memory_bytes: Option<u64>,
     },
     /// Host -> Guest: reply to `Ping`.
     Pong,
@@ -214,6 +223,7 @@ impl ControlMessage {
             can_load: s.can_load,
             addrs: s.addrs,
             relay: s.relay,
+            free_memory_bytes: s.free_memory_bytes,
         }
     }
 }
@@ -330,6 +340,43 @@ mod tests {
         assert_ne!(a, c);
         assert!(!a.contains("qwen"));
         assert!(!a.contains('/'));
+    }
+
+    #[test]
+    fn status_message_deserializes_with_and_without_free_memory_bytes() {
+        let legacy = br#"{"t":"status","model":null,"loading":false,"busyHere":false,"queue":0}"#;
+        let parsed_legacy = parse_control_bytes(legacy).unwrap();
+        assert!(matches!(
+            parsed_legacy,
+            ParsedControl::Known(ControlMessage::Status {
+                free_memory_bytes: None,
+                ..
+            })
+        ));
+
+        let with_mem = br#"{"t":"status","model":null,"loading":false,"busyHere":false,"queue":0,"freeMemoryBytes":12884901888}"#;
+        let parsed_mem = parse_control_bytes(with_mem).unwrap();
+        assert!(matches!(
+            parsed_mem,
+            ParsedControl::Known(ControlMessage::Status {
+                free_memory_bytes: Some(12_884_901_888),
+                ..
+            })
+        ));
+
+        let encoded = serde_json::to_value(ControlMessage::from_status(HostStatus {
+            free_memory_bytes: Some(8_589_934_592),
+            ..HostStatus::default()
+        }))
+        .unwrap();
+        assert_eq!(
+            encoded["freeMemoryBytes"],
+            serde_json::json!(8_589_934_592u64)
+        );
+
+        let encoded_none =
+            serde_json::to_value(ControlMessage::from_status(HostStatus::default())).unwrap();
+        assert!(encoded_none.get("freeMemoryBytes").is_none());
     }
 
     proptest! {

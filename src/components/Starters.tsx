@@ -61,7 +61,7 @@ export function Starters() {
             <button
               type="button"
               onClick={() => void start(idea)}
-              className={`${COMPOSER_CHIP} hover:border-border-strong hover:bg-surface-hover`}
+              className={`${COMPOSER_CHIP} shadow-soft transition-all duration-150 hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface-hover hover:shadow-float`}
             >
               <Icon size={14} className="shrink-0 text-accent" aria-hidden />
               <span>{idea.title}</span>

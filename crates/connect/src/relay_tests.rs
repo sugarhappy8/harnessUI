@@ -43,6 +43,7 @@ impl RelayEchoHost {
             can_load: None,
             addrs: vec![],
             relay,
+            free_memory_bytes: None,
         });
         let (stop_tx, _) = watch::channel(0u64);
         Self {

@@ -606,6 +606,7 @@ impl PeerSession {
                                 can_load,
                                 addrs,
                                 relay,
+                                free_memory_bytes,
                             })) => {
                                 task_tx.send_modify(|snap| {
                                     snap.status = HostStatus {
@@ -616,6 +617,7 @@ impl PeerSession {
                                         can_load,
                                         addrs,
                                         relay,
+                                        free_memory_bytes,
                                     };
                                 });
                             }

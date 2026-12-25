@@ -23,6 +23,7 @@ import { FitPip } from "./FitBadge";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
 import { CutName, useCutNames } from "./studio/CutName";
+import { SplitLoadPickerBar } from "./connect/SplitLoadControl";
 import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
@@ -378,6 +379,11 @@ export function ModelPicker() {
                   </button>
                 )}
               </div>
+              {query && totalVisible > 0 && (
+                <p className="mt-1 px-0.5 text-xs text-fg-muted tabular-nums">
+                  {totalVisible === 1 ? "1 matching model" : `${totalVisible} matching models`}
+                </p>
+              )}
             </div>
           )}
           {modelOptions.length === 0 && (
@@ -410,6 +416,7 @@ export function ModelPicker() {
               </DropdownMenu.Item>
             </div>
           )}
+          <SplitLoadPickerBar filterQuery={query} onBeforeNavigate={() => setOpen(false)} />
           {localRows.length > 0 && (
             <DropdownMenu.Label className="px-2 py-1 text-xs font-medium text-fg-muted">
               {MODEL_MENU.local}
@@ -428,7 +435,7 @@ export function ModelPicker() {
               ? cantOpenReason(o.cantOpenWhy)
               : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(path);
             return (
-              <div key={o.ref} className="flex items-center gap-1">
+              <div key={o.ref} className="flex items-center gap-1 pr-1">
                 <DropdownMenu.Item
                   onSelect={() => void choose(o.ref)}
                   // A model this version cannot open is not picked: a pick would stop the model

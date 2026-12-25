@@ -6,6 +6,7 @@ import * as api from "./sources/api";
 import type { SearchProvider, SearchSettings as Settings, TestSearch } from "./sources/types";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
+import { SettingsCard } from "./settings/SettingsPage";
 
 const PROVIDERS: { id: SearchProvider; name: string; about: string }[] = [
   { id: "duckduckgo", name: "DuckDuckGo", about: "No account and no key needed." },
@@ -143,9 +144,11 @@ export function SearchSettings() {
     <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
-      <section className="space-y-2">
-        <h3 className="font-medium">Search service</h3>
-        <div role="radiogroup" aria-label="Search service" className="space-y-1">
+      <SettingsCard
+        title="Search service"
+        description="When the model searches the web, the search is sent to the service chosen here, and the pages it finds are then fetched from their own sites. Every search asks for your approval first, like other tools."
+      >
+        <div role="radiogroup" aria-label="Search service" className="space-y-1.5">
           {PROVIDERS.map((p) => (
             <button
               key={p.id}
@@ -154,8 +157,10 @@ export function SearchSettings() {
               aria-checked={provider === p.id}
               onClick={() => choose(p.id)}
               className={
-                "flex w-full items-baseline gap-2 rounded-lg border px-3 py-1.5 text-left " +
-                (provider === p.id ? "border-accent bg-accent/10" : "border-border hover:bg-bg-muted")
+                "flex w-full items-baseline gap-2 rounded-lg border px-3 py-2 text-left transition-colors " +
+                (provider === p.id
+                  ? "border-accent bg-accent/10"
+                  : "border-border bg-surface hover:bg-bg-muted")
               }
             >
               <span className="font-medium">{p.name}</span>
@@ -163,10 +168,6 @@ export function SearchSettings() {
             </button>
           ))}
         </div>
-        <p className="text-xs text-fg-muted">
-          When the model searches the web, the search is sent to the service chosen here, and the pages it finds are
-          then fetched from their own sites. Every search asks for your approval first, like other tools.
-        </p>
         {provider === "brave" && (
           <KeyField provider="brave" name="Brave Search" isSet={settings.braveKeySet} onChanged={apply} onError={setError} />
         )}
@@ -191,13 +192,13 @@ export function SearchSettings() {
                 placeholder="http://127.0.0.1:8888"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                className="w-80 rounded-md border border-border bg-bg px-2 py-1 font-mono text-xs"
+                className="w-80 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
               />
               <button
                 type="button"
                 disabled={address.trim() === "" || (address.trim() === settings.searxngUrl && !unsaved)}
                 onClick={() => save({ provider: "searxng", searxngUrl: address })}
-                className="rounded-md border border-border px-3 py-1 disabled:opacity-40"
+                className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-bg-muted disabled:opacity-40"
               >
                 Set address
               </button>
@@ -205,10 +206,12 @@ export function SearchSettings() {
             {unsaved && <p className="text-xs text-warning">Enter the address to switch to SearXNG.</p>}
           </div>
         )}
-      </section>
+      </SettingsCard>
 
-      <section className="space-y-2">
-        <h3 className="font-medium">Reading pages</h3>
+      <SettingsCard
+        title="Reading pages"
+        description="Pages are never read from this computer or your local network, whatever a search result or a redirect points to."
+      >
         <div className="max-w-xs">
           <SelectField
             label="Pages read per search"
@@ -220,36 +223,36 @@ export function SearchSettings() {
             onChange={(v) => save({ pages: Number(v) })}
           />
         </div>
-        <p className="text-xs text-fg-muted">
-          Pages are never read from this computer or your local network, whatever a search result or a redirect points to.
-        </p>
-      </section>
+        <div className="border-t border-border/60 pt-3">
+          <SwitchField
+            label="Match results to the library versions this project uses"
+            description="The versions are read from the project files in the chat's working folder (package.json, Cargo.toml, pyproject.toml, requirements.txt, go.mod). When a question is about one of those libraries, its version is added to the search, and its package index (npm, PyPI or crates.io) is asked once where its documentation is. Official documentation is listed first either way."
+            checked={settings.versionMatching}
+            onChange={(checked) => save({ versionMatching: checked })}
+          />
+        </div>
+      </SettingsCard>
 
-      <section className="space-y-1">
-        <SwitchField
-          label="Match results to the library versions this project uses"
-          description="The versions are read from the project files in the chat's working folder (package.json, Cargo.toml, pyproject.toml, requirements.txt, go.mod). When a question is about one of those libraries, its version is added to the search, and its package index (npm, PyPI or crates.io) is asked once where its documentation is. Official documentation is listed first either way."
-          checked={settings.versionMatching}
-          onChange={(checked) => save({ versionMatching: checked })}
-        />
-      </section>
-
-      <section className="space-y-2">
-        <button
-          type="button"
-          disabled={testing || unsaved}
-          onClick={() => void test()}
-          className="rounded-md border border-border px-3 py-1 disabled:opacity-40"
-        >
-          {testing ? "Searching…" : "Test search"}
-        </button>
-        {tested && (
-          <div role="status" className="rounded-lg border border-border bg-bg-subtle p-2 text-xs">
+      <SettingsCard
+        title="Check connection"
+        action={
+          <button
+            type="button"
+            disabled={testing || unsaved}
+            onClick={() => void test()}
+            className="rounded-md border border-border bg-surface px-3 py-1 text-xs hover:bg-bg-muted disabled:opacity-40"
+          >
+            {testing ? "Searching…" : "Test search"}
+          </button>
+        }
+      >
+        {tested ? (
+          <div role="status" className="rounded-lg border border-border bg-surface p-2.5 text-xs">
             {tested.results.length === 0 ? (
               <p>{tested.provider} answered, but with no results.</p>
             ) : (
               <>
-                <p className="text-success">
+                <p className="font-medium text-success">
                   {tested.provider} answered with {tested.results.length === 1 ? "one result" : `${tested.results.length} results`}.
                 </p>
                 <ul className="mt-1 space-y-0.5 text-fg-muted">
@@ -262,8 +265,10 @@ export function SearchSettings() {
               </>
             )}
           </div>
+        ) : (
+          <p className="text-xs text-fg-muted">Run a quick test query to verify your search service responds.</p>
         )}
-      </section>
+      </SettingsCard>
     </div>
   );
 }

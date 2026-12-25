@@ -9,7 +9,7 @@ import { useApprovalMode, type ApprovalModeName } from "../lib/approvalMode";
 import { APPROVAL_MODES, MODE_LOOK } from "./AllowAllButton";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
-import { AdvancedFold } from "./settings/SettingsPage";
+import { AdvancedFold, SettingsCard } from "./settings/SettingsPage";
 import { ConfirmDialog } from "./studio/ConfirmDialog";
 import { RadioField } from "./ui/RadioField";
 import { SelectField } from "./ui/SelectField";
@@ -69,14 +69,25 @@ export function PermissionsSettings() {
   }
 
   return (
-    <div className="space-y-5 text-sm">
+    <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <DefaultApprovalMode onError={setError} />
-      <section>
-        <h3 className="mb-1 font-medium">Folders tools may use in every chat</h3>
-        <ul className="space-y-1">
+      <SettingsCard
+        title="Folders tools may use in every chat"
+        description="File tools can only read and write inside approved folders. To approve a folder for one chat only, open Tools in that chat and use Folders for this chat. The app's own data and program folders are never reachable."
+        action={
+          <button
+            type="button"
+            onClick={() => void add()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent hover:bg-bg-muted"
+          >
+            <FolderPlus size={14} aria-hidden /> Approve a folder…
+          </button>
+        }
+      >
+        <ul className="space-y-1.5">
           {folders.map((f) => (
-            <li key={f.id} className="flex items-center gap-2 rounded-md border border-border px-3 py-1.5">
+            <li key={f.id} className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2">
               <bdi
                 dir="ltr"
                 className="min-w-0 flex-1 truncate font-mono text-xs"
@@ -93,7 +104,7 @@ export function PermissionsSettings() {
                 type="button"
                 aria-label={`Remove ${visiblePath(f.path)}`}
                 onClick={() => void remove(f)}
-                className="text-fg-muted hover:text-danger"
+                className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-danger"
               >
                 <Trash2 size={13} aria-hidden />
               </button>
@@ -101,24 +112,18 @@ export function PermissionsSettings() {
           ))}
           {folders.length === 0 && <li className="text-xs text-fg-muted">No folders approved for all chats.</li>}
         </ul>
-        <button type="button" onClick={() => void add()} className="mt-2 flex items-center gap-1 text-accent">
-          <FolderPlus size={14} aria-hidden /> Approve a folder…
-        </button>
-        <p className="mt-1.5 text-xs text-fg-muted">
-          File tools can only read and write inside approved folders. To approve a folder for one
-          chat only, open Tools in that chat and use Folders for this chat. The app&apos;s own data and
-          program folders are never reachable.
-        </p>
-      </section>
-      <section>
-        <h3 className="mb-1 font-medium">Stop hotkey</h3>
+      </SettingsCard>
+      <SettingsCard
+        title="Stop hotkey"
+        description="Stops whatever the model is doing, even when this window is in the background. Format: Control+Alt+Backspace."
+      >
         {hotkey && !hotkey.registered && (
-          <p className="mb-2 rounded-md border border-warning/60 bg-warning/10 px-2 py-1 text-xs">
+          <p className="rounded-lg border border-warning/60 bg-warning/10 px-3 py-2 text-xs">
             The stop hotkey is not active: {hotkey.error ?? "it could not be registered"}. Choose a
             different combination.
           </p>
         )}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <label className="sr-only" htmlFor="hotkey">
             Stop hotkey
           </label>
@@ -126,16 +131,17 @@ export function PermissionsSettings() {
             id="hotkey"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            className="w-64 rounded-md border border-border bg-bg px-2 py-1 font-mono text-xs"
+            className="w-64 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
           />
-          <button type="button" onClick={() => void saveHotkey()} className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted">
+          <button
+            type="button"
+            onClick={() => void saveHotkey()}
+            className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-bg-muted"
+          >
             Save
           </button>
         </div>
-        <p className="mt-1 text-xs text-fg-muted">
-          Stops whatever the model is doing, even when this window is in the background. Format: Control+Alt+Backspace.
-        </p>
-      </section>
+      </SettingsCard>
       <TerminalConfinementSection onError={setError} />
       <AdvancedFold>
         <TerminalPassThrough onError={setError} />
@@ -173,8 +179,10 @@ function DefaultApprovalMode(props: { onError: (e: ErrorInfo) => void }) {
     void save(next);
   }
   return (
-    <section className="space-y-2">
-      <h3 className="font-medium">Approvals</h3>
+    <SettingsCard
+      title="Approvals"
+      description="Every chat starts in the mode you choose here, and changing it also changes chats you switched by hand. To change one chat only, use the shield button in the chat's header."
+    >
       <RadioField<ApprovalModeName>
         label="Every chat starts in"
         hideLabel
@@ -187,10 +195,7 @@ function DefaultApprovalMode(props: { onError: (e: ErrorInfo) => void }) {
           activeClassName: m.mode !== "ask" ? MODE_LOOK[m.mode].text : undefined,
         }))}
       />
-      <p className="text-xs text-fg-muted">
-        Every chat starts in the mode you choose here, and changing it also changes chats you switched by hand. To change one chat only, use the shield button in the chat&apos;s header.
-      </p>
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -221,23 +226,24 @@ function TerminalConfinementSection(props: { onError: (e: ErrorInfo) => void }) 
   }
 
   return (
-    <section data-terminal-confinement>
-      <h3 className="mb-1 font-medium">Terminal confinement</h3>
-      {!loaded ? null : available ? (
-        <div className="space-y-2">
-          <SwitchField
-            checked={unconfined}
-            disabled={saving}
-            onChange={(next) => void toggle(next)}
-            label={CONFINE.switchLabel}
-            description={CONFINE.switchHelp}
-          />
-          <p className="text-xs text-fg-muted">{CONFINE.readsNote}</p>
-        </div>
-      ) : (
-        <p className="text-xs text-fg-muted">{CONFINE.notOnThisSystem}</p>
-      )}
-    </section>
+    <div data-terminal-confinement>
+      <SettingsCard title="Terminal confinement">
+        {!loaded ? null : available ? (
+          <div className="space-y-2">
+            <SwitchField
+              checked={unconfined}
+              disabled={saving}
+              onChange={(next) => void toggle(next)}
+              label={CONFINE.switchLabel}
+              description={CONFINE.switchHelp}
+            />
+            <p className="text-xs text-fg-muted">{CONFINE.readsNote}</p>
+          </div>
+        ) : (
+          <p className="text-xs text-fg-muted">{CONFINE.notOnThisSystem}</p>
+        )}
+      </SettingsCard>
+    </div>
   );
 }
 

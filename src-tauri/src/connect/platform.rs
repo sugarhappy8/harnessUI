@@ -69,9 +69,13 @@ impl PlatformHealth {
 
     /// Refreshes the active Windows network profile check (no-op on non-Windows).
     pub fn refresh_profile(&self) {
-        let public = is_windows_public_network();
+        self.refresh_profile_with(is_windows_public_network());
+    }
+
+    /// Updates the cached Windows network profile state from an explicit probe result.
+    pub fn refresh_profile_with(&self, public_profile: bool) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.public_profile = public;
+        g.public_profile = public_profile;
     }
 
     /// Records an incoming or outgoing local network failure; `LinkError::LocalNetworkDenied`
@@ -83,12 +87,14 @@ impl PlatformHealth {
         }
     }
 
-    /// Clears `localNetwork` / `firewall` blocks once any peer reaches or answers us.
+    /// Clears `localNetwork`, `publicProfile`, and `firewall` blocks once any peer reaches or
+    /// answers us.
     pub fn record_peer_reached(&self) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.local_network_denied = false;
         g.ever_reached_since_share = true;
         g.firewall_hint = false;
+        g.public_profile = false;
     }
 
     /// Evaluates the Windows 2-minute firewall hint when sharing is on and at least one peer has
@@ -118,7 +124,9 @@ impl PlatformHealth {
         if !sharing {
             return (ConnectStateKindDto::Off, None);
         }
-        if g.public_profile {
+        // Once a peer has reached us during this sharing session (e.g. the user allowed Public
+        // networks in Windows Firewall), do not keep warning that the profile is Public.
+        if g.public_profile && !g.ever_reached_since_share {
             return (
                 ConnectStateKindDto::Blocked,
                 Some(ConnectBlockedReasonDto::PublicProfile),
@@ -141,8 +149,9 @@ impl PlatformHealth {
 #[allow(unsafe_code)]
 pub fn is_windows_public_network() -> bool {
     use windows::Win32::Networking::NetworkListManager::{
-        INetwork, INetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PUBLIC,
-        NetworkListManager,
+        INetwork, INetworkListManager, NLM_ENUM_NETWORK_CONNECTED,
+        NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED, NLM_NETWORK_CATEGORY_PRIVATE,
+        NLM_NETWORK_CATEGORY_PUBLIC, NetworkListManager,
     };
     use windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -159,13 +168,25 @@ pub fn is_windows_public_network() -> bool {
             loop {
                 let mut batch: [Option<INetwork>; 1] = [None];
                 let mut fetched = 0u32;
-                let _ = enums.Next(&mut batch, Some(&mut fetched));
-                if fetched == 0 {
+                if enums.Next(&mut batch, Some(&mut fetched)).is_err() || fetched == 0 {
                     break;
                 }
                 if let Some(net) = batch[0].take() {
+                    // Ignore disconnected or non-routable virtual adapters (e.g. WSL/Hyper-V/VPN).
+                    if let Ok(conn) = net.GetConnectivity()
+                        && conn.0 == 0
+                    {
+                        continue;
+                    }
+                    let Ok(category) = net.GetCategory() else {
+                        continue;
+                    };
                     saw_any = true;
-                    if net.GetCategory()? != NLM_NETWORK_CATEGORY_PUBLIC {
+                    if category == NLM_NETWORK_CATEGORY_PRIVATE
+                        || category == NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED
+                    {
+                        all_public = false;
+                    } else if category != NLM_NETWORK_CATEGORY_PUBLIC {
                         all_public = false;
                     }
                 }
@@ -289,6 +310,45 @@ mod tests {
         );
 
         health.record_peer_reached();
+        assert_eq!(health.status(true), (ConnectStateKindDto::Ready, None));
+    }
+
+    #[test]
+    fn public_profile_clears_after_peer_reaches_host() {
+        let health = PlatformHealth::new();
+        let t0 = Instant::now();
+        health.on_sharing_changed_with_profile(true, t0, true);
+        assert_eq!(
+            health.status(true),
+            (
+                ConnectStateKindDto::Blocked,
+                Some(ConnectBlockedReasonDto::PublicProfile)
+            )
+        );
+
+        health.record_peer_reached();
+        assert_eq!(health.status(true), (ConnectStateKindDto::Ready, None));
+
+        // Even if Windows still reports Public after the user allowed it in Firewall,
+        // keep showing Ready because a peer already reached us during this sharing session.
+        health.refresh_profile_with(true);
+        assert_eq!(health.status(true), (ConnectStateKindDto::Ready, None));
+    }
+
+    #[test]
+    fn public_profile_clears_when_network_becomes_private() {
+        let health = PlatformHealth::new();
+        let t0 = Instant::now();
+        health.on_sharing_changed_with_profile(true, t0, true);
+        assert_eq!(
+            health.status(true),
+            (
+                ConnectStateKindDto::Blocked,
+                Some(ConnectBlockedReasonDto::PublicProfile)
+            )
+        );
+
+        health.refresh_profile_with(false);
         assert_eq!(health.status(true), (ConnectStateKindDto::Ready, None));
     }
 }

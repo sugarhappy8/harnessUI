@@ -21,6 +21,7 @@ import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { EngineLine } from "../studio/EngineLine";
 import { LocalNotice } from "../studio/LocalNotice";
 import { BOX } from "../studio/styles";
+import { SettingsCard } from "./SettingsPage";
 import type { GpuPolicy, LocalModels, StudioEndpoint, StudioPrefs, StudioPrefsPatch, Usage } from "../studio/types";
 
 // Settings → Studio (0.1.0 Task B10; design §4 and §5, local addendum L1/L2). Local first:
@@ -45,7 +46,6 @@ const DEFAULT_CONFIRM_AT_USD = 1;
 const GPU_POLICIES: readonly GpuPolicy[] = ["unload", "ask", "processor"];
 
 const BUTTON = "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
-const HEADING = "text-sm font-medium";
 
 /** Commas between groups of three digits ("1,000", "1,000.00"), which only separate thousands. */
 const THOUSANDS = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
@@ -111,10 +111,7 @@ function OnThisComputer(props: { local: LocalModels | null; prefs: StudioPrefs |
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [notice, setNotice] = useState(false);
   return (
-    <section aria-labelledby="studio-local" className="space-y-3">
-      <h3 id="studio-local" className={HEADING}>
-        {STUDIO_SETTINGS.local}
-      </h3>
+    <SettingsCard headingId="studio-local" title={STUDIO_SETTINGS.local}>
       {local && (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -146,7 +143,7 @@ function OnThisComputer(props: { local: LocalModels | null; prefs: StudioPrefs |
       {/* Read only: it is accepted before the first local download. */}
       <LocalNotice open={notice} readOnly onAccepted={() => setNotice(false)} onClose={() => setNotice(false)} />
       {prefs && (
-        <fieldset className="space-y-3">
+        <fieldset className="space-y-3 border-t border-border/60 pt-3">
           <legend className="mb-1 font-medium">{STUDIO_SETTINGS.gpu}</legend>
           <p className="text-xs text-fg-muted">{STUDIO_SETTINGS.gpuHelp}</p>
           <RadioField
@@ -174,7 +171,7 @@ function OnThisComputer(props: { local: LocalModels | null; prefs: StudioPrefs |
         </fieldset>
       )}
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -211,10 +208,7 @@ function Results(props: { usage: Usage | null }) {
   }
 
   return (
-    <section aria-labelledby="studio-results" className="space-y-2">
-      <h3 id="studio-results" className={HEADING}>
-        {STUDIO_SETTINGS.results}
-      </h3>
+    <SettingsCard headingId="studio-results" title={STUDIO_SETTINGS.results}>
       {usage && <p>{STUDIO_SETTINGS.usage(usage.bytes, visiblePath(usage.folder), usage.pictures, usage.videos)}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -251,7 +245,7 @@ function Results(props: { usage: Usage | null }) {
         destructive
         onConfirm={() => void deleteUnfinished()}
       />
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -341,11 +335,11 @@ function Spending(props: { prefs: StudioPrefs }) {
   const [keptLimit, setKeptLimit] = useKeptAmount(limit, DEFAULT_LIMIT_USD);
   const [keptAt, setKeptAt] = useKeptAmount(confirmAt, DEFAULT_CONFIRM_AT_USD);
   return (
-    <section aria-labelledby="studio-spending" className="space-y-3">
-      <h3 id="studio-spending" className={HEADING}>
-        {STUDIO_SETTINGS.spending}
-      </h3>
-      <p className="text-xs text-fg-muted">{STUDIO_SETTINGS.spendingNote}</p>
+    <SettingsCard
+      headingId="studio-spending"
+      title={STUDIO_SETTINGS.spending}
+      description={STUDIO_SETTINGS.spendingNote}
+    >
       <div>
         <SwitchField
           label={STUDIO_SETTINGS.limit}
@@ -415,7 +409,7 @@ function Spending(props: { prefs: StudioPrefs }) {
         onChange={(on) => changePrefs({ confirmUnknownPrice: on }, setError)}
       />
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -438,10 +432,7 @@ function ModelLists(props: { endpoints: StudioEndpoint[] }) {
   }
 
   return (
-    <section aria-labelledby="studio-lists" className="space-y-2">
-      <h3 id="studio-lists" className={HEADING}>
-        {STUDIO_SETTINGS.lists}
-      </h3>
+    <SettingsCard headingId="studio-lists" title={STUDIO_SETTINGS.lists}>
       {endpoints.length === 0 ? (
         <p className="text-fg-muted">{STUDIO_SETTINGS.noEndpoint}</p>
       ) : (
@@ -467,6 +458,6 @@ function ModelLists(props: { endpoints: StudioEndpoint[] }) {
         </ul>
       )}
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-    </section>
+    </SettingsCard>
   );
 }

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Boxes, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil, X } from "lucide-react";
+import { Boxes, Command, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil, X } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { useDownloads } from "../store/downloads";
@@ -12,6 +12,7 @@ import type { ChatSummary } from "../lib/types";
 import { isMac } from "../lib/shortcut";
 import {
   CHAT_GROUP_WORDS,
+  COMMAND_PALETTE,
   DELETE_CHAT,
   PROJECT_WORDS,
   SECTION_TABS,
@@ -141,9 +142,15 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
         </span>
         <span className="block truncate text-xs text-fg-muted">
           {state === "ready"
-            ? where || "Ready"
+            ? runtime?.split?.state === "active"
+              ? runtime.split.localPercent != null && runtime.split.remotePercent != null
+                ? `Split · ${runtime.split.peerName} ${runtime.split.localPercent}/${runtime.split.remotePercent}%`
+                : `Split · ${runtime.split.peerName}`
+              : where || "Ready"
             : state === "starting"
-              ? "Loading…"
+              ? runtime?.split?.state === "connecting"
+                ? `Connecting to ${runtime.split.peerName}…`
+                : "Loading…"
               : unloaded
                 ? "Unloaded to free memory"
                 : "Runs on this computer"}
@@ -461,6 +468,16 @@ export function Sidebar(props: {
           {APP_NAME}
         </span>
         <div className="flex gap-0.5">
+          <Tip content={COMMAND_PALETTE.sidebarTip(isMac)}>
+            <button
+              type="button"
+              className={SECTION_BUTTON}
+              aria-label={COMMAND_PALETTE.title}
+              onClick={() => window.dispatchEvent(new Event("app:open-palette"))}
+            >
+              <Command size={16} aria-hidden />
+            </button>
+          </Tip>
           <Tip content={SIDEBAR_WORDS.models(isMac)}>
             <button
               type="button"

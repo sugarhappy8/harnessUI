@@ -1230,4 +1230,51 @@ describe("older chats and the chat total", () => {
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     expect(setSearch).toHaveBeenCalledWith("");
   });
+
+  it("shows active and connecting split load status in RuntimeChip", () => {
+    const baseRuntime = {
+      state: "ready" as const,
+      modelPath: "/models/qwen.gguf",
+      modelName: "Qwen3-32B",
+      backend: "vulkan" as const,
+      device: "AMD Radeon RX 7600",
+      progress: null,
+      stage: null,
+      loadStage: null,
+      error: null,
+      nCtx: 16384,
+      ctxSource: null,
+      supportsTools: true,
+      preserveReasoning: false,
+      thinking: false,
+      vision: false,
+      offloadedLayers: 32,
+      totalLayers: 32,
+      speedTps: 60,
+      slow: false,
+      settingsChanged: false,
+      reloadWaiting: false,
+      adjustments: [],
+      placement: null,
+      unloadedPath: null,
+    };
+    show({
+      chats: [],
+      runtime: {
+        ...baseRuntime,
+        split: { state: "active", peerName: "MacBook Air", localPercent: 58, remotePercent: 42 },
+      },
+    });
+    expect(screen.getByText("Split · MacBook Air 58/42%")).toBeTruthy();
+    cleanup();
+    show({
+      chats: [],
+      runtime: {
+        ...baseRuntime,
+        state: "starting",
+        split: { state: "connecting", peerName: "MacBook Air" },
+      },
+    });
+    expect(screen.getByText("Connecting to MacBook Air…")).toBeTruthy();
+  });
 });

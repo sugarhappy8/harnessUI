@@ -153,7 +153,7 @@ export function IngredientsBin(props: {
     <aside
       aria-label={STUDIO_REMIX.ingredients.title}
       data-remix-ingredients
-      className="flex w-64 shrink-0 flex-col border-r border-border bg-surface/60 max-lg:w-full max-lg:border-r-0 max-lg:border-b"
+      className="flex min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r border-border bg-surface/60 max-lg:max-h-56 max-lg:w-full max-lg:border-r-0 max-lg:border-b"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
         <div className="min-w-0">

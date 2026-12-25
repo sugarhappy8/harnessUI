@@ -4,8 +4,9 @@ import { ChatView } from "./components/ChatView";
 import { Workbench } from "./components/Workbench";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ModelsDialog } from "./components/ModelsDialog";
-import { FirstRun } from "./components/FirstRun";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { CommandPalette } from "./components/CommandPalette";
+import { FirstRun } from "./components/FirstRun";
 import { AppNotices } from "./components/AppNotices";
 import { ErrorBanner } from "./components/ErrorBanner";
 import type { UpdatePlacement } from "./components/UpdateBox";
@@ -71,6 +72,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   // [0.5.0 B1.2] A window under 800 px starts with the chat list folded and folds a list the app
   // placed when resized narrower (covering E1.1's 616 px threshold too).
   const [sidebarOpen, setSidebarOpen] = useState(() => listFitsWindow(window.innerWidth));
@@ -374,6 +376,7 @@ export default function App() {
   useEffect(() => {
     const onOpenModels = () => setModelsOpen(true);
     const onOpenShortcuts = () => setShortcutsOpen(true);
+    const onOpenPalette = () => setPaletteOpen(true);
     // A component deep in the tree asks for Settings on one page (detail: the tab name).
     const onOpenSettings = (event: Event) => {
       const tab: unknown = (event as CustomEvent<unknown>).detail;
@@ -404,6 +407,7 @@ export default function App() {
     const onToggleSidebar = () => toggleList();
     window.addEventListener("app:open-models", onOpenModels);
     window.addEventListener("app:open-shortcuts", onOpenShortcuts);
+    window.addEventListener("app:open-palette", onOpenPalette);
     window.addEventListener("app:open-settings", onOpenSettings);
     window.addEventListener("app:open-studio", onOpenStudio);
     window.addEventListener("app:open-voice", onOpenVoice);
@@ -411,6 +415,7 @@ export default function App() {
     return () => {
       window.removeEventListener("app:open-models", onOpenModels);
       window.removeEventListener("app:open-shortcuts", onOpenShortcuts);
+      window.removeEventListener("app:open-palette", onOpenPalette);
       window.removeEventListener("app:open-settings", onOpenSettings);
       window.removeEventListener("app:open-studio", onOpenStudio);
       window.removeEventListener("app:open-voice", onOpenVoice);
@@ -428,6 +433,9 @@ export default function App() {
         event.preventDefault();
         setSettingsTab(undefined);
         setSettingsOpen(true);
+      } else if (mod && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
       } else if (mod && event.key.toLowerCase() === "b") {
         event.preventDefault();
         toggleList();
@@ -480,6 +488,7 @@ export default function App() {
       <SettingsDialog open={settingsOpen} onOpenChange={onSettingsOpenChange} initialTab={settingsTab} />
       <ModelsDialog open={modelsOpen} onOpenChange={setModelsOpen} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <ProjectDialog />
       {/* Asked when the window is closed, or the app quit, while a local Studio job works. */}
       <QuitWhileMaking />
@@ -526,10 +535,10 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col overflow-hidden">
       <UsingBar />
       {notices(sidebarOpen ? "sidebar" : "below-header")}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
           <Sidebar
             onOpenSettings={() => {
@@ -539,7 +548,7 @@ export default function App() {
             onOpenModels={() => setModelsOpen(true)}
           />
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* The app's error notice (a chat that could not be renamed, a model that did not
               load). The chat view draws it itself, so while the chat is hidden it is drawn
               here, above the section shown in its place: never out of sight, never twice. */}
@@ -548,7 +557,7 @@ export default function App() {
               <ErrorBanner error={error} onDismiss={() => showError(null)} />
             </div>
           )}
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
             <div className="relative flex min-w-0 flex-1" hidden={!chatShown}>
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
                   Try again in its place, and the sidebar and the other panes keep working.
@@ -577,14 +586,14 @@ export default function App() {
               <StudioNotice />
             </div>
             {studioMounted && (
-              <div className="flex min-w-0 flex-1" hidden={!studioShown}>
+              <div className="flex min-h-0 min-w-0 flex-1" hidden={!studioShown}>
                 <StudioBoundary>
                   <StudioView />
                 </StudioBoundary>
               </div>
             )}
             {voiceMounted && (
-              <div className="flex min-w-0 flex-1" hidden={!voiceShown}>
+              <div className="flex min-h-0 min-w-0 flex-1" hidden={!voiceShown}>
                 <VoiceBoundary>
                   <VoiceView />
                 </VoiceBoundary>

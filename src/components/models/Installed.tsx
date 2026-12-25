@@ -398,14 +398,34 @@ function Row(props: {
   // list say it: its catalog name when the list gives one that no other file shares, else the file
   // name. The file name itself is under Details.
   const options = useApp((s) => s.modelOptions);
+  const runtime = useApp((s) => s.runtime);
+  const isLoaded = isLoadedNow(runtime, m.path) || (!!m.loadedAs && isLoadedNow(runtime, m.loadedAs));
   const title = visiblePath(localModelName(m.path, m.fileName, options)?.text ?? m.fileName);
   const contextLength = m.summary?.contextLength || null;
   return (
-    <li className="flex items-center gap-3 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm shadow-soft transition-colors hover:border-border-strong">
+    <li
+      className={clsx(
+        "flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm shadow-soft transition-colors",
+        isLoaded
+          ? "border-accent/40 bg-accent/[0.04]"
+          : "border-border bg-surface hover:border-border-strong",
+      )}
+    >
       <div className="min-w-0 flex-1">
-        <p data-model-name className="truncate font-medium">
-          <bdi dir="ltr">{title}</bdi>
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p data-model-name className="truncate font-medium">
+            <bdi dir="ltr">{title}</bdi>
+          </p>
+          {isLoaded && (
+            <span
+              data-model-loaded
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success"
+            >
+              <span className="size-1.5 rounded-full bg-success" aria-hidden />
+              Loaded
+            </span>
+          )}
+        </div>
         {/* Beside the size, only what the model can do. */}
         <div data-model-badges className="mt-1 flex flex-wrap items-center gap-1">
           <Badge>{formatBytes(m.sizeBytes)}</Badge>
@@ -497,13 +517,23 @@ function Row(props: {
           <Settings2 size={15} aria-hidden />
         </button>
       </Tip>
+      {isLoaded && (
+        <button
+          type="button"
+          onClick={() => void unloadModel(runtime)}
+          aria-label={`Unload ${name}`}
+          className={`${SECONDARY_BUTTON} inline-flex h-7 items-center px-2.5 text-xs`}
+        >
+          Unload
+        </button>
+      )}
       <Tip content={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}>
         <button
           type="button"
           onClick={props.onUse}
           disabled={cantOpen}
           aria-describedby={cantOpen ? whyId : undefined}
-          className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
+          className="inline-flex h-7 items-center rounded-md bg-accent px-3 text-xs text-accent-fg disabled:opacity-40"
         >
           Use
         </button>

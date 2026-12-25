@@ -53,26 +53,47 @@ export function useThisComputer(enabled = true): HardwareLine | null {
   return enabled ? hardware : null;
 }
 
+/** Plain-English recommendation for what model sizes run smoothly on this computer. */
+export function hardwareFitHint(h: HardwareLine): string | null {
+  const usableBytes = h.sharedMemory
+    ? h.ramBytes ?? h.graphicsBytes
+    : h.graphicsBytes ?? h.ramBytes;
+  if (usableBytes === null || usableBytes <= 0) return null;
+  const gb = usableBytes / 1024 ** 3;
+  if (gb >= 24) return "Great for large 14B–32B models (or split bigger ones across 2 computers).";
+  if (gb >= 12) return "Great for 7B–14B everyday & coding models.";
+  if (gb >= 6) return "Best with fast 3B–8B models.";
+  return "Best with compact 1B–4B models.";
+}
+
 /**
  * Shared "This computer" hardware chips strip. When `hardware` is passed (as in Studio's Get
  * models, which already has `local.hardware`), draws it directly without an extra IPC call;
  * otherwise queries `this_computer` once on mount and stays hidden until it answers.
  */
-export function HardwareStrip(props: { hardware?: HardwareLine | null }) {
+export function HardwareStrip(props: { hardware?: HardwareLine | null; showGuidance?: boolean }) {
   const loaded = useThisComputer(props.hardware === undefined);
   const hardware = props.hardware !== undefined ? props.hardware : loaded;
   if (!hardware) return null;
+  const hint = props.showGuidance ? hardwareFitHint(hardware) : null;
   return (
-    <ul aria-label={HARDWARE_STRIP_WORDS.label} className="flex flex-wrap gap-1.5">
-      {hardwareChips(hardware).map(({ icon: Icon, text }) => (
-        <li
-          key={text}
-          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg-muted"
-        >
-          <Icon size={14} aria-hidden className="shrink-0" />
-          {text}
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-1.5">
+      <ul aria-label={HARDWARE_STRIP_WORDS.label} className="flex flex-wrap gap-1.5">
+        {hardwareChips(hardware).map(({ icon: Icon, text }) => (
+          <li
+            key={text}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg-muted"
+          >
+            <Icon size={14} aria-hidden className="shrink-0" />
+            {text}
+          </li>
+        ))}
+      </ul>
+      {hint && (
+        <p data-hardware-guidance className="text-xs text-fg-muted">
+          {hint}
+        </p>
+      )}
+    </div>
   );
 }

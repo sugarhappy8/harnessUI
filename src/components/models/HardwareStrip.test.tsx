@@ -7,7 +7,7 @@ const ipcMock = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/ipc", () => ipcMock);
 
-const { HardwareStrip, hardwareChips } = await import("./HardwareStrip");
+const { HardwareStrip, hardwareChips, hardwareFitHint } = await import("./HardwareStrip");
 
 describe("HardwareStrip (0.6.5 B17.2)", () => {
   afterEach(() => {
@@ -57,5 +57,30 @@ describe("HardwareStrip (0.6.5 B17.2)", () => {
     const cpuList = screen.getByRole("list", { name: "This computer" });
     expect(cpuList.textContent).toContain("Processor only");
     expect(cpuList.textContent).toContain("16 GB memory");
+  });
+
+  it("returns plain-English guidance tiers when showGuidance is enabled", () => {
+    const big: HardwareLine = {
+      device: "RTX 4090",
+      graphicsBytes: 24 * 1024 ** 3,
+      sharedMemory: false,
+      ramBytes: 64 * 1024 ** 3,
+      freeDiskBytes: 500e9,
+    };
+    expect(hardwareFitHint(big)).toContain("14B–32B");
+
+    const mid: HardwareLine = { ...big, graphicsBytes: 12 * 1024 ** 3 };
+    expect(hardwareFitHint(mid)).toContain("7B–14B");
+
+    const entry: HardwareLine = { ...big, graphicsBytes: 8 * 1024 ** 3 };
+    expect(hardwareFitHint(entry)).toContain("3B–8B");
+
+    const compact: HardwareLine = { ...big, graphicsBytes: 4 * 1024 ** 3 };
+    expect(hardwareFitHint(compact)).toContain("1B–4B");
+
+    const { container } = render(<HardwareStrip hardware={mid} showGuidance />);
+    expect(container.querySelector("[data-hardware-guidance]")?.textContent).toBe(
+      "Great for 7B–14B everyday & coding models.",
+    );
   });
 });

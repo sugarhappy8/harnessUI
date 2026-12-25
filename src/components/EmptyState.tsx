@@ -42,7 +42,7 @@ function ModelCard(props: { onOpenModels: () => void }) {
               type="button"
               onClick={() => void pickModel(o.ref)}
               title={visiblePath(o.label)} // title: shows the whole cut-off name
-              className={`flex max-w-full items-center gap-1.5 ${SECONDARY_BUTTON}`}
+              className={`flex max-w-full items-center gap-1.5 transition-colors ${SECONDARY_BUTTON}`}
             >
               {o.source === "local" ? <HardDrive size={14} aria-hidden /> : <Globe size={14} aria-hidden />}
               <bdi dir="ltr" className="truncate">
@@ -53,7 +53,7 @@ function ModelCard(props: { onOpenModels: () => void }) {
           <button
             type="button"
             onClick={() => void openModelFile()}
-            className={`flex items-center gap-1.5 ${SECONDARY_BUTTON}`}
+            className={`flex items-center gap-1.5 transition-colors ${SECONDARY_BUTTON}`}
           >
             <FolderOpen size={14} aria-hidden /> Open a GGUF file…
           </button>
@@ -91,8 +91,8 @@ function GreetingHeading() {
 export function EmptyState() {
   const openModels = () => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }));
   return (
-    <div data-empty-state className="w-full px-4 pt-4 pb-2">
-      <div className={`mx-auto flex w-full ${CHAT_COLUMN} flex-col items-center gap-3`}>
+    <div data-empty-state className="w-full px-4 pt-6 pb-3">
+      <div className={`mx-auto flex w-full ${CHAT_COLUMN} flex-col items-center gap-4`}>
         <div className="enter flex flex-col items-center gap-2 text-center">
           <BrandMark size={44} glow />
           <GreetingHeading />
@@ -108,6 +108,13 @@ export function EmptyState() {
           </li>
         </ul>
         <div className="enter-fade flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-fg-muted">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("app:open-palette"))}
+            className={`rounded-md px-1 py-0.5 text-fg-muted underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
+          >
+            Quick actions
+          </button>
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("app:open-slash"))}

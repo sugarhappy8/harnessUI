@@ -18,6 +18,7 @@ const GROUPS: readonly Group[] = [
   {
     title: SHORTCUT_WORDS.groups.anywhere,
     rows: [
+      ["Mod+P", "Quick actions and model switcher"],
       ["Mod+M", "Models"],
       ["Mod+G", STUDIO_NAV.name],
       ["Mod+J", VOICE_NAV.name],

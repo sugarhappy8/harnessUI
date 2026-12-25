@@ -8,6 +8,30 @@ export type RuntimeState = "stopped" | "starting" | "ready" | "stopping" | "fail
 /** [0.6.5 D3.2] Why a local chat model was unloaded. */
 export type UnloadReason = { kind: "user" } | { kind: "idle"; minutes: number };
 
+/** Live state of splitting a local chat model across two paired computers. */
+export type SplitState = "connecting" | "active" | "fallback";
+
+/** Why a model load fell back to this computer instead of splitting with a peer. */
+export type SplitFallbackReason =
+  | "unreachable"
+  | "modelLoaded"
+  | "notAllowed"
+  | "notSharing"
+  | "engineMismatch"
+  | "busy"
+  | "failed";
+
+/** Auto-balanced split allocation status reported alongside `RuntimeStatus`. */
+export interface SplitStatus {
+  state: SplitState;
+  peerName: string;
+  localPercent?: number | null;
+  remotePercent?: number | null;
+  localFreeBytes?: number | null;
+  remoteFreeBytes?: number | null;
+  fallbackReason?: SplitFallbackReason | null;
+}
+
 export interface RuntimeStatus {
   state: RuntimeState;
   backend: string | null;
@@ -58,6 +82,8 @@ export interface RuntimeStatus {
   unloadReason?: UnloadReason | null;
   /** 0.0.6 item 6: where the loaded model went (the ready line's memory report); null until ready. */
   placement: Placement | null;
+  /** Auto-balanced two-computer model split state while connecting, loading, ready, or after fallback. */
+  split?: SplitStatus | null;
 }
 
 export interface DeviceInfo {

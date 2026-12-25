@@ -1043,4 +1043,27 @@ describe("Models → Installed: a model this version can't open yet", () => {
     await click(cta);
     expect(onBrowse).toHaveBeenCalledTimes(1);
   });
+
+  it("shows a Loaded pill and one-click Unload button on the active loaded model", async () => {
+    const active = model(42, "loaded-model.gguf");
+    ipcMock.listInstalledModels.mockResolvedValue([active]);
+    ipcMock.unloadModel.mockClear();
+    useApp.setState({
+      runtime: {
+        state: "ready",
+        modelPath: active.path,
+        modelName: "Loaded Model",
+        backend: "vulkan",
+        progress: 1,
+        error: null,
+        adjustments: [],
+      } as unknown as RuntimeStatus,
+    });
+    const row = await rowOf(active);
+    expect(row.querySelector("[data-model-loaded]")?.textContent).toContain("Loaded");
+    const unload = within(row).getByRole("button", { name: `Unload ${active.fileName}` });
+    await click(unload);
+    expect(ipcMock.unloadModel).toHaveBeenCalledTimes(1);
+    useApp.setState({ runtime: null });
+  });
 });

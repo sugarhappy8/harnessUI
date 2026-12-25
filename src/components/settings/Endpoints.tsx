@@ -9,7 +9,7 @@ import { ErrorBanner } from "../ErrorBanner";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
 import { Tip } from "../ui/Tip";
-import { AdvancedFold } from "./SettingsPage";
+import { AdvancedFold, SettingsCard } from "./SettingsPage";
 import {
   COMPANY_CHOICES,
   CONTEXT_CHOICES,
@@ -175,206 +175,228 @@ export function Endpoints() {
   return (
     <div className="space-y-4">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <ul className="space-y-2">
-        {providers.map((p) => {
-          const isComputer = p.computer === true || p.kind === "computer";
-          if (isComputer) {
-            return (
-              <li
-                key={p.id}
-                data-endpoint-computer
-                className="flex items-center gap-2 rounded-md border border-border bg-bg-muted/30 px-3 py-2 text-sm"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5 font-medium">
-                    {p.name}
-                    <span className="rounded-full border border-border px-1.5 text-xs font-normal text-fg-muted">
-                      My computers
-                    </span>
-                  </p>
-                  <p className="text-xs text-fg-muted">Managed in Settings → My computers.</p>
-                </div>
-              </li>
-            );
-          }
-          return (
-            <li key={p.id} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm">
-              <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-1.5 font-medium">
-                  {p.name}
-                  {p.cloud && (
-                    <Tip content={cloudTitle(p.baseUrl)}>
-                      <span
-                        data-cloud-mark
-                        tabIndex={0}
-                        className="flex items-center gap-1 rounded-full border border-border px-1.5 text-xs font-normal text-fg-muted"
-                      >
-                        <Cloud size={12} aria-hidden />
-                        Cloud
-                        <span className="sr-only">: {cloudTitle(p.baseUrl)}</span>
-                      </span>
-                    </Tip>
-                  )}
-                  <span data-abilities className="text-xs font-normal text-fg-muted">
-                    {abilitiesOf(p.kind)}
-                  </span>
-                </p>
-                <p className="truncate text-xs text-fg-muted">
-                  {p.baseUrl}
-                  {p.hasApiKey ? " · API key saved" : ""}
-                  {p.contextLength != null ? ` · at most ${tokensWithWords(p.contextLength)}` : ""}
-                </p>
-                {status[p.id] && <p className="text-xs">{status[p.id]}</p>}
-              </div>
-              <button type="button" className="text-xs underline" onClick={() => void test(p.id)}>
-                Test
-              </button>
-              <Tip content="Edit">
-                <button
-                  type="button"
-                  aria-label={`Edit ${p.name}`}
-                  onClick={() => setForm(editForm(p))}
-                  className="text-fg-muted hover:text-fg"
-                >
-                  <Pencil size={14} aria-hidden />
-                </button>
-              </Tip>
-              <Tip content={`Remove ${p.name}`}>
-                <button
-                  type="button"
-                  aria-label={`Remove ${p.name}`}
-                  onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
-                  className="text-fg-muted hover:text-danger"
-                >
-                  <Trash2 size={14} aria-hidden />
-                </button>
-              </Tip>
-            </li>
-          );
-        })}
-      </ul>
-      {form && choice ? (
-        <form
-          aria-label={form.id === null ? "New endpoint" : `Edit ${form.name}`}
-          className="grid grid-cols-[7rem_1fr] items-center gap-2 rounded-md border border-border p-3 text-sm"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <span className="text-sm">Company or server</span>
-          <SelectField<ProviderKind>
-            label="Company or server"
-            hideLabel
-            value={form.kind}
-            options={[
-              ...COMPANY_CHOICES.map((c) => ({ value: c.kind, label: c.label })),
-              ...SERVER_CHOICES.map((c) => ({ value: c.kind, label: c.label })),
-            ]}
-            groups={[
-              { label: "AI companies (with your API key)", values: COMPANY_CHOICES.map((c) => c.kind) },
-              { label: "Servers", values: SERVER_CHOICES.map((c) => c.kind) },
-            ]}
-            onChange={(kind) => setForm({ ...form, kind, ...switchChoice(form, form.kind, kind) })}
-          />
-          {company && (
-            <p data-company-note className="col-span-2 text-xs text-fg-muted">
-              Chats that use its models go to {company.name}: your messages, the files you attach
-              and what tools return. Get an API key at{" "}
-              <button type="button" className="underline" onClick={() => openPage(company.keyUrl)}>
-                {company.keyPage}
-              </button>
-              .
-            </p>
-          )}
-          <label htmlFor="p-name">Name</label>
-          <input
-            id="p-name"
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            className="rounded-md border border-border bg-bg px-2 py-1"
-          />
-          <label htmlFor="p-url">Address</label>
-          <input
-            id="p-url"
-            required
-            value={form.baseUrl}
-            onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-            className="rounded-md border border-border bg-bg px-2 py-1 font-mono text-xs"
-          />
-          <label htmlFor="p-key">API key</label>
-          <input
-            id="p-key"
-            type="password"
-            autoComplete="off"
-            required={!!company && !stays}
-            value={form.apiKey}
-            placeholder={stays ? "saved (leave empty to keep it)" : company ? "paste your key" : "optional"}
-            aria-describedby={keyMoved ? "p-key-moved" : undefined}
-            onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-            className="rounded-md border border-border bg-bg px-2 py-1"
-          />
-          {keyMoved && (
-            <p id="p-key-moved" className="col-span-2 text-xs text-fg-muted">
-              The saved key is for {hostOf(form.savedUrl ?? "")} and is not sent to a new address.
-              {company ? " Paste the key for this address." : " Paste a key if this server needs one."}
-            </p>
-          )}
-          {form.keySaved && (
-            <div className="col-span-2">
-              <SwitchField
-                label="Remove the saved key"
-                checked={form.removeKey}
-                onChange={(removeKey) => setForm({ ...form, removeKey })}
-              />
-            </div>
-          )}
-          <span className="text-sm">Context size</span>
-          <SelectField
-            label="Context size"
-            hideLabel
-            value={form.contextLength === null ? "__auto__" : String(form.contextLength)}
-            options={[
-              { value: "__auto__", label: "Automatic" },
-              ...contextOptions.map((n) => ({
-                value: String(n),
-                label: `at most ${tokensWithWords(n)}`,
-              })),
-            ]}
-            onChange={(v) => setForm({ ...form, contextLength: v === "__auto__" ? null : Number(v) })}
-          />
-          <p id="p-ctx-help" className="col-span-2 text-xs text-fg-muted">
-            How much of a chat the app sends with each message at most.{" "}
-            {company && automatic !== null
-              ? `Automatic: what the server reports for each model, at most ${tokensWithWords(automatic)}${
-                  company.contextNote ? ` (${company.contextNote})` : ""
-                }. A long chat sends up to this much with every message, and the company charges for each token.`
-              : "Automatic: what the server reports for each model, or else the size chosen under Advanced for servers that report none."}
-            {company && automatic !== null && form.contextLength !== null && form.contextLength > automatic
-              ? " A larger size uses much more of your credit with every message of a long chat."
-              : ""}
+      <SettingsCard
+        title="Connected endpoints"
+        description="API keys are kept in your system keychain and sent only to their endpoint."
+        action={
+          !form ? (
+            <button
+              type="button"
+              onClick={() => setForm(newForm())}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent hover:bg-bg-muted"
+            >
+              <Plus size={14} aria-hidden /> Add an endpoint
+            </button>
+          ) : undefined
+        }
+      >
+        {providers.length === 0 && !form ? (
+          <p className="text-xs text-fg-muted">
+            No endpoints added yet. Add a cloud AI company or local server such as Ollama or LM Studio.
           </p>
-          <div className="col-span-2 flex justify-end gap-2">
-            <button type="button" onClick={() => setForm(null)} className="px-2 py-1">
-              Cancel
-            </button>
-            <button type="submit" className="rounded-md bg-accent px-3 py-1 text-accent-fg">
-              Save
-            </button>
-          </div>
-        </form>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setForm(newForm())}
-          className="flex items-center gap-1 text-sm text-accent"
-        >
-          <Plus size={14} aria-hidden /> Add an endpoint
-        </button>
-      )}
-      <p className="text-xs text-fg-muted">
-        API keys are kept in your system keychain and sent only to their endpoint.
-      </p>
+        ) : (
+          <ul className="space-y-2">
+            {providers.map((p) => {
+              const isComputer = p.computer === true || p.kind === "computer";
+              if (isComputer) {
+                return (
+                  <li
+                    key={p.id}
+                    data-endpoint-computer
+                    className="flex items-center gap-2 rounded-lg border border-border bg-surface/60 px-3 py-2.5 text-sm"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="flex flex-wrap items-center gap-1.5 font-medium">
+                        {p.name}
+                        <span className="rounded-full border border-border bg-bg-muted/50 px-2 py-0.5 text-xs font-normal text-fg-muted">
+                          My computers
+                        </span>
+                      </p>
+                      <p className="text-xs text-fg-muted">Managed in Settings → My computers.</p>
+                    </div>
+                  </li>
+                );
+              }
+              return (
+                <li
+                  key={p.id}
+                  className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-1.5 font-medium">
+                      {p.name}
+                      {p.cloud && (
+                        <Tip content={cloudTitle(p.baseUrl)}>
+                          <span
+                            data-cloud-mark
+                            tabIndex={0}
+                            className="flex items-center gap-1 rounded-full border border-border bg-bg-muted/40 px-2 py-0.5 text-xs font-normal text-fg-muted"
+                          >
+                            <Cloud size={12} aria-hidden />
+                            Cloud
+                            <span className="sr-only">: {cloudTitle(p.baseUrl)}</span>
+                          </span>
+                        </Tip>
+                      )}
+                      <span data-abilities className="text-xs font-normal text-fg-muted">
+                        {abilitiesOf(p.kind)}
+                      </span>
+                    </p>
+                    <p className="truncate text-xs text-fg-muted">
+                      {p.baseUrl}
+                      {p.hasApiKey ? " · API key saved" : ""}
+                      {p.contextLength != null ? ` · at most ${tokensWithWords(p.contextLength)}` : ""}
+                    </p>
+                    {status[p.id] && <p className="mt-0.5 text-xs">{status[p.id]}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+                    onClick={() => void test(p.id)}
+                  >
+                    Test
+                  </button>
+                  <Tip content="Edit">
+                    <button
+                      type="button"
+                      aria-label={`Edit ${p.name}`}
+                      onClick={() => setForm(editForm(p))}
+                      className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg"
+                    >
+                      <Pencil size={14} aria-hidden />
+                    </button>
+                  </Tip>
+                  <Tip content={`Remove ${p.name}`}>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${p.name}`}
+                      onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
+                      className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-danger"
+                    >
+                      <Trash2 size={14} aria-hidden />
+                    </button>
+                  </Tip>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {form && choice && (
+          <form
+            aria-label={form.id === null ? "New endpoint" : `Edit ${form.name}`}
+            className="grid grid-cols-[7rem_1fr] items-center gap-2.5 rounded-lg border border-border bg-surface p-3.5 text-sm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <span className="text-sm">Company or server</span>
+            <SelectField<ProviderKind>
+              label="Company or server"
+              hideLabel
+              value={form.kind}
+              options={[
+                ...COMPANY_CHOICES.map((c) => ({ value: c.kind, label: c.label })),
+                ...SERVER_CHOICES.map((c) => ({ value: c.kind, label: c.label })),
+              ]}
+              groups={[
+                { label: "AI companies (with your API key)", values: COMPANY_CHOICES.map((c) => c.kind) },
+                { label: "Servers", values: SERVER_CHOICES.map((c) => c.kind) },
+              ]}
+              onChange={(kind) => setForm({ ...form, kind, ...switchChoice(form, form.kind, kind) })}
+            />
+            {company && (
+              <p data-company-note className="col-span-2 text-xs text-fg-muted">
+                Chats that use its models go to {company.name}: your messages, the files you attach
+                and what tools return. Get an API key at{" "}
+                <button type="button" className="underline" onClick={() => openPage(company.keyUrl)}>
+                  {company.keyPage}
+                </button>
+                .
+              </p>
+            )}
+            <label htmlFor="p-name">Name</label>
+            <input
+              id="p-name"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="rounded-md border border-border bg-bg px-2.5 py-1.5"
+            />
+            <label htmlFor="p-url">Address</label>
+            <input
+              id="p-url"
+              required
+              value={form.baseUrl}
+              onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
+              className="rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
+            />
+            <label htmlFor="p-key">API key</label>
+            <input
+              id="p-key"
+              type="password"
+              autoComplete="off"
+              required={!!company && !stays}
+              value={form.apiKey}
+              placeholder={stays ? "saved (leave empty to keep it)" : company ? "paste your key" : "optional"}
+              aria-describedby={keyMoved ? "p-key-moved" : undefined}
+              onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+              className="rounded-md border border-border bg-bg px-2.5 py-1.5"
+            />
+            {keyMoved && (
+              <p id="p-key-moved" className="col-span-2 text-xs text-fg-muted">
+                The saved key is for {hostOf(form.savedUrl ?? "")} and is not sent to a new address.
+                {company ? " Paste the key for this address." : " Paste a key if this server needs one."}
+              </p>
+            )}
+            {form.keySaved && (
+              <div className="col-span-2">
+                <SwitchField
+                  label="Remove the saved key"
+                  checked={form.removeKey}
+                  onChange={(removeKey) => setForm({ ...form, removeKey })}
+                />
+              </div>
+            )}
+            <span className="text-sm">Context size</span>
+            <SelectField
+              label="Context size"
+              hideLabel
+              value={form.contextLength === null ? "__auto__" : String(form.contextLength)}
+              options={[
+                { value: "__auto__", label: "Automatic" },
+                ...contextOptions.map((n) => ({
+                  value: String(n),
+                  label: `at most ${tokensWithWords(n)}`,
+                })),
+              ]}
+              onChange={(v) => setForm({ ...form, contextLength: v === "__auto__" ? null : Number(v) })}
+            />
+            <p id="p-ctx-help" className="col-span-2 text-xs text-fg-muted">
+              How much of a chat the app sends with each message at most.{" "}
+              {company && automatic !== null
+                ? `Automatic: what the server reports for each model, at most ${tokensWithWords(automatic)}${
+                    company.contextNote ? ` (${company.contextNote})` : ""
+                  }. A long chat sends up to this much with every message, and the company charges for each token.`
+                : "Automatic: what the server reports for each model, or else the size chosen under Advanced for servers that report none."}
+              {company && automatic !== null && form.contextLength !== null && form.contextLength > automatic
+                ? " A larger size uses much more of your credit with every message of a long chat."
+                : ""}
+            </p>
+            <div className="col-span-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setForm(null)}
+                className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary rounded-md px-3.5 py-1 font-medium">
+                Save
+              </button>
+            </div>
+          </form>
+        )}
+      </SettingsCard>
       <AdvancedFold>
         <RemoteContext onError={setError} />
       </AdvancedFold>

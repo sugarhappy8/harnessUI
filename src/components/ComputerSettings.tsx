@@ -10,6 +10,7 @@ import { toErrorInfo, useApp } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { RadioField } from "./ui/RadioField";
 import { SelectField } from "./ui/SelectField";
+import { SettingsCard } from "./settings/SettingsPage";
 
 const CONVENTIONS: { value: Convention; label: string; models: string }[] = [
   { value: "pixels", label: "Pixels of the image the model saw", models: "Qwen2.5-VL family: UI-TARS-1.5, Fara-7B, Holo1.5" },
@@ -193,13 +194,24 @@ export function ComputerSettings() {
         </p>
       )}
       {mac && (
-        <section className="space-y-2">
-          <h3 className="font-medium">macOS permissions</h3>
+        <SettingsCard
+          title="macOS permissions"
+          description={`In System Settings → Privacy & Security, turn on ${APP_NAME} under Screen Recording and Accessibility, then come back here (macOS may ask you to restart the app). Unsigned builds lose these permissions on every update.`}
+          action={
+            <button
+              type="button"
+              className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs hover:bg-bg-muted"
+              onClick={refresh}
+            >
+              Check again
+            </button>
+          }
+        >
           {[
             { ok: status.screenRecording, name: "Screen Recording", url: status.screenRecordingUrl },
             { ok: status.accessibility, name: "Accessibility", url: status.accessibilityUrl },
           ].map((p) => (
-            <div key={p.name} className="flex items-center gap-2">
+            <div key={p.name} className="flex flex-wrap items-center gap-2">
               {p.ok ? (
                 <CheckCircle2 size={14} className="text-success" aria-hidden />
               ) : (
@@ -215,21 +227,12 @@ export function ComputerSettings() {
               )}
             </div>
           ))}
-          <p className="text-xs text-fg-muted">
-            In System Settings → Privacy &amp; Security, turn on {APP_NAME} under Screen Recording and Accessibility, then
-            come back here (macOS may ask you to restart the app). Unsigned builds lose these permissions on every update.
-          </p>
-          <button type="button" className="rounded-md border border-border px-3 py-1" onClick={refresh}>
-            Check again
-          </button>
-        </section>
+        </SettingsCard>
       )}
-      <section className="space-y-2">
-        <h3 className="font-medium">How the model writes positions</h3>
-        <p className="text-fg-muted">
-          Models write screen positions in different ways. The app picks the way from the model&apos;s name, so there is
-          nothing to set up. If clicks land in the wrong place, choose another convention here.
-        </p>
+      <SettingsCard
+        title="How the model writes positions"
+        description="Models write screen positions in different ways. The app picks the way from the model's name, so there is nothing to set up. If clicks land in the wrong place, choose another convention here."
+      >
         {modelOptions.length > 0 && (
           <SelectField
             label="Model"
@@ -260,87 +263,90 @@ export function ComputerSettings() {
         ) : (
           <p className="text-fg-muted">No model yet. Download or connect one first.</p>
         )}
-      </section>
+      </SettingsCard>
       {profile && (
-        <section className="space-y-2 rounded-lg border border-border bg-bg-subtle p-3" data-click-test>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-medium">{CLICK_TEST.button}</h3>
-            {testingRound !== null ? (
-              <button
-                type="button"
-                className="rounded-md border border-border px-3 py-1 text-xs hover:bg-bg-muted"
-                onClick={cancelClickTest}
-              >
-                {CLICK_TEST.cancel}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!status.available || !model || askingRemote}
-                className="rounded-md border border-border px-3 py-1 text-xs hover:bg-bg-muted disabled:opacity-50"
-                onClick={startClickTest}
-              >
-                {CLICK_TEST.button}
-              </button>
-            )}
-          </div>
-          <p className="text-xs text-fg-muted">{CLICK_TEST.help}</p>
-          {askingRemote && (
-            <div role="region" aria-label={CLICK_TEST.button} className="space-y-2 rounded-md border border-border bg-surface p-2.5 text-xs">
-              <p>{CLICK_TEST.askRemote(serviceName)}</p>
-              <div className="flex flex-wrap gap-2">
+        <div data-click-test>
+          <SettingsCard
+            title={CLICK_TEST.button}
+            description={CLICK_TEST.help}
+            action={
+              testingRound !== null ? (
                 <button
                   type="button"
-                  className="rounded-md bg-accent px-3 py-1 text-accent-fg"
-                  onClick={() => void runClickTest(true)}
-                >
-                  {CLICK_TEST.send}
-                </button>
-                <button
-                  type="button"
-                  className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                  className="rounded-md border border-border bg-surface px-3 py-1 text-xs hover:bg-bg-muted"
                   onClick={cancelClickTest}
                 >
                   {CLICK_TEST.cancel}
                 </button>
-              </div>
-            </div>
-          )}
-          {testingRound !== null && (
-            <p role="status" className="text-xs text-fg-muted">
-              {CLICK_TEST.round(testingRound)}
-            </p>
-          )}
-          {testResult && (
-            <div className="space-y-1.5 text-xs" data-click-test-result>
-              {testResult.answered === 0 ? (
-                <p>{CLICK_TEST.noAnswer}</p>
               ) : (
-                <>
-                  <ul className="space-y-0.5">
-                    {CONVENTIONS.map((c) => (
-                      <li key={c.value} className={c.value === profile.convention ? "font-medium" : "text-fg-muted"}>
-                        {CLICK_TEST.result(testResult.hits[c.value], c.label)}
-                      </li>
-                    ))}
-                  </ul>
-                  {betterGrid && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span>{CLICK_TEST.better(betterGrid.label)}</span>
-                      <button
-                        type="button"
-                        className="rounded-md border border-border bg-surface px-2.5 py-1 hover:bg-bg-muted"
-                        onClick={() => void choose(betterGrid.value)}
-                      >
-                        {CLICK_TEST["use"](modelDisplay)}
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </section>
+                <button
+                  type="button"
+                  disabled={!status.available || !model || askingRemote}
+                  className="rounded-md border border-border bg-surface px-3 py-1 text-xs hover:bg-bg-muted disabled:opacity-50"
+                  onClick={startClickTest}
+                >
+                  {CLICK_TEST.button}
+                </button>
+              )
+            }
+          >
+            {askingRemote && (
+              <div role="region" aria-label={CLICK_TEST.button} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-xs">
+                <p>{CLICK_TEST.askRemote(serviceName)}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn-primary rounded-md px-3 py-1 font-medium"
+                    onClick={() => void runClickTest(true)}
+                  >
+                    {CLICK_TEST.send}
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                    onClick={cancelClickTest}
+                  >
+                    {CLICK_TEST.cancel}
+                  </button>
+                </div>
+              </div>
+            )}
+            {testingRound !== null && (
+              <p role="status" className="text-xs text-fg-muted">
+                {CLICK_TEST.round(testingRound)}
+              </p>
+            )}
+            {testResult && (
+              <div className="space-y-1.5 text-xs" data-click-test-result>
+                {testResult.answered === 0 ? (
+                  <p>{CLICK_TEST.noAnswer}</p>
+                ) : (
+                  <>
+                    <ul className="space-y-0.5">
+                      {CONVENTIONS.map((c) => (
+                        <li key={c.value} className={c.value === profile.convention ? "font-medium" : "text-fg-muted"}>
+                          {CLICK_TEST.result(testResult.hits[c.value], c.label)}
+                        </li>
+                      ))}
+                    </ul>
+                    {betterGrid && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <span>{CLICK_TEST.better(betterGrid.label)}</span>
+                        <button
+                          type="button"
+                          className="rounded-md border border-border bg-surface px-2.5 py-1 hover:bg-bg-muted"
+                          onClick={() => void choose(betterGrid.value)}
+                        >
+                          {CLICK_TEST["use"](modelDisplay)}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </SettingsCard>
+        </div>
       )}
     </div>
   );

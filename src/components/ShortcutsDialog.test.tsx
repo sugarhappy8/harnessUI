@@ -84,6 +84,7 @@ describe("ShortcutsDialog", () => {
   it("puts every key the app answers anywhere under Anywhere, and the chat's own under Chat", async () => {
     await open();
     expect(rowsOf("Anywhere")).toEqual([
+      "Ctrl+PQuick actions and model switcher",
       "Ctrl+MModels",
       "Ctrl+GStudio",
       "Ctrl+JVoice",

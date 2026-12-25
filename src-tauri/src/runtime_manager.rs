@@ -17,7 +17,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::dto::{BackendDto, DeviceDto, RuntimeStateDto, RuntimeStatusDto};
+use crate::dto::{
+    BackendDto, DeviceDto, RuntimeStateDto, RuntimeStatusDto, SplitFallbackReasonDto,
+    SplitStateDto, SplitStatusDto,
+};
 use crate::error::{AppError, AppResult};
 use crate::load_settings::{Footprint, Freed, ResolvedLoad};
 use crate::load_tracker::{ChangeGate, LoadTicket, LoadTracker};
@@ -1044,19 +1047,91 @@ impl RuntimeManager {
                 crate::chat_memory::slot_dir_if_enabled(&self.app, &st.store).await;
         }
         // CN4: a paired computer with "Use its memory too" on lends its graphics memory over
-        // the home network; any failure loads on this computer alone.
+        // the home network; weights are auto-balanced from free memory on both computers and
+        // any failure loads locally with a clear fallback status.
         if launch.role == runtime::ServerRole::Chat
             && launch.uses_device()
             && let Some(connect) = self
                 .app
                 .try_state::<Arc<crate::connect::ConnectState>>()
                 .map(|c| Arc::clone(&c))
-            && let Some(port) = connect.borrow_memory_port().await
+            && let Some(target_name) = connect.borrow_target_name()
         {
-            launch.rpc = Some(runtime::RpcSplit {
-                port,
-                weights: Vec::new(),
+            self.update(|s| {
+                s.split = Some(SplitStatusDto {
+                    state: SplitStateDto::Connecting,
+                    peer_name: target_name.clone(),
+                    local_percent: None,
+                    remote_percent: None,
+                    local_free_bytes: None,
+                    remote_free_bytes: None,
+                    fallback_reason: None,
+                });
             });
+            let found = self.backends(false).await;
+            let local_free = local_free_bytes_for_candidate(&found, &first);
+            match connect.borrow_memory().await {
+                crate::connect::memory::BorrowOutcome::Connected(borrowed) => {
+                    let alloc = crate::connect::memory::compute_even_split(
+                        local_free,
+                        borrowed.remote_free_bytes,
+                    );
+                    launch.rpc = Some(runtime::RpcSplit {
+                        port: borrowed.port,
+                        weights: vec![alloc.local_weight, alloc.remote_weight],
+                    });
+                    self.update(|s| {
+                        s.split = Some(SplitStatusDto {
+                            state: SplitStateDto::Active,
+                            peer_name: borrowed.peer_name.clone(),
+                            local_percent: Some(alloc.local_percent),
+                            remote_percent: Some(alloc.remote_percent),
+                            local_free_bytes: alloc.local_free_bytes,
+                            remote_free_bytes: alloc.remote_free_bytes,
+                            fallback_reason: None,
+                        });
+                    });
+                }
+                crate::connect::memory::BorrowOutcome::Fallback { peer_name, reason } => {
+                    let dto_reason = match reason {
+                        crate::connect::memory::SplitFallbackReason::Unreachable => {
+                            SplitFallbackReasonDto::Unreachable
+                        }
+                        crate::connect::memory::SplitFallbackReason::ModelLoaded => {
+                            SplitFallbackReasonDto::ModelLoaded
+                        }
+                        crate::connect::memory::SplitFallbackReason::NotAllowed => {
+                            SplitFallbackReasonDto::NotAllowed
+                        }
+                        crate::connect::memory::SplitFallbackReason::NotSharing => {
+                            SplitFallbackReasonDto::NotSharing
+                        }
+                        crate::connect::memory::SplitFallbackReason::EngineMismatch => {
+                            SplitFallbackReasonDto::EngineMismatch
+                        }
+                        crate::connect::memory::SplitFallbackReason::Busy => {
+                            SplitFallbackReasonDto::Busy
+                        }
+                        crate::connect::memory::SplitFallbackReason::Failed => {
+                            SplitFallbackReasonDto::Failed
+                        }
+                    };
+                    self.update(|s| {
+                        s.split = Some(SplitStatusDto {
+                            state: SplitStateDto::Fallback,
+                            peer_name: peer_name.clone(),
+                            local_percent: None,
+                            remote_percent: None,
+                            local_free_bytes: local_free,
+                            remote_free_bytes: None,
+                            fallback_reason: Some(dto_reason),
+                        });
+                    });
+                }
+                crate::connect::memory::BorrowOutcome::Disabled => {
+                    self.update(|s| s.split = None);
+                }
+            }
         }
         let spec = StartSpec {
             backend: first.backend.clone(),
@@ -1577,6 +1652,26 @@ fn launch_config(
         chat_template: settings.chat_template.clone(),
         ..LaunchConfig::new(model, settings.ctx, port, api_key)
     }
+}
+
+/// Estimates free memory bytes on the local device chosen by `first`, for balancing a split
+/// model load with a paired computer.
+fn local_free_bytes_for_candidate(
+    found: &[(Backend, ProbeResult)],
+    first: &Candidate,
+) -> Option<u64> {
+    let probe = found
+        .iter()
+        .find(|(b, _)| b.kind == first.backend.kind)
+        .map(|(_, p)| p);
+    let device = probe.and_then(|p| {
+        if let Some(name) = first.device.as_deref() {
+            p.devices.iter().find(|d| d.name == name)
+        } else {
+            p.devices.iter().max_by_key(|d| (d.free_mib, d.total_mib))
+        }
+    });
+    crate::connect::memory::estimate_device_free_bytes(first.backend.kind, device)
 }
 
 /// The candidate a load with `settings` would start on (the settings panel's measurement

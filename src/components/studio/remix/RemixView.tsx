@@ -166,7 +166,7 @@ export function RemixView() {
   }
 
   return (
-    <div data-remix-view className="flex min-h-0 flex-1 flex-col bg-bg">
+    <div data-remix-view className="flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
       {/* Top Remix Project Bar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface/80 px-4 py-2">
         {projects.length > 0 && active && (

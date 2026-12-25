@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
+import { SplitLoadSettingsCard } from "./connect/SplitLoadControl";
 import type {
   ChatFormat,
   ContextChoice,
@@ -668,6 +669,7 @@ function Controls(props: {
     onFineToggle,
   } = props;
   const d = info.defaults;
+  const runtimeSplit = useApp((s) => s.runtime?.split ?? null);
   // A backend without item 6 sends no `fineFacts`; Fine control then stays hidden.
   const fineFacts = info.fineFacts ?? null;
   const appleGraphics = fineFacts?.apple ?? apple;
@@ -826,6 +828,16 @@ function Controls(props: {
           disabled={disabled}
           onChange={pickGpu}
           help={<p>{custom ? CUSTOM_PLACEMENT_HELP : gpuHelp(apple)}</p>}
+        />
+      )}
+      {local && (
+        <SplitLoadSettingsCard
+          loaded={info.loaded}
+          split={runtimeSplit}
+          onRestart={() => {
+            const state = useApp.getState();
+            void reloadModel(state.runtime, false).catch((err) => state.showError(toErrorInfo(err)));
+          }}
         />
       )}
       <Field

@@ -1,5 +1,5 @@
 import { createContext, isValidElement, memo, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -79,17 +79,41 @@ function SafeImage(props: { src?: string | Blob; alt?: string }) {
   return <span className="text-fg-muted">[image not loaded: {props.alt || "remote image"}]</span>;
 }
 
+const COLLAPSIBLE_CODE_LINES = 24;
+
+function nodeText(node: ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) return nodeText(node.props.children);
+  return "";
+}
+
+function countLines(text: string): number {
+  if (!text) return 0;
+  const trimmed = text.endsWith("\n") ? text.slice(0, -1) : text;
+  if (!trimmed) return 0;
+  return trimmed.split("\n").length;
+}
+
 /** A fenced code block: a head line with the language the fence gave (nothing when it gave
- *  none) and a button that copies the code as written, then the code, which scrolls sideways
- *  inside the block when a line is longer than the column. */
+ *  none), line count, soft-wrap toggle, collapse toggle for long blocks, and a button that copies
+ *  the code as written, then the code itself. */
 function CodeBlock(props: { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const child = props.children;
   const className = isValidElement<{ className?: string }>(child) ? (child.props.className ?? "") : "";
   const language = /language-([\w+#.-]+)/.exec(className)?.[1] ?? null;
+  const rawText = useMemo(() => nodeText(child), [child]);
+  const lines = useMemo(() => countLines(rawText), [rawText]);
+  const canCollapse = lines >= COLLAPSIBLE_CODE_LINES;
+  const showWrap = language !== null || lines > 1 || rawText.length > 60;
+
   async function copy() {
-    const text = ref.current?.textContent ?? "";
+    const text = ref.current?.textContent ?? rawText;
     try {
       if (isTauri()) await writeText(text);
       else await navigator.clipboard.writeText(text);
@@ -101,34 +125,83 @@ function CodeBlock(props: { children?: ReactNode }) {
   }
   return (
     <div className="my-3 overflow-hidden rounded-xl border border-border bg-bg-subtle">
-      <div className="flex min-h-8 items-center gap-2 border-b border-border py-1 pr-1.5 pl-3 text-meta">
+      <div className="flex min-h-8 flex-wrap items-center gap-1.5 border-b border-border py-1 pr-1.5 pl-3 text-meta">
         {language !== null && (
           <span data-code-language className="truncate font-mono">
             {language}
           </span>
         )}
-        <button
-          type="button"
-          onClick={() => void copy()}
-          className={`ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
-        >
-          {copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
-          {copied ? "Copied" : "Copy code"}
-        </button>
+        {lines > 1 && (
+          <span
+            data-code-lines
+            className="rounded-full bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted tabular-nums"
+          >
+            {lines} lines
+          </span>
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {showWrap && (
+            <button
+              type="button"
+              aria-pressed={wrap}
+              onClick={() => setWrap((w) => !w)}
+              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${
+                wrap ? "bg-accent/12 text-accent" : ""
+              } ${FOCUS_RING}`}
+            >
+              <WrapText size={12} aria-hidden />
+              {wrap ? "Unwrap" : "Wrap"}
+            </button>
+          )}
+          {canCollapse && (
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              onClick={() => setCollapsed((c) => !c)}
+              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+            >
+              {collapsed ? <ChevronDown size={12} aria-hidden /> : <ChevronUp size={12} aria-hidden />}
+              {collapsed ? "Expand" : "Collapse"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void copy()}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${
+              copied ? "text-success" : ""
+            } ${FOCUS_RING}`}
+          >
+            {copied ? <Check size={12} aria-hidden className="text-success" /> : <Copy size={12} aria-hidden />}
+            {copied ? "Copied" : "Copy code"}
+          </button>
+        </div>
       </div>
       {/* [WW2 R2-21] It scrolls when a line is long: the keyboard can reach it and scroll it
           (WebKit, which Tauri uses on macOS and Linux, does not let it reach a box that scrolls).
           [WW4] Named with the fence's language, as the head line shows it, so a list of regions
           tells the blocks apart. */}
-      <pre
-        ref={ref}
-        role="region"
-        aria-label={CHAT_WORDS.codeIn(language)}
-        tabIndex={0}
-        className={`overflow-x-auto bg-surface p-3 font-mono text-[0.84375rem] leading-[1.7] focus-visible:ring-inset ${FOCUS_RING}`}
-      >
-        {props.children}
-      </pre>
+      {collapsed ? (
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          className={`flex w-full items-center justify-center gap-1.5 bg-surface px-3 py-2.5 text-xs text-fg-muted hover:bg-bg-muted/60 hover:text-fg ${FOCUS_RING}`}
+        >
+          <ChevronDown size={13} aria-hidden />
+          Show all {lines} lines
+        </button>
+      ) : (
+        <pre
+          ref={ref}
+          role="region"
+          aria-label={CHAT_WORDS.codeIn(language)}
+          tabIndex={0}
+          className={`bg-surface p-3 font-mono text-[0.84375rem] leading-[1.7] focus-visible:ring-inset ${
+            wrap ? "whitespace-pre-wrap break-words" : "overflow-x-auto"
+          } ${FOCUS_RING}`}
+        >
+          {props.children}
+        </pre>
+      )}
     </div>
   );
 }

@@ -95,6 +95,7 @@ export interface DeviceLinkDto {
   busyHere: boolean;
   queue: number;
   canLoad?: ConnectLoadableModelDto[] | null;
+  freeMemoryBytes?: number | null;
 }
 
 export interface DeviceDto {
@@ -125,6 +126,7 @@ export interface ConnectStatus {
   blockedReason?: ConnectBlockedReason | null;
   relay: ConnectRelayDto;
   thisId?: string | null;
+  localFreeMemoryBytes?: number | null;
   devices: DeviceDto[];
   window?: PairWindowDto | null;
   usingNow: UsingNowDto[];

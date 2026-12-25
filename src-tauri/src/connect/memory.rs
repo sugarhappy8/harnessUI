@@ -6,7 +6,7 @@
 //!   (`canUseMine`) and lending is on for it (`lendMemory`), and no model is loaded here. The
 //!   memory helper (`ggml-rpc-server`) only ever listens on `127.0.0.1`; the door carries its
 //!   streams inside the paired, encrypted QUIC connection, on the home network only.
-//! - Borrowing ([`ConnectState::borrow_memory_port`]): when a local chat model loads and a
+//! - Borrowing ([`ConnectState::borrow_memory`]): when a local chat model loads and a
 //!   paired computer has `borrowMemory` on, the RPC tunnel is opened (LAN only, no relay) and
 //!   `llama-server` gets `--rpc 127.0.0.1:<tunnel port>`. Any failure loads the model on this
 //!   computer alone.
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use connect::identity::{DeviceId, StoredDevice};
 use connect::media::MediaHost;
-use connect::rpc::{RpcGrant, RpcHost, RpcReport, RpcTunnel, codes};
+use connect::rpc::{RpcError, RpcGrant, RpcHost, RpcReport, RpcTunnel, codes};
 use futures_util::future::BoxFuture;
 use tauri::Manager;
 
@@ -31,6 +31,159 @@ pub const RPC_CACHE_CAP_BYTES: u64 = connect::limits::RPC_DEFAULT_CACHE_BYTES;
 
 /// The cache root under the app's local data folder (`<root>/rpc` holds the tensors).
 pub const RPC_CACHE_ROOT_DIR: &str = "connect-rpc";
+
+/// Headroom reserved on each computer when computing an auto-balanced split (1 GiB).
+const SPLIT_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Even split weight allocation derived from free memory on both computers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitAllocation {
+    pub local_weight: u32,
+    pub remote_weight: u32,
+    pub local_percent: u8,
+    pub remote_percent: u8,
+    pub local_free_bytes: Option<u64>,
+    pub remote_free_bytes: Option<u64>,
+}
+
+/// Why borrowing a paired computer's memory fell back to loading locally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitFallbackReason {
+    Unreachable,
+    ModelLoaded,
+    NotAllowed,
+    NotSharing,
+    EngineMismatch,
+    Busy,
+    Failed,
+}
+
+/// Active borrowed RPC tunnel details used to balance model layers.
+#[derive(Debug, Clone)]
+pub struct BorrowedMemory {
+    pub port: u16,
+    pub peer_name: String,
+    pub remote_free_bytes: Option<u64>,
+}
+
+/// Outcome of attempting to borrow a paired computer's memory before a model load.
+#[derive(Debug, Clone)]
+pub enum BorrowOutcome {
+    Disabled,
+    Connected(BorrowedMemory),
+    Fallback {
+        peer_name: String,
+        reason: SplitFallbackReason,
+    },
+}
+
+fn usable_for_split(bytes: u64) -> u64 {
+    if bytes > SPLIT_HEADROOM_BYTES + SPLIT_HEADROOM_BYTES / 2 {
+        bytes - SPLIT_HEADROOM_BYTES
+    } else {
+        bytes * 3 / 4
+    }
+}
+
+/// Computes an even, headroom-aware `--tensor-split` percentage pair from free memory on both
+/// computers. Clamps to `15..=85` when both readings are known so neither side is starved, and
+/// falls back to `50 / 50` when either side cannot report free memory.
+pub fn compute_even_split(
+    local_free_bytes: Option<u64>,
+    remote_free_bytes: Option<u64>,
+) -> SplitAllocation {
+    let local_percent = match (local_free_bytes, remote_free_bytes) {
+        (Some(l), Some(r)) => {
+            let ul = usable_for_split(l);
+            let ur = usable_for_split(r);
+            if ul > 0 && ur > 0 {
+                let total = u128::from(ul) + u128::from(ur);
+                let raw = ((u128::from(ul) * 100 + total / 2) / total) as u8;
+                raw.clamp(15, 85)
+            } else {
+                50
+            }
+        }
+        _ => 50,
+    };
+    let remote_percent = 100 - local_percent;
+    SplitAllocation {
+        local_weight: u32::from(local_percent),
+        remote_weight: u32::from(remote_percent),
+        local_percent,
+        remote_percent,
+        local_free_bytes,
+        remote_free_bytes,
+    }
+}
+
+/// Estimates free memory bytes for a backend/device probe result, handling unified Metal memory
+/// and drivers that report `free_mib == 0`.
+pub(crate) fn estimate_device_free_bytes(
+    kind: runtime::BackendKind,
+    device: Option<&runtime::Device>,
+) -> Option<u64> {
+    if let Some(d) = device {
+        if d.free_mib > 0 {
+            return Some(d.free_mib.saturating_mul(1024 * 1024));
+        }
+        if kind == runtime::BackendKind::Metal
+            && let Some(sys) = models::hardware::system_memory()
+        {
+            return Some(sys.available_bytes * 3 / 4);
+        }
+        if d.total_mib > 0 {
+            return Some(d.total_mib.saturating_mul(1024 * 1024) * 3 / 4);
+        }
+    } else if kind == runtime::BackendKind::Metal
+        && let Some(sys) = models::hardware::system_memory()
+    {
+        return Some(sys.available_bytes * 3 / 4);
+    }
+    models::hardware::system_memory().map(|m| m.available_bytes)
+}
+
+/// Non-blocking estimate of this computer's free memory from cached backend probes only.
+/// Picks the highest-free-memory usable non-CPU device (preferring GPU over CPU), falling back
+/// to available system memory when no probes have run yet.
+pub(crate) fn estimate_local_free_bytes_from_probes(
+    probed: Option<&[(runtime::Backend, runtime::ProbeResult)]>,
+) -> Option<u64> {
+    if let Some(found) = probed {
+        let mut usable: Vec<_> = found
+            .iter()
+            .filter(|(_, probe)| probe.is_usable())
+            .collect();
+        usable.sort_by_key(|(backend, _)| backend.kind == runtime::BackendKind::Cpu);
+        if let Some((backend, probe)) = usable.into_iter().next() {
+            let best_device = probe
+                .devices
+                .iter()
+                .max_by_key(|d| (d.free_mib, d.total_mib));
+            return estimate_device_free_bytes(backend.kind, best_device);
+        }
+    }
+    models::hardware::system_memory().map(|m| m.available_bytes)
+}
+
+fn fallback_reason_from_rpc_error(err: &RpcError) -> SplitFallbackReason {
+    match err {
+        RpcError::UpdateBoth => SplitFallbackReason::EngineMismatch,
+        RpcError::NotOnHomeNetwork | RpcError::Lost | RpcError::Closed(_) => {
+            SplitFallbackReason::Unreachable
+        }
+        RpcError::Refused(code) => match code.as_str() {
+            codes::MODEL_LOADED => SplitFallbackReason::ModelLoaded,
+            codes::NOT_ALLOWED => SplitFallbackReason::NotAllowed,
+            codes::NOT_SHARING => SplitFallbackReason::NotSharing,
+            codes::ENGINE_MISMATCH => SplitFallbackReason::EngineMismatch,
+            codes::BUSY => SplitFallbackReason::Busy,
+            codes::NOT_ON_HOME_NETWORK => SplitFallbackReason::Unreachable,
+            _ => SplitFallbackReason::Failed,
+        },
+        RpcError::Listen(_) => SplitFallbackReason::Failed,
+    }
+}
 
 /// The hosts handed to every Connect node this app starts (none in unit tests).
 #[derive(Default, Clone)]
@@ -43,6 +196,7 @@ pub(crate) struct DoorHosts {
 struct Lend {
     server: runtime::RpcServer,
     started: Instant,
+    free_bytes: Option<u64>,
 }
 
 /// The tunnel this computer borrows memory through.
@@ -91,7 +245,7 @@ pub fn borrow_target(devices: &[StoredDevice]) -> Option<&StoredDevice> {
 }
 
 /// Picks the backend that lends best: usable, has the memory helper next to it, a graphics
-/// backend before the CPU one. Returns the backend, its helper and the first device's free bytes.
+/// backend before the CPU one. Returns the backend, its helper and the best device's free bytes.
 fn pick_lending_backend(
     found: &[(runtime::Backend, runtime::ProbeResult)],
 ) -> Option<(runtime::Backend, PathBuf, Option<u64>)> {
@@ -104,11 +258,11 @@ fn pick_lending_backend(
         .collect();
     usable.sort_by_key(|(backend, _, _)| backend.kind == runtime::BackendKind::Cpu);
     usable.into_iter().next().map(|(backend, path, probe)| {
-        let free = probe
+        let best_device = probe
             .devices
-            .first()
-            .map(|d| d.free_mib.saturating_mul(1024 * 1024))
-            .filter(|b| *b > 0);
+            .iter()
+            .max_by_key(|d| (d.free_mib, d.total_mib));
+        let free = estimate_device_free_bytes(backend.kind, best_device);
         (backend.clone(), path, free)
     })
 }
@@ -169,7 +323,7 @@ impl AppRpcHost {
             if lend.server.is_running() {
                 return Ok(RpcGrant {
                     port: lend.server.port(),
-                    free_bytes: None,
+                    free_bytes: lend.free_bytes,
                 });
             }
             lending.remove(&peer);
@@ -200,6 +354,7 @@ impl AppRpcHost {
             Lend {
                 server,
                 started: Instant::now(),
+                free_bytes,
             },
         );
         Ok(RpcGrant { port, free_bytes })
@@ -298,25 +453,48 @@ impl ConnectState {
         self.memory.lending.lock().await.len()
     }
 
-    /// For a local chat model about to load: the loopback port of an RPC tunnel to the paired
-    /// computer whose memory may be borrowed, opening it when needed. `None` loads locally.
-    pub async fn borrow_memory_port(self: &Arc<Self>) -> Option<u16> {
-        let device = {
+    /// Name of the paired computer currently selected for memory borrowing, if any.
+    pub fn borrow_target_name(&self) -> Option<String> {
+        let devices = self.devices_fast.lock().unwrap_or_else(|e| e.into_inner());
+        borrow_target(&devices).map(|d| d.name.clone())
+    }
+
+    /// For a local chat model about to load: opens (or reuses) an RPC tunnel to the paired
+    /// computer whose memory may be borrowed, returning its loopback port and reported free
+    /// memory, or a typed fallback reason so the UI can explain why it loaded locally.
+    pub async fn borrow_memory(self: &Arc<Self>) -> BorrowOutcome {
+        let Some(device) = ({
             let devices = self.devices_fast.lock().unwrap_or_else(|e| e.into_inner());
             borrow_target(&devices).cloned()
-        }?;
-        let peer = DeviceId::from_hex(&device.id).ok()?;
+        }) else {
+            return BorrowOutcome::Disabled;
+        };
+        let Ok(peer) = DeviceId::from_hex(&device.id) else {
+            return BorrowOutcome::Fallback {
+                peer_name: device.name,
+                reason: SplitFallbackReason::Failed,
+            };
+        };
         {
             let borrowed = self.memory.borrowed.lock().await;
             if let Some(b) = borrowed.as_ref()
                 && b.peer == peer
                 && b.tunnel.is_open()
             {
-                return Some(b.tunnel.local_addr().port());
+                return BorrowOutcome::Connected(BorrowedMemory {
+                    port: b.tunnel.local_addr().port(),
+                    peer_name: device.name,
+                    remote_free_bytes: b.tunnel.free_bytes(),
+                });
             }
         }
         self.stop_borrowing(None).await;
-        let node = self.ensure_node().await.ok()?;
+        let Ok(node) = self.ensure_node().await else {
+            return BorrowOutcome::Fallback {
+                peer_name: device.name,
+                reason: SplitFallbackReason::Failed,
+            };
+        };
         let mut addrs = device.parsed_addrs();
         for a in node.blinded_lookup().resolved_addrs(&peer) {
             if !addrs.contains(&a) {
@@ -338,17 +516,24 @@ impl ConnectState {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!("could not reach {} to borrow memory: {e}", device.name);
-                return None;
+                return BorrowOutcome::Fallback {
+                    peer_name: device.name,
+                    reason: SplitFallbackReason::Unreachable,
+                };
             }
         };
         let tunnel = match RpcTunnel::open(conn, engine_tag(), timeout).await {
             Ok(t) => Arc::new(t),
             Err(e) => {
                 tracing::warn!("{} did not lend its memory: {e}", device.name);
-                return None;
+                return BorrowOutcome::Fallback {
+                    peer_name: device.name,
+                    reason: fallback_reason_from_rpc_error(&e),
+                };
             }
         };
         let port = tunnel.local_addr().port();
+        let remote_free_bytes = tunnel.free_bytes();
         *self.memory.borrowed.lock().await = Some(Borrow {
             peer,
             tunnel: Arc::clone(&tunnel),
@@ -361,13 +546,19 @@ impl ConnectState {
                 state.forget_tunnel(&tunnel).await;
             }
         });
-        Some(port)
+        BorrowOutcome::Connected(BorrowedMemory {
+            port,
+            peer_name: device.name,
+            remote_free_bytes,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
 
     fn device(can_use_mine: bool, lend: bool, borrow: bool) -> StoredDevice {
         StoredDevice {
@@ -418,6 +609,104 @@ mod tests {
             Some("b".repeat(64))
         );
         assert!(borrow_target(&devices[..1]).is_none());
+    }
+
+    #[test]
+    fn compute_even_split_balances_free_memory_and_clamps_extremes() {
+        let equal = compute_even_split(Some(12 * GIB), Some(12 * GIB));
+        assert_eq!((equal.local_percent, equal.remote_percent), (50, 50));
+        assert_eq!((equal.local_weight, equal.remote_weight), (50, 50));
+
+        // 16 GiB vs 8 GiB -> usable 15 vs 7 -> 15/22 = 68% / 32%.
+        let asym = compute_even_split(Some(16 * GIB), Some(8 * GIB));
+        assert_eq!((asym.local_percent, asym.remote_percent), (68, 32));
+        assert_eq!(asym.local_percent + asym.remote_percent, 100);
+
+        // Extreme asymmetry clamps to 85/15 so neither machine is starved.
+        let extreme_high = compute_even_split(Some(64 * GIB), Some(2 * GIB));
+        assert_eq!(
+            (extreme_high.local_percent, extreme_high.remote_percent),
+            (85, 15)
+        );
+        let extreme_low = compute_even_split(Some(2 * GIB), Some(64 * GIB));
+        assert_eq!(
+            (extreme_low.local_percent, extreme_low.remote_percent),
+            (15, 85)
+        );
+
+        // Missing readings fall back cleanly to 50/50.
+        assert_eq!(compute_even_split(None, Some(16 * GIB)).local_percent, 50);
+        assert_eq!(compute_even_split(Some(16 * GIB), None).local_percent, 50);
+        assert_eq!(compute_even_split(None, None).local_percent, 50);
+    }
+
+    #[test]
+    fn estimate_local_free_bytes_prefers_gpu_over_cpu_and_handles_missing_probes() {
+        let none_est = estimate_local_free_bytes_from_probes(None);
+        assert!(none_est.is_some());
+
+        let cpu_backend = runtime::Backend {
+            kind: runtime::BackendKind::Cpu,
+            dir: PathBuf::from("/tmp/cpu"),
+            server: PathBuf::from("/tmp/cpu/llama-server"),
+            fit_params: None,
+            build: "b1".into(),
+            source: runtime::BackendSource::Installed,
+        };
+        let gpu_backend = runtime::Backend {
+            kind: runtime::BackendKind::Vulkan,
+            dir: PathBuf::from("/tmp/vk"),
+            server: PathBuf::from("/tmp/vk/llama-server"),
+            fit_params: None,
+            build: "b1".into(),
+            source: runtime::BackendSource::Installed,
+        };
+        let cpu_probe = runtime::ProbeResult {
+            backend_kind: runtime::BackendKind::Cpu,
+            devices: vec![],
+            error: None,
+            output: vec![],
+        };
+        let gpu_probe = runtime::ProbeResult {
+            backend_kind: runtime::BackendKind::Vulkan,
+            devices: vec![runtime::Device {
+                name: "Vulkan0".into(),
+                description: "Test GPU".into(),
+                total_mib: 16384,
+                free_mib: 12288,
+            }],
+            error: None,
+            output: vec![],
+        };
+        let found = vec![(cpu_backend, cpu_probe), (gpu_backend, gpu_probe)];
+        assert_eq!(
+            estimate_local_free_bytes_from_probes(Some(&found)),
+            Some(12288 * 1024 * 1024)
+        );
+    }
+
+    #[test]
+    fn fallback_reason_maps_rpc_errors_clearly() {
+        assert_eq!(
+            fallback_reason_from_rpc_error(&RpcError::Refused(codes::MODEL_LOADED.into())),
+            SplitFallbackReason::ModelLoaded
+        );
+        assert_eq!(
+            fallback_reason_from_rpc_error(&RpcError::Refused(codes::NOT_ALLOWED.into())),
+            SplitFallbackReason::NotAllowed
+        );
+        assert_eq!(
+            fallback_reason_from_rpc_error(&RpcError::Refused(codes::NOT_SHARING.into())),
+            SplitFallbackReason::NotSharing
+        );
+        assert_eq!(
+            fallback_reason_from_rpc_error(&RpcError::UpdateBoth),
+            SplitFallbackReason::EngineMismatch
+        );
+        assert_eq!(
+            fallback_reason_from_rpc_error(&RpcError::NotOnHomeNetwork),
+            SplitFallbackReason::Unreachable
+        );
     }
 
     #[test]

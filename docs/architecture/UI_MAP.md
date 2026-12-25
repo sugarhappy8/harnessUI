@@ -21,6 +21,7 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 | **Model Load Settings** | `src/components/ModelSettings.tsx` | Context length, GPU offload preview, fine placement controls, thinking limit, sampling ("How it answers"). |
 | **Tools Panel & Approvals** | `src/components/ToolsPanel.tsx`, `src/components/ApprovalCard.tsx`, `src/components/AllowAllButton.tsx` | Per-chat tool toggles, approved folders, working folder, Allow-all mode, and live approval cards. |
 | **Schedules, Projects & Library** | `src/components/RepeatDialog.tsx`, `src/components/ProjectDialog.tsx`, `src/components/settings/LibrarySettings.tsx` | Recurring task scheduling, project management, and Ask My Folder indexing/status. |
+| **Quick Actions Command Palette** | `src/components/CommandPalette.tsx` | Universal `Mod+P` dialog for instant model switching, chat jumping, Settings navigation, split-load toggle, and live theme switching. |
 | **Shortcuts & Diagnostics** | `src/components/ShortcutsDialog.tsx`, `src/components/AppNotices.tsx` | Keyboard shortcuts reference, crash recovery & startup notices. |
 
 ## 3. Shared UI Primitives (`src/components/ui/`)

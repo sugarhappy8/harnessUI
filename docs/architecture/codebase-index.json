@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.8.0",
+  "appVersion": "0.8.1",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
     "tauriCommandCount": 433,
     "registeredTauriCommandCount": 433,
     "storeCount": 21,
-    "componentFileCount": 212,
-    "frontendTestFiles": 252,
-    "oversizedOver1000": 79,
+    "componentFileCount": 214,
+    "frontendTestFiles": 253,
+    "oversizedOver1000": 80,
     "oversizedOver2000": 14
   },
   "crates": [
@@ -270,8 +270,8 @@
       "purpose": "My computers: SPAKE2 pairing, encrypted QUIC/TLS 1.3 tunnels (iroh), blinded mDNS, and opt-in relay transport.",
       "internalDeps": [],
       "fileCount": 18,
-      "prodLines": 7682,
-      "testLines": 3117,
+      "prodLines": 7694,
+      "testLines": 3155,
       "topModules": [
         {
           "path": "crates/connect/src/code.rs",
@@ -305,7 +305,7 @@
         },
         {
           "path": "crates/connect/src/link.rs",
-          "prodLines": 806,
+          "prodLines": 808,
           "testLines": 352
         },
         {
@@ -330,8 +330,8 @@
         },
         {
           "path": "crates/connect/src/protocol.rs",
-          "prodLines": 283,
-          "testLines": 59
+          "prodLines": 293,
+          "testLines": 96
         },
         {
           "path": "crates/connect/src/qr.rs",
@@ -346,7 +346,7 @@
         {
           "path": "crates/connect/src/relay_tests.rs",
           "prodLines": 0,
-          "testLines": 785
+          "testLines": 786
         },
         {
           "path": "crates/connect/src/route.rs",
@@ -1238,8 +1238,8 @@
         "voice"
       ],
       "fileCount": 251,
-      "prodLines": 119667,
-      "testLines": 109426,
+      "prodLines": 120062,
+      "testLines": 109630,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1533,7 +1533,7 @@
         },
         {
           "path": "src-tauri/src/runtime_manager.rs",
-          "prodLines": 2029,
+          "prodLines": 2124,
           "testLines": 1306
         },
         {
@@ -2405,98 +2405,98 @@
     {
       "name": "connect_clear_rpc_cache",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 236,
+      "line": 237,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_list_engines",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 224,
+      "line": 225,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_load_on",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 212,
+      "line": 213,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_answer",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 99,
+      "line": 100,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_cancel",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 89,
+      "line": 90,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_list_nearby",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 110,
+      "line": 111,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_open",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 80,
+      "line": 81,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_with_code",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 119,
+      "line": 120,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_with_qr",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 130,
+      "line": 131,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_remove",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 177,
+      "line": 178,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_begin",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 140,
+      "line": 141,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_end",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 167,
+      "line": 168,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_frame",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 152,
+      "line": 153,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_set_device_allowed",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 187,
+      "line": 188,
       "subsystem": "connect",
       "registered": true
     },
@@ -2510,35 +2510,35 @@
     {
       "name": "connect_stop_now",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 203,
+      "line": 204,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_name",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 38,
+      "line": 39,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_options",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 48,
+      "line": 49,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_relay",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 66,
+      "line": 67,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_sharing",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 28,
+      "line": 29,
       "subsystem": "connect",
       "registered": true
     },
@@ -5740,7 +5740,7 @@
       {
         "path": "src/App.tsx",
         "domain": "App.tsx",
-        "lines": 600,
+        "lines": 609,
         "components": [
           "App"
         ]
@@ -5790,7 +5790,7 @@
       {
         "path": "src/components/BackendDownloads.tsx",
         "domain": "components",
-        "lines": 206,
+        "lines": 205,
         "components": [
           "BackendDownloads"
         ]
@@ -5814,7 +5814,7 @@
       {
         "path": "src/components/BrowserSettings.tsx",
         "domain": "components",
-        "lines": 415,
+        "lines": 416,
         "components": [
           "BrowserSettings"
         ]
@@ -5839,6 +5839,14 @@
         "lines": 17,
         "components": [
           "CloudMark"
+        ]
+      },
+      {
+        "path": "src/components/CommandPalette.tsx",
+        "domain": "components",
+        "lines": 525,
+        "components": [
+          "CommandPalette"
         ]
       },
       {
@@ -5869,7 +5877,7 @@
       {
         "path": "src/components/ComputerSettings.tsx",
         "domain": "components",
-        "lines": 347,
+        "lines": 353,
         "components": [
           "ComputerSettings"
         ]
@@ -5888,7 +5896,7 @@
       {
         "path": "src/components/EmptyState.tsx",
         "domain": "components",
-        "lines": 129,
+        "lines": 136,
         "components": [
           "EmptyState"
         ]
@@ -5971,7 +5979,7 @@
       {
         "path": "src/components/GitSettings.tsx",
         "domain": "components",
-        "lines": 137,
+        "lines": 156,
         "components": [
           "GitSettings"
         ]
@@ -5989,7 +5997,7 @@
       {
         "path": "src/components/Markdown.tsx",
         "domain": "components",
-        "lines": 332,
+        "lines": 405,
         "components": [
           "Markdown",
           "SafeLink"
@@ -6006,7 +6014,7 @@
       {
         "path": "src/components/McpSettings.tsx",
         "domain": "components",
-        "lines": 511,
+        "lines": 521,
         "components": [
           "McpSettings"
         ]
@@ -6038,7 +6046,7 @@
       {
         "path": "src/components/MessageItem.tsx",
         "domain": "components",
-        "lines": 577,
+        "lines": 582,
         "components": [
           "MessageItem"
         ]
@@ -6063,7 +6071,7 @@
       {
         "path": "src/components/ModelPicker.tsx",
         "domain": "components",
-        "lines": 711,
+        "lines": 718,
         "components": [
           "ModelPicker"
         ]
@@ -6071,7 +6079,7 @@
       {
         "path": "src/components/ModelSettings.tsx",
         "domain": "components",
-        "lines": 1095,
+        "lines": 1107,
         "components": [
           "Field",
           "ModelSettings",
@@ -6098,7 +6106,7 @@
       {
         "path": "src/components/NetworkContacts.tsx",
         "domain": "components",
-        "lines": 135,
+        "lines": 140,
         "components": [
           "NetworkContacts"
         ]
@@ -6114,7 +6122,7 @@
       {
         "path": "src/components/PermissionsSettings.tsx",
         "domain": "components",
-        "lines": 510,
+        "lines": 516,
         "components": [
           "AuditLogView",
           "FULL_ACCESS_NOTE",
@@ -6178,7 +6186,7 @@
       {
         "path": "src/components/RuntimeIndicator.tsx",
         "domain": "components",
-        "lines": 946,
+        "lines": 1023,
         "components": [
           "RuntimeIndicator"
         ]
@@ -6186,7 +6194,7 @@
       {
         "path": "src/components/SearchSettings.tsx",
         "domain": "components",
-        "lines": 269,
+        "lines": 274,
         "components": [
           "SearchSettings"
         ]
@@ -6194,7 +6202,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 1007,
+        "lines": 1119,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -6205,7 +6213,7 @@
       {
         "path": "src/components/ShortcutsDialog.tsx",
         "domain": "components",
-        "lines": 141,
+        "lines": 142,
         "components": [
           "ShortcutsDialog"
         ]
@@ -6213,7 +6221,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 723,
+        "lines": 740,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -6222,7 +6230,7 @@
       {
         "path": "src/components/SkillsSettings.tsx",
         "domain": "components",
-        "lines": 262,
+        "lines": 269,
         "components": [
           "SkillsSettings"
         ]
@@ -6366,7 +6374,7 @@
       {
         "path": "src/components/chat/ChatParts.tsx",
         "domain": "chat",
-        "lines": 184,
+        "lines": 187,
         "components": [
           "ContextMeter",
           "LiveReply",
@@ -6386,7 +6394,7 @@
       {
         "path": "src/components/connect/PairDialog.tsx",
         "domain": "connect",
-        "lines": 725,
+        "lines": 729,
         "components": [
           "HostPairRequestDialog",
           "PairDialog"
@@ -6406,6 +6414,16 @@
         "lines": 196,
         "components": [
           "ScanCamera"
+        ]
+      },
+      {
+        "path": "src/components/connect/SplitLoadControl.tsx",
+        "domain": "connect",
+        "lines": 364,
+        "components": [
+          "SplitAllocationBar",
+          "SplitLoadPickerBar",
+          "SplitLoadSettingsCard"
         ]
       },
       {
@@ -6481,7 +6499,7 @@
       {
         "path": "src/components/models/Browse.tsx",
         "domain": "models",
-        "lines": 491,
+        "lines": 542,
         "components": [
           "Browse"
         ]
@@ -6528,7 +6546,7 @@
       {
         "path": "src/components/models/HardwareStrip.tsx",
         "domain": "models",
-        "lines": 78,
+        "lines": 99,
         "components": [
           "HardwareStrip"
         ]
@@ -6544,7 +6562,7 @@
       {
         "path": "src/components/models/Installed.tsx",
         "domain": "models",
-        "lines": 521,
+        "lines": 551,
         "components": [
           "Installed"
         ]
@@ -6568,7 +6586,7 @@
       {
         "path": "src/components/settings/DiskSettings.tsx",
         "domain": "settings",
-        "lines": 274,
+        "lines": 279,
         "components": [
           "DiskSettings"
         ]
@@ -6576,7 +6594,7 @@
       {
         "path": "src/components/settings/Endpoints.tsx",
         "domain": "settings",
-        "lines": 440,
+        "lines": 462,
         "components": [
           "Endpoints"
         ]
@@ -6584,7 +6602,7 @@
       {
         "path": "src/components/settings/LibrarySettings.tsx",
         "domain": "settings",
-        "lines": 600,
+        "lines": 606,
         "components": [
           "LibraryFolderList",
           "LibrarySettings"
@@ -6593,7 +6611,7 @@
       {
         "path": "src/components/settings/LocalModels.tsx",
         "domain": "settings",
-        "lines": 556,
+        "lines": 562,
         "components": [
           "LocalModels"
         ]
@@ -6601,7 +6619,7 @@
       {
         "path": "src/components/settings/MyComputers.tsx",
         "domain": "settings",
-        "lines": 840,
+        "lines": 952,
         "components": [
           "MyComputers"
         ]
@@ -6628,7 +6646,7 @@
       {
         "path": "src/components/settings/QuickAskSettings.tsx",
         "domain": "settings",
-        "lines": 150,
+        "lines": 151,
         "components": [
           "QuickAskSettings"
         ]
@@ -6665,7 +6683,7 @@
       {
         "path": "src/components/settings/SavedPrompts.tsx",
         "domain": "settings",
-        "lines": 172,
+        "lines": 176,
         "components": [
           "SavedPrompts"
         ]
@@ -6673,7 +6691,7 @@
       {
         "path": "src/components/settings/ScheduleSettings.tsx",
         "domain": "settings",
-        "lines": 315,
+        "lines": 318,
         "components": [
           "ScheduleSettings"
         ]
@@ -6681,16 +6699,17 @@
       {
         "path": "src/components/settings/SettingsPage.tsx",
         "domain": "settings",
-        "lines": 49,
+        "lines": 89,
         "components": [
           "AdvancedFold",
+          "SettingsCard",
           "SettingsPage"
         ]
       },
       {
         "path": "src/components/settings/StudioSettings.tsx",
         "domain": "settings",
-        "lines": 472,
+        "lines": 463,
         "components": [
           "StudioSettings"
         ]
@@ -6698,7 +6717,7 @@
       {
         "path": "src/components/settings/VoiceSettings.tsx",
         "domain": "settings",
-        "lines": 530,
+        "lines": 512,
         "components": [
           "VoiceSettings"
         ]
@@ -7720,7 +7739,7 @@
       },
       {
         "path": "src/lib/types/connect.ts",
-        "lines": 187
+        "lines": 189
       },
       {
         "path": "src/lib/types/library.ts",
@@ -7732,7 +7751,7 @@
       },
       {
         "path": "src/lib/types/runtime.ts",
-        "lines": 666
+        "lines": 692
       },
       {
         "path": "src/lib/types/tools.ts",
@@ -7776,11 +7795,11 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1032
+        "lines": 1057
       },
       {
         "path": "src/lib/words/connect.ts",
-        "lines": 279
+        "lines": 334
       },
       {
         "path": "src/lib/words/hardware.ts",
@@ -7813,7 +7832,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 252,
+    "frontendUnitCount": 253,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -7982,8 +8001,15 @@
     {
       "path": "src-tauri/src/connect/mod.rs",
       "language": "rust",
+      "prodLines": 2161,
+      "testLines": 458,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/runtime_manager.rs",
+      "language": "rust",
       "prodLines": 2124,
-      "testLines": 404,
+      "testLines": 1306,
       "tier": "over_2000"
     },
     {
@@ -7991,13 +8017,6 @@
       "language": "rust",
       "prodLines": 2120,
       "testLines": 1274,
-      "tier": "over_2000"
-    },
-    {
-      "path": "src-tauri/src/runtime_manager.rs",
-      "language": "rust",
-      "prodLines": 2029,
-      "testLines": 1306,
       "tier": "over_2000"
     },
     {
@@ -8365,6 +8384,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/SettingsDialog.tsx",
+      "language": "typescript",
+      "prodLines": 1119,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/connect/src/pairing.rs",
       "language": "rust",
       "prodLines": 1112,
@@ -8381,7 +8407,7 @@
     {
       "path": "src/components/ModelSettings.tsx",
       "language": "typescript",
-      "prodLines": 1095,
+      "prodLines": 1107,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8390,6 +8416,13 @@
       "language": "rust",
       "prodLines": 1092,
       "testLines": 480,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/lib/words/chat.ts",
+      "language": "typescript",
+      "prodLines": 1057,
+      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8421,13 +8454,6 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/lib/words/chat.ts",
-      "language": "typescript",
-      "prodLines": 1032,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "crates/models/src/kv.rs",
       "language": "rust",
       "prodLines": 1030,
@@ -8442,6 +8468,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/RuntimeIndicator.tsx",
+      "language": "typescript",
+      "prodLines": 1023,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/media/openai.rs",
       "language": "rust",
       "prodLines": 1016,
@@ -8453,13 +8486,6 @@
       "language": "rust",
       "prodLines": 1013,
       "testLines": 1173,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/SettingsDialog.tsx",
-      "language": "typescript",
-      "prodLines": 1007,
-      "testLines": 0,
       "tier": "over_1000"
     }
   ]

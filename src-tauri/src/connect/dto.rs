@@ -272,6 +272,8 @@ pub struct DeviceLinkDto {
     pub queue: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can_load: Option<Vec<ConnectLoadableModelDto>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_memory_bytes: Option<u64>,
 }
 
 impl Default for DeviceLinkDto {
@@ -284,6 +286,7 @@ impl Default for DeviceLinkDto {
             busy_here: false,
             queue: 0,
             can_load: None,
+            free_memory_bytes: None,
         }
     }
 }
@@ -310,6 +313,7 @@ impl From<&LinkSnapshot> for DeviceLinkDto {
                     })
                     .collect()
             }),
+            free_memory_bytes: snap.status.free_memory_bytes,
         }
     }
 }
@@ -349,6 +353,8 @@ pub struct ConnectStatusDto {
     pub blocked_reason: Option<ConnectBlockedReasonDto>,
     pub relay: ConnectRelayDto,
     pub this_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_free_memory_bytes: Option<u64>,
     pub devices: Vec<DeviceDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<PairWindowDto>,
