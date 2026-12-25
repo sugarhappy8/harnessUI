@@ -58,7 +58,7 @@ function StatusChip(props: {
         </span>
         <div className="min-w-0">
           <p className="truncate font-medium text-fg">{props.label}</p>
-          <p className="truncate text-[11px] text-fg-muted">
+          <p className="truncate text-xs text-fg-muted">
             {props.loading
               ? HANDS_FREE.engineLoading
               : props.downloading
@@ -75,7 +75,7 @@ function StatusChip(props: {
         <button
           type="button"
           onClick={props.onAction}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg transition-opacity hover:opacity-90 ${FOCUS_RING}`}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 ${FOCUS_RING}`}
         >
           <Download size={11} aria-hidden />
           <span>{props.actionLabel}</span>
@@ -127,7 +127,7 @@ export function HandsFreeModelsTray(props: {
             type="button"
             onClick={() => onModeChange("act")}
             aria-pressed={mode === "act"}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-all ${FOCUS_RING} ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-all ${FOCUS_RING} ${
               mode === "act"
                 ? "bg-surface text-fg shadow-sm"
                 : "text-fg-muted hover:text-fg"
@@ -140,7 +140,7 @@ export function HandsFreeModelsTray(props: {
             type="button"
             onClick={() => onModeChange("guide")}
             aria-pressed={mode === "guide"}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-all ${FOCUS_RING} ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-all ${FOCUS_RING} ${
               mode === "guide"
                 ? "bg-surface text-fg shadow-sm"
                 : "text-fg-muted hover:text-fg"
@@ -162,7 +162,7 @@ export function HandsFreeModelsTray(props: {
               type="button"
               onClick={() => onSpeedChange(sp)}
               aria-pressed={speed === sp}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium transition-all ${FOCUS_RING} ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium transition-all ${FOCUS_RING} ${
                 speed === sp
                   ? "bg-surface text-fg shadow-sm"
                   : "text-fg-muted hover:text-fg"
@@ -181,12 +181,12 @@ export function HandsFreeModelsTray(props: {
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="font-semibold text-fg">{HANDS_FREE.noVisionTitle}</p>
-              <p className="text-[11px] text-fg-muted">{HANDS_FREE.noVisionBody}</p>
+              <p className="text-xs text-fg-muted">{HANDS_FREE.noVisionBody}</p>
             </div>
             <button
               type="button"
               onClick={onBrowseModels}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-bg-muted px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-bg-muted px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
             >
               <Sparkles size={11} aria-hidden />
               <span>{HANDS_FREE.noVisionBrowse}</span>
@@ -200,7 +200,7 @@ export function HandsFreeModelsTray(props: {
                   type="button"
                   disabled={loadingModelPath !== null}
                   onClick={() => onLoadVision(m.path)}
-                  className={`inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-60 ${FOCUS_RING}`}
+                  className={`inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-60 ${FOCUS_RING}`}
                 >
                   {loadingModelPath === m.path ? (
                     <Loader2 size={11} className="animate-spin" aria-hidden />

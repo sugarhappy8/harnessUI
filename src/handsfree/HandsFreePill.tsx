@@ -407,7 +407,7 @@ export function HandsFreePill(props: {
                       : HANDS_FREE.placeholderIdle
             }
             aria-label={active ? HANDS_FREE.placeholderSteer : HANDS_FREE.placeholderIdle}
-            className="min-w-0 flex-1 bg-transparent text-[14px] leading-snug text-fg placeholder:text-fg-muted/85 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm leading-snug text-fg placeholder:text-fg-muted/85 focus:outline-none"
           />
           {canSubmit && (
             <button
@@ -427,7 +427,7 @@ export function HandsFreePill(props: {
               type="button"
               onClick={() => setMode((m) => (m === "act" ? "guide" : "act"))}
               aria-label={`${HANDS_FREE.defaultModeLabel}: ${HANDS_FREE.modes[mode]}`}
-              className={`inline-flex h-7 items-center gap-1 rounded-full border border-border/70 bg-bg-muted/75 px-2.5 text-[11px] font-medium text-fg transition-colors hover:bg-surface ${FOCUS_RING}`}
+              className={`inline-flex h-7 items-center gap-1 rounded-full border border-border/70 bg-bg-muted/75 px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface ${FOCUS_RING}`}
             >
               {mode === "act" ? (
                 <Hand size={11} className="text-warning" aria-hidden />
@@ -443,7 +443,7 @@ export function HandsFreePill(props: {
               type="button"
               onClick={() => void handleStop()}
               aria-label={HANDS_FREE.controls.stop}
-              className={`inline-flex h-7 items-center gap-1 rounded-full bg-danger px-2.5 text-[11px] font-semibold text-danger-fg transition-opacity hover:opacity-90 ${FOCUS_RING}`}
+              className={`inline-flex h-7 items-center gap-1 rounded-full bg-danger px-2.5 text-xs font-semibold text-danger-fg transition-colors hover:bg-danger-hover ${FOCUS_RING}`}
             >
               <Square size={10} fill="currentColor" aria-hidden />
               <span>{HANDS_FREE.controls.stop}</span>
@@ -455,11 +455,6 @@ export function HandsFreePill(props: {
             onClick={speech.toggleMute}
             aria-label={speech.muted ? HANDS_FREE.controls.unmute : HANDS_FREE.controls.mute}
             aria-pressed={speech.muted}
-            title={
-              status.voiceReady
-                ? status.voiceModelName ?? HANDS_FREE.voiceLabel
-                : HANDS_FREE.engineMissing
-            }
             className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-bg-muted/80 hover:text-fg ${FOCUS_RING}`}
           >
             {voiceWarming ? (
@@ -514,12 +509,12 @@ export function HandsFreePill(props: {
               {status.caption || status.goal}
             </span>
             {status.stepIndex > 0 && (
-              <span className="shrink-0 tabular-nums text-[11px] text-fg-muted">
+              <span className="shrink-0 tabular-nums text-xs text-fg-muted">
                 {status.stepIndex}/{status.maxSteps}
               </span>
             )}
             {latencyText && (
-              <span className="shrink-0 rounded-full bg-bg-muted/80 px-1.5 py-0.5 tabular-nums text-[10px] font-medium text-fg-muted">
+              <span className="shrink-0 rounded-full bg-bg-muted/80 px-1.5 py-0.5 tabular-nums text-xs font-medium text-fg-muted">
                 {latencyText}
               </span>
             )}
@@ -529,7 +524,7 @@ export function HandsFreePill(props: {
               <button
                 type="button"
                 onClick={() => void ipc.handsfreeNextGuide().catch(() => undefined)}
-                className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
+                className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
               >
                 <span>{HANDS_FREE.controls.nextStep}</span>
                 <ArrowRight size={11} aria-hidden />
@@ -539,7 +534,7 @@ export function HandsFreePill(props: {
               <button
                 type="button"
                 onClick={() => void ipc.handsfreePause().then(setStatus).catch(() => undefined)}
-                className={`inline-flex items-center gap-1 rounded-full border border-border/80 bg-bg-muted/80 px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
+                className={`inline-flex items-center gap-1 rounded-full border border-border/80 bg-bg-muted/80 px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
               >
                 <Pause size={11} aria-hidden />
                 <span>{HANDS_FREE.controls.pause}</span>
@@ -549,7 +544,7 @@ export function HandsFreePill(props: {
               <button
                 type="button"
                 onClick={() => void handleStop()}
-                className={`inline-flex items-center gap-1 rounded-full border border-border/80 bg-bg-muted/80 px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
+                className={`inline-flex items-center gap-1 rounded-full border border-border/80 bg-bg-muted/80 px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
               >
                 <Check size={11} className="text-success" aria-hidden />
                 <span>{HANDS_FREE.controls.done}</span>
@@ -577,7 +572,7 @@ export function HandsFreePill(props: {
             <button
               type="button"
               onClick={() => void handleConfirm("stop")}
-              className={`inline-flex items-center gap-1 rounded-full bg-danger px-2.5 py-1 text-[11px] font-medium text-danger-fg hover:opacity-90 ${FOCUS_RING}`}
+              className={`inline-flex items-center gap-1 rounded-full bg-danger px-2.5 py-1 text-xs font-medium text-danger-fg transition-colors hover:bg-danger-hover ${FOCUS_RING}`}
             >
               <Square size={10} aria-hidden />
               <span>{HANDS_FREE.controls.stop}</span>
@@ -585,14 +580,14 @@ export function HandsFreePill(props: {
             <button
               type="button"
               onClick={() => void handleConfirm("skip")}
-              className={`inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+              className={`inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
             >
               <span>{HANDS_FREE.controls.skip}</span>
             </button>
             <button
               type="button"
               onClick={() => void handleConfirm("allow")}
-              className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
+              className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
             >
               <Check size={11} aria-hidden />
               <span>{HANDS_FREE.controls.allowOnce}</span>
@@ -612,7 +607,7 @@ export function HandsFreePill(props: {
             <button
               type="button"
               onClick={() => void ipc.handsfreeResume().then(setStatus).catch(() => undefined)}
-              className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
+              className={`inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
             >
               <Play size={11} aria-hidden />
               <span>{HANDS_FREE.controls.resume}</span>
@@ -641,7 +636,7 @@ export function HandsFreePill(props: {
 
       {/* Unsupported OS subtle note */}
       {!status.computerAvailable && !showNoVision && (
-        <div className="hf-drawer border-t px-3.5 py-2 text-[11px] text-fg-muted">
+        <div className="hf-drawer border-t px-3.5 py-2 text-xs text-fg-muted">
           <span className="font-medium text-fg">{HANDS_FREE.unsupportedOsTitle}.</span>{" "}
           {HANDS_FREE.unsupportedOsBody}
         </div>
@@ -663,7 +658,7 @@ export function HandsFreePill(props: {
                     .then(setStatus)
                     .catch(() => undefined)
                 }
-                className={`rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+                className={`rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
               >
                 {HANDS_FREE.controls.openMacSettings}
               </button>
@@ -674,7 +669,7 @@ export function HandsFreePill(props: {
                 setLocalError(null);
                 void handleStop();
               }}
-              className={`rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+              className={`rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
             >
               Dismiss
             </button>

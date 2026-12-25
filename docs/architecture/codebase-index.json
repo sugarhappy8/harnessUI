@@ -7830,7 +7830,7 @@
       {
         "path": "src/handsfree/HandsFreePill.tsx",
         "domain": "handsfree",
-        "lines": 686,
+        "lines": 681,
         "components": [
           "HandsFreePill"
         ]
