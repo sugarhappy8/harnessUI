@@ -359,12 +359,18 @@ fn ready(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Before every Hands Free input action: verify the Stop hotkey works and (on macOS) the
-/// overlay is visible on the active Space, without showing the classic `indicator` window.
+/// Before every Hands Free input action: verify a Stop path is available (global Stop hotkey
+/// or visible Hands Free pill with Stop button + Double-Esc) and (on macOS) the overlay is
+/// visible on the active Space, without showing the classic `indicator` window.
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
 fn handsfree_ready(app: &AppHandle) -> Result<(), String> {
-    if app.state::<crate::hotkey::Hotkey>().accelerator().is_none() {
-        return Err("stop_hotkey_unavailable: the stop hotkey is not registered, so Hands Free cannot act; choose a hotkey in Settings → Permissions".into());
+    let hotkey_ok = app.state::<crate::hotkey::Hotkey>().accelerator().is_some();
+    let pill_visible = app
+        .get_webview_window(crate::handsfree::HANDSFREE_WINDOW)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    if !hotkey_ok && !pill_visible {
+        return Err("stop_hotkey_unavailable: the stop hotkey is not registered and the Hands Free pill is not visible; choose a hotkey in Settings → Permissions or open Hands Free".into());
     }
     #[cfg(target_os = "macos")]
     {
@@ -372,7 +378,14 @@ fn handsfree_ready(app: &AppHandle) -> Result<(), String> {
             .get_webview_window(crate::OVERLAY_WINDOW)
             .and_then(|w| w.is_visible().ok())
             .unwrap_or(false);
-        if !visible || overlay_on_active_space(app) == Some(false) {
+        if !visible {
+            let _ = crate::overlay::show_handsfree(app, None, crate::handsfree::HandsFreeMode::Act);
+        }
+        let visible_now = app
+            .get_webview_window(crate::OVERLAY_WINDOW)
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        if !visible_now || overlay_on_active_space(app) == Some(false) {
             return Err("the Hands Free overlay is not visible on the current Space, so Hands Free cannot act".into());
         }
     }

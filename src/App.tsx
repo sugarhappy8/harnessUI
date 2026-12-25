@@ -357,6 +357,8 @@ export default function App() {
       ipc.onHandsFreeOpenMain((target) => {
         if (target === "settings") {
           window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "handsFree" }));
+        } else if (target === "voice") {
+          window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "voice" }));
         } else {
           window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }));
         }

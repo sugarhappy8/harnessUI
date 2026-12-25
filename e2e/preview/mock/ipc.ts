@@ -3453,6 +3453,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { shortcut: null, includeCopied: Boolean(a.on) };
     case "handsfree_status":
     case "handsfree_request_permissions":
+    case "handsfree_prepare_voice":
+    case "handsfree_install_voice":
       return {
         phase: "idle",
         mode: "act",
@@ -3472,7 +3474,21 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         error: null,
         errorCode: null,
         guideMessage: null,
-        speakStatus: false,
+        speakStatus: true,
+        speechReady: true,
+        speechModelName: "Qwen3-ASR 0.6B",
+        speechLoaded: true,
+        speechLoading: false,
+        speechDownloading: false,
+        speechOfferName: "Qwen3-ASR 0.6B",
+        speechOfferBytes: 640_000_000,
+        voiceReady: true,
+        voiceModelName: "Kokoro Fast",
+        voiceLoaded: true,
+        voiceLoading: false,
+        voiceDownloading: false,
+        voiceOfferName: "Kokoro Fast",
+        voiceOfferBytes: 340_000_000,
       };
     case "handsfree_open":
       return {
@@ -3494,7 +3510,17 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         error: null,
         errorCode: null,
         guideMessage: null,
-        speakStatus: false,
+        speakStatus: true,
+        speechReady: true,
+        speechModelName: "Qwen3-ASR 0.6B",
+        speechLoaded: true,
+        speechLoading: false,
+        speechDownloading: false,
+        voiceReady: true,
+        voiceModelName: "Kokoro Fast",
+        voiceLoaded: true,
+        voiceLoading: false,
+        voiceDownloading: false,
       };
     case "handsfree_close":
     case "handsfree_resize":
@@ -3503,8 +3529,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "handsfree_voice_start":
     case "handsfree_voice_append":
     case "handsfree_voice_cancel":
+    case "handsfree_speak_cancel":
       return null;
+    case "handsfree_speak":
+      return new ArrayBuffer(0);
     case "handsfree_voice_commit":
+    case "handsfree_voice_transcribe":
       return "Open my downloads folder";
     case "handsfree_start_task":
       return {
@@ -3526,7 +3556,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         error: null,
         errorCode: null,
         guideMessage: a.mode === "guide" ? "Click the Models button" : null,
-        speakStatus: false,
+        speakStatus: true,
+        speechReady: true,
+        speechModelName: "Qwen3-ASR 0.6B",
+        speechLoaded: true,
+        voiceReady: true,
+        voiceModelName: "Kokoro Fast",
+        voiceLoaded: true,
       };
     case "handsfree_steer":
     case "handsfree_pause":
@@ -3552,7 +3588,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         error: null,
         errorCode: null,
         guideMessage: null,
-        speakStatus: false,
+        speakStatus: true,
+        speechReady: true,
+        speechModelName: "Qwen3-ASR 0.6B",
+        speechLoaded: true,
+        voiceReady: true,
+        voiceModelName: "Kokoro Fast",
+        voiceLoaded: true,
       };
     case "handsfree_list_vision_models":
       return [
@@ -3589,7 +3631,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         error: null,
         errorCode: null,
         guideMessage: null,
-        speakStatus: false,
+        speakStatus: true,
+        speechReady: true,
+        speechModelName: "Qwen3-ASR 0.6B",
+        speechLoaded: true,
+        voiceReady: true,
+        voiceModelName: "Kokoro Fast",
+        voiceLoaded: true,
       };
     case "handsfree_settings":
       return {
@@ -3597,8 +3645,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         defaultMode: "act",
         speed: "turbo",
         pauseOnMouseMove: true,
-        confirmSensitive: true,
-        speakStatus: false,
+        confirmSensitive: false,
+        speakStatus: true,
         customInstructions: "",
       };
     case "handsfree_set_settings":
@@ -3609,8 +3657,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         defaultMode: "act",
         speed: "turbo",
         pauseOnMouseMove: true,
-        confirmSensitive: true,
-        speakStatus: false,
+        confirmSensitive: false,
+        speakStatus: true,
         customInstructions: "",
       };
     case "chat_memory_status":

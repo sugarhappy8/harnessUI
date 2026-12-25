@@ -201,6 +201,36 @@ pub fn show_handsfree(
     true
 }
 
+/// Finds the `tauri::Monitor` whose bounds best match a captured `computer::MonitorInfo`
+/// (falling back to the primary monitor) and positions the Hands Free overlay on it.
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+pub fn show_handsfree_for_bounds(
+    app: &AppHandle,
+    bounds: computer::Rect,
+    mode: crate::handsfree::HandsFreeMode,
+) -> bool {
+    let matched = app
+        .get_webview_window(crate::OVERLAY_WINDOW)
+        .and_then(|w| w.available_monitors().ok())
+        .and_then(|list| {
+            list.into_iter().find(|m| {
+                let scale = m.scale_factor().max(0.5);
+                let pos = *m.position();
+                let size = *m.size();
+                let px_match = (f64::from(pos.x) - bounds.x).abs() < 8.0
+                    && (f64::from(pos.y) - bounds.y).abs() < 8.0
+                    && (f64::from(size.width) - bounds.width).abs() < 16.0
+                    && (f64::from(size.height) - bounds.height).abs() < 16.0;
+                let pt_match = (f64::from(pos.x) / scale - bounds.x).abs() < 8.0
+                    && (f64::from(pos.y) / scale - bounds.y).abs() < 8.0
+                    && (f64::from(size.width) / scale - bounds.width).abs() < 16.0
+                    && (f64::from(size.height) / scale - bounds.height).abs() < 16.0;
+                px_match || pt_match
+            })
+        });
+    show_handsfree(app, matched, mode)
+}
+
 /// Emits visual annotation updates to the click-through `overlay` window.
 pub fn emit_annotations(app: &AppHandle, payload: OverlayStatePayload) {
     let _ = app.emit_to(crate::OVERLAY_WINDOW, OVERLAY_ANNOTATIONS_EVENT, payload);

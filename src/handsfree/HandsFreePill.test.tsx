@@ -3,8 +3,13 @@ import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { HandsFreePill } from "./HandsFreePill";
 import type { HandsFreeStatus } from "../lib/types";
 import * as ipc from "../lib/ipc";
+import { setListenerFactory } from "../lib/talk/listener";
+import type { VadEvent } from "../lib/talk/vad";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setListenerFactory(null);
+});
 
 vi.mock("../lib/ipc", async () => {
   const actual = await vi.importActual<typeof import("../lib/ipc")>("../lib/ipc");
@@ -20,13 +25,18 @@ vi.mock("../lib/ipc", async () => {
     handsfreeNextGuide: vi.fn(),
     handsfreeConfirmAction: vi.fn(),
     handsfreeLoadVisionModel: vi.fn(),
-    handsfreeOpenMain: vi.fn(),
+    handsfreePrepareVoice: vi.fn(() => Promise.resolve({} as never)),
+    handsfreeInstallVoice: vi.fn(),
+    handsfreeOpenMain: vi.fn(() => Promise.resolve()),
     handsfreeResize: vi.fn(() => Promise.resolve()),
     handsfreeClose: vi.fn(() => Promise.resolve()),
     handsfreeVoiceStart: vi.fn(() => Promise.resolve()),
     handsfreeVoiceAppend: vi.fn(() => Promise.resolve()),
     handsfreeVoiceCommit: vi.fn(() => Promise.resolve("")),
     handsfreeVoiceCancel: vi.fn(() => Promise.resolve()),
+    handsfreeVoiceTranscribe: vi.fn(() => Promise.resolve("")),
+    handsfreeSpeak: vi.fn(() => Promise.resolve(new ArrayBuffer(0))),
+    handsfreeSpeakCancel: vi.fn(() => Promise.resolve()),
   };
 });
 
@@ -49,7 +59,13 @@ const readyStatus: HandsFreeStatus = {
   error: null,
   errorCode: null,
   guideMessage: null,
-  speakStatus: false,
+  speakStatus: true,
+  speechReady: true,
+  speechModelName: "Qwen3-ASR 0.6B",
+  speechLoaded: true,
+  voiceReady: true,
+  voiceModelName: "Kokoro Fast",
+  voiceLoaded: true,
 };
 
 describe("HandsFreePill", () => {
@@ -57,19 +73,19 @@ describe("HandsFreePill", () => {
     vi.clearAllMocks();
   });
 
-  it("submits a goal with chosen mode and speed", async () => {
+  it("submits a goal with chosen mode and speed from the compact mode toggle", async () => {
     vi.mocked(ipc.handsfreeStartTask).mockResolvedValue({
       ...readyStatus,
       phase: "guiding",
       mode: "guide",
-      speed: "balanced",
+      speed: "turbo",
       goal: "Show me settings",
       stepIndex: 1,
       caption: "Highlighting Settings",
     });
 
     render(<HandsFreePill initialStatus={readyStatus} embedded />);
-    fireEvent.click(screen.getByRole("button", { name: "Guide me" }));
+    fireEvent.click(screen.getByRole("button", { name: /Starting mode: Do it/ }));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Show me settings" } });
     fireEvent.submit(input.closest("form")!);
@@ -80,7 +96,7 @@ describe("HandsFreePill", () => {
     expect(await screen.findByText("Highlighting Settings")).toBeTruthy();
   });
 
-  it("steers an active run and handles confirmation allow/skip/stop", async () => {
+  it("shows opt-in confirmation bar when backend returns confirming phase", async () => {
     vi.mocked(ipc.handsfreeConfirmAction).mockResolvedValue({
       ...readyStatus,
       phase: "acting",
@@ -127,6 +143,21 @@ describe("HandsFreePill", () => {
     });
   });
 
+  it("never shows an automatic macOS permissions drawer on open", () => {
+    render(
+      <HandsFreePill
+        initialStatus={{
+          ...readyStatus,
+          screenRecordingGranted: false,
+          accessibilityGranted: false,
+        }}
+        embedded
+      />,
+    );
+    expect(screen.queryByRole("region", { name: "Needs macOS permissions" })).toBeNull();
+    expect(screen.queryByText(/Request permissions/)).toBeNull();
+  });
+
   it("offers 1-click vision model loading when no vision model is loaded", async () => {
     vi.mocked(ipc.handsfreeLoadVisionModel).mockResolvedValue(readyStatus);
     render(
@@ -150,98 +181,79 @@ describe("HandsFreePill", () => {
     });
   });
 
-  it("stops microphone tracks if handsfreeVoiceStart rejects (FE-H01)", async () => {
-    const stopTrack = vi.fn();
-    const fakeStream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
-    const getUserMedia = vi.fn(() => Promise.resolve(fakeStream));
-    Object.defineProperty(navigator, "mediaDevices", {
-      value: { getUserMedia },
-      configurable: true,
-    });
-    vi.mocked(ipc.handsfreeVoiceStart).mockRejectedValue(new Error("Voice engine unavailable"));
-
-    render(<HandsFreePill initialStatus={readyStatus} embedded />);
-    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
-
-    await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("Voice engine unavailable")).toBeTruthy();
-  });
-
-  it("prevents concurrent getUserMedia calls on rapid double-click and stops tracks on unmount (FE-H01)", async () => {
-    const stopTrack = vi.fn();
-    let resolveMedia!: (s: MediaStream) => void;
-    const getUserMedia = vi.fn(
-      () =>
-        new Promise<MediaStream>((res) => {
-          resolveMedia = res;
-        }),
-    );
-    Object.defineProperty(navigator, "mediaDevices", {
-      value: { getUserMedia },
-      configurable: true,
-    });
-
-    const { unmount } = render(<HandsFreePill initialStatus={readyStatus} embedded />);
-    const micBtn = screen.getByRole("button", { name: "Start voice input" });
-    fireEvent.click(micBtn);
-    fireEvent.click(micBtn);
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
-
-    unmount();
-    resolveMedia({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream);
-    await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1));
-    expect(ipc.handsfreeVoiceStart).not.toHaveBeenCalled();
-  });
-
-  it("shows macOS permissions drawer and triggers request, open settings, and re-check", async () => {
-    const missingStatus: HandsFreeStatus = {
-      ...readyStatus,
-      screenRecordingGranted: false,
-      accessibilityGranted: false,
-    };
-    vi.mocked(ipc.handsfreeRequestPermissions).mockResolvedValue({
-      ...readyStatus,
-      screenRecordingGranted: false,
-      accessibilityGranted: true,
-    });
-    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(readyStatus);
-
-    render(<HandsFreePill initialStatus={missingStatus} embedded />);
-    expect(screen.getByRole("region", { name: "Needs macOS permissions" })).toBeTruthy();
-    expect(screen.getByText(/Screen Recording: Needed/)).toBeTruthy();
-    expect(screen.getByText(/Accessibility: Needed for Do it/)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Request permissions" }));
-    await waitFor(() => {
-      expect(ipc.handsfreeRequestPermissions).toHaveBeenCalledWith("all", false);
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Open Screen Recording" }));
-    await waitFor(() => {
-      expect(ipc.handsfreeRequestPermissions).toHaveBeenCalledWith("screen", true);
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    await waitFor(() => {
-      expect(ipc.handsfreeStatus).toHaveBeenCalled();
-    });
-    await waitFor(() => {
-      expect(screen.queryByRole("region", { name: "Needs macOS permissions" })).toBeNull();
-    });
-  });
-
-  it("hides macOS permissions drawer in Guide mode when Screen Recording is granted", () => {
+  it("toggles models tray and installs missing voice or speech model in one click", async () => {
+    vi.mocked(ipc.handsfreeInstallVoice).mockResolvedValue(readyStatus);
     render(
       <HandsFreePill
         initialStatus={{
           ...readyStatus,
-          mode: "guide",
-          screenRecordingGranted: true,
-          accessibilityGranted: false,
+          voiceReady: false,
+          voiceModelName: null,
+          voiceOfferName: "Kokoro Fast",
+          voiceOfferBytes: 340_000_000,
+          speechReady: false,
+          speechModelName: null,
+          speechOfferName: "Qwen3-ASR 0.6B",
+          speechOfferBytes: 640_000_000,
         }}
         embedded
       />,
     );
-    expect(screen.queryByRole("region", { name: "Needs macOS permissions" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Models & speed" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Get voice" }));
+    await waitFor(() => {
+      expect(ipc.handsfreeInstallVoice).toHaveBeenCalledWith("voice");
+    });
+  });
+
+  it("auto-submits spoken transcript via VAD listener", async () => {
+    let emitVad!: (e: VadEvent) => void;
+    setListenerFactory(async (onEvent) => {
+      emitVad = onEvent;
+      return {
+        setStrict: vi.fn(),
+        pauseHearing: vi.fn(),
+        close: vi.fn(),
+      };
+    });
+    vi.mocked(ipc.handsfreeVoiceCommit).mockResolvedValue("Open Safari");
+    vi.mocked(ipc.handsfreeStartTask).mockResolvedValue({
+      ...readyStatus,
+      phase: "acting",
+      goal: "Open Safari",
+      caption: "Opening Safari",
+    });
+
+    render(<HandsFreePill initialStatus={readyStatus} embedded />);
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    await waitFor(() => expect(emitVad).toBeDefined());
+
+    emitVad({ type: "start" });
+    emitVad({ type: "end", audio: new Int16Array(16_000) });
+
+    await waitFor(() => {
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open Safari", "act", "turbo");
+    });
+  });
+
+  it("shows Open macOS Settings button only inside error strip when permissions_required occurs", async () => {
+    vi.mocked(ipc.handsfreeRequestPermissions).mockResolvedValue(readyStatus);
+    render(
+      <HandsFreePill
+        initialStatus={{
+          ...readyStatus,
+          phase: "error",
+          caption: "Screen Recording permission is needed to see your screen.",
+          error: "Screen Recording denied",
+          errorCode: "permissions_required",
+        }}
+        embedded
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open macOS Settings" }));
+    await waitFor(() => {
+      expect(ipc.handsfreeRequestPermissions).toHaveBeenCalledWith("all", true);
+    });
   });
 });

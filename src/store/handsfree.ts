@@ -22,7 +22,21 @@ export const DEFAULT_HANDSFREE_STATUS: HandsFreeStatus = {
   error: null,
   errorCode: null,
   guideMessage: null,
-  speakStatus: false,
+  speakStatus: true,
+  speechReady: false,
+  speechModelName: null,
+  speechLoaded: false,
+  speechLoading: false,
+  speechDownloading: false,
+  speechOfferName: null,
+  speechOfferBytes: null,
+  voiceReady: false,
+  voiceModelName: null,
+  voiceLoaded: false,
+  voiceLoading: false,
+  voiceDownloading: false,
+  voiceOfferName: null,
+  voiceOfferBytes: null,
 };
 
 interface HandsFreeStore {

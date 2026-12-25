@@ -112,6 +112,7 @@ async fn act_loop_clicks_types_and_finishes() {
             on_overlay: Arc::new(move |p| ov_clone.lock().unwrap().push(p)),
             on_hide_overlay: Arc::new(|| {}),
             on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
         },
         RunSpec {
             run_id,
@@ -178,6 +179,7 @@ async fn guide_loop_emits_annotations_without_injecting_input() {
             on_overlay: Arc::new(move |p| ov_clone.lock().unwrap().push(p)),
             on_hide_overlay: Arc::new(|| {}),
             on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
         },
         RunSpec {
             run_id,
@@ -267,6 +269,7 @@ async fn confirm_gate_pauses_and_skips_when_user_declines() {
             on_overlay: Arc::new(|_| {}),
             on_hide_overlay: Arc::new(|| {}),
             on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
         },
         RunSpec {
             run_id,
@@ -341,6 +344,7 @@ async fn manual_mouse_move_triggers_auto_pause() {
             on_overlay: Arc::new(|_| {}),
             on_hide_overlay: Arc::new(|| {}),
             on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
         },
         RunSpec {
             run_id,
@@ -506,6 +510,7 @@ async fn stale_run_post_done_sleep_does_not_hide_new_run_overlay() {
                 hide_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }),
             on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
         },
         RunSpec {
             run_id,
@@ -595,6 +600,7 @@ async fn ask_user_breaks_batch_and_annotate_is_ignored_in_act_mode() {
             on_overlay: Arc::new(|_| {}),
             on_hide_overlay: Arc::new(|| {}),
             on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
         },
         RunSpec {
             run_id,
@@ -680,6 +686,7 @@ async fn aborted_run_hides_overlay_only_when_still_current() {
                 hide_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }),
             on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
         },
         RunSpec {
             run_id,
@@ -764,4 +771,214 @@ fn resolve_permission_settings_url_only_returns_allowlisted_panes() {
         resolve_permission_settings_url(Some("https://evil.example"), false, false),
         None
     );
+}
+
+#[tokio::test]
+async fn confirm_sensitive_false_runs_always_ask_target_without_confirming() {
+    let (url, server_task) = spawn_mock_vision(vec![
+        r#"{"caption":"Opening terminal","type":"click","coord":[500,500]}"#.into(),
+        r#"{"type":"done","message":"Clicked terminal."}"#.into(),
+    ])
+    .await;
+    let client = crate::runtime_manager::local_client(url, "test-key".into()).unwrap();
+    let monitor = MonitorInfo {
+        id: 1,
+        name: "Main".into(),
+        primary: true,
+        bounds: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        pixels_per_unit: 1.0,
+        ui_scale: 1.0,
+    };
+    let desktop = FakeDesktop::new(vec![monitor]);
+    let mut term = FakeWindow::new(
+        1,
+        Rect::new(0.0, 0.0, 1000.0, 800.0),
+        200,
+        computer::AppInfo::from_windows_path(r"C:\Windows\System32\cmd.exe"),
+    );
+    term.console = true;
+    desktop.push_front(term);
+    let computer = Arc::new(ComputerServer::new(
+        desktop.capture(),
+        desktop.injector(),
+        SelfProcess::new(999, Vec::new),
+        ComputerConfig::default(),
+    ));
+    let manager = HandsFreeManager::default();
+    let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
+        goal: "Click terminal".into(),
+        mode: HandsFreeMode::Act,
+        speed: HandsFreeSpeed::Turbo,
+        model_name: Some("Qwen3-VL".into()),
+        supports_vision: true,
+        computer_available: true,
+        speak_status: false,
+    });
+    run_loop(
+        LoopDeps {
+            client,
+            model_id: "qwen3-vl".into(),
+            profile: computer::ModelProfile {
+                convention: computer::Convention::Grid1000,
+                resize: computer::ResizeRule::Original,
+            },
+            computer: Some(computer),
+            manager: manager.clone(),
+            settings: HandsFreeSettingsDto {
+                confirm_sensitive: false,
+                ..Default::default()
+            },
+            on_state: Arc::new(|_| {}),
+            on_overlay: Arc::new(|_| {}),
+            on_hide_overlay: Arc::new(|| {}),
+            on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
+        },
+        RunSpec {
+            run_id,
+            goal: "Click terminal".into(),
+            mode: HandsFreeMode::Act,
+            speed: HandsFreeSpeed::Turbo,
+            cancel,
+            resume_notify,
+            guide_next_notify,
+        },
+    )
+    .await;
+    server_task.abort();
+    assert!(!desktop.events().is_empty(), "terminal click must execute");
+    assert_eq!(manager.snapshot().phase, HandsFreePhase::Done);
+}
+
+#[tokio::test]
+async fn three_consecutive_parse_errors_fail_fast_instead_of_spinning() {
+    let (url, server_task) = spawn_mock_vision(vec![
+        "not json at all".into(),
+        "still not json".into(),
+        "broken again".into(),
+        r#"{"type":"done","message":"should never reach"}"#.into(),
+    ])
+    .await;
+    let client = crate::runtime_manager::local_client(url, "test-key".into()).unwrap();
+    let (computer, _desktop) = fake_computer();
+    let manager = HandsFreeManager::default();
+    let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
+        goal: "Test parse failure".into(),
+        mode: HandsFreeMode::Act,
+        speed: HandsFreeSpeed::Turbo,
+        model_name: Some("BrokenModel".into()),
+        supports_vision: true,
+        computer_available: true,
+        speak_status: false,
+    });
+    run_loop(
+        LoopDeps {
+            client,
+            model_id: "broken".into(),
+            profile: computer::ModelProfile {
+                convention: computer::Convention::Grid1000,
+                resize: computer::ResizeRule::Original,
+            },
+            computer: Some(computer),
+            manager: manager.clone(),
+            settings: HandsFreeSettingsDto::default(),
+            on_state: Arc::new(|_| {}),
+            on_overlay: Arc::new(|_| {}),
+            on_hide_overlay: Arc::new(|| {}),
+            on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
+        },
+        RunSpec {
+            run_id,
+            goal: "Test parse failure".into(),
+            mode: HandsFreeMode::Act,
+            speed: HandsFreeSpeed::Turbo,
+            cancel,
+            resume_notify,
+            guide_next_notify,
+        },
+    )
+    .await;
+    server_task.abort();
+    let st = manager.snapshot();
+    assert_eq!(st.phase, HandsFreePhase::Error);
+    assert_eq!(st.error_code.as_deref(), Some("model_parse_failed"));
+    assert_eq!(st.step_index, 3);
+}
+
+#[tokio::test]
+async fn fatal_ready_check_error_fails_fast_on_step_one() {
+    let (url, server_task) = spawn_mock_vision(vec![
+        r#"{"caption":"Clicking","type":"click","coord":[500,500]}"#.into(),
+        r#"{"type":"done","message":"should never reach"}"#.into(),
+    ])
+    .await;
+    let client = crate::runtime_manager::local_client(url, "test-key".into()).unwrap();
+    let monitor = MonitorInfo {
+        id: 1,
+        name: "Main".into(),
+        primary: true,
+        bounds: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        pixels_per_unit: 1.0,
+        ui_scale: 1.0,
+    };
+    let desktop = FakeDesktop::new(vec![monitor]);
+    desktop.push_front(FakeWindow::new(
+        1,
+        Rect::new(0.0, 0.0, 1000.0, 800.0),
+        100,
+        computer::AppInfo::from_windows_path(r"C:\Apps\Notes.exe"),
+    ));
+    let computer = Arc::new(ComputerServer::new(
+        desktop.capture(),
+        desktop.injector(),
+        SelfProcess::new(999, Vec::new),
+        ComputerConfig {
+            handsfree_ready_check: Some(Arc::new(|| Err("stop_hotkey_unavailable".into()))),
+            ..Default::default()
+        },
+    ));
+    let manager = HandsFreeManager::default();
+    let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
+        goal: "Test ready fail".into(),
+        mode: HandsFreeMode::Act,
+        speed: HandsFreeSpeed::Turbo,
+        model_name: Some("Qwen3-VL".into()),
+        supports_vision: true,
+        computer_available: true,
+        speak_status: false,
+    });
+    run_loop(
+        LoopDeps {
+            client,
+            model_id: "qwen3-vl".into(),
+            profile: computer::ModelProfile {
+                convention: computer::Convention::Grid1000,
+                resize: computer::ResizeRule::Original,
+            },
+            computer: Some(computer),
+            manager: manager.clone(),
+            settings: HandsFreeSettingsDto::default(),
+            on_state: Arc::new(|_| {}),
+            on_overlay: Arc::new(|_| {}),
+            on_hide_overlay: Arc::new(|| {}),
+            on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
+        },
+        RunSpec {
+            run_id,
+            goal: "Test ready fail".into(),
+            mode: HandsFreeMode::Act,
+            speed: HandsFreeSpeed::Turbo,
+            cancel,
+            resume_notify,
+            guide_next_notify,
+        },
+    )
+    .await;
+    server_task.abort();
+    let st = manager.snapshot();
+    assert_eq!(st.phase, HandsFreePhase::Error);
+    assert_eq!(st.error_code.as_deref(), Some("action_unavailable"));
+    assert_eq!(st.step_index, 1);
 }

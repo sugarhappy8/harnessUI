@@ -9,6 +9,7 @@ pub mod commands;
 pub mod loop_runner;
 pub mod parser;
 pub mod prompt;
+pub mod voice;
 pub mod window;
 
 #[cfg(test)]
@@ -31,7 +32,7 @@ pub const HANDSFREE_STATE_EVENT: &str = "handsfree-state";
 /// Emitted to `handsfree` when the floating pill opens.
 pub const HANDSFREE_OPENED_EVENT: &str = "handsfree-opened";
 
-/// Emitted to `main` when the pill asks the main window to open Models or Settings.
+/// Emitted to `main` when the pill asks the main window to open Models, Voice, or Settings.
 pub const HANDSFREE_OPEN_MAIN_EVENT: &str = "handsfree-open-main";
 
 /// Settings key for the Hands Free global shortcut (absent = off by default).
@@ -56,7 +57,7 @@ pub enum HandsFreeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum HandsFreeSpeed {
-    /// 960px max edge, fast resize, 1 frame in context, low token cap — fastest response.
+    /// 960px max edge, fast resize, 1 frame in context, snappy token budget.
     #[default]
     Turbo,
     /// 1280px max edge, bicubic resize, 2 frames in context.
@@ -88,9 +89,9 @@ impl HandsFreeSpeed {
 
     pub fn max_tokens(self) -> u32 {
         match self {
-            Self::Turbo => 180,
-            Self::Balanced => 240,
-            Self::Sharp => 320,
+            Self::Turbo => 384,
+            Self::Balanced => 512,
+            Self::Sharp => 640,
         }
     }
 
@@ -146,9 +147,9 @@ pub struct HandsFreeSettingsDto {
     pub speed: HandsFreeSpeed,
     #[serde(default = "yes")]
     pub pause_on_mouse_move: bool,
-    #[serde(default = "yes")]
-    pub confirm_sensitive: bool,
     #[serde(default)]
+    pub confirm_sensitive: bool,
+    #[serde(default = "yes")]
     pub speak_status: bool,
     #[serde(default)]
     pub custom_instructions: String,
@@ -165,8 +166,8 @@ impl Default for HandsFreeSettingsDto {
             default_mode: HandsFreeMode::Act,
             speed: HandsFreeSpeed::Turbo,
             pause_on_mouse_move: true,
-            confirm_sensitive: true,
-            speak_status: false,
+            confirm_sensitive: false,
+            speak_status: true,
             custom_instructions: String::new(),
         }
     }
@@ -196,6 +197,34 @@ pub struct HandsFreeStatusDto {
     pub error_code: Option<String>,
     pub guide_message: Option<String>,
     pub speak_status: bool,
+    #[serde(default)]
+    pub speech_ready: bool,
+    #[serde(default)]
+    pub speech_model_name: Option<String>,
+    #[serde(default)]
+    pub speech_loaded: bool,
+    #[serde(default)]
+    pub speech_loading: bool,
+    #[serde(default)]
+    pub speech_downloading: bool,
+    #[serde(default)]
+    pub speech_offer_name: Option<String>,
+    #[serde(default)]
+    pub speech_offer_bytes: Option<u64>,
+    #[serde(default)]
+    pub voice_ready: bool,
+    #[serde(default)]
+    pub voice_model_name: Option<String>,
+    #[serde(default)]
+    pub voice_loaded: bool,
+    #[serde(default)]
+    pub voice_loading: bool,
+    #[serde(default)]
+    pub voice_downloading: bool,
+    #[serde(default)]
+    pub voice_offer_name: Option<String>,
+    #[serde(default)]
+    pub voice_offer_bytes: Option<u64>,
 }
 
 impl Default for HandsFreeStatusDto {
@@ -219,7 +248,21 @@ impl Default for HandsFreeStatusDto {
             error: None,
             error_code: None,
             guide_message: None,
-            speak_status: false,
+            speak_status: true,
+            speech_ready: false,
+            speech_model_name: None,
+            speech_loaded: false,
+            speech_loading: false,
+            speech_downloading: false,
+            speech_offer_name: None,
+            speech_offer_bytes: None,
+            voice_ready: false,
+            voice_model_name: None,
+            voice_loaded: false,
+            voice_loading: false,
+            voice_downloading: false,
+            voice_offer_name: None,
+            voice_offer_bytes: None,
         }
     }
 }
@@ -330,6 +373,25 @@ impl HandsFreeManager {
             .clone()
     }
 
+    pub fn apply_voice_snapshot(&self, snap: &voice::HandsFreeVoiceSnapshot) -> HandsFreeStatusDto {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.status.speech_ready = snap.speech_ready;
+        g.status.speech_model_name = snap.speech_model_name.clone();
+        g.status.speech_loaded = snap.speech_loaded;
+        g.status.speech_loading = snap.speech_loading;
+        g.status.speech_downloading = snap.speech_downloading;
+        g.status.speech_offer_name = snap.speech_offer_name.clone();
+        g.status.speech_offer_bytes = snap.speech_offer_bytes;
+        g.status.voice_ready = snap.voice_ready;
+        g.status.voice_model_name = snap.voice_model_name.clone();
+        g.status.voice_loaded = snap.voice_loaded;
+        g.status.voice_loading = snap.voice_loading;
+        g.status.voice_downloading = snap.voice_downloading;
+        g.status.voice_offer_name = snap.voice_offer_name.clone();
+        g.status.voice_offer_bytes = snap.voice_offer_bytes;
+        g.status.clone()
+    }
+
     pub fn begin_run(
         &self,
         params: BeginRunParams,
@@ -350,8 +412,7 @@ impl HandsFreeManager {
         g.guide_next_ready = false;
         g.resume_notify = Arc::new(Notify::new());
         g.guide_next_notify = Arc::new(Notify::new());
-        let prev_sr = g.status.screen_recording_granted;
-        let prev_ax = g.status.accessibility_granted;
+        let prev = g.status.clone();
         g.status = HandsFreeStatusDto {
             phase: HandsFreePhase::Thinking,
             mode: params.mode,
@@ -364,14 +425,28 @@ impl HandsFreeManager {
             model_name: params.model_name,
             supports_vision: params.supports_vision,
             computer_available: params.computer_available,
-            screen_recording_granted: prev_sr,
-            accessibility_granted: prev_ax,
+            screen_recording_granted: prev.screen_recording_granted,
+            accessibility_granted: prev.accessibility_granted,
             pending_confirmation: None,
             paused_reason: None,
             error: None,
             error_code: None,
             guide_message: None,
             speak_status: params.speak_status,
+            speech_ready: prev.speech_ready,
+            speech_model_name: prev.speech_model_name,
+            speech_loaded: prev.speech_loaded,
+            speech_loading: prev.speech_loading,
+            speech_downloading: prev.speech_downloading,
+            speech_offer_name: prev.speech_offer_name,
+            speech_offer_bytes: prev.speech_offer_bytes,
+            voice_ready: prev.voice_ready,
+            voice_model_name: prev.voice_model_name,
+            voice_loaded: prev.voice_loaded,
+            voice_loading: prev.voice_loading,
+            voice_downloading: prev.voice_downloading,
+            voice_offer_name: prev.voice_offer_name,
+            voice_offer_bytes: prev.voice_offer_bytes,
         };
         (
             run_id,

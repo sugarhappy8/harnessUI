@@ -125,58 +125,101 @@ if (hfParam) {
     error: null,
     errorCode: null,
     guideMessage: null,
-    speakStatus: false,
+    speakStatus: true,
+    speechReady: true,
+    speechModelName: "Qwen3-ASR 0.6B",
+    speechLoaded: true,
+    speechLoading: false,
+    speechDownloading: false,
+    speechOfferName: "Qwen3-ASR 0.6B",
+    speechOfferBytes: 640_000_000,
+    voiceReady: true,
+    voiceModelName: "Kokoro Fast",
+    voiceLoaded: true,
+    voiceLoading: false,
+    voiceDownloading: false,
+    voiceOfferName: "Kokoro Fast",
+    voiceOfferBytes: 340_000_000,
   };
   const status =
-    hfParam === "guide"
+    hfParam === "idle" || hfParam === "listening"
       ? {
           ...baseStatus,
-          phase: "guiding" as const,
-          mode: "guide" as const,
-          caption: "Click Models to pick a local vision model",
-          guideMessage: "Click Models to pick a local vision model",
+          phase: "idle" as const,
+          stepIndex: 0,
+          caption: "",
+          lastLatencyMs: null,
         }
-      : hfParam === "confirm"
+      : hfParam === "done"
         ? {
             ...baseStatus,
-            phase: "confirming" as const,
-            caption: "Type \"rm -rf tmp\" in Terminal",
-            pendingConfirmation: {
-              id: "confirm-preview-1",
-              summary: "Type into Terminal",
-              reason: "Terminals can run powerful commands and always ask first.",
-              targetApp: "Terminal",
-              actionKind: "type",
-            },
+            phase: "done" as const,
+            stepIndex: 4,
+            caption: "Found invoice-2026.pdf in Downloads.",
+            lastLatencyMs: 290,
           }
-        : hfParam === "paused"
+        : hfParam === "error"
           ? {
               ...baseStatus,
-              phase: "paused" as const,
-              caption: "Paused",
-              pausedReason: "You moved the mouse — paused so you stay in control.",
+              phase: "error" as const,
+              stepIndex: 3,
+              caption: "The model returned an unreadable response.",
+              error: "Try another vision model or switch speed to Balanced.",
+              errorCode: "model_parse_failed",
             }
-          : hfParam === "novision"
+          : hfParam === "guide"
             ? {
                 ...baseStatus,
-                phase: "idle" as const,
-                stepIndex: 0,
-                caption: "",
-                lastLatencyMs: null,
-                modelName: "Llama-3.2-3B-Text",
-                supportsVision: false,
+                phase: "guiding" as const,
+                mode: "guide" as const,
+                caption: "Click Models to pick a local vision model",
+                guideMessage: "Click Models to pick a local vision model",
               }
-            : hfParam === "permissions"
+            : hfParam === "confirm"
               ? {
                   ...baseStatus,
-                  phase: "idle" as const,
-                  stepIndex: 0,
-                  caption: "",
-                  lastLatencyMs: null,
-                  screenRecordingGranted: false,
-                  accessibilityGranted: false,
+                  phase: "confirming" as const,
+                  caption: "Type \"rm -rf tmp\" in Terminal",
+                  pendingConfirmation: {
+                    id: "confirm-preview-1",
+                    summary: "Type into Terminal",
+                    reason: "Terminals can run powerful commands and always ask first.",
+                    targetApp: "Terminal",
+                    actionKind: "type",
+                  },
                 }
-              : { ...baseStatus, phase: "acting" as const };
+              : hfParam === "paused"
+                ? {
+                    ...baseStatus,
+                    phase: "paused" as const,
+                    caption: "Paused",
+                    pausedReason: "You moved the mouse — paused so you stay in control.",
+                  }
+                : hfParam === "novision"
+                  ? {
+                      ...baseStatus,
+                      phase: "idle" as const,
+                      stepIndex: 0,
+                      caption: "",
+                      lastLatencyMs: null,
+                      modelName: "Llama-3.2-3B-Text",
+                      supportsVision: false,
+                    }
+                  : hfParam === "novoice"
+                    ? {
+                        ...baseStatus,
+                        phase: "idle" as const,
+                        stepIndex: 0,
+                        caption: "",
+                        lastLatencyMs: null,
+                        voiceReady: false,
+                        voiceModelName: null,
+                        voiceLoaded: false,
+                        speechReady: false,
+                        speechModelName: null,
+                        speechLoaded: false,
+                      }
+                    : { ...baseStatus, phase: "acting" as const };
 
   const overlayState =
     hfParam === "guide"
@@ -235,10 +278,12 @@ if (hfParam) {
     createElement(OverlayStage, { state: overlayState }),
     createElement(
       "div",
-      { className: "pointer-events-auto fixed top-4 left-1/2 w-full max-w-[660px] -translate-x-1/2 px-3" },
+      { className: "pointer-events-auto fixed bottom-8 left-1/2 w-full max-w-[612px] -translate-x-1/2 px-4" },
       createElement(HandsFreePill, {
         initialStatus: status,
         previewModels,
+        previewListening: hfParam === "listening",
+        previewTrayOpen: hfParam === "novoice",
         embedded: true,
       }),
     ),

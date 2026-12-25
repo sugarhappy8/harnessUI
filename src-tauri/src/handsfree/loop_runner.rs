@@ -42,7 +42,34 @@ pub struct LoopDeps {
     pub on_state: Arc<dyn Fn(&super::HandsFreeStatusDto) + Send + Sync>,
     pub on_overlay: Arc<dyn Fn(OverlayStatePayload) + Send + Sync>,
     pub on_hide_overlay: Arc<dyn Fn() + Send + Sync>,
-    pub on_show_overlay: Arc<dyn Fn(Option<tauri::Monitor>, HandsFreeMode) + Send + Sync>,
+    pub on_show_overlay: Arc<dyn Fn(Option<computer::Rect>, HandsFreeMode) + Send + Sync>,
+    pub on_request_permission: Option<Arc<dyn Fn(&'static str) -> bool + Send + Sync>>,
+}
+
+const MAX_CONSECUTIVE_PARSE_ERRORS: u32 = 3;
+const MAX_CONSECUTIVE_ACTION_ERRORS: u32 = 3;
+
+fn is_screen_permission_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("screen recording")
+        || lower.contains("permission")
+        || lower.contains("not permitted")
+        || lower.contains("tcc")
+}
+
+fn is_accessibility_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("accessibility permission")
+        || lower.contains("nopermission")
+        || lower.contains("axistrusted")
+}
+
+fn is_fatal_action_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("hands free cannot act right now")
+        || lower.contains("stop_hotkey_unavailable")
+        || lower.contains("overlay is not visible")
+        || lower.contains("input is unavailable")
 }
 
 fn coord_to_norm(
@@ -233,7 +260,16 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
     let mut frames: Vec<FrameRecord> = Vec::new();
     let mut last_fingerprint: Option<u64> = None;
     let mut last_injected_cursor: Option<computer::GlobalPoint> = None;
+    let mut consecutive_parse_errors: u32 = 0;
+    let mut consecutive_action_errors: u32 = 0;
+    let mut requested_screen_perm = false;
+    let mut overlay_monitor: Option<computer::Rect> = None;
     let max_steps = super::DEFAULT_MAX_STEPS;
+
+    // Immediately yield focus away from the Hands Free pill so keyboard actions hit the user's app.
+    if mode == HandsFreeMode::Act {
+        let _ = computer.yield_self_focus().await;
+    }
 
     (deps.on_show_overlay)(None, mode);
     let mut overlay_guard = OverlayGuard {
@@ -294,26 +330,63 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             return;
         }
 
-        // Capture screen fast; if unchanged right after an action, wait briefly and recapture once.
+        // Capture screen fast; retry once on screen permission prompt or unchanged post-action frame.
         let mut shot = match computer
             .capture_fast(deps.profile, speed.max_longest_edge(), speed.fast_resize())
             .await
         {
             Ok(c) => c,
             Err(err) => {
-                overlay_guard.hide_now();
-                if let Some(st) = deps.manager.finish(
-                    run_id,
-                    HandsFreePhase::Error,
-                    "Could not capture the screen".into(),
-                    Some(err),
-                    Some("capture_failed".into()),
-                ) {
-                    (deps.on_state)(&st);
+                if !requested_screen_perm
+                    && is_screen_permission_error(&err)
+                    && let Some(req_perm) = &deps.on_request_permission
+                {
+                    requested_screen_perm = true;
+                    let _ = req_perm("screen");
+                    match computer
+                        .capture_fast(deps.profile, speed.max_longest_edge(), speed.fast_resize())
+                        .await
+                    {
+                        Ok(c) => c,
+                        Err(err2) => {
+                            overlay_guard.hide_now();
+                            if let Some(st) = deps.manager.finish(
+                                run_id,
+                                HandsFreePhase::Error,
+                                "Screen Recording permission is needed to see your screen.".into(),
+                                Some(err2),
+                                Some("permissions_required".into()),
+                            ) {
+                                (deps.on_state)(&st);
+                            }
+                            return;
+                        }
+                    }
+                } else {
+                    overlay_guard.hide_now();
+                    let code = if is_screen_permission_error(&err) {
+                        "permissions_required"
+                    } else {
+                        "capture_failed"
+                    };
+                    if let Some(st) = deps.manager.finish(
+                        run_id,
+                        HandsFreePhase::Error,
+                        "Could not capture the screen".into(),
+                        Some(err),
+                        Some(code.into()),
+                    ) {
+                        (deps.on_state)(&st);
+                    }
+                    return;
                 }
-                return;
             }
         };
+
+        if overlay_monitor != Some(shot.monitor.bounds) {
+            overlay_monitor = Some(shot.monitor.bounds);
+            (deps.on_show_overlay)(Some(shot.monitor.bounds), mode);
+        }
 
         if step > 1 && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act {
             tokio::select! {
@@ -352,6 +425,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             history: &history,
             frames: &frames,
             custom_instructions: &deps.settings.custom_instructions,
+            confirm_sensitive: deps.settings.confirm_sensitive,
         });
 
         let (raw_reply, latency_ms) =
@@ -382,8 +456,34 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
         }
 
         let parsed = match parse_response(&raw_reply) {
-            Ok(p) => p,
+            Ok(p) => {
+                consecutive_parse_errors = 0;
+                p
+            }
             Err(err) => {
+                let preview: String = raw_reply.chars().take(180).collect();
+                tracing::warn!(step, %err, preview, "handsfree failed to parse model response");
+                consecutive_parse_errors += 1;
+                if consecutive_parse_errors >= MAX_CONSECUTIVE_PARSE_ERRORS {
+                    overlay_guard.hide_now();
+                    if let Some(st) = deps.manager.finish(
+                        run_id,
+                        HandsFreePhase::Error,
+                        "The model returned an unreadable response.".into(),
+                        Some(format!(
+                            "Try another vision model or switch speed to Balanced ({err})."
+                        )),
+                        Some("model_parse_failed".into()),
+                    ) {
+                        (deps.on_state)(&st);
+                    }
+                    return;
+                }
+                if let Some(st) = deps.manager.update(run_id, |s| {
+                    s.caption = "Retrying model response…".into();
+                }) {
+                    (deps.on_state)(&st);
+                }
                 history.push(format!(
                     "step {step}: invalid response ({err}); reply with compact JSON only"
                 ));
@@ -446,6 +546,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                         ));
                         continue;
                     }
+                    consecutive_action_errors = 0;
                     let norm = coord_to_norm(&shot.geometry, coord);
                     let annotations = norm
                         .map(|(x, y, w, h)| {
@@ -520,7 +621,26 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                     {
                         Ok(p) => p,
                         Err(refusal) => {
-                            history.push(format!("step {step}: refused — {refusal}"));
+                            consecutive_action_errors += 1;
+                            let hint = if refusal.to_ascii_lowercase().contains("keyboard focus") {
+                                " Hint: click the target window first before typing or pressing keys."
+                            } else {
+                                ""
+                            };
+                            history.push(format!("step {step}: refused — {refusal}{hint}"));
+                            if consecutive_action_errors >= MAX_CONSECUTIVE_ACTION_ERRORS {
+                                overlay_guard.hide_now();
+                                if let Some(st) = deps.manager.finish(
+                                    run_id,
+                                    HandsFreePhase::Error,
+                                    "Could not complete that action".into(),
+                                    Some(refusal),
+                                    Some("action_refused".into()),
+                                ) {
+                                    (deps.on_state)(&st);
+                                }
+                                return;
+                            }
                             if let Some(st) = deps.manager.update(run_id, |s| {
                                 s.caption = refusal.clone();
                             }) {
@@ -554,10 +674,11 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                         });
                     }
 
-                    // Always-ask targets & model-flagged risky actions pause for explicit approval.
+                    // When confirm_sensitive is off (default), execute seamlessly without nagging;
+                    // when turned on in Settings, pause on always-ask / model-flagged actions.
                     let needs_confirm = deps.settings.confirm_sensitive
                         && (planned.always_ask_reason.is_some() || parsed.confirm);
-                    let mut approved_always = false;
+                    let mut approved_always = !deps.settings.confirm_sensitive;
                     if needs_confirm {
                         let reason = planned
                             .always_ask_reason
@@ -610,6 +731,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                         .await
                     {
                         Ok(result_msg) => {
+                            consecutive_action_errors = 0;
                             last_injected_cursor = computer.cursor_position();
                             history.push(format!("step {step}: {result_msg}"));
                         }
@@ -617,6 +739,55 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                             if cancel.is_cancelled() {
                                 overlay_guard.hide_now();
                                 return;
+                            }
+                            if is_accessibility_error(&err) {
+                                if let Some(req_perm) = &deps.on_request_permission {
+                                    let _ = req_perm("accessibility");
+                                }
+                                overlay_guard.hide_now();
+                                if let Some(st) = deps.manager.finish(
+                                    run_id,
+                                    HandsFreePhase::Error,
+                                    "Accessibility permission is needed to control apps.".into(),
+                                    Some(err),
+                                    Some("permissions_required".into()),
+                                ) {
+                                    (deps.on_state)(&st);
+                                }
+                                return;
+                            }
+                            if is_fatal_action_error(&err) {
+                                overlay_guard.hide_now();
+                                if let Some(st) = deps.manager.finish(
+                                    run_id,
+                                    HandsFreePhase::Error,
+                                    "Hands Free couldn't act right now.".into(),
+                                    Some(err),
+                                    Some("action_unavailable".into()),
+                                ) {
+                                    (deps.on_state)(&st);
+                                }
+                                return;
+                            }
+                            consecutive_action_errors += 1;
+                            tracing::warn!(step, %err, "handsfree action failed");
+                            if consecutive_action_errors >= MAX_CONSECUTIVE_ACTION_ERRORS {
+                                overlay_guard.hide_now();
+                                if let Some(st) = deps.manager.finish(
+                                    run_id,
+                                    HandsFreePhase::Error,
+                                    "Action failed repeatedly".into(),
+                                    Some(err),
+                                    Some("action_failed".into()),
+                                ) {
+                                    (deps.on_state)(&st);
+                                }
+                                return;
+                            }
+                            if let Some(st) = deps.manager.update(run_id, |s| {
+                                s.caption = err.clone();
+                            }) {
+                                (deps.on_state)(&st);
                             }
                             history.push(format!("step {step}: failed — {err}"));
                         }
@@ -648,7 +819,8 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
     }
 }
 
-/// Resolves the loaded local vision model and builds [`LoopDeps`] from the live Tauri app.
+/// Resolves the loaded local vision model (auto-loading the first installed vision model when
+/// no model is currently running) and builds [`LoopDeps`] from the live Tauri app.
 pub async fn spawn_for_app(
     app: AppHandle,
     goal: String,
@@ -657,7 +829,32 @@ pub async fn spawn_for_app(
     settings: HandsFreeSettingsDto,
 ) -> Result<super::HandsFreeStatusDto, crate::error::AppError> {
     let state = app.state::<crate::state::AppState>();
-    let rt = state.runtime.status();
+    let manager = app.state::<HandsFreeManager>().inner().clone();
+    let mut rt = state.runtime.status();
+
+    // Auto-load an installed vision model if nothing is loaded yet.
+    if matches!(rt.state, crate::dto::RuntimeStateDto::Stopped) {
+        let rows = state.store.list_models().await.unwrap_or_default();
+        let mut chosen_path: Option<(String, String)> = None;
+        for row in rows {
+            if crate::models_cmd::load_plan_has_mmproj(&state, &row.path).await {
+                chosen_path = Some((row.path, row.file_name));
+                break;
+            }
+        }
+        if let Some((path, name)) = chosen_path {
+            let loading_status = {
+                let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
+                g.status.phase = HandsFreePhase::Thinking;
+                g.status.caption = format!("Loading {name}…");
+                g.status.clone()
+            };
+            emit_state(&app, &loading_status);
+            crate::models_cmd::load_local_model_for_connect(&app, path).await?;
+            rt = state.runtime.status();
+        }
+    }
+
     if !matches!(rt.state, crate::dto::RuntimeStateDto::Ready) {
         return Err(crate::error::AppError::new(
             "vision_required",
@@ -705,27 +902,7 @@ pub async fn spawn_for_app(
         .try_state::<crate::computer_cmd::ComputerHandle>()
         .and_then(|c| c.0.clone());
     let computer_available = computer.is_some();
-    let manager = app.state::<HandsFreeManager>().inner().clone();
-
-    let (mut sr_ok, mut ax_ok) = super::current_macos_permissions();
-    if super::commands::missing_permissions_error(mode, sr_ok, ax_ok).is_some() {
-        let kind = if mode == HandsFreeMode::Guide {
-            Some("screen")
-        } else {
-            Some("all")
-        };
-        (sr_ok, ax_ok) = super::commands::request_macos_permissions(&app, kind, false).await;
-        let updated = {
-            let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
-            g.status.screen_recording_granted = sr_ok;
-            g.status.accessibility_granted = ax_ok;
-            g.status.clone()
-        };
-        emit_state(&app, &updated);
-        if let Some(err) = super::commands::missing_permissions_error(mode, sr_ok, ax_ok) {
-            return Err(err);
-        }
-    }
+    let (sr_ok, ax_ok) = super::current_macos_permissions();
 
     let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
         goal: goal.clone(),
@@ -748,6 +925,7 @@ pub async fn spawn_for_app(
     let app_ov = app.clone();
     let app_hide = app.clone();
     let app_show = app.clone();
+    let app_perm = app.clone();
     let deps = LoopDeps {
         client,
         model_id,
@@ -758,11 +936,31 @@ pub async fn spawn_for_app(
         on_state: Arc::new(move |st| emit_state(&app_state, st)),
         on_overlay: Arc::new(move |payload| crate::overlay::emit_annotations(&app_ov, payload)),
         on_hide_overlay: Arc::new(move || crate::overlay::hide_handsfree(&app_hide)),
-        on_show_overlay: Arc::new(move |monitor, m| {
-            if !crate::overlay::show_handsfree(&app_show, monitor, m) {
+        on_show_overlay: Arc::new(move |bounds, m| {
+            let shown = match bounds {
+                Some(b) => crate::overlay::show_handsfree_for_bounds(&app_show, b, m),
+                None => crate::overlay::show_handsfree(&app_show, None, m),
+            };
+            if !shown {
                 tracing::warn!(mode = ?m, "handsfree overlay was not shown");
             }
         }),
+        on_request_permission: Some(Arc::new(move |kind| {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = &app_perm;
+                match kind {
+                    "screen" => computer::request_screen_recording(),
+                    "accessibility" => computer::request_accessibility(),
+                    _ => false,
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (&app_perm, kind);
+                true
+            }
+        })),
     };
 
     let aside_app = app.clone();

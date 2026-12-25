@@ -52,6 +52,20 @@ export interface HandsFreeStatus {
   errorCode: string | null;
   guideMessage: string | null;
   speakStatus: boolean;
+  speechReady?: boolean;
+  speechModelName?: string | null;
+  speechLoaded?: boolean;
+  speechLoading?: boolean;
+  speechDownloading?: boolean;
+  speechOfferName?: string | null;
+  speechOfferBytes?: number | null;
+  voiceReady?: boolean;
+  voiceModelName?: string | null;
+  voiceLoaded?: boolean;
+  voiceLoading?: boolean;
+  voiceDownloading?: boolean;
+  voiceOfferName?: string | null;
+  voiceOfferBytes?: number | null;
 }
 
 export interface HandsFreeVisionModel {

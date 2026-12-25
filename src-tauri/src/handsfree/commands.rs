@@ -56,7 +56,8 @@ pub async fn handsfree_status(
         .try_state::<crate::computer_cmd::ComputerHandle>()
         .is_some_and(|c| c.0.is_some());
     let (screen_recording_granted, accessibility_granted) = super::current_macos_permissions();
-    let mut status = mgr.snapshot();
+    let voice_snap = super::voice::snapshot(&app).await;
+    let mut status = mgr.apply_voice_snapshot(&voice_snap);
     status.model_name = model_name;
     status.supports_vision = supports_vision;
     status.computer_available = computer_available;
@@ -430,6 +431,36 @@ fn voice_owner(label: &str) -> &'static str {
 }
 
 #[tauri::command]
+pub async fn handsfree_prepare_voice(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    mgr: State<'_, HandsFreeManager>,
+) -> AppResult<HandsFreeStatusDto> {
+    check_pill_or_main(window.label())?;
+    let warm_app = app.clone();
+    tokio::spawn(super::voice::warm_models(warm_app));
+    let snap = super::voice::snapshot(&app).await;
+    let status = mgr.apply_voice_snapshot(&snap);
+    emit_state(&app, &status);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn handsfree_install_voice(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    mgr: State<'_, HandsFreeManager>,
+    kind: String,
+) -> AppResult<HandsFreeStatusDto> {
+    check_pill_or_main(window.label())?;
+    let _group = super::voice::install_model(&app, kind.trim()).await?;
+    let snap = super::voice::snapshot(&app).await;
+    let status = mgr.apply_voice_snapshot(&snap);
+    emit_state(&app, &status);
+    Ok(status)
+}
+
+#[tauri::command]
 pub async fn handsfree_voice_start(
     window: tauri::WebviewWindow,
     app: AppHandle,
@@ -442,10 +473,7 @@ pub async fn handsfree_voice_start(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    let model = match crate::dictate::models::installed(&state.store).await? {
-        Some(m) => m,
-        None => return Err(crate::dictate::errors::no_model()),
-    };
+    let model = super::voice::resolve_speech_model(&app, &state).await?;
     live.start_for_window(
         &app,
         voice_owner(window.label()),
@@ -495,6 +523,56 @@ pub async fn handsfree_voice_cancel(
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
     live.cancel_for_window(voice_owner(window.label()), &id)
+}
+
+#[tauri::command]
+pub async fn handsfree_voice_transcribe(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<crate::dictate::engine::DictateEngine>>,
+    cancels: State<'_, crate::dictate::transcribe::Cancels>,
+    id: String,
+    pcm: Vec<u8>,
+) -> AppResult<String> {
+    check_pill_or_main(window.label())?;
+    if !crate::dictate::transcribe::valid_request_id(&id) {
+        return Err(crate::dictate::transcribe::bad_header("request id"));
+    }
+    crate::dictate::transcribe::check_size(crate::dictate::transcribe::Kind::Pcm16k, pcm.len())?;
+    let guard = cancels.register(&id);
+    let model = super::voice::resolve_speech_model(&app, &state).await?;
+    crate::dictate::transcribe::run(
+        &engine,
+        &model.files(),
+        crate::dictate::transcribe::Kind::Pcm16k,
+        pcm,
+        &guard.token,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn handsfree_speak(
+    window: tauri::WebviewWindow,
+    reading: State<'_, Arc<crate::voice::speak::Reading>>,
+    request_id: String,
+    text: String,
+) -> AppResult<tauri::ipc::Response> {
+    check_pill_or_main(window.label())?;
+    let bytes = reading.speak(&request_id, &text, None, None).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn handsfree_speak_cancel(
+    window: tauri::WebviewWindow,
+    reading: State<'_, Arc<crate::voice::speak::Reading>>,
+    request_id: Option<String>,
+) -> AppResult<()> {
+    check_pill_or_main(window.label())?;
+    reading.cancel(request_id.as_deref());
+    Ok(())
 }
 
 #[tauri::command]

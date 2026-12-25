@@ -13,7 +13,7 @@ vi.mock("../../lib/ipc", async () => {
     handsfreeSetSettings: vi.fn(),
     handsfreeSetHotkey: vi.fn(),
     handsfreeOpen: vi.fn(() => Promise.resolve({} as never)),
-    handsfreeRequestPermissions: vi.fn(),
+    handsfreeInstallVoice: vi.fn(),
     handsfreeStatus: vi.fn(() =>
       Promise.resolve({
         phase: "idle",
@@ -34,7 +34,11 @@ vi.mock("../../lib/ipc", async () => {
         error: null,
         errorCode: null,
         guideMessage: null,
-        speakStatus: false,
+        speakStatus: true,
+        voiceReady: true,
+        voiceModelName: "Kokoro Fast",
+        speechReady: true,
+        speechModelName: "Qwen3-ASR 0.6B",
       }),
     ),
   };
@@ -48,8 +52,8 @@ describe("HandsFreeSettings", () => {
       defaultMode: "act",
       speed: "turbo",
       pauseOnMouseMove: true,
-      confirmSensitive: true,
-      speakStatus: false,
+      confirmSensitive: false,
+      speakStatus: true,
       customInstructions: "",
     });
     vi.mocked(ipc.handsfreeSetSettings).mockImplementation(async (s) => s);
@@ -58,8 +62,8 @@ describe("HandsFreeSettings", () => {
       defaultMode: "act",
       speed: "turbo",
       pauseOnMouseMove: true,
-      confirmSensitive: true,
-      speakStatus: false,
+      confirmSensitive: false,
+      speakStatus: true,
       customInstructions: "",
     }));
   });
@@ -81,7 +85,7 @@ describe("HandsFreeSettings", () => {
     });
   });
 
-  it("opens the floating pill when clicking Open Hands free", async () => {
+  it("opens the floating capsule when clicking Open Hands free", async () => {
     render(<HandsFreeSettings />);
     fireEvent.click(screen.getByRole("button", { name: "Open Hands free" }));
     await waitFor(() => {
@@ -115,8 +119,8 @@ describe("HandsFreeSettings", () => {
       defaultMode: "act" as const,
       speed: "turbo" as const,
       pauseOnMouseMove: true,
-      confirmSensitive: true,
-      speakStatus: false,
+      confirmSensitive: false,
+      speakStatus: true,
       customInstructions: "",
     };
     let resolveFirst!: (v: typeof base) => void;
@@ -141,13 +145,12 @@ describe("HandsFreeSettings", () => {
       expect(screen.getByRole("button", { name: /Do it/ }).getAttribute("aria-pressed")).toBe("true");
     });
 
-    // Older first response arrives late with "guide" — must be ignored.
     resolveFirst({ ...base, defaultMode: "guide" as never });
     await Promise.resolve();
     expect(screen.getByRole("button", { name: /Do it/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("shows Request permissions in Readiness when macOS permissions are missing", async () => {
+  it("offers 1-click Get voice and Get speech actions in Readiness when missing", async () => {
     const missing = {
       phase: "idle" as const,
       mode: "act" as const,
@@ -160,30 +163,32 @@ describe("HandsFreeSettings", () => {
       modelName: "Qwen3-VL 8B",
       supportsVision: true,
       computerAvailable: true,
-      screenRecordingGranted: false,
-      accessibilityGranted: false,
+      screenRecordingGranted: true,
+      accessibilityGranted: true,
       pendingConfirmation: null,
       pausedReason: null,
       error: null,
       errorCode: null,
       guideMessage: null,
-      speakStatus: false,
+      speakStatus: true,
+      voiceReady: false,
+      voiceModelName: null,
+      speechReady: false,
+      speechModelName: null,
     };
     vi.mocked(ipc.handsfreeStatus).mockResolvedValueOnce(missing);
-    vi.mocked(ipc.handsfreeRequestPermissions).mockResolvedValue({
+    vi.mocked(ipc.handsfreeInstallVoice).mockResolvedValue({
       ...missing,
-      screenRecordingGranted: true,
-      accessibilityGranted: true,
+      voiceReady: true,
+      voiceModelName: "Kokoro Fast",
+      speechReady: true,
+      speechModelName: "Qwen3-ASR 0.6B",
     });
 
     render(<HandsFreeSettings />);
-    const btn = await screen.findByRole("button", { name: "Request permissions" });
-    fireEvent.click(btn);
+    fireEvent.click(await screen.findByRole("button", { name: "Get voice" }));
     await waitFor(() => {
-      expect(ipc.handsfreeRequestPermissions).toHaveBeenCalledWith("all", false);
-    });
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Request permissions" })).toBeNull();
+      expect(ipc.handsfreeInstallVoice).toHaveBeenCalledWith("voice");
     });
   });
 });

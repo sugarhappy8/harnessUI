@@ -17,7 +17,7 @@ const root = document.getElementById("handsfree-root");
 if (root) {
   createRoot(root, rootErrorHandlers(root)).render(
     <StrictMode>
-      <div className="flex min-h-screen items-start justify-center bg-transparent p-2">
+      <div className="flex min-h-screen items-end justify-center bg-transparent px-4 pb-3 pt-4">
         <WindowErrorBoundary name="HandsFreePill">
           <HandsFreePill />
         </WindowErrorBoundary>

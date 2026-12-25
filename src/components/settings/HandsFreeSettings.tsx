@@ -37,8 +37,8 @@ const DEFAULT_SETTINGS: HandsFreeSettingsDto = {
   defaultMode: "act",
   speed: "turbo",
   pauseOnMouseMove: true,
-  confirmSensitive: true,
-  speakStatus: false,
+  confirmSensitive: false,
+  speakStatus: true,
   customInstructions: "",
 };
 
@@ -347,33 +347,78 @@ export function HandsFreeSettings(props: {
               )}
             </div>
           </div>
-          {(status.screenRecordingGranted === false || status.accessibilityGranted === false) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
-              <div className="min-w-0">
-                <p className="font-medium text-fg">{HANDS_FREE.permissionsTitle}</p>
-                <p className="text-fg-muted">
-                  {[
-                    status.screenRecordingGranted === false ? HANDS_FREE.permissionsScreen : null,
-                    status.accessibilityGranted === false ? HANDS_FREE.permissionsAccessibility : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                size={15}
+                aria-hidden
+                className={status.voiceReady ? "text-success" : "text-fg-muted"}
+              />
+              <span className="font-medium text-fg">
+                {HANDS_FREE.voiceLabel}:{" "}
+                <span className="font-normal text-fg-muted">
+                  {status.voiceLoading
+                    ? HANDS_FREE.engineLoading
+                    : status.voiceDownloading
+                      ? HANDS_FREE.engineDownloading
+                      : status.voiceReady
+                        ? (status.voiceModelName ?? HANDS_FREE.engineReady)
+                        : HANDS_FREE.engineMissing}
+                </span>
+              </span>
+            </div>
+            {!status.voiceReady && !status.voiceDownloading && (
               <button
                 type="button"
                 onClick={() =>
                   void ipc
-                    .handsfreeRequestPermissions("all", false)
+                    .handsfreeInstallVoice("voice")
                     .then((next) => useHandsFree.getState().setStatus(next))
                     .catch((err) => setError(toErrorInfo(err)))
                 }
-                className={PRIMARY_BUTTON}
+                className={SECONDARY_BUTTON}
               >
-                {HANDS_FREE.permissionsRequest}
+                {HANDS_FREE.getVoice}
               </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                size={15}
+                aria-hidden
+                className={status.speechReady ? "text-success" : "text-fg-muted"}
+              />
+              <span className="font-medium text-fg">
+                {HANDS_FREE.speechLabel}:{" "}
+                <span className="font-normal text-fg-muted">
+                  {status.speechLoading
+                    ? HANDS_FREE.engineLoading
+                    : status.speechDownloading
+                      ? HANDS_FREE.engineDownloading
+                      : status.speechReady
+                        ? (status.speechModelName ?? HANDS_FREE.engineReady)
+                        : HANDS_FREE.engineMissing}
+                </span>
+              </span>
             </div>
-          )}
+            {!status.speechReady && !status.speechDownloading && (
+              <button
+                type="button"
+                onClick={() =>
+                  void ipc
+                    .handsfreeInstallVoice("speech")
+                    .then((next) => useHandsFree.getState().setStatus(next))
+                    .catch((err) => setError(toErrorInfo(err)))
+                }
+                className={SECONDARY_BUTTON}
+              >
+                {HANDS_FREE.getSpeech}
+              </button>
+            )}
+          </div>
         </div>
       </SettingsCard>
     </div>

@@ -974,12 +974,16 @@ export const handsfreeConfirmAction = (
   id: string,
   decision: import("./types").HandsFreeConfirmDecision,
 ) => invoke<import("./types").HandsFreeStatus>("handsfree_confirm_action", { id, decision });
-export const handsfreeOpenMain = (target?: "models" | "settings") =>
+export const handsfreeOpenMain = (target?: "models" | "settings" | "voice") =>
   invoke<void>("handsfree_open_main", { target: target ?? "models" });
 export const handsfreeListVisionModels = () =>
   invoke<import("./types").HandsFreeVisionModel[]>("handsfree_list_vision_models");
 export const handsfreeLoadVisionModel = (path: string) =>
   invoke<import("./types").HandsFreeStatus>("handsfree_load_vision_model", { path });
+export const handsfreePrepareVoice = () =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_prepare_voice");
+export const handsfreeInstallVoice = (kind: "speech" | "voice") =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_install_voice", { kind });
 export const handsfreeVoiceStart = (id: string) =>
   invoke<void>("handsfree_voice_start", { id });
 export const handsfreeVoiceAppend = (id: string, pcm: number[]) =>
@@ -988,6 +992,12 @@ export const handsfreeVoiceCommit = (id: string) =>
   invoke<string>("handsfree_voice_commit", { id });
 export const handsfreeVoiceCancel = (id: string) =>
   invoke<void>("handsfree_voice_cancel", { id });
+export const handsfreeVoiceTranscribe = (id: string, pcm: number[]) =>
+  invoke<string>("handsfree_voice_transcribe", { id, pcm });
+export const handsfreeSpeak = (requestId: string, text: string) =>
+  invoke<ArrayBuffer>("handsfree_speak", { requestId, text });
+export const handsfreeSpeakCancel = (requestId?: string | null) =>
+  invoke<void>("handsfree_speak_cancel", { requestId: requestId ?? null });
 export const handsfreeSettings = () =>
   invoke<import("./types").HandsFreeSettings>("handsfree_settings");
 export const handsfreeSetSettings = (settings: import("./types").HandsFreeSettings) =>

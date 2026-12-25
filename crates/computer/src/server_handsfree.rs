@@ -112,6 +112,32 @@ impl ComputerServer {
         self.capture.cursor_position()
     }
 
+    /// Hands OS keyboard focus back to the frontmost non-self window when this app holds focus
+    /// (for example right after the user submits a task in the Hands Free pill).
+    pub async fn yield_self_focus(&self) -> bool {
+        let me = self.guard.self_process().clone();
+        let Ok(current) = self.keyboard_target().await else {
+            return false;
+        };
+        if !me.owns_any(&current.pids) {
+            return false;
+        }
+        let Ok(Some(behind)) = self.keyboard_target_behind().await else {
+            return false;
+        };
+        if me.owns_any(&behind.pids) {
+            return false;
+        }
+        let Some(focus) = WindowRef::of(&behind) else {
+            return false;
+        };
+        let inj = self.guard.injector().clone();
+        let gate = self.guard.gate();
+        Self::blocking(move || inj.bring_to_front(&focus, &me, &gate).unwrap_or(false))
+            .await
+            .unwrap_or(false)
+    }
+
     /// Captures the foreground (or primary) monitor using fast resize and fast lossless PNG
     /// encoding, computing a strided fingerprint for unchanged-frame skipping.
     pub async fn capture_fast(
@@ -870,5 +896,43 @@ mod tests {
             .unwrap();
         assert!(out.contains("Clicked"), "got: {out}");
         assert_eq!(*seen_chat.lock().unwrap(), vec![HANDSFREE_ASIDE_CHAT_ID]);
+    }
+
+    #[tokio::test]
+    async fn yield_self_focus_transfers_focus_to_window_behind() {
+        let monitor = MonitorInfo {
+            id: 1,
+            name: "Main".into(),
+            primary: true,
+            bounds: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            pixels_per_unit: 1.0,
+            ui_scale: 1.0,
+        };
+        let desktop = FakeDesktop::new(vec![monitor]);
+        let notes = FakeWindow::new(
+            1,
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            100,
+            crate::apps::AppInfo::from_windows_path(r"C:\Apps\Notes.exe"),
+        );
+        let mine = FakeWindow::new(
+            2,
+            Rect::new(0.0, 0.0, 400.0, 100.0),
+            999,
+            crate::apps::AppInfo::from_windows_path(r"C:\Apps\harnessUI.exe"),
+        );
+        desktop.push_front(notes);
+        desktop.push_front(mine);
+        let server = ComputerServer::new(
+            desktop.capture(),
+            desktop.injector(),
+            SelfProcess::new(999, Vec::new),
+            ComputerConfig::default(),
+        );
+        assert_eq!(desktop.state().foreground, Some(2));
+        assert!(server.yield_self_focus().await);
+        assert_eq!(desktop.state().foreground, Some(1));
+        // Second call when another app already has focus is a no-op returning false.
+        assert!(!server.yield_self_focus().await);
     }
 }
