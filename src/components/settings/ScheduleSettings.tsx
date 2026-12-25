@@ -11,6 +11,7 @@ import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { ErrorBanner } from "../ErrorBanner";
 import { RepeatDialog } from "../RepeatDialog";
 import { SECONDARY_BUTTON } from "../studio/styles";
+import { SettingsCard } from "./SettingsPage";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -138,25 +139,26 @@ export function ScheduleSettings() {
 
   return (
     <div className="space-y-4 text-sm">
-      <p className="text-xs text-fg-muted">{SCHEDULES.onlyWhileOpen}</p>
-      <p className="text-xs text-fg-muted">{SCHEDULES.readOnlyNote}</p>
-
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
-      {loading ? (
-        <p className="text-xs text-fg-muted">Loading scheduled tasks…</p>
-      ) : items.length === 0 ? (
-        <div className="rounded-xl border border-border bg-bg-subtle/60 p-4 text-xs text-fg-muted">
-          {SCHEDULES.empty}
-        </div>
-      ) : (
-        <ul className="space-y-3">
-          {items.map((s) => {
-            const busy = busyId === s.id;
-            const expanded = openHistoryId === s.id;
-            const runs = runsById[s.id] ?? [];
-            return (
-              <li key={s.id} className="space-y-2 rounded-xl border border-border bg-bg p-3.5">
+      <SettingsCard
+        title="Scheduled tasks"
+        description={`${SCHEDULES.onlyWhileOpen} ${SCHEDULES.readOnlyNote}`}
+      >
+        {loading ? (
+          <p className="text-xs text-fg-muted">Loading scheduled tasks…</p>
+        ) : items.length === 0 ? (
+          <div className="rounded-lg border border-border bg-surface p-4 text-xs text-fg-muted">
+            {SCHEDULES.empty}
+          </div>
+        ) : (
+          <ul className="space-y-3">
+            {items.map((s) => {
+              const busy = busyId === s.id;
+              const expanded = openHistoryId === s.id;
+              const runs = runsById[s.id] ?? [];
+              return (
+                <li key={s.id} className="space-y-2 rounded-xl border border-border bg-surface p-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -284,8 +286,9 @@ export function ScheduleSettings() {
               </li>
             );
           })}
-        </ul>
-      )}
+          </ul>
+        )}
+      </SettingsCard>
 
       <RepeatDialog
         open={editing !== null}

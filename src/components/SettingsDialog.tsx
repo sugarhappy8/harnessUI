@@ -701,24 +701,24 @@ function HuggingFace() {
   }
 
   return (
-    <div className="space-y-5 text-sm">
+    <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <section>
-        <h3 className="mb-1 font-medium">Hugging Face token</h3>
-        <p className="mb-2 text-xs text-fg-muted">
-          Only needed for gated models. It is checked with Hugging Face, kept in your system
-          keychain, and sent only to huggingface.co.
-        </p>
+      <SettingsCard
+        title="Hugging Face token"
+        description="Only needed for gated models. It is checked with Hugging Face, kept in your system keychain, and sent only to huggingface.co."
+      >
         {saved ? (
-          <div className="flex items-center gap-3">
-            <span>{account ? `Saved (signed in as ${account})` : "A token is saved."}</span>
-            <button type="button" className="text-xs underline" onClick={() => void clearToken()}>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-medium text-success">
+              {account ? `Saved (signed in as ${account})` : "A token is saved."}
+            </span>
+            <button type="button" className="text-xs text-fg-muted underline hover:text-fg" onClick={() => void clearToken()}>
               Remove
             </button>
           </div>
         ) : (
           <form
-            className="flex gap-2"
+            className="flex flex-wrap gap-2 sm:flex-nowrap"
             onSubmit={(e) => {
               e.preventDefault();
               void saveToken();
@@ -734,25 +734,23 @@ function HuggingFace() {
               value={token}
               placeholder="hf_…"
               onChange={(e) => setToken(e.target.value)}
-              className="flex-1 rounded-md border border-border bg-bg px-2 py-1"
+              className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1.5"
             />
             <button
               type="submit"
               disabled={busy || !token.trim()}
-              className="rounded-md bg-accent px-3 py-1 text-accent-fg disabled:opacity-40"
+              className="btn-primary rounded-md px-3.5 py-1.5 text-sm font-medium disabled:opacity-40"
             >
               {busy ? "Checking…" : "Save"}
             </button>
           </form>
         )}
-      </section>
-      <section>
-        <h3 className="mb-1 font-medium">Mirror (advanced)</h3>
-        <p className="mb-2 text-xs text-fg-muted">
-          For networks where huggingface.co is unreachable. Must be https. The token is never
-          sent to a mirror, so gated models need the official site.
-        </p>
-        <div className="flex gap-2">
+      </SettingsCard>
+      <SettingsCard
+        title="Mirror (advanced)"
+        description="For networks where huggingface.co is unreachable. Must be https. The token is never sent to a mirror, so gated models need the official site."
+      >
+        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
           <label className="sr-only" htmlFor="hf-mirror">
             Mirror address
           </label>
@@ -761,13 +759,17 @@ function HuggingFace() {
             value={mirror}
             placeholder="https://huggingface.co (default)"
             onChange={(e) => setMirror(e.target.value)}
-            className="flex-1 rounded-md border border-border bg-bg px-2 py-1 font-mono text-xs"
+            className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
           />
-          <button type="button" onClick={() => void saveMirror()} className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted">
+          <button
+            type="button"
+            onClick={() => void saveMirror()}
+            className="rounded-md border border-border px-3.5 py-1.5 hover:bg-bg-muted"
+          >
             Save
           </button>
         </div>
-      </section>
+      </SettingsCard>
     </div>
   );
 }
@@ -813,39 +815,41 @@ export function Diagnostics() {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void run()}
-          disabled={busy}
-          className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg disabled:opacity-50"
-        >
-          {busy ? "Running… (this can take a few minutes)" : "Run backend check"}
-        </button>
-        <button
-          type="button"
-          onClick={() => void ipc.openLogsFolder().catch((err) => setError(toErrorInfo(err)))}
-          className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-bg-muted"
-        >
-          Open logs folder
-        </button>
-      </div>
-      <p className="text-xs text-fg-muted">
-        Checks every llama.cpp backend on this computer, lists the devices it finds and, if a
-        model is loaded, times a short generation on each usable backend. Nothing is sent
-        anywhere; the report is saved to the logs folder.
-      </p>
-      <p data-talk-timings className="text-xs text-fg-muted">
-        {talkTimings
-          ? VOICE_D8.talkTimingsLine(
-              formatMs(talkTimings.heardMs),
-              formatMs(talkTimings.replyStartMs),
-              formatMs(talkTimings.firstAudioMs),
-            )
-          : VOICE_D8.talkTimingsNone}
-      </p>
+      <SettingsCard
+        title="Backend check"
+        description="Checks every llama.cpp backend on this computer, lists the devices it finds and, if a model is loaded, times a short generation on each usable backend. Nothing is sent anywhere; the report is saved to the logs folder."
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void run()}
+            disabled={busy}
+            className="btn-primary rounded-md px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+          >
+            {busy ? "Running… (this can take a few minutes)" : "Run backend check"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void ipc.openLogsFolder().catch((err) => setError(toErrorInfo(err)))}
+            className="rounded-md border border-border px-3.5 py-1.5 text-sm hover:bg-bg-muted"
+          >
+            Open logs folder
+          </button>
+        </div>
+      </SettingsCard>
+      <SettingsCard title="Voice timings">
+        <p data-talk-timings className="text-xs text-fg-muted">
+          {talkTimings
+            ? VOICE_D8.talkTimingsLine(
+                formatMs(talkTimings.heardMs),
+                formatMs(talkTimings.replyStartMs),
+                formatMs(talkTimings.firstAudioMs),
+              )
+            : VOICE_D8.talkTimingsNone}
+        </p>
+      </SettingsCard>
       {report && (
         <>
           {/* The report names the loaded model's path: hidden and direction-changing characters
@@ -973,11 +977,15 @@ function SettingsBody(props: {
             disabled={selectOptions.length === 0}
           />
         </div>
-        {trimmed !== "" && matches.length === 0 && (
+        {trimmed !== "" && matches.length === 0 ? (
           <p role="status" className="px-3 pb-2 text-xs text-fg-muted max-[800px]:w-full max-[800px]:px-0 max-[800px]:pb-0">
             {SETTINGS_NAV_WORDS.noMatch(trimmed)}
           </p>
-        )}
+        ) : trimmed !== "" ? (
+          <p className="px-3 pb-1.5 text-xs text-fg-muted tabular-nums max-[800px]:hidden">
+            {matches.length} of {SETTINGS_SECTIONS.length} sections
+          </p>
+        ) : null}
         <Tabs.List
           id={tablistId}
           ref={showChosenSection}

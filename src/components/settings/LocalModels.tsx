@@ -37,6 +37,7 @@ import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { SECONDARY_BUTTON } from "../studio/styles";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
+import { SettingsCard } from "./SettingsPage";
 
 /** Fixed sizes offered for "How much it can remember" (besides Automatic). */
 const SIZES = [2048, 4096, 8192, 16_384, 32_768, 65_536];
@@ -247,14 +248,10 @@ export function LocalModels() {
   return (
     <div className="space-y-5">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <section aria-label="Defaults for all models" className="space-y-4">
-        <div>
-          <h3 className="text-sm font-medium">Defaults for all models</h3>
-          <p className="text-xs text-fg-muted">
-            Every model uses these unless you change them in its own settings (the gear next to a model). A model
-            that is loaded keeps its settings until it restarts.
-          </p>
-        </div>
+      <SettingsCard
+        title="Defaults for all models"
+        description="Every model uses these unless you change them in its own settings (the gear next to a model). A model that is loaded keeps its settings until it restarts."
+      >
         {settings && (
           <>
             <Field
@@ -515,41 +512,50 @@ export function LocalModels() {
             </details>
           </>
         )}
-      </section>
-      <section>
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-sm font-medium">Found on this computer</h3>
+      </SettingsCard>
+      <SettingsCard
+        title="Found on this computer"
+        action={
           <button
             type="button"
             onClick={() => void load(true)}
             disabled={busy}
-            className="flex items-center gap-1 text-xs text-fg-muted hover:text-fg disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40"
           >
             <RefreshCw size={12} aria-hidden className={busy ? "animate-spin" : ""} /> Check again
           </button>
-        </div>
+        }
+      >
         <ul className="space-y-2 text-sm">
           {(backends ?? []).map((b) => (
-            <li key={b.kind} className="rounded-md border border-border px-3 py-2">
-              <div className="flex justify-between">
+            <li key={b.kind} className="rounded-lg border border-border bg-surface px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium">{backendWords(b.kind)}</span>
-                <span className={b.available ? "text-success" : "text-fg-muted"}>
+                <span
+                  className={
+                    b.available
+                      ? "rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success"
+                      : "rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted"
+                  }
+                >
                   {b.available ? "Can be used" : "Not available"}
                 </span>
               </div>
               {b.devices.map((d) => (
-                <p key={d.name} className="text-xs text-fg-muted">
+                <p key={d.name} className="mt-0.5 text-xs text-fg-muted">
                   {deviceLabel({ ...d, recommended: false })}
                 </p>
               ))}
-              {b.error && <p className="text-xs text-fg-muted">{b.error}</p>}
+              {b.error && <p className="mt-0.5 text-xs text-fg-muted">{b.error}</p>}
             </li>
           ))}
           {backends?.length === 0 && (
-            <li className="text-fg-muted">This build has no program to run models. Reinstall the app.</li>
+            <li className="text-xs text-fg-muted">
+              This build has no program to run models. Reinstall the app.
+            </li>
           )}
         </ul>
-      </section>
+      </SettingsCard>
       <BackendDownloads onChanged={reprobe} />
     </div>
   );

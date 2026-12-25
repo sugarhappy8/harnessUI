@@ -14,6 +14,7 @@ import * as studioApi from "../studio/api";
 import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { dictateRemove } from "../../lib/dictate/api";
 import { Tip } from "../ui/Tip";
+import { SettingsCard } from "./SettingsPage";
 
 interface PendingRemove {
   kind: DiskKind;
@@ -165,7 +166,7 @@ export function DiskSettings() {
       {loading && !overview && <p className="text-xs text-fg-muted">{DISK_WORDS.loading}</p>}
       {overview && (
         <>
-          <div className="rounded-xl border border-border bg-bg-subtle/60 px-3.5 py-2.5">
+          <div className="rounded-xl border border-border/80 bg-bg-muted/30 px-4 py-3">
             <p className="font-medium break-words">
               {DISK_WORDS.total(
                 formatBytes(overview.totalBytes),
@@ -180,11 +181,15 @@ export function DiskSettings() {
           ) : (
             <div className="space-y-4">
               {overview.groups.map((group) => (
-                <section key={group.kind} aria-label={DISK_WORDS.groups[group.kind]} className="space-y-2">
-                  <div className="flex items-baseline justify-between gap-2 border-b border-border pb-1">
-                    <h3 className="font-medium">{DISK_WORDS.groups[group.kind]}</h3>
-                    <span className="text-xs text-fg-muted tabular-nums">{formatBytes(group.bytes)}</span>
-                  </div>
+                <SettingsCard
+                  key={group.kind}
+                  title={DISK_WORDS.groups[group.kind]}
+                  action={
+                    <span className="rounded-full bg-bg-muted px-2.5 py-0.5 text-xs text-fg-muted tabular-nums">
+                      {formatBytes(group.bytes)}
+                    </span>
+                  }
+                >
                   {group.items.length === 0 ? (
                     <p className="text-xs text-fg-muted">{DISK_WORDS.groupEmpty}</p>
                   ) : (
@@ -195,7 +200,7 @@ export function DiskSettings() {
                         return (
                           <li
                             key={rowKey}
-                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-border px-3 py-2"
+                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-3 py-2"
                           >
                             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                               <bdi dir="ltr" className="min-w-0 truncate font-medium">
@@ -230,7 +235,7 @@ export function DiskSettings() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void onRemoveClick(group.kind, item)}
-                                className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-fg hover:border-danger/60 hover:text-danger disabled:opacity-50"
+                                className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-fg hover:border-danger/60 hover:text-danger disabled:opacity-50"
                               >
                                 <Trash2 size={12} aria-hidden />
                                 {DISK_WORDS.remove}
@@ -241,11 +246,11 @@ export function DiskSettings() {
                       })}
                     </ul>
                   )}
-                </section>
+                </SettingsCard>
               ))}
 
               {overview.otherBytes > 0 && (
-                <div className="flex items-baseline justify-between gap-2 rounded-lg border border-border bg-bg-subtle/40 px-3 py-2 text-xs text-fg-muted">
+                <div className="flex items-baseline justify-between gap-2 rounded-xl border border-border/80 bg-bg-muted/20 px-4 py-2.5 text-xs text-fg-muted">
                   <span>{DISK_WORDS.other}</span>
                   <span className="tabular-nums">{formatBytes(overview.otherBytes)}</span>
                 </div>

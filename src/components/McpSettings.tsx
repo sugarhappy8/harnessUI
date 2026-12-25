@@ -13,6 +13,7 @@ import { CheckboxField } from "./ui/CheckboxField";
 import { SwitchField } from "./ui/SwitchField";
 import { Tip } from "./ui/Tip";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
+import { SettingsCard } from "./settings/SettingsPage";
 import type { ErrorInfo } from "../lib/types";
 
 /** What to install when a server's runtime is missing (section 15). */
@@ -472,18 +473,7 @@ export function McpSettings() {
   }, [refresh]);
 
   return (
-    <div className="space-y-3">
-      {!adding && (
-        <div className="flex justify-start">
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-sm"
-          >
-            <Plus size={14} aria-hidden /> Add servers
-          </button>
-        </div>
-      )}
+    <div className="space-y-4">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       <RenamedNote />
       {adding && (
@@ -495,17 +485,37 @@ export function McpSettings() {
           onError={setError}
         />
       )}
-      <ul className="space-y-2">
-        {servers.map((s) => (
-          <ServerRow
-            key={s.name}
-            server={s}
-            signInEvent={s.id !== null ? (signInByServer[s.id] ?? null) : null}
-            onChange={refresh}
-            onError={setError}
-          />
-        ))}
-      </ul>
+      <SettingsCard
+        title="Connected servers"
+        description="External MCP servers give the model extra tools. New tools start turned off until you enable them."
+        action={
+          !adding ? (
+            <button
+              type="button"
+              onClick={() => setAdding(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent hover:bg-bg-muted"
+            >
+              <Plus size={14} aria-hidden /> Add servers
+            </button>
+          ) : undefined
+        }
+      >
+        {servers.length === 0 ? (
+          <p className="text-xs text-fg-muted">No MCP servers configured yet.</p>
+        ) : (
+          <ul className="space-y-2">
+            {servers.map((s) => (
+              <ServerRow
+                key={s.name}
+                server={s}
+                signInEvent={s.id !== null ? (signInByServer[s.id] ?? null) : null}
+                onChange={refresh}
+                onError={setError}
+              />
+            ))}
+          </ul>
+        )}
+      </SettingsCard>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { visibleLines, visiblePath } from "./FolderChip";
 import { CheckboxField } from "./ui/CheckboxField";
 import { SwitchField } from "./ui/SwitchField";
 import { Tip } from "./ui/Tip";
+import { SettingsCard } from "./settings/SettingsPage";
 
 const TEMPLATE = (name: string) => `---
 name: ${name}
@@ -129,44 +130,53 @@ export function SkillsSettings() {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          aria-describedby="skill-import-notice"
-          onClick={() => act(() => ipc.importSkill(false))}
-          className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-sm"
-        >
-          <FolderOpen size={14} aria-hidden /> Import folder…
-        </button>
-        <button
-          type="button"
-          aria-describedby="skill-import-notice"
-          onClick={() => act(() => ipc.importSkill(true))}
-          className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-sm"
-        >
-          <Upload size={14} aria-hidden /> Import zip…
-        </button>
-        <button
-          type="button"
-          onClick={() => setEditing(null)}
-          className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-sm"
-        >
-          <Plus size={14} aria-hidden /> New skill
-        </button>
-        <button
-          type="button"
-          onClick={() => act(() => ipc.openSkillsFolder())}
-          className="px-2 py-1 text-sm text-fg-muted underline"
-        >
-          Open skills folder
-        </button>
-      </div>
-      <p id="skill-import-notice" className="text-xs text-fg-muted">
-        Imported skills start turned off. A skill&apos;s text becomes instructions to the model, so turn one on only if
-        you trust where it came from.
-      </p>
+      <SettingsCard
+        title="Manage skills"
+        description="Imported skills start turned off. A skill's text becomes instructions to the model, so turn one on only if you trust where it came from."
+      >
+        <div id="skill-import-notice" className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => act(() => ipc.importSkill(false))}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-sm hover:bg-bg-muted"
+          >
+            <FolderOpen size={14} aria-hidden /> Import folder…
+          </button>
+          <button
+            type="button"
+            onClick={() => act(() => ipc.importSkill(true))}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-sm hover:bg-bg-muted"
+          >
+            <Upload size={14} aria-hidden /> Import zip…
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditing(null)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-sm hover:bg-bg-muted"
+          >
+            <Plus size={14} aria-hidden /> New skill
+          </button>
+          <button
+            type="button"
+            onClick={() => act(() => ipc.openSkillsFolder())}
+            className="px-2 py-1 text-sm text-fg-muted underline hover:text-fg"
+          >
+            Open skills folder
+          </button>
+        </div>
+        <SwitchField
+          label={
+            <>
+              Also use skills from <bdi dir="ltr">{visiblePath(list?.sharedPath ?? "~/.agents/skills")}</bdi> (shared with
+              other agent apps; read-only here)
+            </>
+          }
+          checked={list?.sharedEnabled ?? false}
+          onChange={(checked) => act(() => ipc.setSharedSkills(checked))}
+        />
+      </SettingsCard>
       {editing !== undefined && (
         <SkillEditor
           folder={editing}
@@ -178,73 +188,70 @@ export function SkillsSettings() {
           onError={setError}
         />
       )}
-      <SwitchField
-        label={
-          <>
-            Also use skills from <bdi dir="ltr">{visiblePath(list?.sharedPath ?? "~/.agents/skills")}</bdi> (shared with
-            other agent apps; read-only here)
-          </>
-        }
-        checked={list?.sharedEnabled ?? false}
-        onChange={(checked) => act(() => ipc.setSharedSkills(checked))}
-      />
-      <ul className="space-y-2">
-        {list?.skills.length === 0 && <li className="text-sm text-fg-muted">No skills yet.</li>}
-        {list?.skills.map((s) => (
-          <li key={s.name} className="rounded-lg border border-border p-3 text-sm">
-            <div className="flex items-start gap-2">
-              <div className="mt-0.5">
-                <CheckboxField
-                  label={`Enable ${s.name}`}
-                  hideLabel
-                  checked={s.enabled}
-                  onChange={(checked) => act(() => ipc.setSkillEnabled(s.name, checked))}
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-medium">
-                  {s.name}
-                  {s.shared && <span className="ml-2 text-xs font-normal text-fg-muted">shared folder</span>}
-                  {s.license && <span className="ml-2 text-xs font-normal text-fg-muted">{s.license}</span>}
+      <SettingsCard title="Installed skills">
+        <ul className="space-y-2">
+          {list?.skills.length === 0 && <li className="text-sm text-fg-muted">No skills yet.</li>}
+          {list?.skills.map((s) => (
+            <li key={s.name} className="rounded-lg border border-border bg-surface p-3 text-sm">
+              <div className="flex items-start gap-2">
+                <div className="mt-0.5">
+                  <CheckboxField
+                    label={`Enable ${s.name}`}
+                    hideLabel
+                    checked={s.enabled}
+                    onChange={(checked) => act(() => ipc.setSkillEnabled(s.name, checked))}
+                  />
                 </div>
-                <p className="text-fg-muted">{s.description}</p>
-                {s.allowedTools.length > 0 && (
-                  <p className="text-xs text-fg-muted">
-                    Lists tools: {s.allowedTools.join(", ")} (informational; it grants nothing)
-                  </p>
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">
+                    {s.name}
+                    {s.shared && <span className="ml-2 text-xs font-normal text-fg-muted">shared folder</span>}
+                    {s.license && <span className="ml-2 text-xs font-normal text-fg-muted">{s.license}</span>}
+                  </div>
+                  <p className="text-fg-muted">{s.description}</p>
+                  {s.allowedTools.length > 0 && (
+                    <p className="text-xs text-fg-muted">
+                      Lists tools: {s.allowedTools.join(", ")} (informational; it grants nothing)
+                    </p>
+                  )}
+                  {s.warnings.map((w, i) => (
+                    <p key={i} className="flex items-center gap-1 text-xs text-warning">
+                      <AlertTriangle size={12} aria-hidden /> {w}
+                    </p>
+                  ))}
+                </div>
+                {!s.shared && (
+                  <>
+                    <Tip content="Edit">
+                      <button
+                        type="button"
+                        aria-label={`Edit ${s.name}`}
+                        onClick={() => setEditing(s.name)}
+                        className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg"
+                      >
+                        <Pencil size={14} aria-hidden />
+                      </button>
+                    </Tip>
+                    <Tip content="Delete">
+                      <button
+                        type="button"
+                        aria-label={`Delete ${s.name}`}
+                        onClick={() => void remove(s.name)}
+                        className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-danger"
+                      >
+                        <Trash2 size={14} aria-hidden />
+                      </button>
+                    </Tip>
+                  </>
                 )}
-                {s.warnings.map((w, i) => (
-                  <p key={i} className="flex items-center gap-1 text-xs text-warning">
-                    <AlertTriangle size={12} aria-hidden /> {w}
-                  </p>
-                ))}
               </div>
-              {!s.shared && (
-                <>
-                  <Tip content="Edit">
-                    <button type="button" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s.name)}>
-                      <Pencil size={14} aria-hidden />
-                    </button>
-                  </Tip>
-                  <Tip content="Delete">
-                    <button
-                      type="button"
-                      aria-label={`Delete ${s.name}`}
-                      onClick={() => void remove(s.name)}
-                    >
-                      <Trash2 size={14} aria-hidden />
-                    </button>
-                  </Tip>
-                </>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
+            </li>
+          ))}
+        </ul>
+      </SettingsCard>
       {list && list.problems.length > 0 && (
-        <div className="text-sm">
-          <h3 className="font-medium">Not loaded</h3>
-          <ul className="list-disc pl-5 text-fg-muted">
+        <SettingsCard title="Not loaded">
+          <ul className="list-disc pl-5 text-sm text-fg-muted">
             {list.problems.map((p) => (
               <li key={p.path}>
                 <bdi dir="ltr" className="font-mono text-xs">
@@ -255,7 +262,7 @@ export function SkillsSettings() {
               </li>
             ))}
           </ul>
-        </div>
+        </SettingsCard>
       )}
     </div>
   );

@@ -27,15 +27,18 @@ export function AdvancedFold(props: { children: ReactNode; label?: string }) {
 /** Cohesive bordered card used inside Settings pages to group related settings clearly. */
 export function SettingsCard(props: {
   title?: string;
+  headingId?: string;
   description?: string;
   badge?: ReactNode;
   action?: ReactNode;
   ariaLabel?: string;
   children: ReactNode;
 }) {
+  const labelledBy = props.headingId && props.title ? props.headingId : undefined;
   return (
     <section
-      aria-label={props.ariaLabel ?? props.title}
+      aria-labelledby={labelledBy}
+      aria-label={labelledBy ? undefined : (props.ariaLabel ?? props.title)}
       className="space-y-3 rounded-xl border border-border/80 bg-bg-muted/20 p-4"
     >
       {(props.title || props.description || props.badge || props.action) && (
@@ -43,7 +46,11 @@ export function SettingsCard(props: {
           <div className="min-w-0 space-y-0.5">
             {(props.title || props.badge) && (
               <div className="flex flex-wrap items-center gap-2">
-                {props.title && <h3 className="text-sm font-semibold text-fg">{props.title}</h3>}
+                {props.title && (
+                  <h3 id={props.headingId} className="text-sm font-semibold text-fg">
+                    {props.title}
+                  </h3>
+                )}
                 {props.badge}
               </div>
             )}

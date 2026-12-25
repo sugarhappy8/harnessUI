@@ -7,6 +7,7 @@ import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { SwitchField } from "../ui/SwitchField";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { SettingsCard } from "./SettingsPage";
 
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
 
@@ -95,14 +96,24 @@ export function QuickAskSettings() {
   }
 
   return (
-    <div className="space-y-5 text-sm">
+    <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
-      <section className="space-y-2">
-        <h3 className="font-medium">{QUICK_ASK.settingsHeading}</h3>
-        <p className="text-xs text-fg-muted">{QUICK_ASK.settingsHelp}</p>
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <span className="rounded-lg border border-border bg-bg-subtle px-3 py-1.5 font-mono text-xs">
+      <SettingsCard
+        title={QUICK_ASK.settingsHeading}
+        description={QUICK_ASK.settingsHelp}
+        action={
+          <button
+            type="button"
+            onClick={() => void ipc.quickaskOpen().catch((err) => setError(toErrorInfo(err)))}
+            className={PRIMARY_BUTTON}
+          >
+            {QUICK_ASK.tryIt}
+          </button>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-xs">
             {recording ? QUICK_ASK.shortcutRecording : (settings.shortcut ?? QUICK_ASK.shortcutOff)}
           </span>
           <button
@@ -124,9 +135,9 @@ export function QuickAskSettings() {
             </button>
           )}
         </div>
-      </section>
+      </SettingsCard>
 
-      <section>
+      <SettingsCard title="Clipboard">
         <SwitchField
           checked={settings.includeCopied}
           disabled={busy}
@@ -134,17 +145,7 @@ export function QuickAskSettings() {
           label={QUICK_ASK.defaultCopiedLabel}
           description={QUICK_ASK.defaultCopiedHelp}
         />
-      </section>
-
-      <section>
-        <button
-          type="button"
-          onClick={() => void ipc.quickaskOpen().catch((err) => setError(toErrorInfo(err)))}
-          className={PRIMARY_BUTTON}
-        >
-          {QUICK_ASK.tryIt}
-        </button>
-      </section>
+      </SettingsCard>
     </div>
   );
 }

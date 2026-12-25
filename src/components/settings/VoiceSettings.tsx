@@ -13,7 +13,7 @@ import { ChipGroup } from "../ui/ChipGroup";
 import { RadioField } from "../ui/RadioField";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
-import { AdvancedFold } from "./SettingsPage";
+import { AdvancedFold, SettingsCard } from "./SettingsPage";
 import { modelDoes } from "../voice/ModelSheet";
 import type { TalkPausePref, Voice, VoiceChoice, VoiceModel, VoicePrefs, VoicePrefsPatch } from "../voice/types";
 import { VoiceFolderWarning } from "../voice/VoiceFolderWarning";
@@ -32,7 +32,6 @@ import { VoicesList } from "../voice/VoicesList";
 // each time it starts listening (store/talk.ts).
 
 const BUTTON = "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
-const HEADING = "text-sm font-medium";
 const HELP = "text-xs text-fg-muted";
 
 /** The read-aloud speeds offered (design 6.7: 0.75× to 1.5×). */
@@ -177,10 +176,7 @@ export function VoiceSettings() {
               onChange={(field, patch) => void change(field, patch)}
             />
           )}
-          <section aria-labelledby="voice-reading" className="space-y-3">
-            <h3 id="voice-reading" className={HEADING}>
-              {VOICE_SETTINGS.reading}
-            </h3>
+          <SettingsCard headingId="voice-reading" title={VOICE_SETTINGS.reading}>
             <div>
               <SwitchField
                 label={VOICE_SETTINGS.readAloud}
@@ -199,21 +195,15 @@ export function VoiceSettings() {
               />
             )}
             <Speed value={prefs.readSpeed} error={refusal("speed")} onChange={(v) => void change("speed", { readSpeed: v })} />
-          </section>
-          <section aria-labelledby="voice-talk" className="space-y-3">
-            <h3 id="voice-talk" className={HEADING}>
-              {VOICE_SETTINGS.talk}
-            </h3>
+          </SettingsCard>
+          <SettingsCard headingId="voice-talk" title={VOICE_SETTINGS.talk}>
             <TalkPauseField
               value={prefs.talkPause}
               error={refusal("talkPause")}
               onChange={(talkPause) => void change("talkPause", { talkPause })}
             />
-          </section>
-          <section aria-labelledby="voice-engine" className="space-y-3">
-            <h3 id="voice-engine" className={HEADING}>
-              {VOICE_SETTINGS.engine}
-            </h3>
+          </SettingsCard>
+          <SettingsCard headingId="voice-engine" title={VOICE_SETTINGS.engine}>
             <div>
               <RadioField<"auto" | "processor">
                 label={VOICE_SETTINGS.runOn}
@@ -240,11 +230,8 @@ export function VoiceSettings() {
                 onChange={(v) => void change("keepLoaded", { keepLoadedMinutes: v })}
               />
             </AdvancedFold>
-          </section>
-          <section aria-labelledby="voice-folder" className="space-y-2">
-            <h3 id="voice-folder" className={HEADING}>
-              {VOICE_SETTINGS.folder}
-            </h3>
+          </SettingsCard>
+          <SettingsCard headingId="voice-folder" title={VOICE_SETTINGS.folder}>
             <VoiceFolderWarning />
             <p className="break-words">
               {VOICE_SETTINGS.folderIntro}{" "}
@@ -270,7 +257,7 @@ export function VoiceSettings() {
             {/* Said as the folder changes; always here, so it is a live region before the words come. */}
             <div aria-live="polite">{folderChanged && <p className={HELP}>{VOICE_SETTINGS.folderChanged}</p>}</div>
             <Refusal error={refusal("folder")} />
-          </section>
+          </SettingsCard>
         </>
       )}
       <YourVoices voices={voices} />
@@ -290,13 +277,11 @@ function ModelAndVoice(props: {
   const { prefs, installed, voices } = props;
   const model = installed.find((m) => m.id === prefs.defaultModelId) ?? null;
   return (
-    <section aria-labelledby="voice-defaults" className="space-y-3">
-      <div>
-        <h3 id="voice-defaults" className={HEADING}>
-          {VOICE_SETTINGS.defaults}
-        </h3>
-        <p className={HELP}>{VOICE_SETTINGS.defaultsHelp}</p>
-      </div>
+    <SettingsCard
+      headingId="voice-defaults"
+      title={VOICE_SETTINGS.defaults}
+      description={VOICE_SETTINGS.defaultsHelp}
+    >
       {installed.length === 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <span>{VOICE_SETTINGS.noModel}</span>
@@ -338,7 +323,7 @@ function ModelAndVoice(props: {
           )}
         </>
       )}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -497,10 +482,7 @@ function YourVoices(props: { voices: Voice[] }) {
   const listId = useId();
   const count = props.voices.length;
   return (
-    <section aria-labelledby="voice-yours" className="space-y-2">
-      <h3 id="voice-yours" className={HEADING}>
-        {VOICE_SETTINGS.yours}
-      </h3>
+    <SettingsCard headingId="voice-yours" title={VOICE_SETTINGS.yours}>
       <div className="flex flex-wrap items-center gap-2">
         <span>{VOICE_SETTINGS.count(count)}</span>
         {count > 0 && (
@@ -525,6 +507,6 @@ function YourVoices(props: { voices: Voice[] }) {
           <VoicesList />
         </div>
       )}
-    </section>
+    </SettingsCard>
   );
 }

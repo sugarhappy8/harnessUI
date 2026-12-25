@@ -4,6 +4,7 @@ import * as ipc from "../lib/ipc";
 import type { ErrorInfo, GitInfo } from "../lib/types";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { SettingsCard } from "./settings/SettingsPage";
 
 /** Settings → Git: which git the tools use, tokens per host, and the commit identity. */
 export function GitSettings() {
@@ -52,43 +53,56 @@ export function GitSettings() {
   return (
     <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <p className={info.notice ? "text-warning" : "text-fg-muted"}>
+      <p
+        className={
+          info.notice
+            ? "rounded-xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-warning"
+            : "text-xs text-fg-muted"
+        }
+      >
         {info.notice ??
           "The git tools use the Git installed on this computer, with hooks, external diff tools and the pager switched off. Push always asks and shows where it pushes."}
       </p>
-      <section className="space-y-2">
-        <h3 className="font-medium">Access tokens</h3>
-        <p className="text-xs text-fg-muted">
-          {info.backend === "libgit2"
+      <SettingsCard
+        title="Access tokens"
+        description={
+          info.backend === "libgit2"
             ? "Private repositories over https need a token for their host (for GitHub, a fine-grained personal access token). Tokens are kept in the system keychain and only sent to that host."
-            : "Your installed Git uses its own credential helper; tokens here are only used if Git is uninstalled later."}
-        </p>
-        <ul className="space-y-1">
-          {info.tokenHosts.map((h) => (
-            <li key={h} className="flex items-center gap-2">
-              <span className="font-mono text-xs">{h}</span>
-              <button
-                type="button"
-                aria-label={`Remove the token for ${h}`}
-                onClick={() =>
-                  void ipc
-                    .removeGitToken(h)
-                    .then(refresh)
-                    .catch((e) => setError(toErrorInfo(e)))
-                }
+            : "Your installed Git uses its own credential helper; tokens here are only used if Git is uninstalled later."
+        }
+      >
+        {info.tokenHosts.length > 0 && (
+          <ul className="space-y-1.5">
+            {info.tokenHosts.map((h) => (
+              <li
+                key={h}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-1.5"
               >
-                <Trash2 size={13} aria-hidden />
-              </button>
-            </li>
-          ))}
-        </ul>
+                <span className="font-mono text-xs">{h}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove the token for ${h}`}
+                  onClick={() =>
+                    void ipc
+                      .removeGitToken(h)
+                      .then(refresh)
+                      .catch((e) => setError(toErrorInfo(e)))
+                  }
+                  className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-danger"
+                >
+                  <Trash2 size={13} aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex flex-wrap gap-2">
           <input
             aria-label="Host"
             placeholder="github.com"
             value={host}
             onChange={(e) => setHost(e.target.value)}
-            className="w-48 rounded-md border border-border bg-bg px-2 py-1 font-mono text-xs"
+            className="w-48 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
           />
           <input
             aria-label="Token"
@@ -97,41 +111,46 @@ export function GitSettings() {
             autoComplete="off"
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            className="w-64 rounded-md border border-border bg-bg px-2 py-1 font-mono text-xs"
+            className="w-64 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
           />
           <button
             type="button"
             disabled={!host.trim() || !token.trim()}
             onClick={() => void addToken()}
-            className="rounded-md border border-border px-3 py-1 disabled:opacity-40"
+            className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-bg-muted disabled:opacity-40"
           >
             Save token
           </button>
         </div>
-      </section>
-      <section className="space-y-2">
-        <h3 className="font-medium">Name and email for commits</h3>
-        <p className="text-xs text-fg-muted">Used when the model commits. Leave empty to use your Git configuration.</p>
+      </SettingsCard>
+      <SettingsCard
+        title="Name and email for commits"
+        description="Used when the model commits. Leave empty to use your Git configuration."
+      >
         <div className="flex flex-wrap gap-2">
           <input
             aria-label="Name"
             placeholder="Your Name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-48 rounded-md border border-border bg-bg px-2 py-1"
+            className="w-48 rounded-md border border-border bg-bg px-2.5 py-1.5"
           />
           <input
             aria-label="Email"
             placeholder="you@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-64 rounded-md border border-border bg-bg px-2 py-1"
+            className="w-64 rounded-md border border-border bg-bg px-2.5 py-1.5"
           />
-          <button type="button" onClick={() => void saveIdentity()} className="rounded-md border border-border px-3 py-1">
+          <button
+            type="button"
+            onClick={() => void saveIdentity()}
+            className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-bg-muted"
+          >
             {saved ? "Saved" : "Save"}
           </button>
         </div>
-      </section>
+      </SettingsCard>
     </div>
   );
 }
