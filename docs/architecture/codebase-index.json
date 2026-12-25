@@ -7,8 +7,8 @@
     "tauriCommandCount": 433,
     "registeredTauriCommandCount": 433,
     "storeCount": 21,
-    "componentFileCount": 213,
-    "frontendTestFiles": 252,
+    "componentFileCount": 214,
+    "frontendTestFiles": 253,
     "oversizedOver1000": 80,
     "oversizedOver2000": 14
   },
@@ -271,7 +271,7 @@
       "internalDeps": [],
       "fileCount": 18,
       "prodLines": 7694,
-      "testLines": 3152,
+      "testLines": 3155,
       "topModules": [
         {
           "path": "crates/connect/src/code.rs",
@@ -331,7 +331,7 @@
         {
           "path": "crates/connect/src/protocol.rs",
           "prodLines": 293,
-          "testLines": 93
+          "testLines": 96
         },
         {
           "path": "crates/connect/src/qr.rs",
@@ -1238,7 +1238,7 @@
         "voice"
       ],
       "fileCount": 251,
-      "prodLines": 120061,
+      "prodLines": 120062,
       "testLines": 109630,
       "topModules": [
         {
@@ -5740,7 +5740,7 @@
       {
         "path": "src/App.tsx",
         "domain": "App.tsx",
-        "lines": 600,
+        "lines": 609,
         "components": [
           "App"
         ]
@@ -5790,7 +5790,7 @@
       {
         "path": "src/components/BackendDownloads.tsx",
         "domain": "components",
-        "lines": 206,
+        "lines": 205,
         "components": [
           "BackendDownloads"
         ]
@@ -5842,6 +5842,14 @@
         ]
       },
       {
+        "path": "src/components/CommandPalette.tsx",
+        "domain": "components",
+        "lines": 525,
+        "components": [
+          "CommandPalette"
+        ]
+      },
+      {
         "path": "src/components/CompareAnswers.tsx",
         "domain": "components",
         "lines": 212,
@@ -5888,7 +5896,7 @@
       {
         "path": "src/components/EmptyState.tsx",
         "domain": "components",
-        "lines": 129,
+        "lines": 136,
         "components": [
           "EmptyState"
         ]
@@ -5989,7 +5997,7 @@
       {
         "path": "src/components/Markdown.tsx",
         "domain": "components",
-        "lines": 332,
+        "lines": 405,
         "components": [
           "Markdown",
           "SafeLink"
@@ -6038,7 +6046,7 @@
       {
         "path": "src/components/MessageItem.tsx",
         "domain": "components",
-        "lines": 577,
+        "lines": 582,
         "components": [
           "MessageItem"
         ]
@@ -6205,7 +6213,7 @@
       {
         "path": "src/components/ShortcutsDialog.tsx",
         "domain": "components",
-        "lines": 141,
+        "lines": 142,
         "components": [
           "ShortcutsDialog"
         ]
@@ -6213,7 +6221,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 729,
+        "lines": 740,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -6366,7 +6374,7 @@
       {
         "path": "src/components/chat/ChatParts.tsx",
         "domain": "chat",
-        "lines": 184,
+        "lines": 187,
         "components": [
           "ContextMeter",
           "LiveReply",
@@ -6491,7 +6499,7 @@
       {
         "path": "src/components/models/Browse.tsx",
         "domain": "models",
-        "lines": 491,
+        "lines": 542,
         "components": [
           "Browse"
         ]
@@ -6538,7 +6546,7 @@
       {
         "path": "src/components/models/HardwareStrip.tsx",
         "domain": "models",
-        "lines": 78,
+        "lines": 99,
         "components": [
           "HardwareStrip"
         ]
@@ -6554,7 +6562,7 @@
       {
         "path": "src/components/models/Installed.tsx",
         "domain": "models",
-        "lines": 521,
+        "lines": 551,
         "components": [
           "Installed"
         ]
@@ -7787,7 +7795,7 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1032
+        "lines": 1057
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -7824,7 +7832,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 252,
+    "frontendUnitCount": 253,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -7993,7 +8001,7 @@
     {
       "path": "src-tauri/src/connect/mod.rs",
       "language": "rust",
-      "prodLines": 2160,
+      "prodLines": 2161,
       "testLines": 458,
       "tier": "over_2000"
     },
@@ -8411,6 +8419,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/lib/words/chat.ts",
+      "language": "typescript",
+      "prodLines": 1057,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/cloud.rs",
       "language": "rust",
       "prodLines": 1054,
@@ -8436,13 +8451,6 @@
       "language": "rust",
       "prodLines": 1034,
       "testLines": 336,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/lib/words/chat.ts",
-      "language": "typescript",
-      "prodLines": 1032,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {

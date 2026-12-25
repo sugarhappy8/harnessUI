@@ -110,6 +110,13 @@ export function EmptyState() {
         <div className="enter-fade flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-fg-muted">
           <button
             type="button"
+            onClick={() => window.dispatchEvent(new Event("app:open-palette"))}
+            className={`rounded-md px-1 py-0.5 text-fg-muted underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
+          >
+            Quick actions
+          </button>
+          <button
+            type="button"
             onClick={() => window.dispatchEvent(new Event("app:open-slash"))}
             className={`rounded-md px-1 py-0.5 text-fg-muted underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
           >

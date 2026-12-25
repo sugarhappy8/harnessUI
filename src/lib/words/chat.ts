@@ -1028,5 +1028,30 @@ export const QUICK_ASK = {
   conflictWithStop: "That shortcut is already used as the Stop key.",
 } as const;
 
+/** Universal Mod+P command palette copy for instant model switching, chat jumping, and settings. */
+export const COMMAND_PALETTE = {
+  title: "Quick actions",
+  description: "Jump to a model, chat, settings page, or action",
+  placeholder: "Search models, chats, settings, or actions…",
+  clear: "Clear search",
+  empty: "Nothing matches that search.",
+  groups: {
+    actions: "Actions",
+    models: "Switch model",
+    chats: "Recent chats",
+    settings: "Settings",
+  },
+  sources: {
+    local: "On this computer",
+    computer: "My computer",
+    network: "Local network",
+    online: "Online",
+  },
+  active: "Current",
+  hint: "Use ↑ ↓ to move, Enter to run, Esc to close",
+  link: "Quick actions",
+  sidebarTip: (mac: boolean) => `Quick actions (${shortcut("Mod+P", mac)})`,
+} as const;
+
 
 
