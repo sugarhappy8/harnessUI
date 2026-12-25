@@ -131,12 +131,6 @@ pub fn extract_json_objects(raw: &str) -> Vec<String> {
     objects
 }
 
-/// Extracts the first balanced JSON object `{ ... }` from model output, stripping markdown
-/// code fences and ignoring surrounding prose or trailing commas.
-pub fn extract_json_object(raw: &str) -> Option<String> {
-    extract_json_objects(raw).into_iter().next()
-}
-
 fn strip_fences(raw: &str) -> &str {
     let trimmed = raw.trim();
     if let Some(after_open) = trimmed.strip_prefix("```") {

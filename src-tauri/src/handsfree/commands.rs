@@ -90,38 +90,6 @@ pub(crate) fn resolve_permission_settings_url(
     }
 }
 
-/// Returns a plain-English `permissions_required` error when the current mode lacks the
-/// macOS privacy permissions it needs (`Guide` needs Screen Recording; `Act` needs both
-/// Screen Recording and Accessibility).
-pub(crate) fn missing_permissions_error(
-    mode: HandsFreeMode,
-    screen_recording: bool,
-    accessibility: bool,
-) -> Option<AppError> {
-    let need_ax = mode == HandsFreeMode::Act && !accessibility;
-    match (!screen_recording, need_ax) {
-        (false, false) => None,
-        (true, true) => Some(AppError::new(
-            "permissions_required",
-            "macOS asked for Screen Recording and Accessibility permissions.",
-            "Enable harnessUI in System Settings → Privacy & Security → Screen Recording and Accessibility (macOS may ask you to quit and reopen harnessUI for Screen Recording).",
-            String::new(),
-        )),
-        (true, false) => Some(AppError::new(
-            "permissions_required",
-            "macOS asked for Screen Recording permission.",
-            "Enable harnessUI in System Settings → Privacy & Security → Screen Recording, then quit and reopen harnessUI if macOS asks.",
-            String::new(),
-        )),
-        (false, true) => Some(AppError::new(
-            "permissions_required",
-            "macOS asked for Accessibility permission.",
-            "Enable harnessUI in System Settings → Privacy & Security → Accessibility, then try again.",
-            String::new(),
-        )),
-    }
-}
-
 /// Explicitly requests missing macOS Screen Recording and/or Accessibility permissions on
 /// the main thread (so macOS shows its system prompt and registers `harnessUI` in System
 /// Settings), optionally opening the matching Privacy pane. No-op returning `(true, true)`
