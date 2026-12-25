@@ -184,7 +184,7 @@ function ServerRow(props: {
         {!s.builtin && (
           <>
             <SwitchField
-              label="On"
+              label={<span className="sr-only">{s.enabled ? `Turn ${s.name} off` : `Turn ${s.name} on`}</span>}
               checked={s.enabled}
               onChange={(checked) => act(() => ipc.setMcpServerEnabled(s.name, checked))()}
             />

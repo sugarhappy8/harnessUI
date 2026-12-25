@@ -435,7 +435,7 @@ export function ModelPicker() {
               ? cantOpenReason(o.cantOpenWhy)
               : (friendly(o) ? `${visiblePath(o.label)} · ` : "") + visiblePath(path);
             return (
-              <div key={o.ref} className="flex items-center gap-1">
+              <div key={o.ref} className="flex items-center gap-1 pr-1">
                 <DropdownMenu.Item
                   onSelect={() => void choose(o.ref)}
                   // A model this version cannot open is not picked: a pick would stop the model

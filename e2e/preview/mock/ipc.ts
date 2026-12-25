@@ -577,6 +577,7 @@ function connectStatusSnapshot() {
     ...(connectState.blockedReason ? { blockedReason: connectState.blockedReason } : {}),
     relay: { ...connectState.relay },
     thisId: connectState.thisId,
+    localFreeMemoryBytes: connectState.localFreeMemoryBytes,
     devices: connectState.devices,
     ...(connectState.window ? { window: connectState.window } : {}),
     usingNow: connectState.usingNow,
