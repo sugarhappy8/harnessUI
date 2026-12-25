@@ -1361,6 +1361,12 @@ fn create_windows(
         webview2_args_with_smoke_port(proxy_port, smoke_port.as_deref(), cfg!(debug_assertions))
     };
 
+    app.manage(windows::SharedWebviewEnv {
+        proxy_port,
+        #[cfg(windows)]
+        win_args: win_args.clone(),
+    });
+
     for config in &window_configs {
         // 0.7.0 C15: Quick ask is built lazily on first open through the same
         // `windows::build_webview_window` helper.
@@ -1552,8 +1558,9 @@ mod tests {
     #[test]
     fn every_window_gets_the_same_arguments() {
         // Every window shares one WebView2 environment, so `create_windows` computes
-        // `win_args` once before iterating over `window_configs` and delegates to
-        // `windows::build_webview_window` (shared with `quickask.rs`).
+        // `win_args` once before iterating over `window_configs`, stores it in
+        // `windows::SharedWebviewEnv`, and delegates lazy windows (`quickask`, `handsfree`)
+        // to `windows::build_lazy_window`.
         let src = include_str!("lib.rs");
         let fn_body = src
             .split("fn create_windows(")
@@ -1563,17 +1570,34 @@ mod tests {
         let win_args_pos = fn_body
             .find("let win_args =")
             .expect("win_args before loop");
+        let manage_pos = fn_body
+            .find("app.manage(windows::SharedWebviewEnv {")
+            .expect("SharedWebviewEnv managed before loop");
         let loop_pos = fn_body
             .find("for config in &window_configs")
             .expect("window loop");
-        assert!(win_args_pos < loop_pos);
+        assert!(win_args_pos < manage_pos);
+        assert!(manage_pos < loop_pos);
         assert!(fn_body[loop_pos..].contains("windows::build_webview_window("));
+
         let win_src = include_str!("windows.rs");
         assert!(win_src.contains("additional_browser_args(win_args)"));
+        assert!(win_src.contains("pub fn build_lazy_window("));
+        assert!(win_src.contains("try_state::<SharedWebviewEnv>()"));
+        assert!(win_src.contains("try_state::<Arc<webview_net::WebviewNet>>()"));
+
         let qa_src = include_str!("quickask.rs");
-        assert!(qa_src.contains("windows::build_webview_window("));
+        assert!(qa_src.contains("windows::build_lazy_window("));
+        assert!(
+            !qa_src.contains("try_state::<crate::webview_net::WebviewNet>()"),
+            "quickask.rs must not query un-Arc'd WebviewNet"
+        );
         let hf_src = include_str!("handsfree/window.rs");
-        assert!(hf_src.contains("windows::build_webview_window("));
+        assert!(hf_src.contains("windows::build_lazy_window("));
+        assert!(
+            !hf_src.contains("try_state::<crate::webview_net::WebviewNet>()"),
+            "handsfree/window.rs must not query un-Arc'd WebviewNet"
+        );
     }
 
     #[test]

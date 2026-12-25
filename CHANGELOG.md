@@ -2,6 +2,14 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.8.6 (2026-12-25)
+
+Hotfix for Windows WebView2 `HRESULT(0x8007139F)` (`ERROR_INVALID_STATE`) when opening **Hands Free** or **Quick Ask**.
+
+### Fixed
+- **Shared WebView2 browser arguments for lazy windows (`handsfree`, `quickask`).** `lib.rs` registered the refusing loopback proxy as `Arc<WebviewNet>`, whereas `handsfree/window.rs` and `quickask.rs` looked up `WebviewNet` without `Arc`, returning `None` and omitting `--proxy-server` / `--force-webrtc-ip-handling-policy` when creating the secondary window. Centralized startup arguments in `windows::SharedWebviewEnv` and routed both lazy windows through `windows::build_lazy_window` so every window shares byte-for-byte identical WebView2 arguments.
+- **Regression tests.** Added `windows::tests::webview_net_managed_type_is_arc` and strengthened `every_window_gets_the_same_arguments` in `src-tauri/src/lib.rs` to forbid un-`Arc`'d `WebviewNet` lookups in lazy window launchers.
+
 ## 0.8.5 (2026-12-25)
 
 Introduces **Hands Free** — HarnessUI's fast, local-first desktop autopilot and visual screen guide inspired by ChatGPT Skydive, designed to work with any vision-capable local model (`mmproj` / `llama-server`) as well as remote vision models.
