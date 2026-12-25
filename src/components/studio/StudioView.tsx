@@ -213,7 +213,7 @@ export function StudioView() {
       data-studio-view
     >
       <TopBar onError={fail} />
-      <Tabs.Content value={tabValue} className="flex min-h-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+      <Tabs.Content value={tabValue} className="flex min-h-0 flex-1 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
         {remixView && !localView ? (
           <RemixView />
         ) : (

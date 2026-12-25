@@ -535,10 +535,10 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col overflow-hidden">
       <UsingBar />
       {notices(sidebarOpen ? "sidebar" : "below-header")}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
           <Sidebar
             onOpenSettings={() => {
@@ -548,7 +548,7 @@ export default function App() {
             onOpenModels={() => setModelsOpen(true)}
           />
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* The app's error notice (a chat that could not be renamed, a model that did not
               load). The chat view draws it itself, so while the chat is hidden it is drawn
               here, above the section shown in its place: never out of sight, never twice. */}
@@ -557,7 +557,7 @@ export default function App() {
               <ErrorBanner error={error} onDismiss={() => showError(null)} />
             </div>
           )}
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
             <div className="relative flex min-w-0 flex-1" hidden={!chatShown}>
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
                   Try again in its place, and the sidebar and the other panes keep working.

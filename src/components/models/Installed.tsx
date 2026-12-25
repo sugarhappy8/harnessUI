@@ -522,7 +522,7 @@ function Row(props: {
           type="button"
           onClick={() => void unloadModel(runtime)}
           aria-label={`Unload ${name}`}
-          className={`${SECONDARY_BUTTON} py-1 text-xs`}
+          className={`${SECONDARY_BUTTON} inline-flex h-7 items-center px-2.5 text-xs`}
         >
           Unload
         </button>
@@ -533,7 +533,7 @@ function Row(props: {
           onClick={props.onUse}
           disabled={cantOpen}
           aria-describedby={cantOpen ? whyId : undefined}
-          className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
+          className="inline-flex h-7 items-center rounded-md bg-accent px-3 text-xs text-accent-fg disabled:opacity-40"
         >
           Use
         </button>
