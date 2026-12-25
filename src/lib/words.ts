@@ -59,3 +59,4 @@ export * from "./words/voice";
 export * from "./words/chat";
 export * from "./words/connect";
 export * from "./words/settings";
+export * from "./words/handsfree";

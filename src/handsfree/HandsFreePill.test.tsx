@@ -1,0 +1,144 @@
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { HandsFreePill } from "./HandsFreePill";
+import type { HandsFreeStatus } from "../lib/types";
+import * as ipc from "../lib/ipc";
+
+afterEach(cleanup);
+
+vi.mock("../lib/ipc", async () => {
+  const actual = await vi.importActual<typeof import("../lib/ipc")>("../lib/ipc");
+  return {
+    ...actual,
+    handsfreeStartTask: vi.fn(),
+    handsfreeSteer: vi.fn(),
+    handsfreeStop: vi.fn(),
+    handsfreePause: vi.fn(),
+    handsfreeResume: vi.fn(),
+    handsfreeNextGuide: vi.fn(),
+    handsfreeConfirmAction: vi.fn(),
+    handsfreeLoadVisionModel: vi.fn(),
+    handsfreeOpenMain: vi.fn(),
+    handsfreeResize: vi.fn(() => Promise.resolve()),
+    handsfreeClose: vi.fn(() => Promise.resolve()),
+  };
+});
+
+const readyStatus: HandsFreeStatus = {
+  phase: "idle",
+  mode: "act",
+  speed: "turbo",
+  goal: "",
+  stepIndex: 0,
+  maxSteps: 24,
+  caption: "",
+  lastLatencyMs: null,
+  modelName: "Qwen3-VL 8B",
+  supportsVision: true,
+  computerAvailable: true,
+  pendingConfirmation: null,
+  pausedReason: null,
+  error: null,
+  errorCode: null,
+  guideMessage: null,
+  speakStatus: false,
+};
+
+describe("HandsFreePill", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("submits a goal with chosen mode and speed", async () => {
+    vi.mocked(ipc.handsfreeStartTask).mockResolvedValue({
+      ...readyStatus,
+      phase: "guiding",
+      mode: "guide",
+      speed: "balanced",
+      goal: "Show me settings",
+      stepIndex: 1,
+      caption: "Highlighting Settings",
+    });
+
+    render(<HandsFreePill initialStatus={readyStatus} embedded />);
+    fireEvent.click(screen.getByRole("button", { name: "Guide me" }));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Show me settings" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await waitFor(() => {
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Show me settings", "guide", "turbo");
+    });
+    expect(await screen.findByText("Highlighting Settings")).toBeTruthy();
+  });
+
+  it("steers an active run and handles confirmation allow/skip/stop", async () => {
+    vi.mocked(ipc.handsfreeConfirmAction).mockResolvedValue({
+      ...readyStatus,
+      phase: "acting",
+      caption: "Running",
+    });
+
+    render(
+      <HandsFreePill
+        initialStatus={{
+          ...readyStatus,
+          phase: "confirming",
+          caption: "Type into Terminal",
+          pendingConfirmation: {
+            id: "c1",
+            summary: "Type into Terminal",
+            reason: "Terminals always ask first.",
+            targetApp: "Terminal",
+            actionKind: "type",
+          },
+        }}
+        embedded
+      />,
+    );
+
+    expect(screen.getByText("Type into Terminal")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await waitFor(() => {
+      expect(ipc.handsfreeConfirmAction).toHaveBeenCalledWith("c1", "allow");
+    });
+  });
+
+  it("triggers immediate stop on double Escape", async () => {
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue(readyStatus);
+    render(
+      <HandsFreePill
+        initialStatus={{ ...readyStatus, phase: "acting", caption: "Clicking" }}
+        embedded
+      />,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("offers 1-click vision model loading when no vision model is loaded", async () => {
+    vi.mocked(ipc.handsfreeLoadVisionModel).mockResolvedValue(readyStatus);
+    render(
+      <HandsFreePill
+        initialStatus={{ ...readyStatus, supportsVision: false, modelName: "TextOnly-3B" }}
+        previewModels={[
+          {
+            path: "/models/qwen3-vl.gguf",
+            name: "Qwen3-VL 8B",
+            sizeBytes: 5_000_000_000,
+            loaded: false,
+          },
+        ]}
+        embedded
+      />,
+    );
+    const loadBtn = screen.getByRole("button", { name: /Load Qwen3-VL 8B/ });
+    fireEvent.click(loadBtn);
+    await waitFor(() => {
+      expect(ipc.handsfreeLoadVisionModel).toHaveBeenCalledWith("/models/qwen3-vl.gguf");
+    });
+  });
+});

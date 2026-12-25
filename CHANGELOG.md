@@ -2,6 +2,23 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.8.5 (2026-12-25)
+
+Introduces **Hands Free** — HarnessUI's fast, local-first desktop autopilot and visual screen guide inspired by ChatGPT Skydive, designed to work with any vision-capable local model (`mmproj` / `llama-server`) as well as remote vision models.
+
+### Added
+- **Floating Hands Free pill (`handsfree.html`, `src/handsfree/HandsFreePill.tsx`).** Always-on-top top-center capsule summoned from the Sidebar, `Mod+P` Command Palette, or a customizable global shortcut (`Settings → Hands free`), combining live voice input (`handsfree_voice_*` streaming dictation with reactive 5-bar mic waveform), text input and mid-task steering, a **`Do it` / `Guide me`** mode switcher, **`Turbo` / `Balanced` / `Sharp`** speed presets, inline sensitive-action confirmations (`Allow once` / `Skip` / `Stop`), mouse-takeover auto-pause, Double-Esc emergency brake, and one-click local vision model loading when a non-vision model is active.
+- **Fast local-vision action engine (`src-tauri/src/handsfree/` & `crates/computer/src/server_handsfree.rs`).** Adds fast triangle resize, fast lossless PNG encoding (`CompressionType::Fast`, `FilterType::NoFilter`), strided frame fingerprinting for unchanged-screen detection, non-thinking sliding-window prompting (1–2 frames + last 8 one-line history entries), universal forgiving JSON action parsing (supporting single and batched micro-actions across Qwen-VL, Gemma, Llama Vision, and other model families), and automatic coordinate mapping via `computer::auto_profile_with`.
+- **Click-through visual overlay stage (`src/overlay/OverlayStage.tsx`).** Extends the existing `overlay` window (while preserving classic red-border `computer` mode unchanged) with subtle mode borders, animated target rings, click ripples, spotlight highlight boxes with corner brackets, step badges, and callout captions respecting `prefers-reduced-motion: reduce`.
+- **Settings → Hands free (`src/components/settings/HandsFreeSettings.tsx`).** Adds global shortcut recording with `Alt+Space` / `Control+Shift+Space` presets, default mode and speed cards, spoken status toggle, custom preferences, automatic mouse-takeover pause, sensitive-action confirmation toggles, and vision/permissions readiness checks.
+
+### Security & Safety
+- **Trusted Rust enforcement.** All mouse/keyboard injection routes through `ComputerServer::plan_handsfree_action` and `run_handsfree_action` (`InputGuard`, self-app and floating-pill refusal, sensitive-app/system-shortcut/file-delete confirmation gate).
+- **Scoped window capability & permissions.** Adds `src-tauri/capabilities/handsfree.json` allowing only `handsfree_*` commands and event listeners; `WindowSecurityPolicy` grants microphone access without artifact frames or the QR camera scan gate.
+
+### Known limits
+- **Linux VM verification.** Native macOS/Windows screen capture (`ScreenCaptureKit` / Win32), `enigo` input injection, global OS shortcut registration, and real GPU `llama-server` vision latency require end-to-end testing on physical macOS and Windows machines; this environment verified the loop via `computer::platform::fake`, a loopback mock HTTP vision server, unit/integration tests, and the live preview harness.
+
 ## 0.8.1 (2026-12-25)
 
 Focused usability and polish release bringing **auto-balanced 2-computer split load previews**, a **Windows Public-network fix with step-by-step guidance**, a **universal `Mod+P` Quick Actions command palette**, **unified Settings cards**, **upgraded code blocks**, and **beginner-friendly local model discovery**.

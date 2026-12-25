@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Boxes, Command, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil, X } from "lucide-react";
+import { Boxes, Command, Eye, FolderPlus, Hand, Pin, PinOff, Plus, Search, Settings, Trash2, Pencil, X } from "lucide-react";
 import { AlertDialog } from "radix-ui";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
 import { useDownloads } from "../store/downloads";
+import { isHandsFreeActive, useHandsFree } from "../store/handsfree";
 import { useProjects } from "../store/projects";
 import { runningCount, useStudio } from "../store/studio";
 import { APP_NAME } from "../lib/app";
@@ -14,6 +15,7 @@ import {
   CHAT_GROUP_WORDS,
   COMMAND_PALETTE,
   DELETE_CHAT,
+  HANDS_FREE,
   PROJECT_WORDS,
   SECTION_TABS,
   SIDEBAR_WORDS,
@@ -86,6 +88,33 @@ const ROW_ACTIONS_ROOM = "group-hover:pr-21 group-focus-within:pr-21 [@media(hov
 /** A chat's own button in the chat list `list`. */
 function rowButton(list: HTMLElement | null, chatId: number): HTMLElement | null {
   return list?.querySelector<HTMLElement>(`[data-chat-row="${chatId}"]`) ?? null;
+}
+
+/** [0.8.5] Compact 1-click launcher for the floating Hands Free pill with live active dot. */
+function HandsFreeLaunchButton(props: { onError: (e: unknown) => void }) {
+  const status = useHandsFree((s) => s.status);
+  const open = useHandsFree((s) => s.open);
+  const active = isHandsFreeActive(status);
+  return (
+    <button
+      type="button"
+      onClick={() => void open().catch(props.onError)}
+      className={`inline-flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${FOCUS_RING} ${
+        active
+          ? "bg-accent/15 text-accent"
+          : "text-fg hover:bg-bg-muted"
+      }`}
+    >
+      <Eye size={15} aria-hidden className="shrink-0 text-accent" />
+      <span className="min-w-0 flex-1 truncate">{HANDS_FREE.sidebarButton}</span>
+      {active && (
+        <span
+          aria-hidden
+          className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse"
+        />
+      )}
+    </button>
+  );
 }
 
 /** What is loaded right now, at the bottom of the list. Opens the model manager. */
@@ -672,7 +701,8 @@ export function Sidebar(props: {
           </button>
         )}
       </nav>
-      <div className="border-t border-border p-2">
+      <div className="space-y-1 border-t border-border p-2">
+        <HandsFreeLaunchButton onError={fail} />
         <RuntimeChip onOpenModels={props.onOpenModels} />
       </div>
       <AlertDialog.Root

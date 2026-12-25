@@ -940,6 +940,63 @@ export function onMcpSignIn(
   return listen<import("./types").McpSignInEvent>("mcp-sign-in", (e) => handler(e.payload));
 }
 
+// 0.8.5: Hands Free floating pill, visual guide, and settings.
+export const handsfreeStatus = () =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_status");
+export const handsfreeOpen = (mode?: import("./types").HandsFreeMode) =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_open", { mode: mode ?? null });
+export const handsfreeClose = () => invoke<void>("handsfree_close");
+export const handsfreeResize = (height: number) =>
+  invoke<void>("handsfree_resize", { height });
+export const handsfreeStartTask = (
+  goal: string,
+  mode: import("./types").HandsFreeMode,
+  speed: import("./types").HandsFreeSpeed,
+) => invoke<import("./types").HandsFreeStatus>("handsfree_start_task", { goal, mode, speed });
+export const handsfreeSteer = (instruction: string) =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_steer", { instruction });
+export const handsfreePause = () =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_pause");
+export const handsfreeResume = () =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_resume");
+export const handsfreeNextGuide = () => invoke<void>("handsfree_next_guide");
+export const handsfreeStop = () =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_stop");
+export const handsfreeConfirmAction = (
+  id: string,
+  decision: import("./types").HandsFreeConfirmDecision,
+) => invoke<import("./types").HandsFreeStatus>("handsfree_confirm_action", { id, decision });
+export const handsfreeOpenMain = (target?: "models" | "settings") =>
+  invoke<void>("handsfree_open_main", { target: target ?? "models" });
+export const handsfreeListVisionModels = () =>
+  invoke<import("./types").HandsFreeVisionModel[]>("handsfree_list_vision_models");
+export const handsfreeLoadVisionModel = (path: string) =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_load_vision_model", { path });
+export const handsfreeVoiceStart = (id: string) =>
+  invoke<void>("handsfree_voice_start", { id });
+export const handsfreeVoiceAppend = (id: string, pcm: number[]) =>
+  invoke<void>("handsfree_voice_append", { id, pcm });
+export const handsfreeVoiceCommit = (id: string) =>
+  invoke<string>("handsfree_voice_commit", { id });
+export const handsfreeVoiceCancel = (id: string) =>
+  invoke<void>("handsfree_voice_cancel", { id });
+export const handsfreeSettings = () =>
+  invoke<import("./types").HandsFreeSettings>("handsfree_settings");
+export const handsfreeSetSettings = (settings: import("./types").HandsFreeSettings) =>
+  invoke<import("./types").HandsFreeSettings>("handsfree_set_settings", { settings });
+export const handsfreeSetHotkey = (combo: string | null) =>
+  invoke<import("./types").HandsFreeSettings>("handsfree_set_hotkey", { combo });
+export function onHandsFreeState(
+  handler: (status: import("./types").HandsFreeStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<import("./types").HandsFreeStatus>("handsfree-state", (e) => handler(e.payload));
+}
+export function onHandsFreeOpenMain(
+  handler: (target: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("handsfree-open-main", (e) => handler(e.payload));
+}
+
 
 
 

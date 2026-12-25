@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.8.1",
+  "appVersion": "0.8.5",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
-    "tauriCommandCount": 433,
-    "registeredTauriCommandCount": 433,
-    "storeCount": 21,
-    "componentFileCount": 214,
-    "frontendTestFiles": 253,
-    "oversizedOver1000": 80,
+    "tauriCommandCount": 454,
+    "registeredTauriCommandCount": 454,
+    "storeCount": 22,
+    "componentFileCount": 218,
+    "frontendTestFiles": 256,
+    "oversizedOver1000": 81,
     "oversizedOver2000": 14
   },
   "crates": [
@@ -202,9 +202,9 @@
         "mcp-host",
         "policy"
       ],
-      "fileCount": 16,
-      "prodLines": 7657,
-      "testLines": 5632,
+      "fileCount": 17,
+      "prodLines": 8250,
+      "testLines": 5823,
       "topModules": [
         {
           "path": "crates/computer/src/apps.rs",
@@ -228,8 +228,8 @@
         },
         {
           "path": "crates/computer/src/image_ops.rs",
-          "prodLines": 110,
-          "testLines": 55
+          "prodLines": 177,
+          "testLines": 89
         },
         {
           "path": "crates/computer/src/keys.rs",
@@ -238,7 +238,7 @@
         },
         {
           "path": "crates/computer/src/lib.rs",
-          "prodLines": 73,
+          "prodLines": 75,
           "testLines": 0
         },
         {
@@ -248,8 +248,13 @@
         },
         {
           "path": "crates/computer/src/server.rs",
-          "prodLines": 1659,
+          "prodLines": 1663,
           "testLines": 3
+        },
+        {
+          "path": "crates/computer/src/server_handsfree.rs",
+          "prodLines": 520,
+          "testLines": 157
         },
         {
           "path": "crates/computer/src/server_tests.rs",
@@ -1237,9 +1242,9 @@
         "usage",
         "voice"
       ],
-      "fileCount": 251,
-      "prodLines": 120062,
-      "testLines": 109630,
+      "fileCount": 258,
+      "prodLines": 122746,
+      "testLines": 110095,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1308,7 +1313,7 @@
         },
         {
           "path": "src-tauri/src/computer_cmd.rs",
-          "prodLines": 604,
+          "prodLines": 612,
           "testLines": 258
         },
         {
@@ -1373,7 +1378,7 @@
         },
         {
           "path": "src-tauri/src/hotkey.rs",
-          "prodLines": 369,
+          "prodLines": 510,
           "testLines": 39
         },
         {
@@ -1393,8 +1398,8 @@
         },
         {
           "path": "src-tauri/src/lib.rs",
-          "prodLines": 1381,
-          "testLines": 176
+          "prodLines": 1407,
+          "testLines": 179
         },
         {
           "path": "src-tauri/src/load_settings.rs",
@@ -1453,7 +1458,7 @@
         },
         {
           "path": "src-tauri/src/models_cmd.rs",
-          "prodLines": 1214,
+          "prodLines": 1220,
           "testLines": 642
         },
         {
@@ -1478,7 +1483,7 @@
         },
         {
           "path": "src-tauri/src/overlay.rs",
-          "prodLines": 93,
+          "prodLines": 182,
           "testLines": 0
         },
         {
@@ -1633,8 +1638,8 @@
         },
         {
           "path": "src-tauri/src/windows.rs",
-          "prodLines": 96,
-          "testLines": 19
+          "prodLines": 100,
+          "testLines": 24
         }
       ],
       "integrationTests": []
@@ -2384,21 +2389,21 @@
     {
       "name": "computer_status",
       "file": "src-tauri/src/computer_cmd.rs",
-      "line": 425,
+      "line": 433,
       "subsystem": "computer_cmd",
       "registered": true
     },
     {
       "name": "set_computer_profile",
       "file": "src-tauri/src/computer_cmd.rs",
-      "line": 454,
+      "line": 462,
       "subsystem": "computer_cmd",
       "registered": true
     },
     {
       "name": "test_clicks",
       "file": "src-tauri/src/computer_cmd.rs",
-      "line": 583,
+      "line": 591,
       "subsystem": "computer_cmd",
       "registered": true
     },
@@ -2746,44 +2751,191 @@
       "registered": true
     },
     {
+      "name": "handsfree_close",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 76,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_confirm_action",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 186,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_list_vision_models",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 227,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_load_vision_model",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 260,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_next_guide",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 165,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_open",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 66,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_open_main",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 207,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_pause",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 135,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_resize",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 83,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_resume",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 150,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_set_hotkey",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 406,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_set_settings",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 358,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_settings",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 349,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_start_task",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 94,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_status",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 48,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_steer",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 119,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_stop",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 175,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_voice_append",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 308,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_voice_cancel",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 335,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_voice_commit",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 322,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
+      "name": "handsfree_voice_start",
+      "file": "src-tauri/src/handsfree/commands.rs",
+      "line": 282,
+      "subsystem": "handsfree",
+      "registered": true
+    },
+    {
       "name": "quickask_open",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 318,
+      "line": 459,
       "subsystem": "hotkey",
       "registered": true
     },
     {
       "name": "quickask_settings",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 176,
+      "line": 300,
       "subsystem": "hotkey",
       "registered": true
     },
     {
       "name": "set_quickask_hotkey",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 202,
+      "line": 326,
       "subsystem": "hotkey",
       "registered": true
     },
     {
       "name": "set_quickask_include_copied",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 294,
+      "line": 435,
       "subsystem": "hotkey",
       "registered": true
     },
     {
       "name": "set_stop_hotkey",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 331,
+      "line": 472,
       "subsystem": "hotkey",
       "registered": true
     },
     {
       "name": "stop_hotkey_status",
       "file": "src-tauri/src/hotkey.rs",
-      "line": 324,
+      "line": 465,
       "subsystem": "hotkey",
       "registered": true
     },
@@ -3308,7 +3460,7 @@
     {
       "name": "get_setting",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 852,
+      "line": 858,
       "subsystem": "models_cmd",
       "registered": true
     },
@@ -3378,7 +3530,7 @@
     {
       "name": "run_diagnostics",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 946,
+      "line": 952,
       "subsystem": "models_cmd",
       "registered": true
     },
@@ -3406,7 +3558,7 @@
     {
       "name": "set_setting",
       "file": "src-tauri/src/models_cmd.rs",
-      "line": 896,
+      "line": 902,
       "subsystem": "models_cmd",
       "registered": true
     },
@@ -5063,6 +5215,15 @@
         ]
       },
       {
+        "path": "src/store/handsfree.ts",
+        "lines": 64,
+        "exports": [
+          "DEFAULT_HANDSFREE_STATUS",
+          "isHandsFreeActive",
+          "useHandsFree"
+        ]
+      },
+      {
         "path": "src/store/header.ts",
         "lines": 29,
         "exports": [
@@ -5541,6 +5702,27 @@
           "get_tool_output",
           "get_tool_selection",
           "git_info",
+          "handsfree_close",
+          "handsfree_confirm_action",
+          "handsfree_list_vision_models",
+          "handsfree_load_vision_model",
+          "handsfree_next_guide",
+          "handsfree_open",
+          "handsfree_open_main",
+          "handsfree_pause",
+          "handsfree_resize",
+          "handsfree_resume",
+          "handsfree_set_hotkey",
+          "handsfree_set_settings",
+          "handsfree_settings",
+          "handsfree_start_task",
+          "handsfree_status",
+          "handsfree_steer",
+          "handsfree_stop",
+          "handsfree_voice_append",
+          "handsfree_voice_cancel",
+          "handsfree_voice_commit",
+          "handsfree_voice_start",
           "hardware_info",
           "hub_clear_token",
           "hub_file_checks",
@@ -5740,7 +5922,7 @@
       {
         "path": "src/App.tsx",
         "domain": "App.tsx",
-        "lines": 609,
+        "lines": 624,
         "components": [
           "App"
         ]
@@ -5844,7 +6026,7 @@
       {
         "path": "src/components/CommandPalette.tsx",
         "domain": "components",
-        "lines": 525,
+        "lines": 545,
         "components": [
           "CommandPalette"
         ]
@@ -6202,7 +6384,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 1119,
+        "lines": 1138,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -6221,7 +6403,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 740,
+        "lines": 770,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -6597,6 +6779,14 @@
         "lines": 462,
         "components": [
           "Endpoints"
+        ]
+      },
+      {
+        "path": "src/components/settings/HandsFreeSettings.tsx",
+        "domain": "settings",
+        "lines": 326,
+        "components": [
+          "HandsFreeSettings"
         ]
       },
       {
@@ -7572,10 +7762,33 @@
         ]
       },
       {
+        "path": "src/handsfree/HandsFreePill.tsx",
+        "domain": "handsfree",
+        "lines": 696,
+        "components": [
+          "HandsFreePill"
+        ]
+      },
+      {
+        "path": "src/handsfree/main.tsx",
+        "domain": "handsfree",
+        "lines": 21,
+        "components": []
+      },
+      {
         "path": "src/main.tsx",
         "domain": "main.tsx",
         "lines": 36,
         "components": []
+      },
+      {
+        "path": "src/overlay/OverlayStage.tsx",
+        "domain": "overlay",
+        "lines": 172,
+        "components": [
+          "OVERLAY_ANNOTATIONS_EVENT",
+          "OverlayStage"
+        ]
       },
       {
         "path": "src/overlay/indicator.tsx",
@@ -7586,7 +7799,7 @@
       {
         "path": "src/overlay/main.tsx",
         "domain": "overlay",
-        "lines": 21,
+        "lines": 14,
         "components": []
       },
       {
@@ -7655,7 +7868,7 @@
       },
       {
         "path": "src/lib/ipc.ts",
-        "lines": 950
+        "lines": 1007
       },
       {
         "path": "src/lib/layout.ts",
@@ -7742,6 +7955,10 @@
         "lines": 189
       },
       {
+        "path": "src/lib/types/handsfree.ts",
+        "lines": 76
+      },
+      {
         "path": "src/lib/types/library.ts",
         "lines": 59
       },
@@ -7759,7 +7976,7 @@
       },
       {
         "path": "src/lib/types.ts",
-        "lines": 12
+        "lines": 13
       },
       {
         "path": "src/lib/useInputDelay.ts",
@@ -7802,6 +8019,10 @@
         "lines": 334
       },
       {
+        "path": "src/lib/words/handsfree.ts",
+        "lines": 78
+      },
+      {
         "path": "src/lib/words/hardware.ts",
         "lines": 645
       },
@@ -7815,7 +8036,7 @@
       },
       {
         "path": "src/lib/words/settings.ts",
-        "lines": 390
+        "lines": 391
       },
       {
         "path": "src/lib/words/studio.ts",
@@ -7827,12 +8048,12 @@
       },
       {
         "path": "src/lib/words.ts",
-        "lines": 61
+        "lines": 62
       }
     ]
   },
   "tests": {
-    "frontendUnitCount": 253,
+    "frontendUnitCount": 256,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8099,7 +8320,7 @@
     {
       "path": "crates/computer/src/server.rs",
       "language": "rust",
-      "prodLines": 1659,
+      "prodLines": 1663,
       "testLines": 3,
       "tier": "over_1000"
     },
@@ -8188,6 +8409,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/lib.rs",
+      "language": "rust",
+      "prodLines": 1407,
+      "testLines": 179,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/policy/src/allow_all.rs",
       "language": "rust",
       "prodLines": 1406,
@@ -8199,13 +8427,6 @@
       "language": "rust",
       "prodLines": 1391,
       "testLines": 1179,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/lib.rs",
-      "language": "rust",
-      "prodLines": 1381,
-      "testLines": 176,
       "tier": "over_1000"
     },
     {
@@ -8272,6 +8493,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/models_cmd.rs",
+      "language": "rust",
+      "prodLines": 1220,
+      "testLines": 642,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/media/spec.rs",
       "language": "rust",
       "prodLines": 1218,
@@ -8290,13 +8518,6 @@
       "language": "rust",
       "prodLines": 1214,
       "testLines": 1489,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/models_cmd.rs",
-      "language": "rust",
-      "prodLines": 1214,
-      "testLines": 642,
       "tier": "over_1000"
     },
     {
@@ -8363,6 +8584,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/SettingsDialog.tsx",
+      "language": "typescript",
+      "prodLines": 1138,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/reverse/src/process.rs",
       "language": "rust",
       "prodLines": 1136,
@@ -8381,13 +8609,6 @@
       "language": "rust",
       "prodLines": 1128,
       "testLines": 2,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/SettingsDialog.tsx",
-      "language": "typescript",
-      "prodLines": 1119,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8486,6 +8707,13 @@
       "language": "rust",
       "prodLines": 1013,
       "testLines": 1173,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/lib/ipc.ts",
+      "language": "typescript",
+      "prodLines": 1007,
+      "testLines": 0,
       "tier": "over_1000"
     }
   ]

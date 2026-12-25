@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Cpu,
   Download,
+  Eye,
   FileSearch,
   GitBranch,
   Globe,
@@ -71,6 +72,7 @@ import { DiskSettings } from "./settings/DiskSettings";
 import { LibrarySettings } from "./settings/LibrarySettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { QuickAskSettings } from "./settings/QuickAskSettings";
+import { HandsFreeSettings } from "./settings/HandsFreeSettings";
 import {
   isSettingsSection,
   matchSections,
@@ -97,6 +99,7 @@ const SECTION_ICONS: Record<SettingsSection, typeof SlidersHorizontal> = {
   prompts: MessageSquareText,
   schedules: CalendarClock,
   quickAsk: Keyboard,
+  handsFree: Eye,
   runtime: Cpu,
   endpoints: Plug,
   myComputers: Monitor,
@@ -1027,6 +1030,18 @@ function SettingsBody(props: {
         <Tabs.Content value="prompts" className="tab-enter"><Page section="prompts"><SavedPrompts /></Page></Tabs.Content>
         <Tabs.Content value="schedules" className="tab-enter"><Page section="schedules"><ScheduleSettings /></Page></Tabs.Content>
         <Tabs.Content value="quickAsk" className="tab-enter"><Page section="quickAsk"><QuickAskSettings /></Page></Tabs.Content>
+        <Tabs.Content value="handsFree" className="tab-enter">
+          <Page section="handsFree">
+            <HandsFreeSettings
+              onOpenModels={() => {
+                window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }));
+              }}
+              onOpenPermissions={() => {
+                setSection("computer");
+              }}
+            />
+          </Page>
+        </Tabs.Content>
         <Tabs.Content value="runtime" className="tab-enter"><Page section="runtime"><LocalModels /><ModelCheck /></Page></Tabs.Content>
         <Tabs.Content value="endpoints" className="tab-enter"><Page section="endpoints"><Endpoints /></Page></Tabs.Content>
         <Tabs.Content value="myComputers" className="tab-enter"><Page section="myComputers"><MyComputers /></Page></Tabs.Content>
@@ -1076,7 +1091,11 @@ export function SettingsDialog(props: {
     if (!open) return;
     const close = () => onOpenChange(false);
     window.addEventListener("app:open-studio", close);
-    return () => window.removeEventListener("app:open-studio", close);
+    window.addEventListener("app:open-models", close);
+    return () => {
+      window.removeEventListener("app:open-studio", close);
+      window.removeEventListener("app:open-models", close);
+    };
   }, [open, onOpenChange]);
   return (
     <Dialog.Root

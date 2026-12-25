@@ -61,10 +61,12 @@ fn live_error(err: LiveError) -> AppError {
 }
 
 impl LiveSessions {
-    /// Opens a live WebSocket session on `engine` for `model` and registers it under `id`.
-    pub async fn start(
+    /// Opens a live WebSocket session on `engine` for `model` and registers it under `id`,
+    /// emitting partial deltas to `target_window`.
+    pub async fn start_for_window(
         &self,
         app: &AppHandle,
+        target_window: &'static str,
         engine: &Arc<DictateEngine>,
         model: &ModelFiles,
         id: String,
@@ -86,7 +88,7 @@ impl LiveSessions {
         tokio::spawn(async move {
             while let Some(LiveEvent::Delta(text)) = delta_rx.recv().await {
                 let _ = app_for_events.emit_to(
-                    crate::MAIN_WINDOW,
+                    target_window,
                     LIVE_DELTA_EVENT,
                     LiveDelta {
                         id: event_id.clone(),
@@ -110,6 +112,18 @@ impl LiveSessions {
             old.session.cancel();
         }
         Ok(())
+    }
+
+    /// Opens a live WebSocket session on `engine` for `model` and registers it under `id`.
+    pub async fn start(
+        &self,
+        app: &AppHandle,
+        engine: &Arc<DictateEngine>,
+        model: &ModelFiles,
+        id: String,
+    ) -> AppResult<()> {
+        self.start_for_window(app, crate::MAIN_WINDOW, engine, model, id)
+            .await
     }
 
     /// Appends one chunk of 16 kHz mono 16-bit PCM to session `id`.

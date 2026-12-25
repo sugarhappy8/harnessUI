@@ -48,6 +48,8 @@ const ipcMock = vi.hoisted(() => {
     onProjectsChanged: delayed("projects-changed"),
     onOpenChat: delayed("open-chat"),
     onSchedulesChanged: delayed("schedules-changed"),
+    onHandsFreeState: delayed("handsfree-state"),
+    onHandsFreeOpenMain: delayed("handsfree-open-main"),
     listProjects: vi.fn(async () => []),
     connectStatus: vi.fn(async () => null),
     runningTurn: vi.fn(async () => null as number | null),

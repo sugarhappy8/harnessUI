@@ -209,29 +209,37 @@ fn child_pids() -> Vec<u32> {
     Vec::new()
 }
 
-/// The indicator's Stop button, in global input coordinates (physical pixels on Windows,
-/// points on macOS): input there is refused.
+/// Protected app floating windows (the indicator Stop button and the Hands Free pill),
+/// in global input coordinates (physical pixels on Windows, points on macOS): input there is
+/// refused.
 fn indicator_rects(app: &AppHandle) -> Vec<computer::Rect> {
-    let Some(w) = app.get_webview_window(crate::overlay::INDICATOR_WINDOW) else {
-        return Vec::new();
-    };
-    if !w.is_visible().unwrap_or(false) {
-        return Vec::new();
+    let mut rects = Vec::new();
+    for label in [
+        crate::overlay::INDICATOR_WINDOW,
+        crate::handsfree::HANDSFREE_WINDOW,
+    ] {
+        let Some(w) = app.get_webview_window(label) else {
+            continue;
+        };
+        if !w.is_visible().unwrap_or(false) {
+            continue;
+        }
+        let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+            continue;
+        };
+        let scale = if cfg!(target_os = "macos") {
+            w.scale_factor().unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        rects.push(computer::Rect::new(
+            f64::from(pos.x) / scale,
+            f64::from(pos.y) / scale,
+            f64::from(size.width) / scale,
+            f64::from(size.height) / scale,
+        ));
     }
-    let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
-        return Vec::new();
-    };
-    let scale = if cfg!(target_os = "macos") {
-        w.scale_factor().unwrap_or(1.0)
-    } else {
-        1.0
-    };
-    vec![computer::Rect::new(
-        f64::from(pos.x) / scale,
-        f64::from(pos.y) / scale,
-        f64::from(size.width) / scale,
-        f64::from(size.height) / scale,
-    )]
+    rects
 }
 
 /// The overlay's window number (macOS), which the injector must look through.

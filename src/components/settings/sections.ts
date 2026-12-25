@@ -1,6 +1,7 @@
 // [0.6.0 B15] Single list of Settings pages, their groups, display order, and search keywords.
 import {
   DISK_WORDS,
+  HANDS_FREE,
   LIBRARY_WORDS,
   NETWORK_CONTACTS,
   QUICK_ASK,
@@ -18,6 +19,7 @@ export type SettingsSection =
   | "prompts"
   | "schedules"
   | "quickAsk"
+  | "handsFree"
   | "runtime"
   | "endpoints"
   | "huggingface"
@@ -100,6 +102,26 @@ export const SETTINGS_SECTIONS: readonly SectionInfo[] = [
     label: QUICK_ASK.title,
     group: "basics",
     keywords: ["quick ask", "floating", "shortcut", "global shortcut", "clipboard", "popup"],
+  },
+  {
+    value: "handsFree",
+    label: HANDS_FREE.title,
+    group: "basics",
+    keywords: [
+      "hands free",
+      "handsfree",
+      "skydive",
+      "voice",
+      "vision",
+      "guide",
+      "guide me",
+      "do it",
+      "autopilot",
+      "screen",
+      "overlay",
+      "shortcut",
+      "floating",
+    ],
   },
   {
     value: "runtime",

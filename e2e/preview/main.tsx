@@ -99,9 +99,146 @@ if (params.get("talklive") === "1") {
   void (preview.showTalk as (p: string) => Promise<void>)("hearingLive");
 }
 
+const hfParam = params.get("handsfree");
+let handsFreeNode: ReturnType<typeof createElement> | null = null;
+if (hfParam) {
+  const [{ HandsFreePill }, { OverlayStage }] = await Promise.all([
+    import("../../src/handsfree/HandsFreePill"),
+    import("../../src/overlay/OverlayStage"),
+  ]);
+  const baseStatus = {
+    phase: "idle" as const,
+    mode: "act" as const,
+    speed: "turbo" as const,
+    goal: "Open Downloads and find my invoice",
+    stepIndex: 3,
+    maxSteps: 24,
+    caption: "Clicking Downloads folder",
+    lastLatencyMs: 340,
+    modelName: "Qwen3-VL 8B",
+    supportsVision: true,
+    computerAvailable: true,
+    pendingConfirmation: null,
+    pausedReason: null,
+    error: null,
+    errorCode: null,
+    guideMessage: null,
+    speakStatus: false,
+  };
+  const status =
+    hfParam === "guide"
+      ? {
+          ...baseStatus,
+          phase: "guiding" as const,
+          mode: "guide" as const,
+          caption: "Click Models to pick a local vision model",
+          guideMessage: "Click Models to pick a local vision model",
+        }
+      : hfParam === "confirm"
+        ? {
+            ...baseStatus,
+            phase: "confirming" as const,
+            caption: "Type \"rm -rf tmp\" in Terminal",
+            pendingConfirmation: {
+              id: "confirm-preview-1",
+              summary: "Type into Terminal",
+              reason: "Terminals can run powerful commands and always ask first.",
+              targetApp: "Terminal",
+              actionKind: "type",
+            },
+          }
+        : hfParam === "paused"
+          ? {
+              ...baseStatus,
+              phase: "paused" as const,
+              caption: "Paused",
+              pausedReason: "You moved the mouse — paused so you stay in control.",
+            }
+          : hfParam === "novision"
+            ? {
+                ...baseStatus,
+                phase: "idle" as const,
+                stepIndex: 0,
+                caption: "",
+                lastLatencyMs: null,
+                modelName: "Llama-3.2-3B-Text",
+                supportsVision: false,
+              }
+            : { ...baseStatus, phase: "acting" as const };
+
+  const overlayState =
+    hfParam === "guide"
+      ? {
+          mode: "handsfree-guide",
+          annotations: [
+            {
+              id: "guide-box-1",
+              kind: "box",
+              x: 0.42,
+              y: 0.28,
+              width: 0.22,
+              height: 0.14,
+              label: "Click here to switch your vision model",
+              step: 2,
+            },
+          ],
+        }
+      : hfParam === "act" || hfParam === "1"
+        ? {
+            mode: "handsfree-act",
+            annotations: [
+              {
+                id: "act-ripple-1",
+                kind: "ripple",
+                x: 0.62,
+                y: 0.56,
+                label: "Clicking Downloads folder",
+                step: 3,
+              },
+            ],
+          }
+        : { mode: "idle", annotations: [] };
+
+  const previewModels =
+    hfParam === "novision"
+      ? [
+          {
+            path: "/models/Qwen3-VL-8B-Q4_K_M.gguf",
+            name: "Qwen3-VL 8B",
+            sizeBytes: 5_200_000_000,
+            loaded: false,
+          },
+          {
+            path: "/models/Gemma-3-12B-Q4_K_M.gguf",
+            name: "Gemma 3 12B",
+            sizeBytes: 7_400_000_000,
+            loaded: false,
+          },
+        ]
+      : [];
+
+  handsFreeNode = createElement(
+    "div",
+    { className: "pointer-events-none fixed inset-0 z-50" },
+    createElement(OverlayStage, { state: overlayState }),
+    createElement(
+      "div",
+      { className: "pointer-events-auto fixed top-4 left-1/2 w-full max-w-[660px] -translate-x-1/2 px-3" },
+      createElement(HandsFreePill, {
+        initialStatus: status,
+        previewModels,
+        embedded: true,
+      }),
+    ),
+  );
+}
+
 function Crash(): never {
   throw new TypeError("A deliberate error from the preview's ?crash=root");
 }
-const drawn = params.get("crash") === "root" ? createElement(Crash) : createElement(App);
+const drawn =
+  params.get("crash") === "root"
+    ? createElement(Crash)
+    : createElement("div", { className: "contents" }, createElement(App), handsFreeNode);
 const root = document.getElementById("root");
 if (root) createRoot(root, crash.rootErrorHandlers(root)).render(createElement(StrictMode, null, createElement(AppRoot, null, createElement(UiProviders, null, drawn))));

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "harnessUI",
-  "version": "0.8.1",
+  "version": "0.8.5",
   "identifier": "io.github.sugarhappy8.harnessui",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -67,6 +67,21 @@
         "skipTaskbar": true,
         "resizable": false,
         "visible": false
+      },
+      {
+        "label": "handsfree",
+        "create": false,
+        "url": "handsfree.html",
+        "width": 660,
+        "height": 120,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false,
+        "visibleOnAllWorkspaces": true
       }
     ],
     "security": {
@@ -79,7 +94,8 @@
         "main",
         "overlay",
         "indicator",
-        "quickask"
+        "quickask",
+        "handsfree"
       ]
     }
   },

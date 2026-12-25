@@ -1,0 +1,436 @@
+//! Forgiving universal parser for compact JSON actions returned by any local or remote
+//! vision model (Qwen3-VL, Qwen2.5-VL, Gemma 3/4, Llama 3.2 Vision, Holo, InternVL, etc.).
+
+use serde_json::Value;
+
+/// Maximum micro-actions executed in a single batched model step (e.g. click + type + Enter).
+pub const MAX_BATCH_ACTIONS: usize = 3;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParsedAction {
+    Click {
+        coord: Vec<f64>,
+        double: bool,
+        right: bool,
+        modifiers: Vec<String>,
+    },
+    Move {
+        coord: Vec<f64>,
+    },
+    Drag {
+        from: Vec<f64>,
+        to: Vec<f64>,
+    },
+    Scroll {
+        coord: Vec<f64>,
+        direction: String,
+        amount: i32,
+    },
+    Type {
+        text: String,
+    },
+    Key {
+        keys: String,
+        repeat: u32,
+    },
+    Wait {
+        ms: u64,
+    },
+    Annotate {
+        coord: Vec<f64>,
+        label: String,
+        style: String,
+    },
+    Done {
+        message: String,
+    },
+    AskUser {
+        question: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedStep {
+    pub caption: Option<String>,
+    pub confirm: bool,
+    pub confirm_reason: Option<String>,
+    pub actions: Vec<ParsedAction>,
+}
+
+/// Extracts the first balanced JSON object `{ ... }` from model output, stripping markdown
+/// code fences and ignoring surrounding prose or trailing commas.
+pub fn extract_json_object(raw: &str) -> Option<String> {
+    let stripped = strip_fences(raw);
+    let mut start = None;
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escape = false;
+
+    for (idx, ch) in stripped.char_indices() {
+        if start.is_none() {
+            if ch == '{' {
+                start = Some(idx);
+                depth = 1;
+            }
+            continue;
+        }
+        if in_str {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0
+                    && let Some(s) = start
+                {
+                    return Some(remove_trailing_commas(&stripped[s..=idx]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn strip_fences(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(after_open) = trimmed.strip_prefix("```") {
+        let body = after_open
+            .find('\n')
+            .map(|i| &after_open[i + 1..])
+            .unwrap_or(after_open);
+        if let Some(end) = body.rfind("```") {
+            return body[..end].trim();
+        }
+        return body.trim();
+    }
+    trimmed
+}
+
+fn remove_trailing_commas(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut in_str = false;
+    let mut escape = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_str {
+            out.push(ch);
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_str = true;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == ',' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && (chars[j] == '}' || chars[j] == ']') {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+fn read_coord(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<Vec<f64>> {
+    for k in keys {
+        if let Some(v) = obj.get(*k) {
+            if let Some(arr) = v.as_array() {
+                let nums: Option<Vec<f64>> = arr.iter().map(Value::as_f64).collect();
+                if let Some(nums) = nums
+                    && (nums.len() == 2 || nums.len() == 4)
+                {
+                    return Some(nums);
+                }
+            } else if let Some(inner) = v.as_object()
+                && let (Some(x), Some(y)) = (
+                    inner.get("x").and_then(Value::as_f64),
+                    inner.get("y").and_then(Value::as_f64),
+                )
+            {
+                return Some(vec![x, y]);
+            }
+        }
+    }
+    None
+}
+
+fn read_str<'a>(obj: &'a serde_json::Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    for k in keys {
+        if let Some(s) = obj.get(*k).and_then(Value::as_str)
+            && !s.trim().is_empty()
+        {
+            return Some(s.trim());
+        }
+    }
+    None
+}
+
+fn parse_one_action(val: &Value) -> Option<ParsedAction> {
+    let obj = val.as_object()?;
+    let kind = read_str(obj, &["type", "action", "tool", "name"])?
+        .to_ascii_lowercase()
+        .replace('-', "_");
+    match kind.as_str() {
+        "click" | "left_click" | "tap" => {
+            let coord = read_coord(
+                obj,
+                &["coord", "coordinate", "pos", "point", "box", "box_2d"],
+            )?;
+            let button = read_str(obj, &["button"])
+                .unwrap_or("left")
+                .to_ascii_lowercase();
+            let clicks = obj.get("clicks").and_then(Value::as_u64).unwrap_or(1);
+            let modifiers = obj
+                .get("modifiers")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(ParsedAction::Click {
+                coord,
+                double: clicks >= 2,
+                right: button == "right",
+                modifiers,
+            })
+        }
+        "double_click" | "dblclick" => {
+            let coord = read_coord(
+                obj,
+                &["coord", "coordinate", "pos", "point", "box", "box_2d"],
+            )?;
+            Some(ParsedAction::Click {
+                coord,
+                double: true,
+                right: false,
+                modifiers: vec![],
+            })
+        }
+        "right_click" | "context_click" => {
+            let coord = read_coord(
+                obj,
+                &["coord", "coordinate", "pos", "point", "box", "box_2d"],
+            )?;
+            Some(ParsedAction::Click {
+                coord,
+                double: false,
+                right: true,
+                modifiers: vec![],
+            })
+        }
+        "move" | "hover" | "mouse_move" => {
+            let coord = read_coord(
+                obj,
+                &["coord", "coordinate", "pos", "point", "box", "box_2d"],
+            )?;
+            Some(ParsedAction::Move { coord })
+        }
+        "drag" => {
+            let from = read_coord(obj, &["from", "start", "from_coord"])?;
+            let to = read_coord(obj, &["to", "end", "to_coord"])?;
+            Some(ParsedAction::Drag { from, to })
+        }
+        "scroll" => {
+            let coord = read_coord(
+                obj,
+                &["coord", "coordinate", "pos", "point", "box", "box_2d"],
+            )
+            .unwrap_or_else(|| vec![500.0, 500.0]);
+            let direction = read_str(obj, &["direction", "dir"])
+                .unwrap_or("down")
+                .to_ascii_lowercase();
+            let amount = obj
+                .get("amount")
+                .and_then(Value::as_i64)
+                .unwrap_or(3)
+                .clamp(1, 20) as i32;
+            Some(ParsedAction::Scroll {
+                coord,
+                direction,
+                amount,
+            })
+        }
+        "type" | "write" | "input" => {
+            let text = obj.get("text").and_then(Value::as_str)?.to_string();
+            if text.is_empty() {
+                return None;
+            }
+            Some(ParsedAction::Type { text })
+        }
+        "key" | "hotkey" | "press" | "shortcut" => {
+            let keys = read_str(obj, &["keys", "key", "combo"])?.to_string();
+            let repeat = obj
+                .get("repeat")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .clamp(1, 20) as u32;
+            Some(ParsedAction::Key { keys, repeat })
+        }
+        "wait" | "sleep" => {
+            let ms = obj
+                .get("ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(400)
+                .clamp(50, 3000);
+            Some(ParsedAction::Wait { ms })
+        }
+        "annotate" | "highlight" | "point" | "guide" => {
+            let coord = read_coord(
+                obj,
+                &["coord", "coordinate", "pos", "point", "box", "box_2d"],
+            )?;
+            let label = read_str(obj, &["label", "note", "text", "message"])
+                .unwrap_or("Click here")
+                .to_string();
+            let style = read_str(obj, &["style", "kind"])
+                .unwrap_or(if coord.len() == 4 { "box" } else { "ring" })
+                .to_ascii_lowercase();
+            Some(ParsedAction::Annotate {
+                coord,
+                label,
+                style,
+            })
+        }
+        "done" | "finish" | "complete" => {
+            let message = read_str(obj, &["message", "text", "summary", "reason"])
+                .unwrap_or("All done!")
+                .to_string();
+            Some(ParsedAction::Done { message })
+        }
+        "ask_user" | "ask" | "question" => {
+            let question = read_str(obj, &["question", "message", "text"])
+                .unwrap_or("Could you clarify what you'd like next?")
+                .to_string();
+            Some(ParsedAction::AskUser { question })
+        }
+        _ => None,
+    }
+}
+
+/// Parses a model completion into a [`ParsedStep`].
+pub fn parse_response(raw: &str) -> Result<ParsedStep, String> {
+    let json_text = extract_json_object(raw)
+        .ok_or_else(|| "The model didn't return an action JSON object.".to_string())?;
+    let val: Value = serde_json::from_str(&json_text)
+        .map_err(|e| format!("Could not parse model action JSON: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "Model action JSON must be an object.".to_string())?;
+
+    let caption =
+        read_str(obj, &["caption", "status", "note"]).map(|s| s.chars().take(120).collect());
+    let confirm = obj.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+    let confirm_reason = read_str(obj, &["confirmReason", "confirm_reason", "riskReason"])
+        .map(|s| s.chars().take(160).collect());
+
+    let mut actions = Vec::new();
+    if let Some(arr) = obj.get("actions").and_then(Value::as_array) {
+        for item in arr.iter().take(MAX_BATCH_ACTIONS) {
+            if let Some(act) = parse_one_action(item) {
+                actions.push(act);
+            }
+        }
+    } else if let Some(single) = obj.get("action").filter(|v| v.is_object()) {
+        if let Some(act) = parse_one_action(single) {
+            actions.push(act);
+        }
+    } else if let Some(act) = parse_one_action(&val) {
+        actions.push(act);
+    }
+
+    if actions.is_empty() {
+        return Err("No valid action found in the model's response.".into());
+    }
+
+    Ok(ParsedStep {
+        caption,
+        confirm,
+        confirm_reason,
+        actions,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_fenced_batched_actions_with_trailing_comma() {
+        let raw = "Sure! Here is the next step:\n```json\n{\n  \"caption\": \"Searching for flights\",\n  \"actions\": [\n    {\"type\": \"click\", \"coord\": [420, 180],},\n    {\"type\": \"type\", \"text\": \"Tokyo\"},\n    {\"type\": \"key\", \"keys\": \"Enter\"},\n  ]\n}\n```";
+        let step = parse_response(raw).unwrap();
+        assert_eq!(step.caption.as_deref(), Some("Searching for flights"));
+        assert!(!step.confirm);
+        assert_eq!(step.actions.len(), 3);
+        assert!(
+            matches!(&step.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![420.0, 180.0])
+        );
+        assert!(matches!(&step.actions[1], ParsedAction::Type { text } if text == "Tokyo"));
+        assert!(matches!(&step.actions[2], ParsedAction::Key { keys, .. } if keys == "Enter"));
+    }
+
+    #[test]
+    fn parses_gemma_box_2d_and_confirm_flag() {
+        let raw = r#"{"caption":"Deleting draft","confirm":true,"confirmReason":"Removes the selected file","type":"click","box_2d":[100,200,140,260]}"#;
+        let step = parse_response(raw).unwrap();
+        assert!(step.confirm);
+        assert_eq!(
+            step.confirm_reason.as_deref(),
+            Some("Removes the selected file")
+        );
+        assert!(matches!(
+            &step.actions[0],
+            ParsedAction::Click { coord, .. } if coord == &vec![100.0, 200.0, 140.0, 260.0]
+        ));
+    }
+
+    #[test]
+    fn parses_guide_annotate_and_done() {
+        let raw = r#"{"caption":"Highlighting Export button","type":"annotate","coord":[810,92],"label":"Click Export here","style":"ring"}"#;
+        let step = parse_response(raw).unwrap();
+        assert!(matches!(
+            &step.actions[0],
+            ParsedAction::Annotate { coord, label, style }
+                if coord == &vec![810.0, 92.0] && label == "Click Export here" && style == "ring"
+        ));
+
+        let done = parse_response(r#"{"type":"done","message":"Saved your file!"}"#).unwrap();
+        assert!(
+            matches!(&done.actions[0], ParsedAction::Done { message } if message == "Saved your file!")
+        );
+    }
+
+    #[test]
+    fn errors_cleanly_on_non_json() {
+        assert!(parse_response("I am not sure what to do.").is_err());
+    }
+}

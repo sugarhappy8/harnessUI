@@ -24,13 +24,15 @@ pub struct WindowSecurityPolicy {
 
 impl WindowSecurityPolicy {
     /// Returns the security policy for window `label`. Only `main` allows artifact frames
-    /// and gated mic/camera permissions; every other window (`overlay`, `indicator`,
-    /// `quickask`, or unknown) refuses all permissions and frames.
+    /// and the QR camera scan gate; `handsfree` also allows microphone permissions for live
+    /// voice steering; every other window (`overlay`, `indicator`, `quickask`, or unknown)
+    /// refuses all permissions and frames.
     pub fn for_label(label: &str) -> Self {
         let is_main = label == MAIN_WINDOW;
+        let is_handsfree = label == crate::handsfree::HANDSFREE_WINDOW;
         Self {
             allow_artifact_frames: is_main,
-            allow_media_permissions: is_main,
+            allow_media_permissions: is_main || is_handsfree,
             allow_popups: false,
         }
     }
@@ -48,6 +50,7 @@ pub fn build_webview_window(
 ) -> tauri::Result<WebviewWindow> {
     let dev = cfg!(debug_assertions);
     let policy = WindowSecurityPolicy::for_label(&config.label);
+    let is_main = config.label == MAIN_WINDOW;
     let scan_gate = app
         .try_state::<Arc<connect::ConnectState>>()
         .map(|c| c.scan_gate().clone());
@@ -59,8 +62,9 @@ pub fn build_webview_window(
         })
         .on_new_window(|_url, _features| NewWindowResponse::Deny)
         .on_permission_request(move |webview, kind| {
-            let scan_open =
-                policy.allow_media_permissions && scan_gate.as_ref().is_some_and(|g| g.is_open());
+            let scan_open = is_main
+                && policy.allow_media_permissions
+                && scan_gate.as_ref().is_some_and(|g| g.is_open());
             mic_permission::answer(
                 policy.allow_media_permissions,
                 kind,
@@ -111,5 +115,10 @@ mod tests {
             assert!(!p.allow_media_permissions, "{other}");
             assert!(!p.allow_popups, "{other}");
         }
+
+        let hf = WindowSecurityPolicy::for_label(crate::handsfree::HANDSFREE_WINDOW);
+        assert!(!hf.allow_artifact_frames);
+        assert!(hf.allow_media_permissions);
+        assert!(!hf.allow_popups);
     }
 }

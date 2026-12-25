@@ -4,7 +4,7 @@ Maps HarnessUI's React 19 UI tree, dialogs, shared primitives, animations, and Z
 
 ## 1. Top-Level Application Shell
 
-- **Entry points:** `src/main.tsx` → `src/App.tsx` (main window, wrapped in `src/components/ErrorBoundary.tsx`), plus `src/quickask/main.tsx` → `src/quickask/QuickAsk.tsx` (`quickask.html` floating Quick Ask window).
+- **Entry points:** `src/main.tsx` → `src/App.tsx` (main window, wrapped in `src/components/ErrorBoundary.tsx`), `src/quickask/main.tsx` → `src/quickask/QuickAsk.tsx` (`quickask.html` floating Quick Ask window), `src/handsfree/main.tsx` → `src/handsfree/HandsFreePill.tsx` (`handsfree.html` floating Hands Free pill), and `src/overlay/main.tsx` → `src/overlay/OverlayStage.tsx` (`overlay.html` click-through visual overlay).
 - **Global styling & motion:** `src/styles.css` (Light & Dark CSS tokens, `--ease-out`, `--ease-spring`, `.enter`, `.tab-enter`, `.workbench-enter`, `.menu-up-in`, `.skeleton`, `[data-slide-over]`, Radix popover/select/tooltip animations, reduced-motion overrides).
 - **Primary Sections** (switched in `src/components/Sidebar.tsx`):
   1. **Chat:** `src/components/Welcome.tsx` / `src/components/EmptyState.tsx` / `src/components/Starters.tsx` (no active chat) or `src/components/ChatView.tsx` + `src/components/chat/ChatParts.tsx` + `src/components/Composer.tsx` + `src/components/composer/attachments.ts` + `src/components/MessageItem.tsx` + `src/components/CompareAnswers.tsx` + `src/components/MediaRunCard.tsx` + `src/components/Workbench.tsx`.

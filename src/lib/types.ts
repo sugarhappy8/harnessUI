@@ -10,3 +10,4 @@ export * from "./types/models";
 export * from "./types/tools";
 export * from "./types/connect";
 export * from "./types/library";
+export * from "./types/handsfree";

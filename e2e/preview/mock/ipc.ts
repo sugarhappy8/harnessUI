@@ -3451,6 +3451,157 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return { shortcut: (a.combo as string | null) ?? null, includeCopied: false };
     case "set_quickask_include_copied":
       return { shortcut: null, includeCopied: Boolean(a.on) };
+    case "handsfree_status":
+      return {
+        phase: "idle",
+        mode: "act",
+        speed: "turbo",
+        goal: "",
+        stepIndex: 0,
+        maxSteps: 24,
+        caption: "",
+        lastLatencyMs: null,
+        modelName: "Qwen3-VL-8B-Instruct",
+        supportsVision: true,
+        computerAvailable: true,
+        pendingConfirmation: null,
+        pausedReason: null,
+        error: null,
+        errorCode: null,
+        guideMessage: null,
+        speakStatus: false,
+      };
+    case "handsfree_open":
+      return {
+        phase: "idle",
+        mode: (a.mode as string | null) ?? "act",
+        speed: "turbo",
+        goal: "",
+        stepIndex: 0,
+        maxSteps: 24,
+        caption: "",
+        lastLatencyMs: null,
+        modelName: "Qwen3-VL-8B-Instruct",
+        supportsVision: true,
+        computerAvailable: true,
+        pendingConfirmation: null,
+        pausedReason: null,
+        error: null,
+        errorCode: null,
+        guideMessage: null,
+        speakStatus: false,
+      };
+    case "handsfree_close":
+    case "handsfree_resize":
+    case "handsfree_next_guide":
+    case "handsfree_open_main":
+    case "handsfree_voice_start":
+    case "handsfree_voice_append":
+    case "handsfree_voice_cancel":
+      return null;
+    case "handsfree_voice_commit":
+      return "Open my downloads folder";
+    case "handsfree_start_task":
+      return {
+        phase: a.mode === "guide" ? "guiding" : "acting",
+        mode: a.mode ?? "act",
+        speed: a.speed ?? "turbo",
+        goal: String(a.goal ?? ""),
+        stepIndex: 2,
+        maxSteps: 24,
+        caption: a.mode === "guide" ? "Click the Models button" : "Opening Settings…",
+        lastLatencyMs: 380,
+        modelName: "Qwen3-VL-8B-Instruct",
+        supportsVision: true,
+        computerAvailable: true,
+        pendingConfirmation: null,
+        pausedReason: null,
+        error: null,
+        errorCode: null,
+        guideMessage: a.mode === "guide" ? "Click the Models button" : null,
+        speakStatus: false,
+      };
+    case "handsfree_steer":
+    case "handsfree_pause":
+    case "handsfree_resume":
+    case "handsfree_stop":
+    case "handsfree_confirm_action":
+      return {
+        phase: "idle",
+        mode: "act",
+        speed: "turbo",
+        goal: "",
+        stepIndex: 0,
+        maxSteps: 24,
+        caption: "",
+        lastLatencyMs: 380,
+        modelName: "Qwen3-VL-8B-Instruct",
+        supportsVision: true,
+        computerAvailable: true,
+        pendingConfirmation: null,
+        pausedReason: null,
+        error: null,
+        errorCode: null,
+        guideMessage: null,
+        speakStatus: false,
+      };
+    case "handsfree_list_vision_models":
+      return [
+        {
+          path: "/models/Qwen3-VL-8B-Instruct-Q4_K_M.gguf",
+          name: "Qwen3-VL 8B",
+          sizeBytes: 5_200_000_000,
+          loaded: false,
+        },
+        {
+          path: "/models/Gemma-3-12B-it-Q4_K_M.gguf",
+          name: "Gemma 3 12B Vision",
+          sizeBytes: 7_400_000_000,
+          loaded: false,
+        },
+      ];
+    case "handsfree_load_vision_model":
+      return {
+        phase: "idle",
+        mode: "act",
+        speed: "turbo",
+        goal: "",
+        stepIndex: 0,
+        maxSteps: 24,
+        caption: "",
+        lastLatencyMs: null,
+        modelName: "Qwen3-VL 8B",
+        supportsVision: true,
+        computerAvailable: true,
+        pendingConfirmation: null,
+        pausedReason: null,
+        error: null,
+        errorCode: null,
+        guideMessage: null,
+        speakStatus: false,
+      };
+    case "handsfree_settings":
+      return {
+        shortcut: "Alt+Space",
+        defaultMode: "act",
+        speed: "turbo",
+        pauseOnMouseMove: true,
+        confirmSensitive: true,
+        speakStatus: false,
+        customInstructions: "",
+      };
+    case "handsfree_set_settings":
+      return a.settings;
+    case "handsfree_set_hotkey":
+      return {
+        shortcut: (a.combo as string | null) ?? null,
+        defaultMode: "act",
+        speed: "turbo",
+        pauseOnMouseMove: true,
+        confirmSensitive: true,
+        speakStatus: false,
+        customInstructions: "",
+      };
     case "chat_memory_status":
       return { enabled: false, usedBytes: 0, snapshotCount: 0, maxBytes: 4 * 1024 * 1024 * 1024 };
     case "set_chat_memory_enabled":

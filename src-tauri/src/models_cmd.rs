@@ -801,6 +801,12 @@ pub async fn load_local_model_for_connect(app: &tauri::AppHandle, path: String) 
     run_load(&state, model, &plan).await
 }
 
+/// Returns true when the installed local model at `path` resolves a vision projector (`mmproj`).
+pub(crate) async fn load_plan_has_mmproj(state: &AppState, path: &str) -> bool {
+    let plan = load::plan(state, path, None).await;
+    plan.resolved.mmproj.is_some()
+}
+
 /// "On this computer" for the chat's model list (`model_options::local_options`), with each
 /// file judged by its own first bytes as well (0.3.0 F7): a file opened from disk with *Open a
 /// GGUF file…* is in no installed row, and a row saved before the app kept kinds has none, so
