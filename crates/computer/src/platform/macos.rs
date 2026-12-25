@@ -184,8 +184,8 @@ pub fn accessibility_granted() -> bool {
     unsafe { AXIsProcessTrusted() != 0 }
 }
 
-/// Checks Accessibility and asks macOS to prompt the user (adding this app to System
-/// Settings → Privacy & Security → Accessibility) when not yet trusted.
+/// Checks Accessibility and asks macOS to prompt the user (adding this app to
+/// System Settings → Privacy & Security → Accessibility) when not yet trusted.
 pub fn request_accessibility() -> bool {
     // SAFETY: `kAXTrustedCheckOptionPrompt` and `kCFBooleanTrue` are immutable CoreFoundation /
     // ApplicationServices framework constants; `CFDictionaryCreate` follows the Create rule so
