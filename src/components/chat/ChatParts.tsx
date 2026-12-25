@@ -77,6 +77,9 @@ export function LiveReply(props: { text: string }) {
   return (
     <div className="chat-text">
       <Markdown text={text} />
+      {text && (
+        <span data-live-caret aria-hidden="true" className="live-caret mt-1.5 block" />
+      )}
     </div>
   );
 }

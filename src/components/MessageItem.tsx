@@ -541,8 +541,13 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           // So do the buttons of a reply being read aloud (its Stop reading), or that could not be.
           <div className={props.isLastAssistant || readAloud !== "idle" ? ACTIONS_SHOWN : ACTIONS}>
             {m.text && (
-              <button type="button" aria-label="Copy message" onClick={() => void copy()} className={ACTION}>
-                {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+              <button
+                type="button"
+                aria-label="Copy message"
+                onClick={() => void copy()}
+                className={`${ACTION}${copied ? " text-success" : ""}`}
+              >
+                {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
               </button>
             )}
             {canRead && <ReadAloudButton messageId={m.id} text={m.text} className={ACTION} />}
