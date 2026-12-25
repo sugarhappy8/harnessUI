@@ -21,6 +21,7 @@ pub async fn connect_status(
     connect: State<'_, Arc<ConnectState>>,
 ) -> AppResult<ConnectStatusDto> {
     crate::commands::only_main_window(window.label())?;
+    connect.refresh_platform_profile().await;
     Ok(connect.status_dto().await)
 }
 

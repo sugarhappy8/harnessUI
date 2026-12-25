@@ -161,4 +161,26 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
       expect(setRelayMock).toHaveBeenCalledWith({ kind: "n0", region: "euc1" });
     });
   });
+
+  it("windows_public_profile_shows_steps_and_check_again_refreshes", async () => {
+    const refreshMock = vi.fn().mockResolvedValue(null);
+    useConnect.setState({
+      status: makeStatus({
+        sharing: true,
+        state: "blocked",
+        blockedReason: "publicProfile",
+      }),
+      refresh: refreshMock,
+    });
+    render(<MyComputers />);
+    expect(screen.getByText(CONNECT.blockedPublicProfile)).toBeTruthy();
+    for (const step of CONNECT.blockedPublicSteps) {
+      expect(screen.getByText(step)).toBeTruthy();
+    }
+    expect(screen.getByText(CONNECT.stateNeedsNetworkFix)).toBeTruthy();
+    const checkBtn = screen.getByRole("button", { name: CONNECT.blockedCheckAgain });
+    refreshMock.mockClear();
+    fireEvent.click(checkBtn);
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
 });

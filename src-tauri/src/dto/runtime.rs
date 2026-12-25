@@ -34,6 +34,46 @@ pub struct MessagesAfterDto {
     pub parent_sibling_ids: Vec<store::MessageId>,
 }
 
+/// Live state of splitting a local chat model across two paired computers.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SplitStateDto {
+    Connecting,
+    Active,
+    Fallback,
+}
+
+/// Why a model load fell back to this computer instead of splitting with a peer.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SplitFallbackReasonDto {
+    Unreachable,
+    ModelLoaded,
+    NotAllowed,
+    NotSharing,
+    EngineMismatch,
+    Busy,
+    Failed,
+}
+
+/// Auto-balanced split allocation status reported alongside [`RuntimeStatusDto`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitStatusDto {
+    pub state: SplitStateDto,
+    pub peer_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_free_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_free_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<SplitFallbackReasonDto>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeStatusDto {
@@ -96,6 +136,9 @@ pub struct RuntimeStatusDto {
     /// report (`offload::placement_from_report`). `None` until the report arrives (about
     /// when the model is ready); cleared by each load and each retry.
     pub placement: Option<Placement>,
+    /// Auto-balanced two-computer model split state while connecting, loading, ready, or after fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<SplitStatusDto>,
 }
 
 impl Default for RuntimeStatusDto {
@@ -128,6 +171,7 @@ impl Default for RuntimeStatusDto {
             unloaded_path: None,
             unload_reason: None,
             placement: None,
+            split: None,
         }
     }
 }

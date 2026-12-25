@@ -23,6 +23,7 @@ import { FitPip } from "./FitBadge";
 import { visiblePath } from "./FolderChip";
 import { openModelSettings } from "./ModelSettings";
 import { CutName, useCutNames } from "./studio/CutName";
+import { SplitLoadPickerBar } from "./connect/SplitLoadControl";
 import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
@@ -410,6 +411,7 @@ export function ModelPicker() {
               </DropdownMenu.Item>
             </div>
           )}
+          <SplitLoadPickerBar filterQuery={query} onBeforeNavigate={() => setOpen(false)} />
           {localRows.length > 0 && (
             <DropdownMenu.Label className="px-2 py-1 text-xs font-medium text-fg-muted">
               {MODEL_MENU.local}

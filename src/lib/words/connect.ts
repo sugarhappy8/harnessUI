@@ -217,7 +217,14 @@ export const CONNECT = {
     "macOS blocked Local Network access for harnessUI. Turn it on in System Settings → Privacy & Security → Local Network, then restart harnessUI.",
   openSystemSettings: "Open System Settings",
   blockedPublicProfile:
-    "This network is marked Public in Windows, which hides this computer from your others. Set this network to Private in Windows Settings → Network & internet, or allow Public networks in Windows Firewall.",
+    "Windows marks this network as Public, which blocks local discovery between your computers.",
+  blockedPublicSteps: [
+    "Open Windows Settings → Network & internet → Wi-Fi (or Ethernet) and set Network profile type to Private.",
+    "Or allow harnessUI on Public networks in Windows Defender Firewall.",
+  ],
+  blockedCheckAgain: "Check again",
+  blockedChecking: "Checking…",
+  blockedRelayHint: "On public Wi-Fi? Turn on Use from anywhere (relay) below instead.",
   blockedFirewall:
     "No paired computer has been able to reach this one. Check that Windows Firewall allows harnessUI on Private networks and that neither computer is on a VPN.",
 
@@ -272,8 +279,56 @@ export const CONNECT = {
   lendMemory: (name: string) => `Let ${name} use this computer's memory`,
   borrowMemory: (name: string) => `Use ${name}'s memory too`,
   memoryHelp:
-    "Home network only. Lets bigger local chat models use both computers' memory; needs the same app version on both.",
+    "Home network only. Automatically splits big local chat models across both computers based on free memory; needs the same app version on both.",
   clearSharedCache: "Clear shared cache",
   clearedSharedCache: "Shared cache cleared.",
+  remoteModelsGroup: "Use models remotely",
+  splitGroupTitle: "Split big models across both computers",
+  splitAutoBadge: "Auto-balanced by free memory",
+  splitReadyHint: "Ready to split (home network)",
+  splitBusyHint: (name: string) => `Busy — ${name} has a model loaded`,
+  splitNotLanHint: "Connect on the same home network to split",
+  splitOffHint: "Switch on sharing on both computers",
+  splitConnecting: (peer: string) => `Connecting to ${peer} to share model load…`,
+  splitLoading: (localPct: number, peer: string, remotePct: number) =>
+    `Split ${localPct}/${remotePct}% with ${peer}`,
+  splitActiveChip: (peer: string, localPct: number, remotePct: number) =>
+    `Split · ${peer} ${localPct}/${remotePct}%`,
+  splitActiveDetail: (
+    localPct: number,
+    localMem: string | null,
+    peer: string,
+    remotePct: number,
+    remoteMem: string | null,
+  ) =>
+    `Auto-balanced by free memory: This computer ${localPct}%${localMem ? ` (${localMem} free)` : ""} · ${peer} ${remotePct}%${remoteMem ? ` (${remoteMem} free)` : ""}`,
+  splitFallbackChip: (peer: string) => `Loaded locally · ${peer} unavailable`,
+  splitFallback: (peer: string, reason: string | null | undefined) => {
+    switch (reason) {
+      case "modelLoaded":
+        return `Loaded on this computer only — ${peer} already has a model loaded.`;
+      case "notAllowed":
+        return `Loaded on this computer only — turn on "Let this computer use my memory" on ${peer} in Settings → My computers.`;
+      case "notSharing":
+        return `Loaded on this computer only — turn on sharing on ${peer} in Settings → My computers.`;
+      case "engineMismatch":
+        return `Loaded on this computer only — update harnessUI on both computers so their model engines match.`;
+      case "unreachable":
+        return `Loaded on this computer only — couldn't reach ${peer} on your home network.`;
+      default:
+        return `Loaded on this computer only — ${peer} wasn't available to share memory.`;
+    }
+  },
+  splitPickerTitle: "Split model load across 2 computers",
+  splitPickerToggle: (peer: string) => `Share load with ${peer}`,
+  splitPickerAutoNote: "Auto-balanced by free memory on both computers (home network)",
+  splitPickerSetup: "Setup",
+  splitPickerReloadHint: "Restart model to apply split",
+  splitNeedPairHint: "Need more memory? Pair a second computer in Settings → My computers to split big models.",
+  splitOpenMyComputers: "Manage sharing…",
+  stateNeedsNetworkFix: "Needs network fix",
+  pairGuideTitle: "Connect a second computer in 2 steps",
+  pairGuideStep1: "Open harnessUI on your other computer and go to Settings → My computers.",
+  pairGuideStep2: "Click Pair a computer to link them with a QR code or 6-digit code.",
 } as const;
 

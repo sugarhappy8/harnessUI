@@ -7,9 +7,9 @@
     "tauriCommandCount": 433,
     "registeredTauriCommandCount": 433,
     "storeCount": 21,
-    "componentFileCount": 212,
+    "componentFileCount": 213,
     "frontendTestFiles": 252,
-    "oversizedOver1000": 79,
+    "oversizedOver1000": 80,
     "oversizedOver2000": 14
   },
   "crates": [
@@ -1238,8 +1238,8 @@
         "voice"
       ],
       "fileCount": 251,
-      "prodLines": 119667,
-      "testLines": 109426,
+      "prodLines": 120014,
+      "testLines": 109574,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1533,7 +1533,7 @@
         },
         {
           "path": "src-tauri/src/runtime_manager.rs",
-          "prodLines": 2029,
+          "prodLines": 2124,
           "testLines": 1306
         },
         {
@@ -2405,98 +2405,98 @@
     {
       "name": "connect_clear_rpc_cache",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 236,
+      "line": 237,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_list_engines",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 224,
+      "line": 225,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_load_on",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 212,
+      "line": 213,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_answer",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 99,
+      "line": 100,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_cancel",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 89,
+      "line": 90,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_list_nearby",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 110,
+      "line": 111,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_open",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 80,
+      "line": 81,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_with_code",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 119,
+      "line": 120,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_with_qr",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 130,
+      "line": 131,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_remove",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 177,
+      "line": 178,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_begin",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 140,
+      "line": 141,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_end",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 167,
+      "line": 168,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_frame",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 152,
+      "line": 153,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_set_device_allowed",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 187,
+      "line": 188,
       "subsystem": "connect",
       "registered": true
     },
@@ -2510,35 +2510,35 @@
     {
       "name": "connect_stop_now",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 203,
+      "line": 204,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_name",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 38,
+      "line": 39,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_options",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 48,
+      "line": 49,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_relay",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 66,
+      "line": 67,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "set_connect_sharing",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 28,
+      "line": 29,
       "subsystem": "connect",
       "registered": true
     },
@@ -6063,7 +6063,7 @@
       {
         "path": "src/components/ModelPicker.tsx",
         "domain": "components",
-        "lines": 711,
+        "lines": 713,
         "components": [
           "ModelPicker"
         ]
@@ -6071,7 +6071,7 @@
       {
         "path": "src/components/ModelSettings.tsx",
         "domain": "components",
-        "lines": 1095,
+        "lines": 1107,
         "components": [
           "Field",
           "ModelSettings",
@@ -6178,7 +6178,7 @@
       {
         "path": "src/components/RuntimeIndicator.tsx",
         "domain": "components",
-        "lines": 946,
+        "lines": 1023,
         "components": [
           "RuntimeIndicator"
         ]
@@ -6194,7 +6194,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 1007,
+        "lines": 1111,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -6409,6 +6409,15 @@
         ]
       },
       {
+        "path": "src/components/connect/SplitLoadControl.tsx",
+        "domain": "connect",
+        "lines": 279,
+        "components": [
+          "SplitLoadPickerBar",
+          "SplitLoadSettingsCard"
+        ]
+      },
+      {
         "path": "src/components/connect/UsingBar.tsx",
         "domain": "connect",
         "lines": 94,
@@ -6601,7 +6610,7 @@
       {
         "path": "src/components/settings/MyComputers.tsx",
         "domain": "settings",
-        "lines": 840,
+        "lines": 927,
         "components": [
           "MyComputers"
         ]
@@ -6681,9 +6690,10 @@
       {
         "path": "src/components/settings/SettingsPage.tsx",
         "domain": "settings",
-        "lines": 49,
+        "lines": 82,
         "components": [
           "AdvancedFold",
+          "SettingsCard",
           "SettingsPage"
         ]
       },
@@ -7732,7 +7742,7 @@
       },
       {
         "path": "src/lib/types/runtime.ts",
-        "lines": 666
+        "lines": 692
       },
       {
         "path": "src/lib/types/tools.ts",
@@ -7780,7 +7790,7 @@
       },
       {
         "path": "src/lib/words/connect.ts",
-        "lines": 279
+        "lines": 334
       },
       {
         "path": "src/lib/words/hardware.ts",
@@ -7982,8 +7992,15 @@
     {
       "path": "src-tauri/src/connect/mod.rs",
       "language": "rust",
+      "prodLines": 2144,
+      "testLines": 458,
+      "tier": "over_2000"
+    },
+    {
+      "path": "src-tauri/src/runtime_manager.rs",
+      "language": "rust",
       "prodLines": 2124,
-      "testLines": 404,
+      "testLines": 1306,
       "tier": "over_2000"
     },
     {
@@ -7991,13 +8008,6 @@
       "language": "rust",
       "prodLines": 2120,
       "testLines": 1274,
-      "tier": "over_2000"
-    },
-    {
-      "path": "src-tauri/src/runtime_manager.rs",
-      "language": "rust",
-      "prodLines": 2029,
-      "testLines": 1306,
       "tier": "over_2000"
     },
     {
@@ -8379,9 +8389,16 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/SettingsDialog.tsx",
+      "language": "typescript",
+      "prodLines": 1111,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "src/components/ModelSettings.tsx",
       "language": "typescript",
-      "prodLines": 1095,
+      "prodLines": 1107,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8442,6 +8459,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/RuntimeIndicator.tsx",
+      "language": "typescript",
+      "prodLines": 1023,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/media/openai.rs",
       "language": "rust",
       "prodLines": 1016,
@@ -8453,13 +8477,6 @@
       "language": "rust",
       "prodLines": 1013,
       "testLines": 1173,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/SettingsDialog.tsx",
-      "language": "typescript",
-      "prodLines": 1007,
-      "testLines": 0,
       "tier": "over_1000"
     }
   ]

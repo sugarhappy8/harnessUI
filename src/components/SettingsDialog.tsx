@@ -1,6 +1,33 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Tabs } from "radix-ui";
-import { Search, X, RefreshCw } from "lucide-react";
+import {
+  Activity,
+  AppWindow,
+  BookOpen,
+  CalendarClock,
+  Cpu,
+  Download,
+  FileSearch,
+  GitBranch,
+  Globe,
+  HardDrive,
+  Image,
+  Keyboard,
+  MessageSquareText,
+  Mic,
+  Monitor,
+  MousePointerClick,
+  Network,
+  Plug,
+  RefreshCw,
+  ScrollText,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Wrench,
+  X,
+} from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { applyTheme, loadTheme, type ThemeChoice } from "../lib/theme";
 import { applyTextSize, loadTextSize, TEXT_SIZES, type TextSize } from "../lib/textSize";
@@ -11,6 +38,7 @@ import { APP_NAME } from "../lib/app";
 import { failedTitles, useExportAll } from "../lib/chatExport";
 import { EXPORT_WORDS, SETTINGS_NAV_WORDS, TEXT_SIZE, updateLine, VOICE_D8 } from "../lib/words";
 import { toErrorInfo, turnChatId, useApp } from "../store/app";
+import { useConnect } from "../store/connect";
 import { useTalk } from "../store/talk";
 import { listenInEffect } from "../lib/listen";
 import { PanelBoundary } from "./CrashNotice";
@@ -55,7 +83,7 @@ import { ChipGroup } from "./ui/ChipGroup";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
-import { SettingsPage } from "./settings/SettingsPage";
+import { SettingsCard, SettingsPage } from "./settings/SettingsPage";
 import type { DiagnosticsReport, ErrorInfo } from "../lib/types";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -64,8 +92,35 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
+const SECTION_ICONS: Record<SettingsSection, typeof SlidersHorizontal> = {
+  general: SlidersHorizontal,
+  prompts: MessageSquareText,
+  schedules: CalendarClock,
+  quickAsk: Keyboard,
+  runtime: Cpu,
+  endpoints: Plug,
+  myComputers: Monitor,
+  huggingface: Download,
+  studio: Image,
+  voice: Mic,
+  disk: HardDrive,
+  permissions: ShieldCheck,
+  browser: Globe,
+  computer: MousePointerClick,
+  git: GitBranch,
+  search: Search,
+  library: BookOpen,
+  mcp: Wrench,
+  skills: Sparkles,
+  reverse: FileSearch,
+  otherApps: AppWindow,
+  audit: ScrollText,
+  network: Network,
+  diagnostics: Activity,
+};
+
 const tabClass =
-  "rounded-md px-3 py-1.5 text-left text-sm data-[state=active]:bg-bg-muted data-[state=active]:font-medium hover:bg-bg-muted";
+  "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-muted transition-colors data-[state=active]:bg-bg-muted data-[state=active]:font-medium data-[state=active]:text-fg hover:bg-bg-muted/70 hover:text-fg";
 
 /** The section list's ref: when the list appears (the dialog opens, or opens on another
  * section), it scrolls so the chosen section's row is in view, centred. In a short window the
@@ -93,59 +148,89 @@ function General() {
     if (ipc.isTauri()) ipc.appInfo().then(setInfo).catch(() => setInfo(null));
   }, []);
   return (
-    <div className="space-y-5">
-      <div className="space-y-1.5">
-        <p id={themeId} className="text-sm font-medium">
-          Theme
-        </p>
-        <ChipGroup
-          label="Theme"
-          labelledBy={themeId}
-          size="md"
-          value={theme}
-          options={THEMES}
-          onChange={(next) => {
-            setTheme(next);
-            applyTheme(next);
-          }}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <p id={textSizeId} className="text-sm font-medium">
-          {TEXT_SIZE.label}
-        </p>
-        <ChipGroup
-          label={TEXT_SIZE.label}
-          labelledBy={textSizeId}
-          size="md"
-          value={String(textSize)}
-          options={TEXT_SIZES.map((pct) => ({ value: String(pct), label: TEXT_SIZE.choice(pct) }))}
-          onChange={(v) => {
-            const pct = Number(v) as TextSize;
-            setTextSize(pct);
-            applyTextSize(pct);
-          }}
-        />
-      </div>
-      <section aria-label="About">
-        <h3 className="mb-1 text-sm font-medium">About</h3>
-        <p className="text-sm text-fg-muted">
-          {info
-            ? `${info.name} ${info.version}${info.commit ? ` (build ${info.commit})` : ""} · ${info.os} ${info.arch}`
-            : APP_NAME}
-        </p>
-        <p className="mt-1 text-xs text-fg-muted">
-          Runs locally. No account, no telemetry. Licenses for bundled software are in
-          THIRD-PARTY-NOTICES.md next to the app.
-        </p>
-      </section>
-      {ipc.isTauri() && <YourChatsAndData />}
-      {ipc.isTauri() && <StepsPerTurn />}
-      {ipc.isTauri() && <SameCallLimit />}
-      {ipc.isTauri() && <Notifications />}
-      {ipc.isTauri() && <DefaultSystemPrompt />}
-      {ipc.isTauri() && <Updates />}
-      {ipc.isTauri() && <ModelCatalog />}
+    <div className="space-y-4">
+      <SettingsCard title="Appearance" description="Choose how harnessUI looks and how large text appears.">
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <p id={themeId} className="text-sm font-medium">
+              Theme
+            </p>
+            <ChipGroup
+              label="Theme"
+              labelledBy={themeId}
+              size="md"
+              value={theme}
+              options={THEMES}
+              onChange={(next) => {
+                setTheme(next);
+                applyTheme(next);
+              }}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <p id={textSizeId} className="text-sm font-medium">
+              {TEXT_SIZE.label}
+            </p>
+            <ChipGroup
+              label={TEXT_SIZE.label}
+              labelledBy={textSizeId}
+              size="md"
+              value={String(textSize)}
+              options={TEXT_SIZES.map((pct) => ({ value: String(pct), label: TEXT_SIZE.choice(pct) }))}
+              onChange={(v) => {
+                const pct = Number(v) as TextSize;
+                setTextSize(pct);
+                applyTextSize(pct);
+              }}
+            />
+          </div>
+        </div>
+      </SettingsCard>
+
+      {ipc.isTauri() && (
+        <SettingsCard title="Chat and agent limits" description="Defaults for replies, tool limits, and notifications.">
+          <div className="space-y-4">
+            <StepsPerTurn />
+            <div className="border-t border-border/60 pt-4">
+              <SameCallLimit />
+            </div>
+            <div className="border-t border-border/60 pt-4">
+              <Notifications />
+            </div>
+            <div className="border-t border-border/60 pt-4">
+              <DefaultSystemPrompt />
+            </div>
+          </div>
+        </SettingsCard>
+      )}
+
+      {ipc.isTauri() && (
+        <SettingsCard ariaLabel={EXPORT_WORDS.sectionTitle}>
+          <YourChatsAndData />
+        </SettingsCard>
+      )}
+
+      <SettingsCard title="About and updates">
+        <section aria-label="About">
+          <p className="text-sm text-fg-muted">
+            {info
+              ? `${info.name} ${info.version}${info.commit ? ` (build ${info.commit})` : ""} · ${info.os} ${info.arch}`
+              : APP_NAME}
+          </p>
+          <p className="mt-1 text-xs text-fg-muted">
+            Runs locally. No account, no telemetry. Licenses for bundled software are in
+            THIRD-PARTY-NOTICES.md next to the app.
+          </p>
+        </section>
+        {ipc.isTauri() && (
+          <div className="space-y-4 border-t border-border/60 pt-4">
+            <Updates />
+            <div className="border-t border-border/60 pt-4">
+              <ModelCatalog />
+            </div>
+          </div>
+        )}
+      </SettingsCard>
     </div>
   );
 }
@@ -805,6 +890,13 @@ function SettingsBody(props: {
   const matches = useMemo(() => matchSections(props.query), [props.query]);
   const matchSet = useMemo(() => new Set<SettingsSection>(matches), [matches]);
   const trimmed = props.query.trim();
+  const connectStatus = useConnect((s) => s.status);
+  const connectDot =
+    connectStatus?.state === "blocked"
+      ? "bg-warning"
+      : connectStatus?.sharing || connectStatus?.devices.some((d) => d.link.state === "connected")
+        ? "bg-success"
+        : null;
 
   const grouped = useMemo(
     () =>
@@ -837,7 +929,7 @@ function SettingsBody(props: {
       orientation="vertical"
       className="flex min-h-0 flex-1 max-[800px]:flex-col"
     >
-      <div className="flex min-h-0 w-48 shrink-0 flex-col border-r border-border max-[800px]:w-auto max-[800px]:flex-row max-[800px]:flex-wrap max-[800px]:items-center max-[800px]:gap-2 max-[800px]:border-r-0 max-[800px]:border-b max-[800px]:px-3 max-[800px]:py-2">
+      <div className="flex min-h-0 w-56 shrink-0 flex-col border-r border-border max-[800px]:w-auto max-[800px]:flex-row max-[800px]:flex-wrap max-[800px]:items-center max-[800px]:gap-2 max-[800px]:border-r-0 max-[800px]:border-b max-[800px]:px-3 max-[800px]:py-2">
         <div className="p-3 pb-2 max-[800px]:min-w-0 max-[800px]:flex-1 max-[800px]:p-0">
           <div className="relative flex items-center">
             <Search size={13} className="pointer-events-none absolute left-2 text-fg-muted" aria-hidden />
@@ -889,34 +981,47 @@ function SettingsBody(props: {
         <Tabs.List
           id={tablistId}
           ref={showChosenSection}
-          className="flex min-h-0 w-48 flex-1 flex-col gap-0.5 overflow-y-auto scroll-py-3 p-3 pt-1 max-[800px]:hidden"
+          className="flex min-h-0 w-56 flex-1 flex-col gap-0.5 overflow-y-auto scroll-py-3 p-3 pt-1 max-[800px]:hidden"
           aria-label="Settings sections"
         >
-          {grouped.map((g) => (
+          {grouped.map((g, gi) => (
             <div key={g.id} className="contents">
               <p
                 aria-hidden="true"
                 data-settings-group={g.id}
-                className="px-2.5 pt-3 pb-1 text-meta font-medium first:pt-0"
+                className={`shrink-0 px-2.5 pb-1 text-meta font-medium ${gi === 0 ? "pt-0" : "pt-4"}`}
               >
                 {g.label}
               </p>
-              {g.items.map((s) => (
-                <Tabs.Trigger key={s.value} value={s.value} className={tabClass}>
-                  {s.label}
-                </Tabs.Trigger>
-              ))}
+              {g.items.map((s) => {
+                const Icon = SECTION_ICONS[s.value];
+                const dot = s.value === "myComputers" ? connectDot : null;
+                return (
+                  <Tabs.Trigger key={s.value} value={s.value} className={tabClass}>
+                    <Icon size={15} className="shrink-0 opacity-80" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{s.label}</span>
+                    {dot && (
+                      <span
+                        aria-hidden
+                        data-settings-status-dot={s.value}
+                        className={`size-2 shrink-0 rounded-full ${dot}`}
+                      />
+                    )}
+                  </Tabs.Trigger>
+                );
+              })}
             </div>
           ))}
         </Tabs.List>
       </div>
-      <div className="min-w-0 flex-1 overflow-y-auto p-5">
+      <div className="min-w-0 flex-1 overflow-y-auto p-6">
         <Tabs.Content value="general" className="tab-enter"><Page section="general"><General /></Page></Tabs.Content>
         <Tabs.Content value="prompts" className="tab-enter"><Page section="prompts"><SavedPrompts /></Page></Tabs.Content>
         <Tabs.Content value="schedules" className="tab-enter"><Page section="schedules"><ScheduleSettings /></Page></Tabs.Content>
         <Tabs.Content value="quickAsk" className="tab-enter"><Page section="quickAsk"><QuickAskSettings /></Page></Tabs.Content>
         <Tabs.Content value="runtime" className="tab-enter"><Page section="runtime"><LocalModels /><ModelCheck /></Page></Tabs.Content>
         <Tabs.Content value="endpoints" className="tab-enter"><Page section="endpoints"><Endpoints /></Page></Tabs.Content>
+        <Tabs.Content value="myComputers" className="tab-enter"><Page section="myComputers"><MyComputers /></Page></Tabs.Content>
         <Tabs.Content value="huggingface" className="tab-enter"><Page section="huggingface"><HuggingFace /></Page></Tabs.Content>
         <Tabs.Content value="studio" className="tab-enter"><Page section="studio"><StudioSettings /></Page></Tabs.Content>
         <Tabs.Content value="voice" className="tab-enter"><Page section="voice"><VoiceSettings /></Page></Tabs.Content>
@@ -931,7 +1036,6 @@ function SettingsBody(props: {
         <Tabs.Content value="skills" className="tab-enter"><Page section="skills"><SkillsSettings /></Page></Tabs.Content>
         <Tabs.Content value="reverse" className="tab-enter"><Page section="reverse"><Reverse /></Page></Tabs.Content>
         <Tabs.Content value="otherApps" className="tab-enter"><Page section="otherApps"><OtherApps /></Page></Tabs.Content>
-        <Tabs.Content value="myComputers" className="tab-enter"><Page section="myComputers"><MyComputers /></Page></Tabs.Content>
         <Tabs.Content value="audit" className="tab-enter"><Page section="audit"><AuditLogView /></Page></Tabs.Content>
         <Tabs.Content value="network" className="tab-enter"><Page section="network"><NetworkContacts /></Page></Tabs.Content>
         <Tabs.Content value="diagnostics" className="tab-enter"><Page section="diagnostics"><Diagnostics /><Benchmarks /></Page></Tabs.Content>
@@ -990,7 +1094,7 @@ export function SettingsDialog(props: {
               setQuery("");
             }
           }}
-          className="fixed top-1/2 left-1/2 flex h-[41rem] max-h-[calc(100vh-9rem)] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] max-[800px]:h-[calc(100vh-1.5rem)] max-[800px]:max-h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:max-h-[calc(100vh-1.5rem)] w-[48rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
+          className="fixed top-1/2 left-1/2 flex h-[41rem] max-h-[calc(100vh-9rem)] [@media(max-height:28rem)]:max-h-[calc(100vh-3rem)] max-[800px]:h-[calc(100vh-1.5rem)] max-[800px]:max-h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:h-[calc(100vh-1.5rem)] [@media(max-height:559px)]:max-h-[calc(100vh-1.5rem)] w-[56rem] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
         >
           <div className="flex items-center justify-between border-b border-border px-5 py-3">
             <Dialog.Title className="text-base font-semibold">Settings</Dialog.Title>

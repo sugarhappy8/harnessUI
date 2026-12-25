@@ -379,4 +379,129 @@ describe("Connect Part 1 UI", () => {
     await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1));
     expect(screen.getByText(CONNECT.clearedSharedCache)).toBeTruthy();
   });
+
+  it("RuntimeIndicator shows split active chip, loading split percentages, and fallback explanation", () => {
+    const detail = {
+      chat: {
+        id: 1,
+        title: "Test",
+        modelRef: "local:/models/qwen.gguf",
+        systemPrompt: null,
+        leafMessageId: null,
+        thinking: false,
+        workingFolder: null,
+        createdAt: 1734220800000,
+        updatedAt: 1734220800000,
+      },
+      messages: [],
+    };
+    const baseRuntime = {
+      state: "ready" as const,
+      modelPath: "/models/qwen.gguf",
+      modelName: "Qwen3-32B",
+      backend: "vulkan",
+      device: "AMD Radeon RX 7600",
+      progress: null,
+      stage: null,
+      loadStage: null,
+      error: null,
+      nCtx: 16384,
+      ctxSource: null,
+      supportsTools: true,
+      preserveReasoning: false,
+      thinking: false,
+      vision: false,
+      offloadedLayers: 32,
+      totalLayers: 32,
+      speedTps: 60,
+      slow: false,
+      settingsChanged: false,
+      reloadWaiting: false,
+      adjustments: [],
+      placement: null,
+      unloadedPath: null,
+    };
+    useConnect.setState({ status: baseStatus({ sharing: true, state: "ready" }) });
+    useApp.setState({
+      detail,
+      modelOptions: [{ ref: "local:/models/qwen.gguf", label: "Qwen3-32B", source: "local", contextLength: 16384 }],
+      runtime: {
+        ...baseRuntime,
+        split: {
+          state: "active",
+          peerName: "MacBook Air",
+          localPercent: 58,
+          remotePercent: 42,
+          localFreeBytes: 17179869184,
+          remoteFreeBytes: 12884901888,
+        },
+      },
+    });
+    const { rerender } = render(<RuntimeIndicator />);
+    expect(screen.getByText(CONNECT.splitActiveChip("MacBook Air", 58, 42))).toBeTruthy();
+
+    useApp.setState({
+      runtime: {
+        ...baseRuntime,
+        state: "starting",
+        progress: 0.4,
+        split: { state: "active", peerName: "MacBook Air", localPercent: 58, remotePercent: 42 },
+      },
+    });
+    rerender(<RuntimeIndicator />);
+    expect(screen.getByText(new RegExp(CONNECT.splitLoading(58, "MacBook Air", 42)))).toBeTruthy();
+
+    useApp.setState({
+      runtime: {
+        ...baseRuntime,
+        state: "ready",
+        split: { state: "fallback", peerName: "MacBook Air", fallbackReason: "modelLoaded" },
+      },
+    });
+    rerender(<RuntimeIndicator />);
+    expect(screen.getByText(CONNECT.splitFallback("MacBook Air", "modelLoaded"))).toBeTruthy();
+  });
+
+  it("ModelPicker shows SplitLoadPickerBar and toggles borrowMemory", async () => {
+    const peerId = "c3".repeat(32);
+    const initial = baseStatus({
+      sharing: true,
+      state: "ready",
+      devices: [
+        {
+          id: peerId,
+          name: "MacBook Air",
+          pairedAt: "2026-12-15T10:00:00Z",
+          canUseMine: true,
+          iUseTheirs: true,
+          lendMemory: true,
+          borrowMemory: false,
+          link: { state: "connected", route: "lan", loading: false, busyHere: false, queue: 0 },
+        },
+      ],
+    });
+    useConnect.setState({ status: initial });
+    const allowSpy = vi.spyOn(ipc, "connectSetDeviceAllowed").mockImplementation(async (args) => ({
+      ...initial,
+      devices: initial.devices.map((d) => (d.id === args.id ? { ...d, ...args } : d)),
+    }));
+    useApp.setState({
+      modelOptions: [{ ref: "local:/models/qwen.gguf", label: "Qwen3-8B", source: "local", contextLength: 16384 }],
+      detail: null,
+      runtime: null,
+      refreshModelOptions: vi.fn().mockResolvedValue(undefined),
+      pickModel: vi.fn().mockResolvedValue(undefined),
+    });
+
+    render(<ModelPicker />);
+    const trigger = screen.getByRole("button", { name: "Model for this chat" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+
+    await waitFor(() => expect(screen.getByText(CONNECT.splitPickerToggle("MacBook Air"))).toBeTruthy());
+    expect(screen.getByText((text) => text.includes(CONNECT.splitReadyHint))).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(allowSpy).toHaveBeenCalledWith({ id: peerId, borrowMemory: true }));
+  });
 });

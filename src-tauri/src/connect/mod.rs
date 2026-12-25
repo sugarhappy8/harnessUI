@@ -1298,6 +1298,16 @@ impl ConnectState {
 
     // ---- Command & integration APIs ------------------------------------------------------------
 
+    /// Refreshes the Windows network profile on a blocking thread so COM initialization never
+    /// runs on an async worker or UI thread.
+    pub async fn refresh_platform_profile(&self) {
+        if let Ok(public) =
+            tauri::async_runtime::spawn_blocking(platform::is_windows_public_network).await
+        {
+            self.platform.refresh_profile_with(public);
+        }
+    }
+
     /// Builds the full `ConnectStatusDto` sent to the webview.
     pub async fn status_dto(&self) -> ConnectStatusDto {
         let inner = self.inner.lock().await;
@@ -1305,7 +1315,7 @@ impl ConnectState {
             .snapshots_fast
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let (state, blocked_reason) = self.platform.status(inner.settings.sharing);
+        let (mut state, mut blocked_reason) = self.platform.status(inner.settings.sharing);
         let relay_snap = if !inner.settings.relay.is_enabled() {
             RelayStateSnapshot {
                 state: RelayRuntimeState::Off,
@@ -1324,7 +1334,7 @@ impl ConnectState {
                 failure: None,
             }
         };
-        let devices = inner
+        let devices: Vec<DeviceDto> = inner
             .devices
             .iter()
             .map(|d| {
@@ -1349,6 +1359,16 @@ impl ConnectState {
                 }
             })
             .collect();
+        let any_connected = devices
+            .iter()
+            .any(|d| d.link.state == ConnectLinkStateDto::Connected);
+        let relay_ready = relay_snap.state == RelayRuntimeState::Ready;
+        if blocked_reason == Some(dto::ConnectBlockedReasonDto::PublicProfile)
+            && (any_connected || relay_ready)
+        {
+            state = dto::ConnectStateKindDto::Ready;
+            blocked_reason = None;
+        }
         ConnectStatusDto {
             sharing: inner.settings.sharing,
             name: inner.settings.name.clone(),
@@ -2523,6 +2543,60 @@ mod tests {
 
         let st_off = state.set_relay("off", None, None).await.unwrap();
         assert_eq!(st_off.relay.kind, dto::ConnectRelayKindDto::Off);
+        state.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn status_dto_clears_public_profile_when_peer_connected() {
+        let store = store::Store::open_in_memory().unwrap();
+        let secrets: Arc<dyn store::SecretStore> = Arc::new(store::MemorySecretStore::new());
+        let (state, _sink) = make_test_state(store.clone(), secrets, None);
+        let peer_id = DeviceKey::generate().device_id();
+        let dev = StoredDevice {
+            id: peer_id.to_hex(),
+            name: "MacBook Air".into(),
+            paired_at: "2026-12-24T00:00:00Z".into(),
+            can_use_mine: true,
+            i_use_theirs: true,
+            lend_memory: false,
+            borrow_memory: false,
+            last_addrs: Vec::new(),
+            tunnel_port: None,
+            provider_id: None,
+            relay: None,
+        };
+        save_devices(&store, std::slice::from_ref(&dev))
+            .await
+            .unwrap();
+        {
+            let mut inner = state.inner.lock().await;
+            inner.settings.sharing = true;
+            inner.devices = vec![dev];
+        }
+        state
+            .platform
+            .on_sharing_changed_with_profile(true, Instant::now(), true);
+        let blocked = state.status_dto().await;
+        assert_eq!(blocked.state, dto::ConnectStateKindDto::Blocked);
+        assert_eq!(
+            blocked.blocked_reason,
+            Some(dto::ConnectBlockedReasonDto::PublicProfile)
+        );
+
+        {
+            let mut snaps = state.snapshots_fast.lock().unwrap();
+            snaps.insert(
+                peer_id,
+                connect::link::LinkSnapshot {
+                    state: connect::link::LinkStateKind::Connected,
+                    route: Some(connect::route::Route::Lan),
+                    ..Default::default()
+                },
+            );
+        }
+        let ready = state.status_dto().await;
+        assert_eq!(ready.state, dto::ConnectStateKindDto::Ready);
+        assert_eq!(ready.blocked_reason, None);
         state.shutdown().await;
     }
 }

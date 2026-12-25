@@ -5,7 +5,7 @@ import { VOICE_NAV } from "./models";
 
 /** [0.6.0 B15] Settings' list of pages: headings, the search box and the small-window drop-down. */
 export const SETTINGS_NAV_WORDS = {
-  groups: { basics: "Basics", models: "Models and media", agent: "Agent tools", advanced: "Advanced" },
+  groups: { basics: "Basics", models: "Models and devices", agent: "Agent tools", advanced: "Advanced" },
   search: "Search settings",
   noMatch: (q: string) => `Nothing in Settings matches "${q}".`,
   sectionPicker: "Settings section",

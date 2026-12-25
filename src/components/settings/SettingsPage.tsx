@@ -24,6 +24,39 @@ export function AdvancedFold(props: { children: ReactNode; label?: string }) {
   );
 }
 
+/** Cohesive bordered card used inside Settings pages to group related settings clearly. */
+export function SettingsCard(props: {
+  title?: string;
+  description?: string;
+  badge?: ReactNode;
+  action?: ReactNode;
+  ariaLabel?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-label={props.ariaLabel ?? props.title}
+      className="space-y-3 rounded-xl border border-border/80 bg-bg-muted/20 p-4"
+    >
+      {(props.title || props.description || props.badge || props.action) && (
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            {(props.title || props.badge) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {props.title && <h3 className="text-sm font-semibold text-fg">{props.title}</h3>}
+                {props.badge}
+              </div>
+            )}
+            {props.description && <p className="text-xs text-fg-muted">{props.description}</p>}
+          </div>
+          {props.action && <div className="shrink-0">{props.action}</div>}
+        </div>
+      )}
+      {props.children}
+    </section>
+  );
+}
+
 /**
  * Standard header and spacing for every Settings page: the section's title, one plain sentence
  * under it, the page's controls, and an optional closed Advanced fold.

@@ -21,6 +21,7 @@ import {
   waitingWords,
 } from "../lib/words";
 import { usePageVisible, usePoll } from "../lib/usePoll";
+import { formatBytes } from "../lib/format";
 import { toErrorInfo, useApp } from "../store/app";
 import { useConnect } from "../store/connect";
 import { runtimeModelText } from "../lib/modelName";
@@ -520,9 +521,30 @@ function Status(props: { quiet?: boolean } = {}) {
   const loading = mine ? runtime.state === "starting" : switching && !waitingLine;
   if (loading) {
     const pct = mine && runtime.progress !== null ? Math.round(runtime.progress * 100) : null;
-    const stage = mine && runtime.loadStage ? ` · ${loadStageWords(runtime.loadStage)}` : "";
+    const split = mine ? runtime.split ?? null : null;
+    const splitLoadingText =
+      split?.state === "connecting"
+        ? CONNECT.splitConnecting(split.peerName)
+        : split?.state === "active" && split.localPercent != null && split.remotePercent != null
+          ? CONNECT.splitLoading(split.localPercent, split.peerName, split.remotePercent)
+          : null;
+    const splitDetail =
+      split?.state === "active" && split.localPercent != null && split.remotePercent != null
+        ? CONNECT.splitActiveDetail(
+            split.localPercent,
+            split.localFreeBytes ? formatBytes(split.localFreeBytes) : null,
+            split.peerName,
+            split.remotePercent,
+            split.remoteFreeBytes ? formatBytes(split.remoteFreeBytes) : null,
+          )
+        : null;
+    const stage = splitLoadingText
+      ? ` · ${splitLoadingText}`
+      : mine && runtime.loadStage
+        ? ` · ${loadStageWords(runtime.loadStage)}`
+        : "";
     const end = pct !== null ? ` ${pct}%` : "…";
-    const loadingTip = `Loading model${stage}${end}`;
+    const loadingTip = [`Loading model${stage}${end}`, splitDetail].filter(Boolean).join("\n");
     // [0.0.6 header-layout] The bar first, then the words on a row one line high: what does not
     // fit moves onto its hidden second line whole (the percentage, which the bar also shows,
     // then the stage), so "Loading model" is never cut.
@@ -533,6 +555,7 @@ function Status(props: { quiet?: boolean } = {}) {
         <div
           data-header-state="loading"
           data-loading-line
+          data-split-state={split?.state}
           tabIndex={0}
           className={`@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted ${FOCUS_RING}`}
           aria-live="polite"
@@ -589,16 +612,38 @@ function Status(props: { quiet?: boolean } = {}) {
     const full = parts ? parts.remembers + parts.reason : "Ready";
     const shared = share?.inUse ?? false;
     const usedByLines = usingComputers.map((u) => CONNECT.usedBy(u.name));
+    const split = runtime.split ?? null;
+    const splitActiveChip =
+      split?.state === "active" && split.localPercent != null && split.remotePercent != null
+        ? CONNECT.splitActiveChip(split.peerName, split.localPercent, split.remotePercent)
+        : null;
+    const splitActiveDetail =
+      split?.state === "active" && split.localPercent != null && split.remotePercent != null
+        ? CONNECT.splitActiveDetail(
+            split.localPercent,
+            split.localFreeBytes ? formatBytes(split.localFreeBytes) : null,
+            split.peerName,
+            split.remotePercent,
+            split.remoteFreeBytes ? formatBytes(split.remoteFreeBytes) : null,
+          )
+        : null;
+    const splitFallbackLine =
+      split?.state === "fallback" ? CONNECT.splitFallback(split.peerName, split.fallbackReason) : null;
     // [0.3.0 P1] The waiting line and Studio's wait are one line each.
     const waitLine = waitingLine || studioWait;
+    const hasSplitRow = !studioWait && !waitingLine && !top && (splitActiveChip !== null || splitFallbackLine !== null);
     const menuTip = [
       full,
+      splitActiveDetail,
+      splitFallbackLine,
       shared ? "Used by another app" : null,
       ...usedByLines,
       runtime.modelPath && visiblePath(runtime.modelPath),
     ]
       .filter(Boolean)
       .join("\n");
+    const openMyComputers = () =>
+      window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "myComputers" }));
     return (
       <div
         data-header-state="ready"
@@ -609,12 +654,12 @@ function Status(props: { quiet?: boolean } = {}) {
         // their own and the header is 109 pixels high, against the e2e limit of 112: a line 8
         // pixels down would make it 117. There the two lines take the chip's 32 pixels, centred
         // on it as a pair. (A note may make the header taller; the e2e allows it.)
-        data-lines-below={top || waitLine ? true : undefined}
+        data-lines-below={top || waitLine || hasSplitRow ? true : undefined}
         className={
           "@container/ready enter-fade flex flex-1 flex-col justify-center gap-0.5 text-xs leading-tight " +
           (waitLine
             ? "min-w-[12rem] @2xl:pt-2"
-            : top
+            : top || hasSplitRow
               ? "min-w-[12rem] @min-[22.25rem]:pt-2"
               : "min-w-[6.25rem] @md:min-w-[9.5rem]")
         }
@@ -660,6 +705,8 @@ function Status(props: { quiet?: boolean } = {}) {
                   <bdi dir="ltr">{visiblePath(runtimeModelText(runtime, modelOptions))}</bdi> · runs on{" "}
                   {backendWords(runtime.backend)}
                   <span className="block">{full}</span>
+                  {splitActiveDetail && <span className="block text-accent">{splitActiveDetail}</span>}
+                  {splitFallbackLine && <span className="block text-warning">{splitFallbackLine}</span>}
                   {shared && <span className="block text-accent">Used by another app</span>}
                   {usedByLines.map((line) => (
                     <span key={line} className="block text-accent">
@@ -679,6 +726,11 @@ function Status(props: { quiet?: boolean } = {}) {
                 <DropdownMenu.Item className={MENU_ITEM} onSelect={settings}>
                   <Settings2 size={14} aria-hidden /> Model settings…
                 </DropdownMenu.Item>
+                {(splitActiveChip || splitFallbackLine) && (
+                  <DropdownMenu.Item className={MENU_ITEM} onSelect={openMyComputers}>
+                    <Settings2 size={14} aria-hidden /> {CONNECT.splitOpenMyComputers}
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Item className={MENU_ITEM} onSelect={unload}>
                   <PowerOff size={14} aria-hidden /> Unload to free memory
                 </DropdownMenu.Item>
@@ -709,20 +761,45 @@ function Status(props: { quiet?: boolean } = {}) {
           <StudioWait onError={fail} under />
         ) : waitingLine ? (
           <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />
-        ) : (
-          top && (
-            <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning" role="status">
+        ) : top ? (
+          <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning" role="status">
+            <span
+              className="line-clamp-2 min-w-0"
+              title={top.text} // title: shows the whole cut-off name
+            >
+              {top.text}
+            </span>
+            {top.action && (
+              <button type="button" onClick={() => run(top.action as NoteAction)} className="shrink-0 underline hover:text-fg">
+                {ACTION_LABEL[top.action]}
+              </button>
+            )}
+          </div>
+        ) : splitActiveChip ? (
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-accent">
+            <Tip content={splitActiveDetail ?? splitActiveChip}>
               <span
-                className="line-clamp-2 min-w-0"
-                title={top.text} // title: shows the whole cut-off name
+                data-split-active-chip
+                className="inline-flex shrink-0 items-center rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 font-medium"
               >
-                {top.text}
+                {splitActiveChip}
               </span>
-              {top.action && (
-                <button type="button" onClick={() => run(top.action as NoteAction)} className="shrink-0 underline hover:text-fg">
-                  {ACTION_LABEL[top.action]}
-                </button>
-              )}
+            </Tip>
+            <button type="button" onClick={openMyComputers} className="shrink-0 text-fg-muted underline hover:text-fg">
+              {CONNECT.splitPickerSetup}
+            </button>
+          </div>
+        ) : (
+          splitFallbackLine && (
+            <div data-split-fallback className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning" role="status">
+              <Tip content={splitFallbackLine}>
+                <span className="line-clamp-1 min-w-0">
+                  {splitFallbackLine}
+                </span>
+              </Tip>
+              <button type="button" onClick={openMyComputers} className="shrink-0 underline hover:text-fg">
+                {CONNECT.splitPickerSetup}
+              </button>
             </div>
           )
         )}

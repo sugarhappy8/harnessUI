@@ -437,23 +437,31 @@ const connectState = {
     connectFlag === "busy" ||
     connectFlag === "window" ||
     connectFlag === "blocked" ||
+    connectFlag === "windows-public" ||
+    connectFlag === "split" ||
     relayFlag === "n0" ||
     relayFlag === "refused",
-  name: "Workstation",
-  allowRemoteLoad: connectFlag === "paired" || connectFlag === "sharing",
+  name: connectFlag === "windows-public" ? "DESKTOP-FUKM5IC" : "Workstation",
+  allowRemoteLoad: connectFlag === "paired" || connectFlag === "sharing" || connectFlag === "split",
   autoStopMinutes: 1440,
   keepAwake: false,
   state:
-    connectFlag === "blocked"
+    connectFlag === "blocked" || connectFlag === "windows-public"
       ? ("blocked" as const)
       : connectFlag === "sharing" ||
           connectFlag === "busy" ||
           connectFlag === "window" ||
+          connectFlag === "split" ||
           relayFlag === "n0" ||
           relayFlag === "refused"
         ? ("ready" as const)
         : ("off" as const),
-  blockedReason: connectFlag === "blocked" ? ("localNetwork" as const) : undefined,
+  blockedReason:
+    connectFlag === "blocked"
+      ? ("localNetwork" as const)
+      : connectFlag === "windows-public"
+        ? ("publicProfile" as const)
+        : undefined,
   relay:
     relayFlag === "n0"
       ? {
@@ -498,6 +506,8 @@ const connectState = {
             pairedAt: "2026-12-14T18:30:00Z",
             canUseMine: false,
             iUseTheirs: true,
+            lendMemory: false,
+            borrowMemory: false,
             relay: relayFlag === "n0" ? "https://euc1-1.relay.n0.iroh.link" : null,
             link:
               connectFlag === "unreachable"
@@ -516,14 +526,19 @@ const connectState = {
                   },
           },
         ]
-      : connectFlag === "sharing" || connectFlag === "busy" || connectFlag === "window"
+      : connectFlag === "sharing" ||
+          connectFlag === "busy" ||
+          connectFlag === "window" ||
+          connectFlag === "split"
         ? [
             {
               id: PREVIEW_GUEST_ID,
               name: "MacBook Air",
               pairedAt: "2026-12-15T09:15:00Z",
               canUseMine: true,
-              iUseTheirs: false,
+              iUseTheirs: connectFlag === "split",
+              lendMemory: connectFlag === "split",
+              borrowMemory: connectFlag === "split",
               relay: null as string | null,
               link: {
                 state: "connected" as const,
@@ -2246,8 +2261,23 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       for (const byte of bytes) binary += String.fromCharCode(byte);
       return `data:image/jpeg;base64,${btoa(binary)}`;
     }
-    case "runtime_status":
-      return previewRuntime ?? (loadedFlag === "long" ? LOADED_LONG : RUNTIME);
+    case "runtime_status": {
+      const base = previewRuntime ?? (loadedFlag === "long" ? LOADED_LONG : RUNTIME);
+      if (connectFlag === "split" && base.state === "ready") {
+        return {
+          ...base,
+          split: {
+            state: "active" as const,
+            peerName: "MacBook Air",
+            localPercent: 58,
+            remotePercent: 42,
+            localFreeBytes: 17179869184,
+            remoteFreeBytes: 12884901888,
+          },
+        };
+      }
+      return base;
+    }
     case "keep_chat_model_awake":
       previewCounters.keepAwake += 1;
       return null;
