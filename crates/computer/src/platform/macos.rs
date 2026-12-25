@@ -15,8 +15,10 @@
 //!   in front. Keyboard input goes to the application Accessibility reports as focused
 //!   (it follows non-activating panels such as Spotlight or a password manager's quick
 //!   access window), else to `NSWorkspace.frontmostApplication`.
-//! - **Permissions** are only checked here, never requested: `CGPreflightScreenCaptureAccess`
-//!   and `AXIsProcessTrusted` show no system prompt.
+//! - **Permissions:** `screen_recording_granted` (`CGPreflightScreenCaptureAccess`) and
+//!   `accessibility_granted` (`AXIsProcessTrusted`) only check status without prompting.
+//!   `request_screen_recording` (`CGRequestScreenCaptureAccess`) and `request_accessibility`
+//!   (`AXIsProcessTrustedWithOptions`) show the native system prompt when triggered by the user.
 //! - **Behind this app** (stepping aside, 9.3): the same window list without this app's
 //!   windows ([`super::hit::hit_test_behind`], [`super::hit::front_window`]). Minimising a
 //!   window leaves macOS's keyboard with its application, so handing the keyboard back
@@ -57,9 +59,9 @@ use objc2_core_graphics::{
     CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType,
     CGGetActiveDisplayList, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo, CGMainDisplayID,
     CGMouseButton, CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation,
-    CGWindowImageOption, CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowAlpha,
-    kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowNumber, kCGWindowOwnerName,
-    kCGWindowOwnerPID,
+    CGRequestScreenCaptureAccess, CGWindowImageOption, CGWindowListCopyWindowInfo,
+    CGWindowListOption, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowName,
+    kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSArray, NSError, NSNumber, NSString};
 use objc2_screen_capture_kit::{
@@ -92,10 +94,20 @@ pub fn screen_recording_granted() -> bool {
     CGPreflightScreenCaptureAccess()
 }
 
+/// Asks macOS for Screen Recording permission, registering this app in System Settings →
+/// Privacy & Security → Screen Recording and showing the system dialog if not yet decided.
+pub fn request_screen_recording() -> bool {
+    CGRequestScreenCaptureAccess()
+}
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     /// `Boolean AXIsProcessTrusted(void)`; `Boolean` is an unsigned char.
     fn AXIsProcessTrusted() -> u8;
+    /// `Boolean AXIsProcessTrustedWithOptions(CFDictionaryRef options)`.
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> u8;
+    /// `const CFStringRef kAXTrustedCheckOptionPrompt`.
+    static kAXTrustedCheckOptionPrompt: *const c_void;
     /// `AXUIElementRef AXUIElementCreateSystemWide(void)` (Create rule).
     fn AXUIElementCreateSystemWide() -> *mut c_void;
     /// `AXError AXUIElementCopyAttributeValue(AXUIElementRef, CFStringRef, CFTypeRef *)`
@@ -109,6 +121,25 @@ unsafe extern "C" {
     fn AXUIElementGetPid(element: *mut c_void, pid: *mut i32) -> i32;
     /// `AXError AXUIElementSetMessagingTimeout(AXUIElementRef, float)`.
     fn AXUIElementSetMessagingTimeout(element: *mut c_void, seconds: f32) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    /// `const CFBooleanRef kCFBooleanTrue`.
+    static kCFBooleanTrue: *const c_void;
+    /// `const CFDictionaryKeyCallBacks kCFTypeDictionaryKeyCallBacks`.
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    /// `const CFDictionaryValueCallBacks kCFTypeDictionaryValueCallBacks`.
+    static kCFTypeDictionaryValueCallBacks: u8;
+    /// `CFDictionaryRef CFDictionaryCreate(...)` (Create rule).
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *mut c_void;
 }
 
 /// The application with the keyboard focus, as Accessibility reports it. Unlike
@@ -151,6 +182,31 @@ fn ax_focused_pid() -> Option<u32> {
 pub fn accessibility_granted() -> bool {
     // SAFETY: no arguments, no preconditions.
     unsafe { AXIsProcessTrusted() != 0 }
+}
+
+/// Checks Accessibility and asks macOS to prompt the user (adding this app to System
+/// Settings → Privacy & Security → Accessibility) when not yet trusted.
+pub fn request_accessibility() -> bool {
+    // SAFETY: `kAXTrustedCheckOptionPrompt` and `kCFBooleanTrue` are immutable CoreFoundation /
+    // ApplicationServices framework constants; `CFDictionaryCreate` follows the Create rule so
+    // the returned dictionary is owned and released by `CFRetained`.
+    unsafe {
+        let keys = [kAXTrustedCheckOptionPrompt];
+        let values = [kCFBooleanTrue];
+        let dict_raw = CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            (&raw const kCFTypeDictionaryKeyCallBacks).cast::<c_void>(),
+            (&raw const kCFTypeDictionaryValueCallBacks).cast::<c_void>(),
+        );
+        let Some(non_null) = NonNull::new(dict_raw) else {
+            return AXIsProcessTrusted() != 0;
+        };
+        let options = CFRetained::<CFType>::from_raw(non_null.cast::<CFType>());
+        AXIsProcessTrustedWithOptions((&*options as *const CFType).cast::<c_void>()) != 0
+    }
 }
 
 /// Lets the overlay appear on every Space, including over another app's full-screen

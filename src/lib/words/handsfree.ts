@@ -75,6 +75,20 @@ export const HANDS_FREE = {
   visionMissing: "No vision model loaded",
   openModels: "Open Models",
   openPermissions: "Check permissions",
+  permissionsTitle: "Needs macOS permissions",
+  permissionsBody:
+    "Allow harnessUI in System Settings so Hands Free can see your screen and help you.",
+  permissionsScreen: "Screen Recording",
+  permissionsAccessibility: "Accessibility",
+  permissionsGranted: "Allowed",
+  permissionsNeeded: "Needed",
+  permissionsNeededAct: "Needed for Do it",
+  permissionsRequest: "Request permissions",
+  permissionsOpenScreen: "Open Screen Recording",
+  permissionsOpenAccessibility: "Open Accessibility",
+  permissionsCheckAgain: "Check again",
+  permissionsRestartHint:
+    "After turning on Screen Recording, macOS may ask you to quit and reopen harnessUI.",
   micAccessFailed: "Could not access the microphone. Check microphone permissions.",
 } as const;
 

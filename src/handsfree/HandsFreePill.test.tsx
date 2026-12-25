@@ -11,6 +11,8 @@ vi.mock("../lib/ipc", async () => {
   return {
     ...actual,
     handsfreeStartTask: vi.fn(),
+    handsfreeStatus: vi.fn(),
+    handsfreeRequestPermissions: vi.fn(),
     handsfreeSteer: vi.fn(),
     handsfreeStop: vi.fn(),
     handsfreePause: vi.fn(),
@@ -40,6 +42,8 @@ const readyStatus: HandsFreeStatus = {
   modelName: "Qwen3-VL 8B",
   supportsVision: true,
   computerAvailable: true,
+  screenRecordingGranted: true,
+  accessibilityGranted: true,
   pendingConfirmation: null,
   pausedReason: null,
   error: null,
@@ -187,5 +191,57 @@ describe("HandsFreePill", () => {
     resolveMedia({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream);
     await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1));
     expect(ipc.handsfreeVoiceStart).not.toHaveBeenCalled();
+  });
+
+  it("shows macOS permissions drawer and triggers request, open settings, and re-check", async () => {
+    const missingStatus: HandsFreeStatus = {
+      ...readyStatus,
+      screenRecordingGranted: false,
+      accessibilityGranted: false,
+    };
+    vi.mocked(ipc.handsfreeRequestPermissions).mockResolvedValue({
+      ...readyStatus,
+      screenRecordingGranted: false,
+      accessibilityGranted: true,
+    });
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(readyStatus);
+
+    render(<HandsFreePill initialStatus={missingStatus} embedded />);
+    expect(screen.getByRole("region", { name: "Needs macOS permissions" })).toBeTruthy();
+    expect(screen.getByText(/Screen Recording: Needed/)).toBeTruthy();
+    expect(screen.getByText(/Accessibility: Needed for Do it/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Request permissions" }));
+    await waitFor(() => {
+      expect(ipc.handsfreeRequestPermissions).toHaveBeenCalledWith("all", false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Screen Recording" }));
+    await waitFor(() => {
+      expect(ipc.handsfreeRequestPermissions).toHaveBeenCalledWith("screen", true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => {
+      expect(ipc.handsfreeStatus).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Needs macOS permissions" })).toBeNull();
+    });
+  });
+
+  it("hides macOS permissions drawer in Guide mode when Screen Recording is granted", () => {
+    render(
+      <HandsFreePill
+        initialStatus={{
+          ...readyStatus,
+          mode: "guide",
+          screenRecordingGranted: true,
+          accessibilityGranted: false,
+        }}
+        embedded
+      />,
+    );
+    expect(screen.queryByRole("region", { name: "Needs macOS permissions" })).toBeNull();
   });
 });

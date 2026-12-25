@@ -463,6 +463,7 @@
     "allow-studio-remix-remove-clip",
     "allow-studio-remix-export-scene",
     "allow-handsfree-status",
+    "allow-handsfree-request-permissions",
     "allow-handsfree-open",
     "allow-handsfree-close",
     "allow-handsfree-resize",

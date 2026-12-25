@@ -15,6 +15,8 @@ export const DEFAULT_HANDSFREE_STATUS: HandsFreeStatus = {
   modelName: null,
   supportsVision: false,
   computerAvailable: true,
+  screenRecordingGranted: true,
+  accessibilityGranted: true,
   pendingConfirmation: null,
   pausedReason: null,
   error: null,

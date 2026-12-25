@@ -943,6 +943,14 @@ export function onMcpSignIn(
 // 0.8.5: Hands Free floating pill, visual guide, and settings.
 export const handsfreeStatus = () =>
   invoke<import("./types").HandsFreeStatus>("handsfree_status");
+export const handsfreeRequestPermissions = (
+  kind: "screen" | "accessibility" | "all" = "all",
+  openSettings = false,
+) =>
+  invoke<import("./types").HandsFreeStatus>("handsfree_request_permissions", {
+    kind,
+    openSettings,
+  });
 export const handsfreeOpen = (mode?: import("./types").HandsFreeMode) =>
   invoke<import("./types").HandsFreeStatus>("handsfree_open", { mode: mode ?? null });
 export const handsfreeClose = () => invoke<void>("handsfree_close");

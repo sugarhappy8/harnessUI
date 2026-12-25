@@ -320,31 +320,60 @@ export function HandsFreeSettings(props: {
       </SettingsCard>
 
       <SettingsCard title={HANDS_FREE.readinessHeading}>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <CheckCircle2
-              size={15}
-              aria-hidden
-              className={status.supportsVision ? "text-success" : "text-fg-muted"}
-            />
-            <span className="font-medium text-fg">
-              {status.supportsVision
-                ? `${HANDS_FREE.visionReady}${status.modelName ? ` · ${status.modelName}` : ""}`
-                : HANDS_FREE.visionMissing}
-            </span>
+        <div className="space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                size={15}
+                aria-hidden
+                className={status.supportsVision ? "text-success" : "text-fg-muted"}
+              />
+              <span className="font-medium text-fg">
+                {status.supportsVision
+                  ? `${HANDS_FREE.visionReady}${status.modelName ? ` · ${status.modelName}` : ""}`
+                  : HANDS_FREE.visionMissing}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {props.onOpenModels && (
+                <button type="button" onClick={props.onOpenModels} className={SECONDARY_BUTTON}>
+                  {HANDS_FREE.openModels}
+                </button>
+              )}
+              {props.onOpenPermissions && (
+                <button type="button" onClick={props.onOpenPermissions} className={SECONDARY_BUTTON}>
+                  {HANDS_FREE.openPermissions}
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            {props.onOpenModels && (
-              <button type="button" onClick={props.onOpenModels} className={SECONDARY_BUTTON}>
-                {HANDS_FREE.openModels}
+          {(status.screenRecordingGranted === false || status.accessibilityGranted === false) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+              <div className="min-w-0">
+                <p className="font-medium text-fg">{HANDS_FREE.permissionsTitle}</p>
+                <p className="text-fg-muted">
+                  {[
+                    status.screenRecordingGranted === false ? HANDS_FREE.permissionsScreen : null,
+                    status.accessibilityGranted === false ? HANDS_FREE.permissionsAccessibility : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  void ipc
+                    .handsfreeRequestPermissions("all", false)
+                    .then((next) => useHandsFree.getState().setStatus(next))
+                    .catch((err) => setError(toErrorInfo(err)))
+                }
+                className={PRIMARY_BUTTON}
+              >
+                {HANDS_FREE.permissionsRequest}
               </button>
-            )}
-            {props.onOpenPermissions && (
-              <button type="button" onClick={props.onOpenPermissions} className={SECONDARY_BUTTON}>
-                {HANDS_FREE.openPermissions}
-              </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </SettingsCard>
     </div>

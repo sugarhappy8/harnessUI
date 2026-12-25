@@ -85,6 +85,8 @@ export function ComputerSettings() {
   const refresh = () => setReads((n) => n + 1);
 
   function openSettingsPane(url: string) {
+    const kind = url === status?.screenRecordingUrl ? "screen" : "accessibility";
+    void ipc.handsfreeRequestPermissions(kind, false).catch(() => undefined);
     openUrl(url).catch((e) => {
       const info = toErrorInfo(e);
       // The opener plugin rejects with a plain string; say what failed and what to do instead.
@@ -198,13 +200,29 @@ export function ComputerSettings() {
           title="macOS permissions"
           description={`In System Settings → Privacy & Security, turn on ${APP_NAME} under Screen Recording and Accessibility, then come back here (macOS may ask you to restart the app). Unsigned builds lose these permissions on every update.`}
           action={
-            <button
-              type="button"
-              className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs hover:bg-bg-muted"
-              onClick={refresh}
-            >
-              Check again
-            </button>
+            <div className="flex items-center gap-2">
+              {(!status.screenRecording || !status.accessibility) && (
+                <button
+                  type="button"
+                  className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90"
+                  onClick={() =>
+                    void ipc
+                      .handsfreeRequestPermissions("all", false)
+                      .then(() => refresh())
+                      .catch((e) => setError(toErrorInfo(e)))
+                  }
+                >
+                  Request permissions
+                </button>
+              )}
+              <button
+                type="button"
+                className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs hover:bg-bg-muted"
+                onClick={refresh}
+              >
+                Check again
+              </button>
+            </div>
           }
         >
           {[

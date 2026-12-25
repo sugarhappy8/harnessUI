@@ -18,6 +18,7 @@ let permissions = { screenRecording: true, accessibility: true };
 const ipcMock = vi.hoisted(() => ({
   computerStatus: vi.fn<(modelRef: string | null) => Promise<ComputerStatus>>(),
   setComputerProfile: vi.fn<(modelRef: string, convention: Convention | null) => Promise<void>>(),
+  handsfreeRequestPermissions: vi.fn(() => Promise.resolve({})),
   testClicks: vi.fn(),
 }));
 vi.mock("../lib/ipc", () => ipcMock);

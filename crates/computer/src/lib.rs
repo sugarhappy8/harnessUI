@@ -61,8 +61,8 @@ pub use platform::windows::restore_window_without_activating;
 #[cfg(target_os = "macos")]
 pub use platform::macos::{
     ACCESSIBILITY_SETTINGS_URL, SCREEN_RECORDING_SETTINGS_URL, accessibility_granted,
-    order_window_front, screen_recording_granted, set_overlay_window_behavior,
-    window_is_on_active_space,
+    order_window_front, request_accessibility, request_screen_recording, screen_recording_granted,
+    set_overlay_window_behavior, window_is_on_active_space,
 };
 
 /// System Settings → Privacy & Security → Screen Recording (undocumented by Apple; the

@@ -44,6 +44,8 @@ export interface HandsFreeStatus {
   modelName: string | null;
   supportsVision: boolean;
   computerAvailable: boolean;
+  screenRecordingGranted?: boolean;
+  accessibilityGranted?: boolean;
   pendingConfirmation: HandsFreeConfirm | null;
   pausedReason: string | null;
   error: string | null;

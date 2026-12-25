@@ -126,11 +126,15 @@ pub async fn show(
         None
     };
 
+    let (screen_recording_granted, accessibility_granted) = super::current_macos_permissions();
+
     let status = if let Some(mgr) = app.try_state::<HandsFreeManager>() {
         let mut s = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.status.model_name = model_name;
         s.status.supports_vision = supports_vision;
         s.status.computer_available = computer_available;
+        s.status.screen_recording_granted = screen_recording_granted;
+        s.status.accessibility_granted = accessibility_granted;
         if let Some(m) = mode_override {
             s.status.mode = m;
         }
@@ -152,10 +156,18 @@ pub async fn show(
         }
         s.status.clone()
     } else {
-        HandsFreeStatusDto::default()
+        HandsFreeStatusDto {
+            screen_recording_granted,
+            accessibility_granted,
+            ..HandsFreeStatusDto::default()
+        }
     };
 
-    let initial_h = if !status.supports_vision
+    let missing_perms = !status.screen_recording_granted
+        || (status.mode == HandsFreeMode::Act && !status.accessibility_granted);
+    let initial_h = if missing_perms {
+        272.0
+    } else if !status.supports_vision
         || status.pending_confirmation.is_some()
         || status.error.is_some()
     {

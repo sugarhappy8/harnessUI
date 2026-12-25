@@ -55,10 +55,153 @@ pub async fn handsfree_status(
     let computer_available = app
         .try_state::<crate::computer_cmd::ComputerHandle>()
         .is_some_and(|c| c.0.is_some());
+    let (screen_recording_granted, accessibility_granted) = super::current_macos_permissions();
     let mut status = mgr.snapshot();
     status.model_name = model_name;
     status.supports_vision = supports_vision;
     status.computer_available = computer_available;
+    status.screen_recording_granted = screen_recording_granted;
+    status.accessibility_granted = accessibility_granted;
+    Ok(status)
+}
+
+/// Maps a requested permission kind strictly to an allowlisted macOS System Settings
+/// Privacy URL (never accepts arbitrary URLs).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn resolve_permission_settings_url(
+    kind: Option<&str>,
+    screen_recording: bool,
+    accessibility: bool,
+) -> Option<&'static str> {
+    match kind {
+        Some("screen") => Some(computer::MACOS_SCREEN_RECORDING_URL),
+        Some("accessibility") => Some(computer::MACOS_ACCESSIBILITY_URL),
+        Some("all") | None => {
+            if !screen_recording {
+                Some(computer::MACOS_SCREEN_RECORDING_URL)
+            } else if !accessibility {
+                Some(computer::MACOS_ACCESSIBILITY_URL)
+            } else {
+                None
+            }
+        }
+        Some(_) => None,
+    }
+}
+
+/// Returns a plain-English `permissions_required` error when the current mode lacks the
+/// macOS privacy permissions it needs (`Guide` needs Screen Recording; `Act` needs both
+/// Screen Recording and Accessibility).
+pub(crate) fn missing_permissions_error(
+    mode: HandsFreeMode,
+    screen_recording: bool,
+    accessibility: bool,
+) -> Option<AppError> {
+    let need_ax = mode == HandsFreeMode::Act && !accessibility;
+    match (!screen_recording, need_ax) {
+        (false, false) => None,
+        (true, true) => Some(AppError::new(
+            "permissions_required",
+            "macOS asked for Screen Recording and Accessibility permissions.",
+            "Enable harnessUI in System Settings → Privacy & Security → Screen Recording and Accessibility (macOS may ask you to quit and reopen harnessUI for Screen Recording).",
+            String::new(),
+        )),
+        (true, false) => Some(AppError::new(
+            "permissions_required",
+            "macOS asked for Screen Recording permission.",
+            "Enable harnessUI in System Settings → Privacy & Security → Screen Recording, then quit and reopen harnessUI if macOS asks.",
+            String::new(),
+        )),
+        (false, true) => Some(AppError::new(
+            "permissions_required",
+            "macOS asked for Accessibility permission.",
+            "Enable harnessUI in System Settings → Privacy & Security → Accessibility, then try again.",
+            String::new(),
+        )),
+    }
+}
+
+/// Explicitly requests missing macOS Screen Recording and/or Accessibility permissions on
+/// the main thread (so macOS shows its system prompt and registers `harnessUI` in System
+/// Settings), optionally opening the matching Privacy pane. No-op returning `(true, true)`
+/// on non-macOS platforms.
+pub(crate) async fn request_macos_permissions(
+    app: &AppHandle,
+    kind: Option<&str>,
+    open_settings: bool,
+) -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let ask_screen = matches!(kind, Some("screen") | Some("all") | None);
+        let ask_ax = matches!(kind, Some("accessibility") | Some("all") | None);
+        let (mut sr_ok, mut ax_ok) = super::current_macos_permissions();
+        let need_sr = ask_screen && !sr_ok;
+        let need_ax = ask_ax && !ax_ok;
+        if need_sr || need_ax {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if app
+                .run_on_main_thread(move || {
+                    let sr = if need_sr {
+                        computer::request_screen_recording()
+                    } else {
+                        sr_ok
+                    };
+                    let ax = if need_ax {
+                        computer::request_accessibility()
+                    } else {
+                        ax_ok
+                    };
+                    let _ = tx.send((sr, ax));
+                })
+                .is_ok()
+                && let Ok(Ok(res)) =
+                    tokio::time::timeout(std::time::Duration::from_secs(3), rx).await
+            {
+                (sr_ok, ax_ok) = res;
+            } else {
+                (sr_ok, ax_ok) = super::current_macos_permissions();
+            }
+        }
+        if open_settings && let Some(url) = resolve_permission_settings_url(kind, sr_ok, ax_ok) {
+            use tauri_plugin_opener::OpenerExt;
+            if let Err(err) = app.opener().open_url(url, None::<&str>) {
+                tracing::warn!(url, %err, "could not open macOS System Settings pane");
+            }
+        }
+        (sr_ok, ax_ok)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, kind, open_settings);
+        (true, true)
+    }
+}
+
+#[tauri::command]
+pub async fn handsfree_request_permissions(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    mgr: State<'_, HandsFreeManager>,
+    kind: Option<String>,
+    open_settings: Option<bool>,
+) -> AppResult<HandsFreeStatusDto> {
+    check_pill_or_main(window.label())?;
+    let (screen_recording_granted, accessibility_granted) =
+        request_macos_permissions(&app, kind.as_deref(), open_settings.unwrap_or(false)).await;
+    let (model_name, supports_vision) = hf_window::current_vision_readiness(&app);
+    let computer_available = app
+        .try_state::<crate::computer_cmd::ComputerHandle>()
+        .is_some_and(|c| c.0.is_some());
+    let status = {
+        let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.status.model_name = model_name;
+        g.status.supports_vision = supports_vision;
+        g.status.computer_available = computer_available;
+        g.status.screen_recording_granted = screen_recording_granted;
+        g.status.accessibility_granted = accessibility_granted;
+        g.status.clone()
+    };
+    emit_state(&app, &status);
     Ok(status)
 }
 

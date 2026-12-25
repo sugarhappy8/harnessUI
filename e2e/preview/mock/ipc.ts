@@ -3452,6 +3452,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "set_quickask_include_copied":
       return { shortcut: null, includeCopied: Boolean(a.on) };
     case "handsfree_status":
+    case "handsfree_request_permissions":
       return {
         phase: "idle",
         mode: "act",
@@ -3464,6 +3465,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         modelName: "Qwen3-VL-8B-Instruct",
         supportsVision: true,
         computerAvailable: true,
+        screenRecordingGranted: true,
+        accessibilityGranted: true,
         pendingConfirmation: null,
         pausedReason: null,
         error: null,
@@ -3484,6 +3487,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         modelName: "Qwen3-VL-8B-Instruct",
         supportsVision: true,
         computerAvailable: true,
+        screenRecordingGranted: true,
+        accessibilityGranted: true,
         pendingConfirmation: null,
         pausedReason: null,
         error: null,
@@ -3514,6 +3519,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         modelName: "Qwen3-VL-8B-Instruct",
         supportsVision: true,
         computerAvailable: true,
+        screenRecordingGranted: true,
+        accessibilityGranted: true,
         pendingConfirmation: null,
         pausedReason: null,
         error: null,
@@ -3538,6 +3545,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         modelName: "Qwen3-VL-8B-Instruct",
         supportsVision: true,
         computerAvailable: true,
+        screenRecordingGranted: true,
+        accessibilityGranted: true,
         pendingConfirmation: null,
         pausedReason: null,
         error: null,
@@ -3573,6 +3582,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         modelName: "Qwen3-VL 8B",
         supportsVision: true,
         computerAvailable: true,
+        screenRecordingGranted: true,
+        accessibilityGranted: true,
         pendingConfirmation: null,
         pausedReason: null,
         error: null,

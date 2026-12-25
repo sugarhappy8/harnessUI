@@ -118,6 +118,8 @@ if (hfParam) {
     modelName: "Qwen3-VL 8B",
     supportsVision: true,
     computerAvailable: true,
+    screenRecordingGranted: true,
+    accessibilityGranted: true,
     pendingConfirmation: null,
     pausedReason: null,
     error: null,
@@ -164,7 +166,17 @@ if (hfParam) {
                 modelName: "Llama-3.2-3B-Text",
                 supportsVision: false,
               }
-            : { ...baseStatus, phase: "acting" as const };
+            : hfParam === "permissions"
+              ? {
+                  ...baseStatus,
+                  phase: "idle" as const,
+                  stepIndex: 0,
+                  caption: "",
+                  lastLatencyMs: null,
+                  screenRecordingGranted: false,
+                  accessibilityGranted: false,
+                }
+              : { ...baseStatus, phase: "acting" as const };
 
   const overlayState =
     hfParam === "guide"

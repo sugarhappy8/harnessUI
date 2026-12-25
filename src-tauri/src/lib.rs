@@ -363,6 +363,7 @@ pub fn run() {
             quickask_cmd::quickask_continue,
             quickask_cmd::quickask_hide,
             handsfree::commands::handsfree_status,
+            handsfree::commands::handsfree_request_permissions,
             handsfree::commands::handsfree_open,
             handsfree::commands::handsfree_close,
             handsfree::commands::handsfree_resize,

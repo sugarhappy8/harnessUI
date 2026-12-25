@@ -432,6 +432,7 @@ studio_remix_reorder_clips
 studio_remix_remove_clip
 studio_remix_export_scene
 handsfree_status
+handsfree_request_permissions
 handsfree_open
 handsfree_close
 handsfree_resize

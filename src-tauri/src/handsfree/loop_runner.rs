@@ -707,6 +707,26 @@ pub async fn spawn_for_app(
     let computer_available = computer.is_some();
     let manager = app.state::<HandsFreeManager>().inner().clone();
 
+    let (mut sr_ok, mut ax_ok) = super::current_macos_permissions();
+    if super::commands::missing_permissions_error(mode, sr_ok, ax_ok).is_some() {
+        let kind = if mode == HandsFreeMode::Guide {
+            Some("screen")
+        } else {
+            Some("all")
+        };
+        (sr_ok, ax_ok) = super::commands::request_macos_permissions(&app, kind, false).await;
+        let updated = {
+            let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.status.screen_recording_granted = sr_ok;
+            g.status.accessibility_granted = ax_ok;
+            g.status.clone()
+        };
+        emit_state(&app, &updated);
+        if let Some(err) = super::commands::missing_permissions_error(mode, sr_ok, ax_ok) {
+            return Err(err);
+        }
+    }
+
     let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
         goal: goal.clone(),
         mode,
@@ -716,6 +736,11 @@ pub async fn spawn_for_app(
         computer_available,
         speak_status: settings.speak_status,
     });
+    {
+        let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.status.screen_recording_granted = sr_ok;
+        g.status.accessibility_granted = ax_ok;
+    }
     let initial = manager.snapshot();
     emit_state(&app, &initial);
 

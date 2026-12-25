@@ -123,9 +123,14 @@ export function HandsFreePill(props: {
   const aliveRef = useRef(true);
 
   const active = isHandsFreeActive(status);
+  const screenOk = status.screenRecordingGranted ?? true;
+  const axOk = status.accessibilityGranted ?? true;
+  const showMissingPermissions =
+    status.computerAvailable && (!screenOk || (mode === "act" && !axOk));
   const showNoVision = !status.supportsVision && status.phase !== "acting" && status.phase !== "guiding";
   const showExpanded =
     showNoVision ||
+    showMissingPermissions ||
     status.phase === "confirming" ||
     status.phase === "paused" ||
     status.phase === "error" ||
@@ -135,9 +140,33 @@ export function HandsFreePill(props: {
   // Keep native floating window height snug to content.
   useEffect(() => {
     if (props.embedded) return;
-    const h = showExpanded ? 248 : status.caption || status.phase === "done" ? 124 : 88;
+    const h = showMissingPermissions
+      ? 272
+      : showExpanded
+        ? 248
+        : status.caption || status.phase === "done"
+          ? 124
+          : 88;
     void ipc.handsfreeResize(h).catch(() => undefined);
-  }, [props.embedded, showExpanded, status.caption, status.phase]);
+  }, [props.embedded, showMissingPermissions, showExpanded, status.caption, status.phase]);
+
+  // Poll permission grants while the macOS permissions drawer is visible so it clears automatically.
+  useEffect(() => {
+    if (!showMissingPermissions || props.initialStatus) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      void ipc
+        .handsfreeStatus()
+        .then((s) => {
+          if (alive) setStatus(s);
+        })
+        .catch(() => undefined);
+    }, 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [showMissingPermissions, props.initialStatus]);
 
   // Sync live status & open events from Rust backend.
   useEffect(() => {
@@ -703,6 +732,96 @@ export function HandsFreePill(props: {
         </div>
       )}
 
+      {/* Missing macOS Screen Recording / Accessibility permissions drawer */}
+      {showMissingPermissions && !active && (
+        <div
+          className="space-y-2 border-t border-warning/40 bg-warning/10 px-3 py-2.5 text-xs rounded-b-2xl"
+          role="region"
+          aria-label={HANDS_FREE.permissionsTitle}
+        >
+          <div className="flex items-start gap-2">
+            <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warning" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="font-semibold text-fg">{HANDS_FREE.permissionsTitle}</p>
+              <p className="text-fg-muted">{HANDS_FREE.permissionsBody}</p>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+                <span className={screenOk ? "text-success font-medium" : "text-warning font-medium"}>
+                  {HANDS_FREE.permissionsScreen}:{" "}
+                  {screenOk ? HANDS_FREE.permissionsGranted : HANDS_FREE.permissionsNeeded}
+                </span>
+                {(mode === "act" || !axOk) && (
+                  <span className={axOk ? "text-success font-medium" : "text-warning font-medium"}>
+                    {HANDS_FREE.permissionsAccessibility}:{" "}
+                    {axOk
+                      ? HANDS_FREE.permissionsGranted
+                      : mode === "act"
+                        ? HANDS_FREE.permissionsNeededAct
+                        : HANDS_FREE.permissionsNeeded}
+                  </span>
+                )}
+              </div>
+              {!screenOk && (
+                <p className="text-fg-muted">{HANDS_FREE.permissionsRestartHint}</p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                void ipc
+                  .handsfreeStatus()
+                  .then((next) => setStatus(next))
+                  .catch(() => undefined)
+              }
+              className={`inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+            >
+              {HANDS_FREE.permissionsCheckAgain}
+            </button>
+            {!screenOk && (
+              <button
+                type="button"
+                onClick={() =>
+                  void ipc
+                    .handsfreeRequestPermissions("screen", true)
+                    .then((next) => setStatus(next))
+                    .catch((err) => setLocalError(String(err)))
+                }
+                className={`inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+              >
+                {HANDS_FREE.permissionsOpenScreen}
+              </button>
+            )}
+            {!axOk && (
+              <button
+                type="button"
+                onClick={() =>
+                  void ipc
+                    .handsfreeRequestPermissions("accessibility", true)
+                    .then((next) => setStatus(next))
+                    .catch((err) => setLocalError(String(err)))
+                }
+                className={`inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+              >
+                {HANDS_FREE.permissionsOpenAccessibility}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                void ipc
+                  .handsfreeRequestPermissions(mode === "guide" ? "screen" : "all", false)
+                  .then((next) => setStatus(next))
+                  .catch((err) => setLocalError(String(err)))
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90 ${FOCUS_RING}`}
+            >
+              {HANDS_FREE.permissionsRequest}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Unsupported OS notice */}
       {!status.computerAvailable && !showNoVision && (
         <div className="border-t border-border/70 px-3 py-2 text-xs text-fg-muted">
@@ -714,7 +833,7 @@ export function HandsFreePill(props: {
       {/* Error banner */}
       {(status.phase === "error" || localError) && (
         <div className="flex items-center justify-between gap-2 border-t border-danger/30 bg-danger/10 px-3 py-2 rounded-b-2xl text-xs">
-          <p className="min-w-0 truncate text-danger font-medium">
+          <p className="min-w-0 break-words line-clamp-3 text-danger font-medium">
             {localError ?? status.error ?? HANDS_FREE.errorHeading}
           </p>
           <button

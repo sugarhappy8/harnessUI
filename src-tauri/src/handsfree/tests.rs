@@ -714,3 +714,54 @@ async fn aborted_run_hides_overlay_only_when_still_current() {
         "Drop guard must hide overlay on abort while run is still current"
     );
 }
+
+#[test]
+fn missing_permissions_error_matches_mode_requirements() {
+    use super::commands::missing_permissions_error;
+
+    // Guide mode only needs Screen Recording.
+    assert!(missing_permissions_error(HandsFreeMode::Guide, true, false).is_none());
+    let guide_sr = missing_permissions_error(HandsFreeMode::Guide, false, true).unwrap();
+    assert_eq!(guide_sr.code, "permissions_required");
+    assert!(guide_sr.message.contains("Screen Recording"));
+    assert!(!guide_sr.message.contains("Accessibility"));
+
+    // Act mode requires both Screen Recording and Accessibility.
+    assert!(missing_permissions_error(HandsFreeMode::Act, true, true).is_none());
+    let act_both = missing_permissions_error(HandsFreeMode::Act, false, false).unwrap();
+    assert_eq!(act_both.code, "permissions_required");
+    assert!(act_both.message.contains("Screen Recording"));
+    assert!(act_both.message.contains("Accessibility"));
+
+    let act_ax = missing_permissions_error(HandsFreeMode::Act, true, false).unwrap();
+    assert_eq!(act_ax.code, "permissions_required");
+    assert!(!act_ax.message.contains("Screen Recording"));
+    assert!(act_ax.message.contains("Accessibility"));
+}
+
+#[test]
+fn resolve_permission_settings_url_only_returns_allowlisted_panes() {
+    use super::commands::resolve_permission_settings_url;
+
+    assert_eq!(
+        resolve_permission_settings_url(Some("screen"), true, true),
+        Some(computer::MACOS_SCREEN_RECORDING_URL)
+    );
+    assert_eq!(
+        resolve_permission_settings_url(Some("accessibility"), true, true),
+        Some(computer::MACOS_ACCESSIBILITY_URL)
+    );
+    assert_eq!(
+        resolve_permission_settings_url(Some("all"), false, false),
+        Some(computer::MACOS_SCREEN_RECORDING_URL)
+    );
+    assert_eq!(
+        resolve_permission_settings_url(None, true, false),
+        Some(computer::MACOS_ACCESSIBILITY_URL)
+    );
+    assert_eq!(resolve_permission_settings_url(None, true, true), None);
+    assert_eq!(
+        resolve_permission_settings_url(Some("https://evil.example"), false, false),
+        None
+    );
+}

@@ -186,6 +186,10 @@ pub struct HandsFreeStatusDto {
     pub model_name: Option<String>,
     pub supports_vision: bool,
     pub computer_available: bool,
+    #[serde(default = "yes")]
+    pub screen_recording_granted: bool,
+    #[serde(default = "yes")]
+    pub accessibility_granted: bool,
     pub pending_confirmation: Option<HandsFreeConfirmDto>,
     pub paused_reason: Option<String>,
     pub error: Option<String>,
@@ -208,6 +212,8 @@ impl Default for HandsFreeStatusDto {
             model_name: None,
             supports_vision: false,
             computer_available: cfg!(any(target_os = "windows", target_os = "macos")),
+            screen_recording_granted: true,
+            accessibility_granted: true,
             pending_confirmation: None,
             paused_reason: None,
             error: None,
@@ -215,6 +221,22 @@ impl Default for HandsFreeStatusDto {
             guide_message: None,
             speak_status: false,
         }
+    }
+}
+
+/// Returns `(screen_recording_granted, accessibility_granted)` on macOS, or `(true, true)`
+/// elsewhere (passive preflight check; shows no system prompt).
+pub(crate) fn current_macos_permissions() -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        (
+            computer::screen_recording_granted(),
+            computer::accessibility_granted(),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (true, true)
     }
 }
 
@@ -328,6 +350,8 @@ impl HandsFreeManager {
         g.guide_next_ready = false;
         g.resume_notify = Arc::new(Notify::new());
         g.guide_next_notify = Arc::new(Notify::new());
+        let prev_sr = g.status.screen_recording_granted;
+        let prev_ax = g.status.accessibility_granted;
         g.status = HandsFreeStatusDto {
             phase: HandsFreePhase::Thinking,
             mode: params.mode,
@@ -340,6 +364,8 @@ impl HandsFreeManager {
             model_name: params.model_name,
             supports_vision: params.supports_vision,
             computer_available: params.computer_available,
+            screen_recording_granted: prev_sr,
+            accessibility_granted: prev_ax,
             pending_confirmation: None,
             paused_reason: None,
             error: None,
