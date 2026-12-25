@@ -23,6 +23,34 @@ import { tokenAction } from "./gated";
 import { Tip } from "../ui/Tip";
 
 type BrowseShow = "chat" | "voice" | "pictures";
+type RecommendedGoal = "all" | "everyday" | "coding" | "reasoning" | "vision" | "light";
+
+const GOAL_OPTIONS: { value: RecommendedGoal; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "everyday", label: "Everyday" },
+  { value: "coding", label: "Coding" },
+  { value: "reasoning", label: "Reasoning" },
+  { value: "vision", label: "Vision" },
+  { value: "light", label: "Fast & light" },
+];
+
+function matchesGoal(entry: CatalogListEntry, goal: RecommendedGoal): boolean {
+  if (goal === "all") return true;
+  const goodAt = entry.catalog.goodAt.map((g) => g.toLowerCase());
+  const caps = entry.catalog.capabilities.map((c) => c.toLowerCase());
+  switch (goal) {
+    case "everyday":
+      return goodAt.some((g) => g === "chat" || g === "writing" || g === "everyday");
+    case "coding":
+      return goodAt.some((g) => g.includes("code") || g.includes("coding"));
+    case "reasoning":
+      return caps.includes("thinking") || goodAt.some((g) => g.includes("reason") || g.includes("math"));
+    case "vision":
+      return caps.includes("vision") || goodAt.some((g) => g.includes("vision") || g.includes("image"));
+    case "light":
+      return entry.sizeBytes <= 4.5e9;
+  }
+}
 
 const SHOW_OPTIONS: { value: BrowseShow; label: string }[] = [
   { value: "chat", label: BROWSE_SHOW_WORDS.chat },
@@ -166,6 +194,7 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
   // [0.4.0] The app's own list for this computer, read once; null until read, and left null when
   // it cannot be read (the section is then not shown, Browse works as before).
   const [recommended, setRecommended] = useState<CatalogListEntry[] | null>(null);
+  const [goal, setGoal] = useState<RecommendedGoal>("all");
   const [showAllRecommended, setShowAllRecommended] = useState(false);
   const [next, setNext] = useState<string | null>(null);
   // What the list answers (`queryKey`); `null` until the first search has answered.
@@ -282,9 +311,16 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
   // Said only of the text in the box: never before its search has answered.
   const none = !busy && !error && items.length === 0 && answered === queryKey(text, sort, allGguf);
   const showSkeletons = busy && !error && items.length === 0;
+  const availableGoals =
+    recommended && recommended.length >= 2
+      ? GOAL_OPTIONS.filter((opt) => opt.value === "all" || recommended.some((e) => matchesGoal(e, opt.value)))
+      : [];
+  const showGoalChips = availableGoals.length >= 3; // "All" + at least 2 distinct goal buckets
+  const activeGoal: RecommendedGoal = showGoalChips ? goal : "all";
+  const filteredRecommended = recommended ? recommended.filter((e) => matchesGoal(e, activeGoal)) : null;
   return (
     <div className="space-y-4">
-      <HardwareStrip />
+      <HardwareStrip showGuidance />
       <div className="space-y-2.5">
         {show === "chat" && (
           <div className="space-y-2">
@@ -301,6 +337,7 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
                 onChange={(e) => {
                   typed.current += 1;
                   setText(e.target.value);
+                  if (e.target.value.trim() !== "") setGoal("all");
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Escape" && text !== "") {
@@ -395,19 +432,33 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
       {show === "chat" && (
         <>
           {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
-          {text.trim() === "" && !error && recommended && (
+          {text.trim() === "" && !error && filteredRecommended && (
             <section aria-labelledby="browse-recommended" className="space-y-2.5">
-              <div>
-                <h3 id="browse-recommended" className="text-sm font-semibold">
-                  {BROWSE.recommended}
-                </h3>
-                <p className="text-xs text-fg-muted">{BROWSE.recommendedNote}</p>
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h3 id="browse-recommended" className="text-sm font-semibold">
+                    {BROWSE.recommended}
+                  </h3>
+                  <p className="text-xs text-fg-muted">{BROWSE.recommendedNote}</p>
+                </div>
+                {showGoalChips && (
+                  <ChipGroup
+                    label="Filter recommended models by use"
+                    value={activeGoal}
+                    options={availableGoals}
+                    onChange={(nextGoal) => {
+                      setGoal(nextGoal);
+                      setShowAllRecommended(false);
+                    }}
+                    size="sm"
+                  />
+                )}
               </div>
-              {recommended.length === 0 ? (
+              {filteredRecommended.length === 0 ? (
                 <p className="text-sm text-fg-muted">{BROWSE.noneFit}</p>
               ) : (
                 <ul className={MODEL_GRID}>
-                  {(showAllRecommended ? recommended : recommended.slice(0, BROWSE.recommendedShown)).map((e) => (
+                  {(showAllRecommended ? filteredRecommended : filteredRecommended.slice(0, BROWSE.recommendedShown)).map((e) => (
                     <RecommendedCard
                       key={e.catalog.id}
                       entry={e}
@@ -417,13 +468,13 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
                   ))}
                 </ul>
               )}
-              {recommended.length > BROWSE.recommendedShown && (
+              {filteredRecommended.length > BROWSE.recommendedShown && (
                 <button
                   type="button"
                   className={`rounded-md text-xs text-accent underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
                   onClick={() => setShowAllRecommended((v) => !v)}
                 >
-                  {showAllRecommended ? BROWSE.showFewer : BROWSE.showMore(recommended.length - BROWSE.recommendedShown)}
+                  {showAllRecommended ? BROWSE.showFewer : BROWSE.showMore(filteredRecommended.length - BROWSE.recommendedShown)}
                 </button>
               )}
             </section>

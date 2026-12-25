@@ -184,4 +184,35 @@ describe("Browse's Recommended for this computer", () => {
     expect(within(a).getByText("Top pick")).toBeTruthy();
     expect(within(a).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
   });
+
+  it("filters recommended models by plain-English goal chips when multiple categories exist", async () => {
+    ipcMock.catalogList.mockResolvedValue([
+      entry("everyday", {
+        catalog: { ...entry("everyday").catalog, goodAt: ["chat"], capabilities: ["tools"] },
+        sizeBytes: 3e9,
+      }),
+      entry("coder", {
+        catalog: { ...entry("coder").catalog, goodAt: ["coding"], capabilities: ["thinking"] },
+        sizeBytes: 8e9,
+      }),
+      entry("seer", {
+        catalog: { ...entry("seer").catalog, goodAt: ["chat"], capabilities: ["vision"] },
+        sizeBytes: 6e9,
+      }),
+    ]);
+    await show();
+    expect(document.querySelectorAll("[data-recommended]")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Coding" }));
+    expect([...document.querySelectorAll<HTMLElement>("[data-recommended]")].map((el) => el.dataset.recommended)).toEqual([
+      "coder",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Vision" }));
+    expect([...document.querySelectorAll<HTMLElement>("[data-recommended]")].map((el) => el.dataset.recommended)).toEqual([
+      "seer",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Fast & light" }));
+    expect([...document.querySelectorAll<HTMLElement>("[data-recommended]")].map((el) => el.dataset.recommended)).toEqual([
+      "everyday",
+    ]);
+  });
 });
