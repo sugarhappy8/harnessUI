@@ -461,6 +461,27 @@
     "allow-studio-remix-update-clip",
     "allow-studio-remix-reorder-clips",
     "allow-studio-remix-remove-clip",
-    "allow-studio-remix-export-scene"
+    "allow-studio-remix-export-scene",
+    "allow-handsfree-status",
+    "allow-handsfree-open",
+    "allow-handsfree-close",
+    "allow-handsfree-resize",
+    "allow-handsfree-start-task",
+    "allow-handsfree-steer",
+    "allow-handsfree-pause",
+    "allow-handsfree-resume",
+    "allow-handsfree-next-guide",
+    "allow-handsfree-stop",
+    "allow-handsfree-confirm-action",
+    "allow-handsfree-open-main",
+    "allow-handsfree-list-vision-models",
+    "allow-handsfree-load-vision-model",
+    "allow-handsfree-voice-start",
+    "allow-handsfree-voice-append",
+    "allow-handsfree-voice-commit",
+    "allow-handsfree-voice-cancel",
+    "allow-handsfree-settings",
+    "allow-handsfree-set-settings",
+    "allow-handsfree-set-hotkey"
   ]
 }

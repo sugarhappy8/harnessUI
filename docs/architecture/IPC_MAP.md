@@ -1,13 +1,14 @@
 # Tauri IPC & Event Contract Map
 
 All frontend-to-backend calls pass through the single typed wrapper [src/lib/ipc.ts](../../src/lib/ipc.ts) and execute `#[tauri::command]` handlers registered in [src-tauri/src/lib.rs](../../src-tauri/src/lib.rs).
-The exact live catalog of all **433 commands** is auto-extracted into [codebase-index.json](codebase-index.json).
+The exact live catalog of all **454 commands** is auto-extracted into [codebase-index.json](codebase-index.json).
 
 ## 1. Command Groups by Domain
 
 | Domain | Rust Host Modules | Command Count | Representative Commands |
 | --- | --- | ---: | --- |
 | **Chat, Turns, Quick Ask, Schedules & Artifacts** | `chat.rs`, `turns.rs`, `attachments.rs`, `carry_over.rs`, `chat_export.rs`, `chat_memory.rs`, `checkpoints.rs`, `pinned.rs`, `saved_prompts.rs`, `context_cmd.rs`, `mentions.rs`, `artifacts.rs`, `outputs.rs`, `task.rs`, `schedule.rs`, `quickask_cmd.rs` | 77 | `list_chats`, `create_chat`, `send_message`, `undo_reply_changes`, `export_chat_html`, `list_artifacts`, `list_schedules`, `quickask_send` |
+| **Hands Free (v0.8.5)** | `handsfree/commands.rs` | 21 | `handsfree_status`, `handsfree_open`, `handsfree_start_task`, `handsfree_steer`, `handsfree_pause`, `handsfree_resume`, `handsfree_next_guide`, `handsfree_stop`, `handsfree_confirm_action`, `handsfree_list_vision_models`, `handsfree_load_vision_model`, `handsfree_voice_start`, `handsfree_settings`, `handsfree_set_hotkey` |
 | **Local Models, Hub & Runtime** | `models_cmd.rs`, `hub.rs`, `hub/{image_file,speedup_file}.rs`, `packs_cmd.rs`, `engine_speed.rs`, `evals/commands.rs`, `usage_cmd.rs` | 64 | `runtime_status`, `load_local_model`, `unload_model`, `offload_measure`, `hub_search`, `hub_repo`, `hardware_info`, `start_download`, `list_packs`, `usage_now` |
 | **Providers & Local Share** | `providers.rs`, `share/mod.rs` | 10 | `list_providers`, `save_provider`, `test_provider`, `share_status`, `set_share_enabled` |
 | **Tools, Permissions, MCP & Skills** | `approvals.rs`, `permissions.rs`, `tool_select.rs`, `toolset.rs`, `tools_refused.rs`, `mcp_cmd.rs`, `mcp_oauth.rs`, `mcp_prompts.rs`, `skills_cmd.rs`, `git_cmd.rs`, `outside_agent.rs`, `kill.rs` | 68 | `get_approval_mode`, `approve_folder`, `list_audit`, `list_mcp_servers`, `mcp_sign_in`, `list_skills`, `git_info`, `get_terminal_confinement`, `kill_command` |

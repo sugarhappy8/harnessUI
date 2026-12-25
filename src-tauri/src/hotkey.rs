@@ -69,6 +69,7 @@ pub fn stop_now(app: &AppHandle) {
     // [0.0.7] Known before any turn is cancelled: a stepped-aside main window that the end
     // of a stopped turn brings back gets the keyboard, as Stop's own restore would give it.
     crate::computer_cmd::stop_requested();
+    crate::handsfree::stop_now(app);
     if let Some(state) = app.try_state::<AppState>() {
         state.generation.cancel();
     }
@@ -126,6 +127,129 @@ pub async fn init(app: &AppHandle) {
     {
         tracing::warn!("quick ask hotkey not registered: {e}");
     }
+
+    // [0.8.5] Register saved Hands Free shortcut if the user chose one (off by default).
+    if let Ok(Some(hf)) = state
+        .store
+        .get_setting::<String>(crate::handsfree::HANDSFREE_HOTKEY_SETTING)
+        .await
+        && !hf.trim().is_empty()
+        && let Err(e) = register_handsfree(app, &hf)
+    {
+        tracing::warn!("hands free hotkey not registered: {e}");
+    }
+}
+
+fn register_handsfree(app: &AppHandle, accelerator: &str) -> Result<(), String> {
+    let shortcut: Shortcut = accelerator
+        .parse()
+        .map_err(|e| format!("\"{accelerator}\" is not a valid key combination: {e}"))?;
+    app.global_shortcut()
+        .on_shortcut(shortcut, |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::handsfree::window::toggle(&handle).await;
+                });
+            }
+        })
+        .map_err(|e| format!("Another app uses that shortcut. Choose another. ({e})"))
+}
+
+/// Registers, validates, and saves (or clears) the Hands Free global shortcut.
+pub(crate) async fn set_handsfree_hotkey(
+    app: &AppHandle,
+    state: &AppState,
+    hotkey: &Hotkey,
+    combo: Option<String>,
+) -> AppResult<Option<String>> {
+    let previous: Option<String> = state
+        .store
+        .get_setting(crate::handsfree::HANDSFREE_HOTKEY_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .filter(|s: &String| !s.trim().is_empty());
+
+    let next = combo
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty());
+    if let Some(ref candidate) = next {
+        if is_altgr_letter_combo(candidate) {
+            return Err(AppError::new(
+                "hotkey_altgr",
+                "That combination types letters on some keyboards. Choose another.",
+                "Try Alt+Space, Option+Space, or a Ctrl+Shift combination.",
+                String::new(),
+            ));
+        }
+        let stop_combo = hotkey
+            .0
+            .lock()
+            .map(|s| s.accelerator.clone())
+            .unwrap_or_default();
+        if !stop_combo.is_empty() && candidate.eq_ignore_ascii_case(&stop_combo) {
+            return Err(AppError::new(
+                "hotkey_same_as_stop",
+                "That's the Stop shortcut. Choose another.",
+                "Pick a different key combination for Hands Free.",
+                String::new(),
+            ));
+        }
+        let qa_combo: Option<String> = state
+            .store
+            .get_setting(crate::quickask::QUICKASK_HOTKEY_SETTING)
+            .await
+            .ok()
+            .flatten();
+        if qa_combo
+            .as_deref()
+            .is_some_and(|q| !q.trim().is_empty() && candidate.eq_ignore_ascii_case(q.trim()))
+        {
+            return Err(AppError::new(
+                "hotkey_same_as_quickask",
+                "Quick ask already uses that shortcut.",
+                "Pick a different key combination for Hands Free.",
+                String::new(),
+            ));
+        }
+    }
+
+    if let Some(ref old_str) = previous
+        && let Ok(old_sc) = old_str.parse::<Shortcut>()
+    {
+        let _ = app.global_shortcut().unregister(old_sc);
+    }
+
+    match next {
+        None => {
+            state
+                .store
+                .set_setting(
+                    crate::handsfree::HANDSFREE_HOTKEY_SETTING,
+                    &Option::<String>::None,
+                )
+                .await?;
+        }
+        Some(ref candidate) => {
+            if let Err(err) = register_handsfree(app, candidate) {
+                if let Some(ref old_str) = previous {
+                    let _ = register_handsfree(app, old_str);
+                }
+                return Err(AppError::new(
+                    "hotkey_unavailable",
+                    "Another app uses that shortcut. Choose another.",
+                    "Pick a different key combination.",
+                    err,
+                ));
+            }
+            state
+                .store
+                .set_setting(crate::handsfree::HANDSFREE_HOTKEY_SETTING, &Some(candidate))
+                .await?;
+        }
+    }
+    Ok(next)
 }
 
 /// Settings returned by `quickask_settings` (0.7.0 C15.2b).
@@ -236,6 +360,23 @@ pub async fn set_quickask_hotkey(
             return Err(AppError::new(
                 "hotkey_same_as_stop",
                 "That's the Stop shortcut. Choose another.",
+                "Pick a different key combination for Quick ask.",
+                String::new(),
+            ));
+        }
+        let hf_combo: Option<String> = state
+            .store
+            .get_setting(crate::handsfree::HANDSFREE_HOTKEY_SETTING)
+            .await
+            .ok()
+            .flatten();
+        if hf_combo
+            .as_deref()
+            .is_some_and(|h| !h.trim().is_empty() && candidate.eq_ignore_ascii_case(h.trim()))
+        {
+            return Err(AppError::new(
+                "hotkey_same_as_handsfree",
+                "Hands Free already uses that shortcut.",
                 "Pick a different key combination for Quick ask.",
                 String::new(),
             ));

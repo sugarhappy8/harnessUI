@@ -34,6 +34,7 @@ export default defineConfig({
         overlay: fileURLToPath(new URL("./overlay.html", import.meta.url)),
         indicator: fileURLToPath(new URL("./indicator.html", import.meta.url)),
         quickask: fileURLToPath(new URL("./quickask.html", import.meta.url)),
+        handsfree: fileURLToPath(new URL("./handsfree.html", import.meta.url)),
       },
     },
   },

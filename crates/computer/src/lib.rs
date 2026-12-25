@@ -37,6 +37,7 @@ pub use click_test::{
 };
 pub use geometry::{GlobalPoint, MonitorInfo, Rect, ScreenshotGeometry};
 pub use guard::{ELEVATED_REFUSAL, Held, InputGuard, StopHandle};
+pub use image_ops::{encode_png_fast, frame_fingerprint, resize_with_filter};
 pub use platform::{
     Capture, CaptureError, Captured, Injector, InputError, MainThread, MouseButton, PlatformError,
     SelfProcess, WindowRef,
@@ -45,9 +46,10 @@ pub use profile::{
     AutoProfile, Convention, ModelProfile, ResizeRule, SmartResize, auto_profile, auto_profile_with,
 };
 pub use server::{
-    ApprovedOnCardFn, ComputerConfig, ComputerServer, IDLE_BEFORE_STEPPING_ASIDE, MAX_HOLD_MS,
-    MAX_TYPE_CHARS, MinimiseFn, ReadyCheck, SERVER_NAME, StepAside, TOOL_CLICK, TOOL_DRAG,
-    TOOL_KEY, TOOL_MOVE, TOOL_SCREENSHOT, TOOL_SCROLL, TOOL_TYPE,
+    ApprovedOnCardFn, ComputerConfig, ComputerServer, FastCapture, HandsFreeAction,
+    IDLE_BEFORE_STEPPING_ASIDE, MAX_HOLD_MS, MAX_TYPE_CHARS, MinimiseFn, PlannedHandsFreeAction,
+    ReadyCheck, SERVER_NAME, StepAside, TOOL_CLICK, TOOL_DRAG, TOOL_KEY, TOOL_MOVE,
+    TOOL_SCREENSHOT, TOOL_SCROLL, TOOL_TYPE,
 };
 pub use window_aside::{
     Aside, AsideEvent, Comeback, MainWindow, WindowAside, WindowNow, WindowStep,

@@ -5,6 +5,7 @@ import {
   Boxes,
   Check,
   Cloud,
+  Eye,
   Film,
   HardDrive,
   Keyboard,
@@ -26,9 +27,10 @@ import {
 import { formatBytes } from "../lib/format";
 import { applyTheme, loadTheme, type ThemeChoice } from "../lib/theme";
 import type { ModelOption } from "../lib/types";
-import { COMMAND_PALETTE, SETTINGS_PLAIN_WORDS } from "../lib/words";
+import { COMMAND_PALETTE, HANDS_FREE, SETTINGS_PLAIN_WORDS } from "../lib/words";
 import { useApp } from "../store/app";
 import { useConnect } from "../store/connect";
+import { useHandsFree } from "../store/handsfree";
 import { useStudio } from "../store/studio";
 import { setActiveSplitPeer } from "./connect/SplitLoadControl";
 import { visiblePath } from "./FolderChip";
@@ -147,6 +149,24 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
           showChat();
           return newChat();
         }),
+      },
+      {
+        id: "action:hands-free-act",
+        group: "actions",
+        label: HANDS_FREE.openDoIt,
+        detail: HANDS_FREE.modeHelp.act,
+        keywords: "hands free skydive autopilot voice vision screen do it",
+        icon: <Eye size={14} aria-hidden className="shrink-0 text-accent" />,
+        onSelect: run(() => useHandsFree.getState().open("act")),
+      },
+      {
+        id: "action:hands-free-guide",
+        group: "actions",
+        label: HANDS_FREE.openGuide,
+        detail: HANDS_FREE.modeHelp.guide,
+        keywords: "hands free skydive guide me show me highlight screen",
+        icon: <Eye size={14} aria-hidden className="shrink-0 text-fg-muted" />,
+        onSelect: run(() => useHandsFree.getState().open("guide")),
       },
       {
         id: "action:browse-models",

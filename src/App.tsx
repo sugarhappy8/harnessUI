@@ -27,6 +27,7 @@ import { followConnect } from "./store/connect";
 import { followProjects } from "./store/projects";
 import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
+import { useHandsFree } from "./store/handsfree";
 import * as ipc from "./lib/ipc";
 import { listFitsBesidePanel, listFitsWindow, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
 import { usePanelCovers } from "./lib/usePanelCovers";
@@ -349,9 +350,23 @@ export default function App() {
         void useApp.getState().refreshChats();
       }),
     );
+    const stopHfState = listenInEffect(() =>
+      ipc.onHandsFreeState((s) => useHandsFree.getState().setStatus(s)),
+    );
+    const stopHfOpen = listenInEffect(() =>
+      ipc.onHandsFreeOpenMain((target) => {
+        if (target === "settings") {
+          window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "handsFree" }));
+        } else {
+          window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }));
+        }
+      }),
+    );
     return () => {
       stopOpen();
       stopSched();
+      stopHfState();
+      stopHfOpen();
     };
   }, []);
 

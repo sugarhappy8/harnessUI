@@ -250,6 +250,7 @@ export const SETTINGS_PLAIN_WORDS = {
     prompts: "Reusable prompts and personas you can start from the message box.",
     schedules: "Tasks that run on a schedule while harnessUI is open.",
     quickAsk: "Open a small floating box over any app to ask your local model a quick question.",
+    handsFree: "Voice and vision assistant that clicks, types, or highlights steps right on your screen.",
     runtime: "How models run on this computer: the engine, the graphics card and the first model.",
     endpoints: "Model servers, on this computer or online, that chats can use.",
     huggingface: "Your Hugging Face access, for gated models and quicker downloads.",

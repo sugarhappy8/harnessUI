@@ -6,6 +6,18 @@ use image::{ImageBuffer, Rgba, RgbaImage, imageops::FilterType};
 /// as the Pillow-compatible bicubic llama.cpp uses for Qwen-family projectors, with the
 /// support widened when shrinking so small text does not alias away.
 pub fn resize(rgba: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> Result<RgbaImage, String> {
+    resize_with_filter(rgba, from, to, false)
+}
+
+/// Resizes RGBA pixels to exactly `to`. When `fast` is true uses bilinear/triangle
+/// filtering for lower latency in Hands Free Turbo mode; otherwise uses bicubic
+/// Catmull-Rom to match llama.cpp's Qwen-family preprocessor.
+pub fn resize_with_filter(
+    rgba: Vec<u8>,
+    from: (u32, u32),
+    to: (u32, u32),
+    fast: bool,
+) -> Result<RgbaImage, String> {
     let img: RgbaImage = ImageBuffer::from_raw(from.0, from.1, rgba)
         .ok_or_else(|| "the capture has the wrong number of bytes for its size".to_string())?;
     if from == to {
@@ -14,12 +26,46 @@ pub fn resize(rgba: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> Result<RgbaIma
     if to.0 == 0 || to.1 == 0 {
         return Err("the target image size is empty".into());
     }
-    Ok(image::imageops::resize(
-        &img,
-        to.0,
-        to.1,
-        FilterType::CatmullRom,
-    ))
+    let filter = if fast {
+        FilterType::Triangle
+    } else {
+        FilterType::CatmullRom
+    };
+    Ok(image::imageops::resize(&img, to.0, to.1, filter))
+}
+
+/// Fast deterministic FNV-1a 64-bit fingerprint sampled on an 8×8 pixel stride (RGB only).
+/// Used to detect unchanged screens without comparing full frame buffers.
+pub fn frame_fingerprint(img: &RgbaImage) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let prime: u64 = 0x0000_0100_0000_01b3;
+    let (w, h) = img.dimensions();
+    for dim in [w, h] {
+        for b in dim.to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(prime);
+        }
+    }
+    let step = 8usize;
+    let raw = img.as_raw();
+    let row_bytes = (w as usize) * 4;
+    let mut y = 0usize;
+    while y < h as usize {
+        let row = &raw[y * row_bytes..];
+        let mut x = 0usize;
+        while x < w as usize {
+            let i = x * 4;
+            hash ^= u64::from(row[i]);
+            hash = hash.wrapping_mul(prime);
+            hash ^= u64::from(row[i + 1]);
+            hash = hash.wrapping_mul(prime);
+            hash ^= u64::from(row[i + 2]);
+            hash = hash.wrapping_mul(prime);
+            x += step;
+        }
+        y += step;
+    }
+    hash
 }
 
 /// The outline of the cursor marker: a classic arrow pointer, tip at (0, 0), 12 × 19 at
@@ -108,6 +154,27 @@ pub fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Fast lossless PNG bytes (no row filtering + fast zlib level) for low-latency Hands Free
+/// vision captures while preserving crisp UI text.
+pub fn encode_png_fast(img: &RgbaImage) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+    let mut rgb = Vec::with_capacity((img.width() * img.height() * 3) as usize);
+    for px in img.pixels() {
+        rgb.extend_from_slice(&px.0[..3]);
+    }
+    let mut out = Vec::new();
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, PngFilter::NoFilter)
+        .write_image(
+            &rgb,
+            img.width(),
+            img.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|e| format!("the screenshot could not be encoded: {e}"))?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +228,39 @@ mod tests {
         assert_eq!(back.dimensions(), (8, 6));
         assert_eq!(back.get_pixel(7, 5).0, [200, 100, 50]);
         assert_eq!(back.get_pixel(0, 0).0, [1, 2, 3]);
+    }
+
+    #[test]
+    fn fast_resize_and_fast_png_round_trip() {
+        let img = resize_with_filter(
+            solid(160, 120, [25, 140, 220, 255]),
+            (160, 120),
+            (80, 60),
+            true,
+        )
+        .unwrap();
+        assert_eq!(img.dimensions(), (80, 60));
+        let mut img = img;
+        img.put_pixel(40, 30, Rgba([250, 90, 10, 255]));
+        let png = encode_png_fast(&img).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(back.dimensions(), (80, 60));
+        assert_eq!(back.get_pixel(40, 30).0, [250, 90, 10]);
+        assert_eq!(back.get_pixel(0, 0).0, [25, 140, 220]);
+    }
+
+    #[test]
+    fn frame_fingerprint_detects_changes() {
+        let a: RgbaImage = ImageBuffer::from_pixel(64, 64, Rgba([10, 20, 30, 255]));
+        let b: RgbaImage = ImageBuffer::from_pixel(64, 64, Rgba([10, 20, 30, 255]));
+        assert_eq!(frame_fingerprint(&a), frame_fingerprint(&b));
+        let mut c = b;
+        c.put_pixel(16, 24, Rgba([255, 255, 255, 255]));
+        assert_ne!(frame_fingerprint(&a), frame_fingerprint(&c));
+        let d: RgbaImage = ImageBuffer::from_pixel(32, 64, Rgba([10, 20, 30, 255]));
+        assert_ne!(frame_fingerprint(&a), frame_fingerprint(&d));
     }
 }

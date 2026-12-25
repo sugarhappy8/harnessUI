@@ -65,6 +65,8 @@ mod permissions;
 mod pinned;
 mod projects;
 mod providers;
+// 0.8.5: Hands Free fast local-vision desktop autopilot and screen guide.
+mod handsfree;
 // 0.7.0 C15: Quick ask floating window and its narrowed command surface.
 mod quickask;
 mod quickask_cmd;
@@ -120,6 +122,7 @@ const UNTRACKED_WINDOWS: &[&str] = &[
     OVERLAY_WINDOW,
     overlay::INDICATOR_WINDOW,
     quickask::QUICKASK_WINDOW,
+    handsfree::HANDSFREE_WINDOW,
 ];
 
 /// WebView2 switches. The first is wry's default (setting any arguments replaces it):
@@ -359,6 +362,27 @@ pub fn run() {
             quickask_cmd::quickask_stop,
             quickask_cmd::quickask_continue,
             quickask_cmd::quickask_hide,
+            handsfree::commands::handsfree_status,
+            handsfree::commands::handsfree_open,
+            handsfree::commands::handsfree_close,
+            handsfree::commands::handsfree_resize,
+            handsfree::commands::handsfree_start_task,
+            handsfree::commands::handsfree_steer,
+            handsfree::commands::handsfree_pause,
+            handsfree::commands::handsfree_resume,
+            handsfree::commands::handsfree_next_guide,
+            handsfree::commands::handsfree_stop,
+            handsfree::commands::handsfree_confirm_action,
+            handsfree::commands::handsfree_open_main,
+            handsfree::commands::handsfree_list_vision_models,
+            handsfree::commands::handsfree_load_vision_model,
+            handsfree::commands::handsfree_voice_start,
+            handsfree::commands::handsfree_voice_append,
+            handsfree::commands::handsfree_voice_commit,
+            handsfree::commands::handsfree_voice_cancel,
+            handsfree::commands::handsfree_settings,
+            handsfree::commands::handsfree_set_settings,
+            handsfree::commands::handsfree_set_hotkey,
             permissions::list_approved_folders,
             permissions::approve_folder,
             permissions::remove_approved_folder,
@@ -1061,6 +1085,7 @@ pub fn run() {
             app.manage(turns::PendingApprovals::default());
             app.manage(attention::Attention::default());
             app.manage(kill::CallKills::default());
+            app.manage(handsfree::HandsFreeManager::default());
             // 0.3.0 Task RW3: a voice model's files recorded relative to the models folder are
             // recorded whole (the database only), so a change of the folder strands no model.
             {
@@ -1339,7 +1364,8 @@ fn create_windows(
     for config in &window_configs {
         // 0.7.0 C15: Quick ask is built lazily on first open through the same
         // `windows::build_webview_window` helper.
-        if config.label == quickask::QUICKASK_WINDOW {
+        if config.label == quickask::QUICKASK_WINDOW || config.label == handsfree::HANDSFREE_WINDOW
+        {
             continue;
         }
         let window = windows::build_webview_window(
@@ -1459,6 +1485,7 @@ mod tests {
             include_str!("../capabilities/overlay.json"),
             include_str!("../capabilities/indicator.json"),
             include_str!("../capabilities/quickask.json"),
+            include_str!("../capabilities/handsfree.json"),
         ] {
             assert!(!caps.contains("notification:"));
             assert!(!caps.contains("window-state:"));
@@ -1545,6 +1572,8 @@ mod tests {
         assert!(win_src.contains("additional_browser_args(win_args)"));
         let qa_src = include_str!("quickask.rs");
         assert!(qa_src.contains("windows::build_webview_window("));
+        let hf_src = include_str!("handsfree/window.rs");
+        assert!(hf_src.contains("windows::build_webview_window("));
     }
 
     #[test]

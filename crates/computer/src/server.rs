@@ -1657,6 +1657,10 @@ impl BuiltinServer for ComputerServer {
     }
 }
 
+#[path = "server_handsfree.rs"]
+mod server_handsfree;
+pub use server_handsfree::{FastCapture, HandsFreeAction, PlannedHandsFreeAction};
+
 #[cfg(test)]
 #[path = "server_tests.rs"]
 mod tests;

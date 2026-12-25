@@ -1,0 +1,27 @@
+{
+  "identifier": "handsfree",
+  "description": "Hands Free floating pill: only its own scoped commands and event listeners",
+  "windows": ["handsfree"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-handsfree-status",
+    "allow-handsfree-open",
+    "allow-handsfree-close",
+    "allow-handsfree-resize",
+    "allow-handsfree-start-task",
+    "allow-handsfree-steer",
+    "allow-handsfree-pause",
+    "allow-handsfree-resume",
+    "allow-handsfree-next-guide",
+    "allow-handsfree-stop",
+    "allow-handsfree-confirm-action",
+    "allow-handsfree-open-main",
+    "allow-handsfree-list-vision-models",
+    "allow-handsfree-load-vision-model",
+    "allow-handsfree-voice-start",
+    "allow-handsfree-voice-append",
+    "allow-handsfree-voice-commit",
+    "allow-handsfree-voice-cancel"
+  ]
+}
