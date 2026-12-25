@@ -2,6 +2,24 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.8.1 (2026-12-25)
+
+Focused usability and polish release bringing **auto-balanced 2-computer split load previews**, a **Windows Public-network fix with step-by-step guidance**, a **universal `Mod+P` Quick Actions command palette**, **unified Settings cards**, **upgraded code blocks**, and **beginner-friendly local model discovery**.
+
+### Added
+- **Auto-balanced 2-computer split load & live previews.** Automatically computes an even memory split (`compute_even_split` in `src-tauri/src/connect/memory.rs`) with 1 GiB headroom, broadcasts optional `freeMemoryBytes` on Connect status messages (`crates/connect/src/protocol.rs`), displays live pre-load `Est. X/Y%` estimates in `ModelPicker` (`SplitLoadPickerBar`), renders a shared dual-color `Estimated split` / active allocation bar and peer free-memory pill in *Settings → My computers* (`SplitAllocationBar`), and surfaces `Split · <peer> X/Y%` in the sidebar `RuntimeChip`.
+- **Universal `Mod+P` Quick Actions command palette (`CommandPalette.tsx`).** Press `Ctrl+P` / `⌘P` (or click the sidebar command icon or EmptyState *Quick actions* link) to search and run actions, switch models across local/paired/LAN/online sources, jump to recent chats, open any Settings page, toggle split load, or switch Dark/Light/System themes live.
+- **Upgraded Markdown code blocks & streaming polish.** Added line-count badges (`N lines`), soft-wrap toggles (`Wrap` / `Unwrap`), collapse/expand controls for long blocks (`>= 24` lines), green `Copied` feedback, and a reduced-motion-safe streaming pulse indicator (`live-caret`).
+- **Effortless local model discovery & active-model management.** Added plain-English size guidance below `HardwareStrip` in *Models → Browse*, one-click use-case goal filter chips (*All*, *Everyday*, *Coding*, *Reasoning*, *Vision*, *Fast & light*) under *Recommended for this computer*, and a green `Loaded` pill plus one-click `Unload` button on the active row in *Models → Installed*.
+
+### Changed / Fixed
+- **Windows Public-network detection & guidance.** Surfaces a clear *Needs network fix* status pill, amber tab indicator, 2-step Private-network / Firewall instructions, relay fallback hint, and inline *Check again* button in *Settings → My computers*.
+- **Unified Settings layout & search clarity.** Framed remaining Settings sections (including *Backend downloads* in *Local models*) inside cohesive `SettingsCard` panels and added a live `X of Y sections` match-count hint below the Settings search input.
+- **UI & layout fixes.** Removed the confusing static `"On"` label beside unchecked MCP server switches, fixed 64-character device ID wrapping in *My computers*, locked `App`/`Studio`/`IngredientsBin` flex containers to eliminate nested double scrollbars in *Studio → Remix*, aligned `Unload` and `Use` button heights (`28px`) in *Models → Installed*, padded `ModelPicker` rows beside the scrollbar, and refined *Starters*, *EmptyState*, and *Composer* hover/focus states.
+
+### Known limits
+- **Windows Public-network detection and physical two-machine GPU split inference were verified via unit tests and preview mocks on Linux.** End-to-end verification on physical Windows and macOS machines remains pending.
+
 ## 0.8.0 (2026-12-23)
 
 Brings a curated **best-of-the-best open-weights video & image catalog** (22 top ungated local models inspired by Higgsfield's flagship lineup), **Power needed & Quality tier categorization** with capability filters in *Studio → Get models*, **native stereo audio generation, omni-reference video/audio, motion-transfer remix (`wan21-vace`), and audio-driven video (`wan22-s2v`)**, and the new **Studio Remix** filmmaking workbench inspired by Google Flow.

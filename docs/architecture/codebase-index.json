@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.8.0",
+  "appVersion": "0.8.1",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
