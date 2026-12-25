@@ -143,6 +143,29 @@ pub(crate) fn estimate_device_free_bytes(
     models::hardware::system_memory().map(|m| m.available_bytes)
 }
 
+/// Non-blocking estimate of this computer's free memory from cached backend probes only.
+/// Picks the highest-free-memory usable non-CPU device (preferring GPU over CPU), falling back
+/// to available system memory when no probes have run yet.
+pub(crate) fn estimate_local_free_bytes_from_probes(
+    probed: Option<&[(runtime::Backend, runtime::ProbeResult)]>,
+) -> Option<u64> {
+    if let Some(found) = probed {
+        let mut usable: Vec<_> = found
+            .iter()
+            .filter(|(_, probe)| probe.is_usable())
+            .collect();
+        usable.sort_by_key(|(backend, _)| backend.kind == runtime::BackendKind::Cpu);
+        if let Some((backend, probe)) = usable.into_iter().next() {
+            let best_device = probe
+                .devices
+                .iter()
+                .max_by_key(|d| (d.free_mib, d.total_mib));
+            return estimate_device_free_bytes(backend.kind, best_device);
+        }
+    }
+    models::hardware::system_memory().map(|m| m.available_bytes)
+}
+
 fn fallback_reason_from_rpc_error(err: &RpcError) -> SplitFallbackReason {
     match err {
         RpcError::UpdateBoth => SplitFallbackReason::EngineMismatch,
@@ -615,6 +638,51 @@ mod tests {
         assert_eq!(compute_even_split(None, Some(16 * GIB)).local_percent, 50);
         assert_eq!(compute_even_split(Some(16 * GIB), None).local_percent, 50);
         assert_eq!(compute_even_split(None, None).local_percent, 50);
+    }
+
+    #[test]
+    fn estimate_local_free_bytes_prefers_gpu_over_cpu_and_handles_missing_probes() {
+        let none_est = estimate_local_free_bytes_from_probes(None);
+        assert!(none_est.is_some());
+
+        let cpu_backend = runtime::Backend {
+            kind: runtime::BackendKind::Cpu,
+            dir: PathBuf::from("/tmp/cpu"),
+            server: PathBuf::from("/tmp/cpu/llama-server"),
+            fit_params: None,
+            build: "b1".into(),
+            source: runtime::BackendSource::Installed,
+        };
+        let gpu_backend = runtime::Backend {
+            kind: runtime::BackendKind::Vulkan,
+            dir: PathBuf::from("/tmp/vk"),
+            server: PathBuf::from("/tmp/vk/llama-server"),
+            fit_params: None,
+            build: "b1".into(),
+            source: runtime::BackendSource::Installed,
+        };
+        let cpu_probe = runtime::ProbeResult {
+            backend_kind: runtime::BackendKind::Cpu,
+            devices: vec![],
+            error: None,
+            output: vec![],
+        };
+        let gpu_probe = runtime::ProbeResult {
+            backend_kind: runtime::BackendKind::Vulkan,
+            devices: vec![runtime::Device {
+                name: "Vulkan0".into(),
+                description: "Test GPU".into(),
+                total_mib: 16384,
+                free_mib: 12288,
+            }],
+            error: None,
+            output: vec![],
+        };
+        let found = vec![(cpu_backend, cpu_probe), (gpu_backend, gpu_probe)];
+        assert_eq!(
+            estimate_local_free_bytes_from_probes(Some(&found)),
+            Some(12288 * 1024 * 1024)
+        );
     }
 
     #[test]

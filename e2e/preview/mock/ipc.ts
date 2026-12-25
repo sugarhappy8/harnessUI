@@ -497,6 +497,7 @@ const connectState = {
               | null,
           },
   thisId: PREVIEW_THIS_ID as string | null,
+  localFreeMemoryBytes: connectFlag === "split" ? 16 * 1024 * 1024 * 1024 : null,
   devices:
     connectFlag === "paired" || connectFlag === "unreachable"
       ? [
@@ -546,6 +547,7 @@ const connectState = {
                 loading: false,
                 busyHere: false,
                 queue: 0,
+                ...(connectFlag === "split" ? { freeMemoryBytes: 12 * 1024 * 1024 * 1024 } : {}),
               },
             },
           ]

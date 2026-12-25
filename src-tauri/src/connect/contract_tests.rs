@@ -227,6 +227,7 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
             failure: None,
         },
         this_id: Some("b".repeat(64)),
+        local_free_memory_bytes: Some(16 * 1024 * 1024 * 1024),
         devices: vec![DeviceDto {
             id: "a".repeat(64),
             name: "MacBook Air".into(),
@@ -251,6 +252,7 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
                     name: "Qwen3 32B".into(),
                     size_gb: 19.2,
                 }]),
+                free_memory_bytes: Some(12 * 1024 * 1024 * 1024),
             },
         }],
         window: Some(PairWindowDto {
@@ -275,6 +277,10 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
     assert_eq!(val["firstNoticeSeen"], json!(true));
     assert_eq!(val["relayNoticeSeen"], json!(true));
     assert_eq!(val["thisId"], json!("b".repeat(64)));
+    assert_eq!(
+        val["localFreeMemoryBytes"],
+        json!(16u64 * 1024 * 1024 * 1024)
+    );
     assert_eq!(val["relay"]["kind"], json!("n0"));
     assert_eq!(val["relay"]["region"], json!("euc1"));
     assert_eq!(val["relay"]["state"], json!("ready"));
@@ -289,6 +295,10 @@ fn connect_dto_json_shapes_match_camel_case_contract() {
     assert_eq!(
         val["devices"][0]["link"]["canLoad"][0]["sizeGb"],
         json!(19.2)
+    );
+    assert_eq!(
+        val["devices"][0]["link"]["freeMemoryBytes"],
+        json!(12u64 * 1024 * 1024 * 1024)
     );
     assert_eq!(val["window"]["text"], json!("HUI1-ABCDEF"));
     assert_eq!(val["window"]["expiresAt"], json!(1_900_000_000));

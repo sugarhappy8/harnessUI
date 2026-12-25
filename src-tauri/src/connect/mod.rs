@@ -97,6 +97,9 @@ pub trait ConnectSink: Send + Sync + std::fmt::Debug + 'static {
     fn emit_pair_request(&self, req: PairRequestEventDto);
     fn emit_pair_result(&self, res: PairResultDto);
     fn notify_user(&self, message: String);
+    fn local_free_memory_bytes(&self) -> Option<u64> {
+        None
+    }
     fn host_runtime_snapshot(&self, addrs: Vec<String>) -> BoxFuture<'_, HostRuntimeSnapshot>;
 }
 
@@ -176,6 +179,14 @@ impl ConnectSink for AppConnectSink {
             .emit_to(crate::MAIN_WINDOW, "connect:notice", &message);
     }
 
+    fn local_free_memory_bytes(&self) -> Option<u64> {
+        let probed = self
+            .app
+            .try_state::<crate::state::AppState>()
+            .and_then(|s| s.runtime.probed_backends());
+        memory::estimate_local_free_bytes_from_probes(probed.as_deref())
+    }
+
     fn host_runtime_snapshot(&self, addrs: Vec<String>) -> BoxFuture<'_, HostRuntimeSnapshot> {
         let app = self.app.clone();
         Box::pin(async move {
@@ -250,12 +261,17 @@ impl ConnectSink for AppConnectSink {
                 });
             }
 
+            let free_memory_bytes = memory::estimate_local_free_bytes_from_probes(
+                state.runtime.probed_backends().as_deref(),
+            );
+
             HostRuntimeSnapshot {
                 loaded_name,
                 loaded_ctx,
                 loading,
                 advertisable_addrs: addrs,
                 relay: None,
+                free_memory_bytes,
                 loadable_models,
             }
         })
@@ -1379,6 +1395,7 @@ impl ConnectState {
             blocked_reason,
             relay: ConnectRelayDto::from_choice_and_snapshot(&inner.settings.relay, relay_snap),
             this_id: inner.device_id.map(|id| id.to_hex()),
+            local_free_memory_bytes: self.sink.local_free_memory_bytes(),
             devices,
             window: inner.active_window.clone(),
             using_now: self.bridge.using_now(),

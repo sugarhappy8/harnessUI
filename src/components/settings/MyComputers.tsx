@@ -9,6 +9,7 @@ import type {
   DeviceDto,
   ErrorInfo,
 } from "../../lib/types";
+import { formatBytes } from "../../lib/format";
 import { CONNECT, isAppleComputer } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useConnect } from "../../store/connect";
@@ -18,7 +19,7 @@ import { RadioField } from "../ui/RadioField";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
 import { PairDialog } from "../connect/PairDialog";
-import { splitPeerReadiness } from "../connect/SplitLoadControl";
+import { SplitAllocationBar, previewEvenSplit, splitPeerReadiness } from "../connect/SplitLoadControl";
 import {
   RELAY_URL_MAX,
   currentRelayUrl,
@@ -592,13 +593,20 @@ export function MyComputers() {
                       <Monitor size={15} className="shrink-0 text-fg-muted" aria-hidden />
                       <span className="truncate text-sm font-medium">{dev.name}</span>
                     </div>
-                    <span
-                      className={`text-xs ${
-                        dev.link.state === "connected" ? "font-medium text-success" : "text-fg-muted"
-                      }`}
-                    >
-                      {connectionLine(dev)}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      {dev.link.state === "connected" && dev.link.freeMemoryBytes ? (
+                        <span className="rounded-full bg-bg-muted px-2 py-0.5 text-fg-muted tabular-nums">
+                          {formatBytes(dev.link.freeMemoryBytes)} free
+                        </span>
+                      ) : null}
+                      <span
+                        className={
+                          dev.link.state === "connected" ? "font-medium text-success" : "text-fg-muted"
+                        }
+                      >
+                        {connectionLine(dev)}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Capability box A: Remote models */}
@@ -650,6 +658,23 @@ export function MyComputers() {
                         onChange={(checked) => void updateDevice(dev.id, { borrowMemory: checked })}
                       />
                     </div>
+                    {Boolean(dev.borrowMemory) &&
+                      (() => {
+                        const est = previewEvenSplit(
+                          status?.localFreeMemoryBytes,
+                          dev.link.freeMemoryBytes,
+                        );
+                        return est.known ? (
+                          <SplitAllocationBar
+                            peerName={dev.name}
+                            localPercent={est.localPercent}
+                            remotePercent={est.remotePercent}
+                            localFreeBytes={status?.localFreeMemoryBytes}
+                            remoteFreeBytes={dev.link.freeMemoryBytes}
+                            estimated
+                          />
+                        ) : null;
+                      })()}
                     <p className="text-xs text-fg-muted">{CONNECT.memoryHelp}</p>
                   </div>
 

@@ -339,20 +339,24 @@ export function PairDialog() {
                   <button
                     type="button"
                     onClick={() => void openShowWindow()}
-                    className={`flex flex-col items-start gap-2 rounded-xl border border-border bg-bg-muted/40 p-4 text-left hover:bg-bg-muted ${FOCUS_RING}`}
+                    className={`flex flex-col items-start gap-2.5 rounded-xl border border-border bg-bg-muted/35 p-4 text-left transition-colors hover:border-accent/40 hover:bg-bg-muted ${FOCUS_RING}`}
                   >
-                    <QrCode size={20} className="text-accent" aria-hidden />
+                    <span className="grid size-9 place-items-center rounded-lg bg-accent/10 text-accent">
+                      <QrCode size={18} aria-hidden />
+                    </span>
                     <span className="text-sm font-medium">{CONNECT.chooseShow}</span>
-                    <span className="text-xs text-fg-muted">{CONNECT.chooseShowHelp}</span>
+                    <span className="text-xs leading-relaxed text-fg-muted">{CONNECT.chooseShowHelp}</span>
                   </button>
                   <button
                     type="button"
                     onClick={enterJoin}
-                    className={`flex flex-col items-start gap-2 rounded-xl border border-border bg-bg-muted/40 p-4 text-left hover:bg-bg-muted ${FOCUS_RING}`}
+                    className={`flex flex-col items-start gap-2.5 rounded-xl border border-border bg-bg-muted/35 p-4 text-left transition-colors hover:border-accent/40 hover:bg-bg-muted ${FOCUS_RING}`}
                   >
-                    <Camera size={20} className="text-accent" aria-hidden />
+                    <span className="grid size-9 place-items-center rounded-lg bg-accent/10 text-accent">
+                      <Camera size={18} aria-hidden />
+                    </span>
                     <span className="text-sm font-medium">{CONNECT.chooseJoin}</span>
-                    <span className="text-xs text-fg-muted">{CONNECT.chooseJoinHelp}</span>
+                    <span className="text-xs leading-relaxed text-fg-muted">{CONNECT.chooseJoinHelp}</span>
                   </button>
                 </div>
               </div>

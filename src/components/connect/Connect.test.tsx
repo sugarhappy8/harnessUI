@@ -15,6 +15,7 @@ import { MyComputers } from "../settings/MyComputers";
 import { Endpoints } from "../settings/Endpoints";
 import { ModelPicker } from "../ModelPicker";
 import { RuntimeIndicator } from "../RuntimeIndicator";
+import { previewEvenSplit } from "./SplitLoadControl";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(() => Promise.resolve()),
@@ -503,5 +504,60 @@ describe("Connect Part 1 UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Off" }));
     await waitFor(() => expect(allowSpy).toHaveBeenCalledWith({ id: peerId, borrowMemory: true }));
+  });
+
+  it("previewEvenSplit mirrors Rust headroom clamping and MyComputers renders estimated bar", () => {
+    const GIB = 1024 * 1024 * 1024;
+    expect(previewEvenSplit(12 * GIB, 12 * GIB)).toEqual({
+      localPercent: 50,
+      remotePercent: 50,
+      known: true,
+    });
+    expect(previewEvenSplit(16 * GIB, 8 * GIB)).toEqual({
+      localPercent: 68,
+      remotePercent: 32,
+      known: true,
+    });
+    expect(previewEvenSplit(64 * GIB, 2 * GIB)).toEqual({
+      localPercent: 85,
+      remotePercent: 15,
+      known: true,
+    });
+    expect(previewEvenSplit(null, 12 * GIB)).toEqual({
+      localPercent: 50,
+      remotePercent: 50,
+      known: false,
+    });
+
+    useConnect.setState({
+      status: baseStatus({
+        sharing: true,
+        state: "ready",
+        localFreeMemoryBytes: 16 * GIB,
+        devices: [
+          {
+            id: "d4".repeat(32),
+            name: "MacBook Air",
+            pairedAt: "2026-12-15T10:00:00Z",
+            canUseMine: true,
+            iUseTheirs: true,
+            lendMemory: true,
+            borrowMemory: true,
+            link: {
+              state: "connected",
+              route: "lan",
+              loading: false,
+              busyHere: false,
+              queue: 0,
+              freeMemoryBytes: 12 * GIB,
+            },
+          },
+        ],
+      }),
+    });
+    render(<MyComputers />);
+    expect(screen.getByText(/Estimated split/)).toBeTruthy();
+    expect(screen.getByText(/This computer 58%/)).toBeTruthy();
+    expect(screen.getByText(/MacBook Air 42%/)).toBeTruthy();
   });
 });

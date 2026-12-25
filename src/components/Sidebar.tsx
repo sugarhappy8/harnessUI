@@ -141,9 +141,15 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
         </span>
         <span className="block truncate text-xs text-fg-muted">
           {state === "ready"
-            ? where || "Ready"
+            ? runtime?.split?.state === "active"
+              ? runtime.split.localPercent != null && runtime.split.remotePercent != null
+                ? `Split · ${runtime.split.peerName} ${runtime.split.localPercent}/${runtime.split.remotePercent}%`
+                : `Split · ${runtime.split.peerName}`
+              : where || "Ready"
             : state === "starting"
-              ? "Loading…"
+              ? runtime?.split?.state === "connecting"
+                ? `Connecting to ${runtime.split.peerName}…`
+                : "Loading…"
               : unloaded
                 ? "Unloaded to free memory"
                 : "Runs on this computer"}

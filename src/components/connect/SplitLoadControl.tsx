@@ -7,6 +7,80 @@ import { useConnect } from "../../store/connect";
 import { SwitchField } from "../ui/SwitchField";
 import { SelectField } from "../ui/SelectField";
 
+const SPLIT_HEADROOM_BYTES = 1024 * 1024 * 1024;
+
+function usableForSplit(bytes: number): number {
+  if (bytes > SPLIT_HEADROOM_BYTES + SPLIT_HEADROOM_BYTES / 2) {
+    return bytes - SPLIT_HEADROOM_BYTES;
+  }
+  return Math.floor((bytes * 3) / 4);
+}
+
+/**
+ * Mirrors Rust `connect::memory::compute_even_split` for live pre-load previews.
+ * Clamps to 15..=85 when both readings are known, and falls back to 50/50 (`known: false`).
+ */
+export function previewEvenSplit(
+  localFreeBytes?: number | null,
+  remoteFreeBytes?: number | null,
+): { localPercent: number; remotePercent: number; known: boolean } {
+  if (
+    localFreeBytes != null &&
+    remoteFreeBytes != null &&
+    localFreeBytes > 0 &&
+    remoteFreeBytes > 0
+  ) {
+    const ul = usableForSplit(localFreeBytes);
+    const ur = usableForSplit(remoteFreeBytes);
+    if (ul > 0 && ur > 0) {
+      const total = ul + ur;
+      const raw = Math.round((ul * 100) / total);
+      const localPercent = Math.min(85, Math.max(15, raw));
+      return { localPercent, remotePercent: 100 - localPercent, known: true };
+    }
+  }
+  return { localPercent: 50, remotePercent: 50, known: false };
+}
+
+/** Shared dual-color split allocation bar used for both live active splits and pre-load previews. */
+export function SplitAllocationBar(props: {
+  peerName: string;
+  localPercent: number;
+  remotePercent: number;
+  localFreeBytes?: number | null;
+  remoteFreeBytes?: number | null;
+  estimated?: boolean;
+}) {
+  return (
+    <div
+      data-split-allocation-bar={props.estimated ? "estimated" : "active"}
+      className="space-y-1.5 rounded-lg border border-border/70 bg-surface p-2.5 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-fg">
+        <span>
+          {props.estimated ? "Estimated split · " : ""}
+          This computer {props.localPercent}%
+          {props.localFreeBytes ? ` (${formatBytes(props.localFreeBytes)} free)` : ""}
+        </span>
+        <span>
+          {props.peerName} {props.remotePercent}%
+          {props.remoteFreeBytes ? ` (${formatBytes(props.remoteFreeBytes)} free)` : ""}
+        </span>
+      </div>
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+        <div
+          className="h-full bg-accent transition-[width] duration-300"
+          style={{ width: `${props.localPercent}%` }}
+        />
+        <div
+          className="h-full bg-success/80 transition-[width] duration-300"
+          style={{ width: `${props.remotePercent}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 /** Plain-English readiness hint for splitting a local model with `dev`. */
 export function splitPeerReadiness(dev: DeviceDto): { text: string; tone: "ok" | "warn" | "muted" } {
   if (dev.link.state === "connected") {
@@ -71,6 +145,9 @@ export function SplitLoadPickerBar(props: {
   const active = devices.find((d) => d.borrowMemory) ?? devices[0]!;
   const on = Boolean(active.borrowMemory);
   const readiness = splitPeerReadiness(active);
+  const localFree = connectStatus?.localFreeMemoryBytes;
+  const remoteFree = active.link.freeMemoryBytes;
+  const est = previewEvenSplit(localFree, remoteFree);
 
   async function toggle() {
     setBusy(true);
@@ -129,7 +206,10 @@ export function SplitLoadPickerBar(props: {
               : "text-fg-muted"
         }
       >
-        {CONNECT.splitAutoBadge} · {readiness.text}
+        {est.known
+          ? `Est. ${est.localPercent}/${est.remotePercent}% (${formatBytes(localFree!)} / ${formatBytes(remoteFree!)} free)`
+          : CONNECT.splitAutoBadge}{" "}
+        · {readiness.text}
       </p>
     </div>
   );
@@ -228,30 +308,35 @@ export function SplitLoadSettingsCard(props: {
         />
       )}
 
-      {showActiveBar && split && (
-        <div className="space-y-1.5 rounded-lg border border-border/70 bg-surface p-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2 font-medium text-fg">
-            <span>
-              This computer {split.localPercent}%
-              {split.localFreeBytes ? ` (${formatBytes(split.localFreeBytes)} free)` : ""}
-            </span>
-            <span>
-              {split.peerName} {split.remotePercent}%
-              {split.remoteFreeBytes ? ` (${formatBytes(split.remoteFreeBytes)} free)` : ""}
-            </span>
-          </div>
-          <div className="flex h-2 w-full overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-            <div
-              className="h-full bg-accent transition-[width] duration-300"
-              style={{ width: `${split.localPercent}%` }}
+      {showActiveBar && split ? (
+        <SplitAllocationBar
+          peerName={split.peerName}
+          localPercent={split.localPercent!}
+          remotePercent={split.remotePercent!}
+          localFreeBytes={split.localFreeBytes}
+          remoteFreeBytes={split.remoteFreeBytes}
+        />
+      ) : enabled ? (
+        (() => {
+          const localFree = connectStatus?.localFreeMemoryBytes;
+          const remoteFree = active.link.freeMemoryBytes;
+          const est = previewEvenSplit(localFree, remoteFree);
+          return est.known ? (
+            <SplitAllocationBar
+              peerName={active.name}
+              localPercent={est.localPercent}
+              remotePercent={est.remotePercent}
+              localFreeBytes={localFree}
+              remoteFreeBytes={remoteFree}
+              estimated
             />
-            <div
-              className="h-full bg-success/80 transition-[width] duration-300"
-              style={{ width: `${split.remotePercent}%` }}
-            />
-          </div>
-        </div>
-      )}
+          ) : (
+            <p className="text-xs text-fg-muted">
+              Balances automatically from free memory when you load a model.
+            </p>
+          );
+        })()
+      ) : null}
 
       {props.loaded && split?.state === "fallback" && (
         <p role="status" className="text-xs text-warning">
