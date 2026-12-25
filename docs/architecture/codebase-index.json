@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.8.5",
+  "appVersion": "0.8.6",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
@@ -1243,8 +1243,8 @@
         "voice"
       ],
       "fileCount": 258,
-      "prodLines": 122746,
-      "testLines": 110095,
+      "prodLines": 122742,
+      "testLines": 110120,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1398,8 +1398,8 @@
         },
         {
           "path": "src-tauri/src/lib.rs",
-          "prodLines": 1407,
-          "testLines": 179
+          "prodLines": 1413,
+          "testLines": 197
         },
         {
           "path": "src-tauri/src/load_settings.rs",
@@ -1513,7 +1513,7 @@
         },
         {
           "path": "src-tauri/src/quickask.rs",
-          "prodLines": 136,
+          "prodLines": 100,
           "testLines": 0
         },
         {
@@ -1638,8 +1638,8 @@
         },
         {
           "path": "src-tauri/src/windows.rs",
-          "prodLines": 100,
-          "testLines": 24
+          "prodLines": 162,
+          "testLines": 31
         }
       ],
       "integrationTests": []
@@ -8402,17 +8402,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/lib.rs",
+      "language": "rust",
+      "prodLines": 1413,
+      "testLines": 197,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/tools/src/terminal.rs",
       "language": "rust",
       "prodLines": 1409,
       "testLines": 1443,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/lib.rs",
-      "language": "rust",
-      "prodLines": 1407,
-      "testLines": 179,
       "tier": "over_1000"
     },
     {

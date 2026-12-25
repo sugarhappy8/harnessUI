@@ -98,6 +98,68 @@ pub fn build_webview_window(
     Ok(window)
 }
 
+/// Shared WebView environment computed once in `create_windows` and reused by every lazy
+/// window (`quickask`, `handsfree`) so Windows WebView2 receives byte-for-byte identical
+/// browser arguments (avoiding `HRESULT(0x8007139F)` / `ERROR_INVALID_STATE`).
+#[derive(Debug, Clone)]
+pub struct SharedWebviewEnv {
+    pub proxy_port: Option<u16>,
+    #[cfg(windows)]
+    pub win_args: String,
+}
+
+/// Builds a lazy secondary window (`quickask`, `handsfree`) using the exact
+/// [`SharedWebviewEnv`] recorded at startup (falling back to `Arc<WebviewNet>` if queried
+/// before `create_windows` ran).
+pub fn build_lazy_window(app: &AppHandle, label: &str) -> crate::error::AppResult<WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == label)
+        .cloned()
+        .ok_or_else(|| {
+            crate::error::AppError::internal(format!("{label} window missing from tauri.conf.json"))
+        })?;
+    let product_name = app
+        .config()
+        .product_name
+        .clone()
+        .unwrap_or_else(|| "harnessUI".to_string());
+    let shared = app
+        .try_state::<SharedWebviewEnv>()
+        .map(|s| s.inner().clone());
+    let proxy_port = shared.as_ref().map(|s| s.proxy_port).unwrap_or_else(|| {
+        app.try_state::<Arc<webview_net::WebviewNet>>()
+            .and_then(|n| n.port())
+    });
+    #[cfg(windows)]
+    let win_args = match shared {
+        Some(s) => s.win_args,
+        None => {
+            #[cfg(debug_assertions)]
+            let smoke_port = std::env::var(crate::WINDOWS_SMOKE_CDP_PORT_ENV).ok();
+            #[cfg(not(debug_assertions))]
+            let smoke_port: Option<String> = None;
+            crate::webview2_args_with_smoke_port(
+                proxy_port,
+                smoke_port.as_deref(),
+                cfg!(debug_assertions),
+            )
+        }
+    };
+    build_webview_window(
+        app,
+        &config,
+        &product_name,
+        proxy_port,
+        #[cfg(windows)]
+        &win_args,
+    )
+    .map_err(|e| crate::error::AppError::internal(format!("could not create {label} window: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +182,12 @@ mod tests {
         assert!(!hf.allow_artifact_frames);
         assert!(hf.allow_media_permissions);
         assert!(!hf.allow_popups);
+    }
+
+    #[test]
+    fn webview_net_managed_type_is_arc() {
+        fn assert_arc_webview_net(_: &Arc<webview_net::WebviewNet>) {}
+        let net: Arc<webview_net::WebviewNet> = webview_net::WebviewNet::start();
+        assert_arc_webview_net(&net);
     }
 }

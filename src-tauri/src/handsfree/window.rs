@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 use super::{
     HANDSFREE_OPENED_EVENT, HANDSFREE_WINDOW, HandsFreeManager, HandsFreeMode, HandsFreeStatusDto,
 };
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::state::AppState;
 
 pub const PILL_WIDTH: f64 = 660.0;
@@ -28,43 +28,7 @@ fn ensure_window(app: &AppHandle) -> AppResult<WebviewWindow> {
     if let Some(existing) = app.get_webview_window(HANDSFREE_WINDOW) {
         return Ok(existing);
     }
-    let config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == HANDSFREE_WINDOW)
-        .cloned()
-        .ok_or_else(|| AppError::internal("handsfree window missing from tauri.conf.json"))?;
-    let product_name = app
-        .config()
-        .product_name
-        .clone()
-        .unwrap_or_else(|| "harnessUI".to_string());
-    let proxy_port = app
-        .try_state::<crate::webview_net::WebviewNet>()
-        .and_then(|n| n.port());
-    #[cfg(windows)]
-    let win_args = {
-        #[cfg(debug_assertions)]
-        let smoke_port = std::env::var(crate::WINDOWS_SMOKE_CDP_PORT_ENV).ok();
-        #[cfg(not(debug_assertions))]
-        let smoke_port: Option<String> = None;
-        crate::webview2_args_with_smoke_port(
-            proxy_port,
-            smoke_port.as_deref(),
-            cfg!(debug_assertions),
-        )
-    };
-    let win = crate::windows::build_webview_window(
-        app,
-        &config,
-        &product_name,
-        proxy_port,
-        #[cfg(windows)]
-        &win_args,
-    )
-    .map_err(|e| AppError::internal(format!("could not create hands free window: {e}")))?;
+    let win = crate::windows::build_lazy_window(app, HANDSFREE_WINDOW)?;
 
     #[cfg(target_os = "macos")]
     if let Ok(ptr) = win.ns_window() {
