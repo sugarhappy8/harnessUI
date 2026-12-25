@@ -21,6 +21,10 @@ vi.mock("../lib/ipc", async () => {
     handsfreeOpenMain: vi.fn(),
     handsfreeResize: vi.fn(() => Promise.resolve()),
     handsfreeClose: vi.fn(() => Promise.resolve()),
+    handsfreeVoiceStart: vi.fn(() => Promise.resolve()),
+    handsfreeVoiceAppend: vi.fn(() => Promise.resolve()),
+    handsfreeVoiceCommit: vi.fn(() => Promise.resolve("")),
+    handsfreeVoiceCancel: vi.fn(() => Promise.resolve()),
   };
 });
 
@@ -140,5 +144,48 @@ describe("HandsFreePill", () => {
     await waitFor(() => {
       expect(ipc.handsfreeLoadVisionModel).toHaveBeenCalledWith("/models/qwen3-vl.gguf");
     });
+  });
+
+  it("stops microphone tracks if handsfreeVoiceStart rejects (FE-H01)", async () => {
+    const stopTrack = vi.fn();
+    const fakeStream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+    const getUserMedia = vi.fn(() => Promise.resolve(fakeStream));
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia },
+      configurable: true,
+    });
+    vi.mocked(ipc.handsfreeVoiceStart).mockRejectedValue(new Error("Voice engine unavailable"));
+
+    render(<HandsFreePill initialStatus={readyStatus} embedded />);
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+
+    await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Voice engine unavailable")).toBeTruthy();
+  });
+
+  it("prevents concurrent getUserMedia calls on rapid double-click and stops tracks on unmount (FE-H01)", async () => {
+    const stopTrack = vi.fn();
+    let resolveMedia!: (s: MediaStream) => void;
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise<MediaStream>((res) => {
+          resolveMedia = res;
+        }),
+    );
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia },
+      configurable: true,
+    });
+
+    const { unmount } = render(<HandsFreePill initialStatus={readyStatus} embedded />);
+    const micBtn = screen.getByRole("button", { name: "Start voice input" });
+    fireEvent.click(micBtn);
+    fireEvent.click(micBtn);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    unmount();
+    resolveMedia({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream);
+    await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1));
+    expect(ipc.handsfreeVoiceStart).not.toHaveBeenCalled();
   });
 });

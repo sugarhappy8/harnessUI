@@ -247,12 +247,16 @@ impl ProtocolHandler for HostLinkHandler {
                         }
                     }
                     stopped = stop_rx.changed() => {
-                        if stopped.is_ok() && *stop_rx.borrow() != initial_stop_gen {
-                            let mut w = status_send.lock().await;
-                            let _ = write_frame(&mut *w, &ControlMessage::Stopped).await;
-                            let _ = w.finish();
-                            status_conn.close(VarInt::from_u32(CLOSE_CODE_OK), b"stopped");
-                            break;
+                        match stopped {
+                            Ok(()) if *stop_rx.borrow() != initial_stop_gen => {
+                                let mut w = status_send.lock().await;
+                                let _ = write_frame(&mut *w, &ControlMessage::Stopped).await;
+                                let _ = w.finish();
+                                status_conn.close(VarInt::from_u32(CLOSE_CODE_OK), b"stopped");
+                                break;
+                            }
+                            Ok(()) => {}
+                            Err(_) => break,
                         }
                     }
                     _ = ticker.tick() => {
@@ -586,14 +590,17 @@ impl PeerSession {
         let ctrl_task = tokio::spawn(async move {
             use futures_util::StreamExt as _;
             let mut paths_stream = task_conn.paths_stream();
+            let mut paths_done = false;
             loop {
                 tokio::select! {
-                    maybe_paths = paths_stream.next() => {
+                    maybe_paths = paths_stream.next(), if !paths_done => {
                         if maybe_paths.is_some() {
                             let next_route = route_for_connection(&task_conn);
                             task_tx.send_modify(|snap| {
                                 snap.route = Some(next_route);
                             });
+                        } else {
+                            paths_done = true;
                         }
                     }
                     frame = read_control_frame(&mut ctrl_recv) => {

@@ -99,6 +99,7 @@ use models::gen_fit::GenFitResult;
 use rand::Rng;
 use runtime::sd::args::processor_threads;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use super::catalog;
@@ -120,6 +121,11 @@ pub const VIDEOS_AT_ONCE: usize = 2;
 
 /// How many recent client tokens are kept, so a press sent twice makes one run.
 const RECENT_TOKENS: usize = 64;
+
+/// Lifetime of a server-issued confirmation token returned by `studio_estimate`.
+const CONFIRM_TOKEN_TTL_MS: i64 = 10 * 60 * 1000;
+/// Maximum outstanding confirmation tokens held in memory.
+const MAX_CONFIRM_TOKENS: usize = 64;
 
 /// How long Cancel waits for a run's task to end and record it, and Shutdown for every task
 /// to stop.
@@ -246,6 +252,49 @@ struct Inner {
     /// The last number given to a run as the webview gets it ([`RunDto::seq`]): one count
     /// for every run, taken just before the row that the run is built from is read.
     seq: AtomicU64,
+    /// Server-issued, short-lived, single-use confirmation tokens bound to `(request, price)`
+    /// and the set of confirmed reasons.
+    confirm_tokens: Mutex<VecDeque<(String, ConfirmTokenEntry)>>,
+}
+
+struct ConfirmTokenEntry {
+    request_hash: [u8; 32],
+    reasons: Vec<super::spend::ConfirmReason>,
+    expires_at_ms: i64,
+}
+
+fn canonicalize_json(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut out = Map::with_capacity(map.len());
+            for k in keys {
+                out.insert(k.clone(), canonicalize_json(&map[k]));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonicalize_json).collect()),
+        other => other.clone(),
+    }
+}
+
+fn confirm_request_hash(req: &StartRequest, usd: Option<f64>) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    let payload = json!({
+        "target": req.target,
+        "kind": req.kind,
+        "model": req.model,
+        "prompt": req.prompt,
+        "params": canonicalize_json(&Value::Object(req.params.clone())),
+        "extra": canonicalize_json(&Value::Object(req.extra.clone())),
+        "refs": req.refs,
+        "routing": req.routing,
+        "usdBits": usd.map(f64::to_bits),
+    });
+    let bytes = serde_json::to_vec(&payload).unwrap_or_default();
+    hasher.update(&bytes);
+    hasher.finalize().into()
 }
 
 /// A queue: one endpoint's runs of one kind, or the one queue of runs on this computer.
@@ -656,6 +705,7 @@ impl StudioManager {
                 updating: AtomicBool::new(false),
                 earlier_galleries: tokio::sync::Mutex::new(None),
                 seq: AtomicU64::new(0),
+                confirm_tokens: Mutex::new(VecDeque::new()),
             }),
         }
     }
@@ -677,6 +727,11 @@ impl StudioManager {
         &self.inner.deps
     }
 
+    #[cfg(test)]
+    pub(super) fn expire_confirm_tokens_for_test(&self, expires_at_ms: i64) {
+        self.inner.expire_confirm_tokens(expires_at_ms);
+    }
+
     /// What a run of `req` would cost and meet (confirmation, the daily limit, settings the
     /// model refuses), without recording or sending anything.
     pub async fn estimate(&self, req: &StartRequest) -> AppResult<EstimateDto> {
@@ -687,18 +742,28 @@ impl StudioManager {
         let prepared = self.inner.prepare(req, id).await?;
         let prefs = self.inner.prefs();
         let spend = self.inner.spend_today().await?;
+        let reasons = spend::confirm_reasons(
+            prepared.model.kind,
+            prepared.billing,
+            &prefs.confirm_rules(),
+        );
+        let limit = spend::limit_dto(prefs.daily_limit_usd, &spend, prepared.billing);
+        let confirm_token =
+            if !reasons.is_empty() && prepared.problems.is_empty() && limit.would_pass {
+                let hash = confirm_request_hash(req, prepared.usd);
+                Some(self.inner.issue_confirm_token(hash, reasons.clone()))
+            } else {
+                None
+            };
         Ok(EstimateDto {
             usd: prepared.usd,
-            reasons: spend::confirm_reasons(
-                prepared.model.kind,
-                prepared.billing,
-                &prefs.confirm_rules(),
-            ),
+            reasons,
             confirm_at_usd: prefs.confirm_at_usd,
-            limit: spend::limit_dto(prefs.daily_limit_usd, &spend, prepared.billing),
+            limit,
             invalid: errors::invalid_sentences(&prepared.problems, &prepared.model),
             eta: None,
             local: None,
+            confirm_token,
         })
     }
 
@@ -720,9 +785,20 @@ impl StudioManager {
     }
 
     /// Records a run of `req` and queues it, once it passes every check (see the module
-    /// documentation); `confirmed` says the user confirmed it. The same press sent again
-    /// gives the run it made.
+    /// documentation). When confirmation rules apply, a valid single-use `confirm_token` from
+    /// [`Self::estimate`] is required; `confirmed: bool` alone is never trusted.
     pub async fn start(&self, req: StartRequest, confirmed: bool) -> AppResult<RunDto> {
+        self.start_with_token(req, confirmed, None).await
+    }
+
+    /// Same as [`Self::start`], carrying the server-issued single-use `confirm_token` returned
+    /// by [`Self::estimate`] when a cloud run requires user confirmation.
+    pub async fn start_with_token(
+        &self,
+        req: StartRequest,
+        _confirmed: bool,
+        confirm_token: Option<&str>,
+    ) -> AppResult<RunDto> {
         let id = match req.target {
             RunTarget::ThisComputer => return self.start_local(req).await,
             RunTarget::Endpoint(id) => store::ProviderId(id),
@@ -748,13 +824,22 @@ impl StudioManager {
             prepared.billing,
             &prefs.confirm_rules(),
         );
-        if !reasons.is_empty() && !confirmed {
-            return Err(errors::needs_confirmation(&reasons));
-        }
+        let confirmed_by_token = if !reasons.is_empty() {
+            let Some(tok) = confirm_token else {
+                return Err(errors::needs_confirmation(&reasons));
+            };
+            let hash = confirm_request_hash(&req, prepared.usd);
+            if !self.inner.consume_confirm_token(tok, &hash, &reasons) {
+                return Err(errors::needs_confirmation(&reasons));
+            }
+            true
+        } else {
+            false
+        };
         let (provider, endpoint) = self.inner.deps.providers.media(id).await?;
         let job = self
             .inner
-            .record(&req, id, prepared, provider, endpoint, confirmed)
+            .record(&req, id, prepared, provider, endpoint, confirmed_by_token)
             .await?;
         self.inner.remember_press(&req.client_token, &job.run_id);
         self.inner.enqueue(job).await
@@ -1157,6 +1242,71 @@ impl Inner {
         tokens.push_back((token.to_owned(), run_id.to_owned()));
         while tokens.len() > RECENT_TOKENS {
             tokens.pop_front();
+        }
+    }
+
+    /// Issues a short-lived, single-use confirmation token bound to `request_hash` and `reasons`.
+    fn issue_confirm_token(
+        &self,
+        request_hash: [u8; 32],
+        reasons: Vec<super::spend::ConfirmReason>,
+    ) -> String {
+        let now = self.deps.clock.now_ms();
+        let mut tokens = self
+            .confirm_tokens
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        tokens.retain(|(_, entry)| entry.expires_at_ms >= now);
+        while tokens.len() >= MAX_CONFIRM_TOKENS {
+            tokens.pop_front();
+        }
+        let token = uuid::Uuid::new_v4().to_string();
+        tokens.push_back((
+            token.clone(),
+            ConfirmTokenEntry {
+                request_hash,
+                reasons,
+                expires_at_ms: now.saturating_add(CONFIRM_TOKEN_TTL_MS),
+            },
+        ));
+        token
+    }
+
+    /// Consumes `token` if and only if it is unexpired, unused, matches `expected_hash`, and
+    /// covers every currently required confirmation reason.
+    fn consume_confirm_token(
+        &self,
+        token: &str,
+        expected_hash: &[u8; 32],
+        required_reasons: &[super::spend::ConfirmReason],
+    ) -> bool {
+        let now = self.deps.clock.now_ms();
+        let mut tokens = self
+            .confirm_tokens
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        tokens.retain(|(_, entry)| entry.expires_at_ms >= now);
+        if let Some(idx) = tokens.iter().position(|(t, entry)| {
+            t == token
+                && entry.expires_at_ms >= now
+                && &entry.request_hash == expected_hash
+                && required_reasons.iter().all(|r| entry.reasons.contains(r))
+        }) {
+            tokens.remove(idx);
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn expire_confirm_tokens(&self, expires_at_ms: i64) {
+        let mut tokens = self
+            .confirm_tokens
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (_, entry) in tokens.iter_mut() {
+            entry.expires_at_ms = expires_at_ms;
         }
     }
 

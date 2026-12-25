@@ -4,6 +4,7 @@ import {
   clearStrokes,
   crc32,
   emptyMaskHistory,
+  greyscalePng,
   maskPng,
   padPlan,
   pushStroke,
@@ -137,5 +138,29 @@ describe("Studio mask math (C8.1 / C8.4)", () => {
   it("refuses an extended picture past the model's largest side", () => {
     const plan = padPlan(1024, 1024, { left: 256, right: 256, top: 0, bottom: 0 }, 64, 1280);
     expect(plan).toBeNull();
+  });
+
+  it("rejects cleanly when CompressionStream writer fails (TAIL-09)", async () => {
+    const orig = globalThis.CompressionStream;
+    class BrokenStream {
+      writable = {
+        getWriter: () => ({
+          write: () => Promise.reject(new Error("compress write failed")),
+          close: () => Promise.resolve(),
+        }),
+      };
+      readable = {
+        getReader: () => ({
+          read: () => Promise.resolve({ done: true, value: undefined }),
+          cancel: () => Promise.resolve(),
+        }),
+      };
+    }
+    globalThis.CompressionStream = BrokenStream as unknown as typeof CompressionStream;
+    try {
+      await expect(greyscalePng(new Uint8Array(4), 2, 2)).rejects.toThrow("compress write failed");
+    } finally {
+      globalThis.CompressionStream = orig;
+    }
   });
 });

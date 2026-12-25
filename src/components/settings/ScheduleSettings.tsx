@@ -1,5 +1,5 @@
 // [0.7.0 C14] Settings -> Scheduled tasks: list, run now, pause/resume, edit, delete, and run history.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarClock, ChevronDown, ChevronRight, ExternalLink, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { listenInEffect } from "../../lib/listen";
@@ -34,6 +34,15 @@ export function ScheduleSettings() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [openHistoryId, setOpenHistoryId] = useState<number | null>(null);
   const [runsById, setRunsById] = useState<Record<number, ScheduleRun[]>>({});
+  const historySeqRef = useRef(0);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -79,6 +88,7 @@ export function ScheduleSettings() {
   }, [refresh]);
 
   async function toggleHistory(id: number) {
+    const seq = ++historySeqRef.current;
     if (openHistoryId === id) {
       setOpenHistoryId(null);
       return;
@@ -86,9 +96,13 @@ export function ScheduleSettings() {
     setOpenHistoryId(id);
     try {
       const runs = await ipc.scheduleRuns(id, 20);
-      setRunsById((prev) => ({ ...prev, [id]: runs }));
+      if (aliveRef.current && seq === historySeqRef.current) {
+        setRunsById((prev) => ({ ...prev, [id]: runs }));
+      }
     } catch (err) {
-      setError(toErrorInfo(err));
+      if (aliveRef.current && seq === historySeqRef.current) {
+        setError(toErrorInfo(err));
+      }
     }
   }
 
@@ -134,7 +148,15 @@ export function ScheduleSettings() {
 
   function openChat(chatId: number) {
     useStudio.getState().showChat();
-    void useApp.getState().openChat(chatId);
+    void useApp
+      .getState()
+      .openChat(chatId)
+      .then(() => {
+        window.dispatchEvent(new Event("app:open-chat"));
+      })
+      .catch((err) => {
+        if (aliveRef.current) setError(toErrorInfo(err));
+      });
   }
 
   return (

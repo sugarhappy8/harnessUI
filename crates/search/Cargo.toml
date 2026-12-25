@@ -40,6 +40,9 @@ toml = { workspace = true }
 # Pages that are not UTF-8. Already built for reqwest.
 encoding_rs = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 # The integration tests need the test hooks of this very crate.

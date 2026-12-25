@@ -83,6 +83,7 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
   const sampleAudio = useRef<HTMLAudioElement | null>(null);
   const sampleUrl = useRef<string | null>(null);
   const sampleReq = useRef<string | null>(null);
+  const sampleListener = useRef<(() => void) | null>(null);
   const installedId = model.installedId;
   // The model Voice speaks with now: *Use it* would do what has happened already.
   const inUse = useVoice((s) => installedId !== null && s.modelId === installedId);
@@ -93,7 +94,13 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
       sampleReq.current = null;
     }
     if (sampleAudio.current) {
-      sampleAudio.current.pause();
+      const a = sampleAudio.current;
+      if (sampleListener.current) {
+        a.removeEventListener("ended", sampleListener.current);
+        a.removeEventListener("error", sampleListener.current);
+        sampleListener.current = null;
+      }
+      a.pause();
       sampleAudio.current = null;
     }
     if (sampleUrl.current) {
@@ -119,6 +126,7 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
     const reqId = `sample-${++sampleSeq}`;
     sampleReq.current = reqId;
     setSampleState("loading");
+    let myAudio: HTMLAudioElement | null = null;
     try {
       const bytes = await useVoice.getState().speak(reqId, VOICE_POLISH.sampleSentence, installedId, { kind: "default" });
       if (sampleReq.current !== reqId) return;
@@ -126,16 +134,19 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
       const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
       sampleUrl.current = url;
       const audio = new Audio(url);
+      myAudio = audio;
       sampleAudio.current = audio;
+      sampleListener.current = stopSample;
       playbackStarted(haltSample);
-      audio.addEventListener("ended", stopSample);
-      audio.addEventListener("error", stopSample);
+      audio.addEventListener("ended", stopSample, { once: true });
+      audio.addEventListener("error", stopSample, { once: true });
       setSampleState("playing");
       await audio.play();
     } catch (e) {
-      const stillMine = sampleReq.current === reqId;
+      const isAbort = e instanceof Error && e.name === "AbortError";
+      const stillMine = myAudio !== null ? sampleAudio.current === myAudio : sampleReq.current === reqId;
       stopSample();
-      if (stillMine) useVoice.getState().fail(e);
+      if (stillMine && !isAbort) useVoice.getState().fail(e);
     }
   }
 

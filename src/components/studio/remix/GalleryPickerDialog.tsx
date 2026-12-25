@@ -18,9 +18,10 @@ export function OutputPreview(props: {
   className?: string;
 }) {
   const wantThumb = props.hasThumb ?? true;
-  const { url } = useOutputUrl(props.outputId, wantThumb, props.mime);
-  const fallback = useOutputUrl(props.outputId, false, props.mime);
-  const src = url ?? fallback.url;
+  const thumb = useOutputUrl(props.outputId, wantThumb, props.mime, wantThumb);
+  const needFallback = !wantThumb || thumb.error !== null;
+  const fallback = useOutputUrl(props.outputId, false, props.mime, needFallback);
+  const src = thumb.url ?? fallback.url;
   const isVideo = !wantThumb && (props.mime?.startsWith("video/") ?? false);
 
   if (!src) {
@@ -34,7 +35,7 @@ export function OutputPreview(props: {
       </span>
     );
   }
-  if (isVideo || (!url && fallback.url && (props.mime?.startsWith("video/") ?? false))) {
+  if (isVideo || (!thumb.url && fallback.url && (props.mime?.startsWith("video/") ?? false))) {
     return (
       <video
         src={src}

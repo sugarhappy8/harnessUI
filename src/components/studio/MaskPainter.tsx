@@ -117,6 +117,7 @@ function MaskPainterBody(props: {
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [soft, setSoft] = useState(DEFAULT_SOFT);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<MaskHistory>(() => {
     if (initial && initial.sourceSha256 === source.sha256) {
       return {
@@ -170,6 +171,7 @@ function MaskPainterBody(props: {
   const finish = useCallback(async () => {
     if (saving) return;
     setSaving(true);
+    setError(null);
     try {
       const blob = await maskPng(history.strokes, history.inverted, dims.width, dims.height, history.base);
       const file = new File([blob], "mask.png", { type: "image/png" });
@@ -181,6 +183,8 @@ function MaskPainterBody(props: {
         baseWidth: history.baseWidth,
         baseHeight: history.baseHeight,
       });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -190,12 +194,13 @@ function MaskPainterBody(props: {
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       const isInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      const isInteractive = Boolean(target?.closest?.("button, [role='button'], a, select"));
       if (e.key === "Escape") {
         e.preventDefault();
         onCancel();
         return;
       }
-      if (e.key === "Enter" && !isInput) {
+      if (e.key === "Enter" && !isInput && !isInteractive) {
         e.preventDefault();
         void finish();
         return;
@@ -407,6 +412,11 @@ function MaskPainterBody(props: {
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-xs">
         <div className="space-y-0.5 text-fg-muted">
+          {error && (
+            <p role="alert" className="text-danger">
+              {error}
+            </p>
+          )}
           <p>{MASK_PAINTER.foot}</p>
           <p>{MASK_PAINTER.keys(mac)}</p>
         </div>
@@ -523,6 +533,7 @@ function ExtendPictureBody(props: {
   const [top, setTop] = useState(0);
   const [bottom, setBottom] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   const plan = padPlan(dims.width, dims.height, { left, right, top, bottom }, step, maxSide);
@@ -531,12 +542,15 @@ function ExtendPictureBody(props: {
   async function apply() {
     if (!plan || totalAdded === 0 || !imgRef.current) return;
     setSaving(true);
+    setError(null);
     try {
       const paddedSource = await padImageToPng(imgRef.current, plan);
       const maskPixels = borderMask(plan);
       const maskBlob = await greyscalePng(maskPixels, plan.width, plan.height);
       const maskFile = new File([maskBlob], "mask.png", { type: "image/png" });
       await onApply(paddedSource, maskFile, maskPixels, plan.width, plan.height);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -591,6 +605,11 @@ function ExtendPictureBody(props: {
       {!plan && (
         <p role="alert" className="text-xs text-danger">
           {MASK_PAINTER.tooBig}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-danger">
+          {error}
         </p>
       )}
       <p className="text-xs text-fg-muted">{MASK_PAINTER.extendFoot}</p>

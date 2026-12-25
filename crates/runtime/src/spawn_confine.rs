@@ -478,6 +478,7 @@ mod tests {
             write,
             never_write,
             parents,
+            never_read: 0,
             network,
         }
     }
@@ -719,14 +720,52 @@ mod tests {
         // The text depends only on how many folders there are.
         assert_eq!(
             text,
-            macos::profile(&shape(
-                count(&spec, 'W'),
-                count(&spec, 'N'),
-                count(&spec, 'P'),
-                Network::On
-            ))
+            macos::profile(&Shape {
+                write: count(&spec, 'W'),
+                never_write: count(&spec, 'N'),
+                parents: count(&spec, 'P'),
+                never_read: count(&spec, 'R'),
+                network: Network::On,
+            })
         );
         assert_eq!(count(&spec, 'W'), 1);
+    }
+
+    #[test]
+    fn the_mac_profile_denies_reading_secret_dirs_when_network_on() {
+        let home = Path::new("/Users/alice");
+        assert!(macos::secret_read_paths(home, Network::Off).is_empty());
+        let paths = macos::secret_read_paths(home, Network::On);
+        for rel in [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            ".config/gcloud",
+            ".azure",
+            ".kube",
+            "Library/Application Support/io.github.sugarhappy8.harnessui",
+        ] {
+            assert!(
+                paths.contains(&home.join(rel)),
+                "missing {rel} in {paths:?}"
+            );
+        }
+        let text = macos::profile(&Shape {
+            write: 1,
+            never_write: 1,
+            parents: 1,
+            never_read: paths.len(),
+            network: Network::On,
+        });
+        let allow_read = text.find("(allow file-read*)").expect("allow file-read*");
+        let deny_read = text.find("(deny file-read*").expect("deny file-read*");
+        assert!(allow_read < deny_read, "{text}");
+        assert!(!text[deny_read..].contains("(allow"), "{text}");
+        assert!(
+            !text.contains(".ssh"),
+            "paths must be passed via -D: {text}"
+        );
+        assert!(text.contains("(subpath (param \"R0\"))"), "{text}");
     }
 
     #[test]

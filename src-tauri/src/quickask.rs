@@ -1,5 +1,5 @@
 //! Quick ask floating window lifecycle (0.7.0 C15.2a): lazy creation through
-//! [`crate::windows::build_webview_window`], show/focus, hide, and global-shortcut toggle.
+//! [`crate::windows::build_lazy_window`], show/focus, hide, and global-shortcut toggle.
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};

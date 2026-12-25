@@ -44,7 +44,7 @@ use crate::link::{HostLinkCallbacks, HostLinkHandler, LinkError, PeerSession};
 use crate::media::{MediaCaps, MediaDoor};
 use crate::pairing::{
     Clock, HostPairDecider, OpenedPairWindow, PairOutcome, PairRefusal, PairWindowManager,
-    SystemClock, guest_pair_with_code, guest_pair_with_qr_with_relay, handle_host_pair_code,
+    SystemClock, guest_pair_with_code, guest_pair_with_qr_for_node, handle_host_pair_code,
     handle_host_pair_qr,
 };
 use crate::relay::{RelayChoice, RelayStateSnapshot, classify_home_relay_status, relay_urls_match};
@@ -474,7 +474,7 @@ impl ConnectNode {
         on_check_code: impl FnOnce(CheckCode),
     ) -> Result<PairOutcome, PairRefusal> {
         let our_relay = self.relay_choice.relay_url();
-        guest_pair_with_qr_with_relay(
+        guest_pair_with_qr_for_node(
             &self.endpoint,
             self.device_id,
             guest_name,
@@ -483,6 +483,7 @@ impl ConnectNode {
             our_relay.as_ref(),
             self.clock.as_ref(),
             self.windows.limits(),
+            self.allow_loopback_announce,
             on_check_code,
         )
         .await

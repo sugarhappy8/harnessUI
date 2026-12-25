@@ -1396,8 +1396,38 @@ fn unpack_blocking(
         message: e.to_string(),
     })?;
     std::fs::write(tmp.join(COMPLETE_MARKER), text)?;
-    remove_dir_if_present(final_dir)?;
-    rename_with_retries(tmp, final_dir)?;
+    swap_dir_atomic(tmp, final_dir)?;
+    Ok(())
+}
+
+/// Replaces `final_dir` with `tmp` without leaving a window where neither exists: an
+/// existing `final_dir` is moved aside to `.old-<name>-<pid>`, `tmp` is renamed into place,
+/// and the old folder is restored if that rename fails before being removed on success.
+fn swap_dir_atomic(tmp: &Path, final_dir: &Path) -> std::io::Result<()> {
+    let backup = final_dir.parent().map(|p| {
+        let name = final_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("part");
+        p.join(format!(".old-{name}-{}", std::process::id()))
+    });
+    let mut moved_aside = false;
+    if final_dir.symlink_metadata().is_ok()
+        && let Some(old) = &backup
+    {
+        remove_dir_if_present(old)?;
+        rename_with_retries(final_dir, old)?;
+        moved_aside = true;
+    }
+    if let Err(err) = rename_with_retries(tmp, final_dir) {
+        if moved_aside && let Some(old) = &backup {
+            let _ = rename_with_retries(old, final_dir);
+        }
+        return Err(err);
+    }
+    if moved_aside && let Some(old) = &backup {
+        let _ = remove_dir_if_present(old);
+    }
     Ok(())
 }
 
@@ -1578,6 +1608,32 @@ mod tests {
             ReverseError::CantReach {
                 host: "127.0.0.1".into()
             }
+        );
+    }
+
+    #[test]
+    fn swap_dir_atomic_replaces_and_restores_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let final_dir = dir.path().join("rea-1.0");
+        let tmp_dir = dir.path().join("tmp-rea");
+        std::fs::create_dir_all(&final_dir).unwrap();
+        std::fs::write(final_dir.join("marker"), "old").unwrap();
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        std::fs::write(tmp_dir.join("marker"), "new").unwrap();
+
+        swap_dir_atomic(&tmp_dir, &final_dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(final_dir.join("marker")).unwrap(),
+            "new"
+        );
+        assert!(!tmp_dir.exists());
+
+        // When tmp is missing, the existing final_dir is restored intact.
+        let missing_tmp = dir.path().join("missing-tmp");
+        assert!(swap_dir_atomic(&missing_tmp, &final_dir).is_err());
+        assert_eq!(
+            std::fs::read_to_string(final_dir.join("marker")).unwrap(),
+            "new"
         );
     }
 }

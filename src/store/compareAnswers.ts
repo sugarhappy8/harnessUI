@@ -70,6 +70,7 @@ export const useCompareAnswers = create<CompareAnswersState>((set, get) => ({
   chosenMessageId: null,
 
   openFor(chatId, userMessageId, userText, currentModelRef) {
+    activeRunToken += 1;
     const opts = useApp.getState().modelOptions;
     const defaults: string[] = [];
     if (currentModelRef && opts.some((o) => o.ref === currentModelRef)) {
@@ -145,6 +146,7 @@ export const useCompareAnswers = create<CompareAnswersState>((set, get) => ({
     });
 
     const patchCol = (index: number, fn: (col: CompareColumn) => CompareColumn) => {
+      if (token !== activeRunToken) return;
       set((s) => ({
         columns: s.columns.map((c, i) => (i === index ? fn(c) : c)),
       }));
@@ -161,7 +163,25 @@ export const useCompareAnswers = create<CompareAnswersState>((set, get) => ({
           if (rt?.state !== "ready" || rt.modelPath !== path) {
             patchCol(i, (c) => ({ ...c, status: "loading" }));
             const ok = await ipc.loadLocalModel(path);
-            if (!ok || token !== activeRunToken) break;
+            if (token !== activeRunToken) break;
+            if (!ok) {
+              set((s) => ({
+                columns: s.columns.map((c, idx) => {
+                  if (idx === i) {
+                    return {
+                      ...c,
+                      status: "error",
+                      error: { code: "load_failed", message: "Could not load model.", nextStep: "", details: "" },
+                    };
+                  }
+                  if (idx > i && (c.status === "queued" || c.status === "loading")) {
+                    return { ...c, status: "idle" };
+                  }
+                  return c;
+                }),
+              }));
+              break;
+            }
           }
         }
         patchCol(i, (c) => ({ ...c, status: "streaming" }));
@@ -192,7 +212,9 @@ export const useCompareAnswers = create<CompareAnswersState>((set, get) => ({
     if (token === activeRunToken) {
       set({ running: false });
       // Refresh chat so siblingIds reflect the newly saved alternate answers.
-      await useApp.getState().openChat(chatId).catch(() => undefined);
+      if (useApp.getState().activeChatId === chatId) {
+        await useApp.getState().openChat(chatId).catch(() => undefined);
+      }
     }
   },
 
@@ -251,10 +273,16 @@ export const useCompareAnswers = create<CompareAnswersState>((set, get) => ({
   async useAnswer(col) {
     const { chatId } = get();
     if (chatId === null || col.messageId === null) return;
-    set({ revealed: true, chosenMessageId: col.messageId });
-    await ipc.switchBranch(chatId, col.messageId);
-    await ipc.setChatModel(chatId, col.modelRef);
-    await useApp.getState().openChat(chatId);
-    set({ open: false });
+    try {
+      await ipc.switchBranch(chatId, col.messageId);
+      await ipc.setChatModel(chatId, col.modelRef);
+      set({ revealed: true, chosenMessageId: col.messageId });
+      if (useApp.getState().activeChatId === chatId) {
+        await useApp.getState().openChat(chatId);
+      }
+      set({ open: false });
+    } catch (err) {
+      useApp.getState().showError(toErrorInfo(err));
+    }
   },
 }));

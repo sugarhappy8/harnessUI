@@ -782,19 +782,44 @@ pub(crate) async fn listed_model_refs(
     Ok(refs)
 }
 
-/// [0.6.0 CN1.13] Loads an installed chat model requested by a paired computer (OD-11d) through
-/// the same path as `load_local_model` with `when_idle = true`.
+/// Verifies that `path` is an existing `.gguf` file registered in `store.list_models()`, and
+/// returns its canonicalized path so symlink/relative tricks cannot load arbitrary files.
+pub(crate) async fn registered_model_path(store: &store::Store, path: &str) -> AppResult<PathBuf> {
+    let model = existing_model(path)?;
+    let target = std::fs::canonicalize(&model).map_err(|e| {
+        AppError::new(
+            "model_missing",
+            "The model file could not be found.",
+            "Pick the file again; it may have been moved or deleted.",
+            e.to_string(),
+        )
+    })?;
+    let rows = store.list_models().await?;
+    let registered = rows
+        .iter()
+        .any(|row| std::fs::canonicalize(&row.path).ok().as_ref() == Some(&target));
+    if !registered {
+        return Err(AppError::bad_request(
+            "That model is not in your installed models.",
+        ));
+    }
+    Ok(target)
+}
+
+/// [0.6.0 CN1.13] Loads an installed chat model requested by a paired computer (OD-11d) or
+/// Hands Free through the same path as `load_local_model` with `when_idle = true`.
 pub async fn load_local_model_for_connect(app: &tauri::AppHandle, path: String) -> AppResult<()> {
     let state = app.state::<AppState>();
-    let model = existing_model(&path)?;
-    let plan = load::plan(&state, &path, None).await;
+    let model = registered_model_path(&state.store, &path).await?;
+    let canonical = model.to_string_lossy().into_owned();
+    let plan = load::plan(&state, &canonical, None).await;
     let waited = after_backend_check(
         state.runtime.check_backend(&plan.resolved),
         state.runtime.before_change(&state.model_busy, true),
     )
     .await?;
     let plan = if waited {
-        load::plan(&state, &path, None).await
+        load::plan(&state, &canonical, None).await
     } else {
         plan
     };
@@ -1858,5 +1883,49 @@ mod tests {
         let body = body.split_once('{').unwrap().1;
         let first = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap();
         assert_eq!(first, "crate::commands::only_main_window(window.label())?;");
+    }
+
+    #[tokio::test]
+    async fn registered_model_path_rejects_unregistered_gguf_and_accepts_installed() {
+        let store = store::Store::open_in_memory().unwrap();
+        let unregistered = model_of(Some("qwen3"));
+        let registered = model_of(Some("qwen3"));
+
+        let err = super::registered_model_path(&store, &unregistered.to_string_lossy())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "bad_request");
+
+        let canonical_reg = std::fs::canonicalize(&registered).unwrap();
+        store
+            .upsert_model(store::ModelInput {
+                path: registered.to_string_lossy().into_owned(),
+                repo: None,
+                file_name: registered
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                size_bytes: 128,
+                sha256: None,
+                gguf_summary: serde_json::json!({}),
+                source: store::ModelSource::Import,
+            })
+            .await
+            .unwrap();
+
+        // Also check non-canonical path (e.g. parent/./file.gguf) resolves to canonical path.
+        let dot_path = registered
+            .parent()
+            .unwrap()
+            .join(".")
+            .join(registered.file_name().unwrap());
+        let ok = super::registered_model_path(&store, &dot_path.to_string_lossy())
+            .await
+            .unwrap();
+        assert_eq!(ok, canonical_reg);
+
+        let _ = std::fs::remove_file(&unregistered);
+        let _ = std::fs::remove_file(&registered);
     }
 }

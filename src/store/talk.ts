@@ -802,7 +802,7 @@ export const useTalk = create<TalkState>()((set, get) => {
           const res = await cmds.liveCommit(liveSession.id);
           committingLiveId = null;
           if (!current()) return;
-          text = res.text;
+          if (res.text.trim() !== "") text = res.text;
         }
       } catch {
         committingLiveId = null;

@@ -155,13 +155,43 @@ async fn wait_while_paused(
     resume_notify: &Arc<Notify>,
     cancel: &CancellationToken,
 ) -> bool {
-    while manager.take_pause_requested(run_id) {
+    loop {
+        let notified = resume_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !manager.take_pause_requested(run_id) {
+            break;
+        }
         tokio::select! {
             _ = cancel.cancelled() => return false,
-            _ = resume_notify.notified() => {}
+            _ = &mut notified => {}
         }
     }
     !cancel.is_cancelled()
+}
+
+struct OverlayGuard {
+    manager: HandsFreeManager,
+    run_id: u64,
+    on_hide_overlay: Arc<dyn Fn() + Send + Sync>,
+    hidden: bool,
+}
+
+impl OverlayGuard {
+    fn hide_now(&mut self) {
+        if !self.hidden {
+            self.hidden = true;
+            if self.manager.is_current_run(self.run_id) {
+                (self.on_hide_overlay)();
+            }
+        }
+    }
+}
+
+impl Drop for OverlayGuard {
+    fn drop(&mut self) {
+        self.hide_now();
+    }
 }
 
 /// Per-run control and goal configuration passed to [`run_loop`].
@@ -206,14 +236,20 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
     let max_steps = super::DEFAULT_MAX_STEPS;
 
     (deps.on_show_overlay)(None, mode);
+    let mut overlay_guard = OverlayGuard {
+        manager: deps.manager.clone(),
+        run_id,
+        on_hide_overlay: deps.on_hide_overlay.clone(),
+        hidden: false,
+    };
 
     for step in 1..=max_steps {
         if cancel.is_cancelled() {
-            (deps.on_hide_overlay)();
+            overlay_guard.hide_now();
             return;
         }
         if !wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await {
-            (deps.on_hide_overlay)();
+            overlay_guard.hide_now();
             return;
         }
 
@@ -236,7 +272,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                     (deps.on_state)(&st);
                 }
                 if !wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await {
-                    (deps.on_hide_overlay)();
+                    overlay_guard.hide_now();
                     return;
                 }
                 last_injected_cursor = None;
@@ -254,7 +290,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
         }) {
             (deps.on_state)(&st);
         } else {
-            (deps.on_hide_overlay)();
+            overlay_guard.hide_now();
             return;
         }
 
@@ -265,7 +301,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
         {
             Ok(c) => c,
             Err(err) => {
-                (deps.on_hide_overlay)();
+                overlay_guard.hide_now();
                 if let Some(st) = deps.manager.finish(
                     run_id,
                     HandsFreePhase::Error,
@@ -282,7 +318,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
         if step > 1 && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act {
             tokio::select! {
                 _ = cancel.cancelled() => {
-                    (deps.on_hide_overlay)();
+                    overlay_guard.hide_now();
                     return;
                 }
                 _ = tokio::time::sleep(Duration::from_millis(120)) => {}
@@ -322,7 +358,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             match call_vision_model(&deps.client, &req, cancel.clone()).await {
                 Ok(v) => v,
                 Err(err) => {
-                    (deps.on_hide_overlay)();
+                    overlay_guard.hide_now();
                     if cancel.is_cancelled() {
                         return;
                     }
@@ -380,25 +416,36 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                     ) {
                         (deps.on_state)(&st);
                     }
-                    tokio::time::sleep(Duration::from_millis(600)).await;
-                    (deps.on_hide_overlay)();
+                    tokio::select! {
+                        _ = cancel.cancelled() => {}
+                        _ = tokio::time::sleep(Duration::from_millis(600)) => {}
+                    }
+                    overlay_guard.hide_now();
                     return;
                 }
                 ParsedAction::AskUser { question } => {
+                    history.push(format!("step {step}: asked user — {question}"));
                     if let Some(st) = deps.manager.request_pause(Some(question.clone())) {
                         (deps.on_state)(&st);
                     }
                     if !wait_while_paused(&deps.manager, run_id, &resume_notify, &cancel).await {
-                        (deps.on_hide_overlay)();
+                        overlay_guard.hide_now();
                         return;
                     }
-                    continue;
+                    // Break so the next step takes a fresh screenshot and incorporates the reply.
+                    break;
                 }
                 ParsedAction::Annotate {
                     coord,
                     label,
                     style,
                 } => {
+                    if mode == HandsFreeMode::Act {
+                        history.push(format!(
+                            "step {step}: noted — {label} (ignored annotate in act mode)"
+                        ));
+                        continue;
+                    }
                     let norm = coord_to_norm(&shot.geometry, coord);
                     let annotations = norm
                         .map(|(x, y, w, h)| {
@@ -418,28 +465,39 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                         mode: "handsfree-guide".into(),
                         annotations,
                     });
-                    if let Some(st) = deps.manager.update(run_id, |s| {
-                        s.phase = HandsFreePhase::Guiding;
-                        s.guide_message = Some(label.clone());
-                        s.caption = label.clone();
-                    }) {
+                    if let Some(st) = deps.manager.enter_guiding(run_id, label.clone()) {
                         (deps.on_state)(&st);
+                    } else {
+                        overlay_guard.hide_now();
+                        return;
                     }
                     history.push(format!("step {step}: guided user — {label}"));
                     // Wait for user to click "Next step", steer, or Stop.
-                    tokio::select! {
-                        _ = cancel.cancelled() => {
-                            (deps.on_hide_overlay)();
+                    loop {
+                        let notified = guide_next_notify.notified();
+                        tokio::pin!(notified);
+                        notified.as_mut().enable();
+                        if deps.manager.take_guide_next(run_id) {
+                            break;
+                        }
+                        if !deps.manager.is_current_run(run_id) {
+                            overlay_guard.hide_now();
                             return;
                         }
-                        _ = guide_next_notify.notified() => {}
+                        tokio::select! {
+                            _ = cancel.cancelled() => {
+                                overlay_guard.hide_now();
+                                return;
+                            }
+                            _ = &mut notified => {}
+                        }
                     }
                     continue;
                 }
                 ParsedAction::Wait { ms } => {
                     tokio::select! {
                         _ = cancel.cancelled() => {
-                            (deps.on_hide_overlay)();
+                            overlay_guard.hide_now();
                             return;
                         }
                         _ = tokio::time::sleep(Duration::from_millis(*ms)) => {}
@@ -517,7 +575,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                             action_kind: planned.action_kind.clone(),
                         };
                         let Some((rx, st)) = deps.manager.set_pending_confirm(run_id, dto) else {
-                            (deps.on_hide_overlay)();
+                            overlay_guard.hide_now();
                             return;
                         };
                         (deps.on_state)(&st);
@@ -533,7 +591,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                                 continue;
                             }
                             ConfirmDecision::Stop => {
-                                (deps.on_hide_overlay)();
+                                overlay_guard.hide_now();
                                 return;
                             }
                         }
@@ -557,7 +615,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                         }
                         Err(err) => {
                             if cancel.is_cancelled() {
-                                (deps.on_hide_overlay)();
+                                overlay_guard.hide_now();
                                 return;
                             }
                             history.push(format!("step {step}: failed — {err}"));
@@ -570,7 +628,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
         if mode == HandsFreeMode::Act {
             tokio::select! {
                 _ = cancel.cancelled() => {
-                    (deps.on_hide_overlay)();
+                    overlay_guard.hide_now();
                     return;
                 }
                 _ = tokio::time::sleep(Duration::from_millis(speed.settle_ms())) => {}
@@ -578,7 +636,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
         }
     }
 
-    (deps.on_hide_overlay)();
+    overlay_guard.hide_now();
     if let Some(st) = deps.manager.finish(
         run_id,
         HandsFreePhase::Done,
@@ -676,11 +734,28 @@ pub async fn spawn_for_app(
         on_overlay: Arc::new(move |payload| crate::overlay::emit_annotations(&app_ov, payload)),
         on_hide_overlay: Arc::new(move || crate::overlay::hide_handsfree(&app_hide)),
         on_show_overlay: Arc::new(move |monitor, m| {
-            crate::overlay::show_handsfree(&app_show, monitor, m);
+            if !crate::overlay::show_handsfree(&app_show, monitor, m) {
+                tracing::warn!(mode = ?m, "handsfree overlay was not shown");
+            }
         }),
     };
 
+    let aside_app = app.clone();
+    let aside_turn = crate::computer_cmd::handsfree_started();
     tokio::spawn(async move {
+        struct AsideGuard {
+            app: AppHandle,
+            turn: u64,
+        }
+        impl Drop for AsideGuard {
+            fn drop(&mut self) {
+                crate::computer_cmd::handsfree_ended(&self.app, self.turn);
+            }
+        }
+        let _aside = AsideGuard {
+            app: aside_app,
+            turn: aside_turn,
+        };
         run_loop(
             deps,
             RunSpec {

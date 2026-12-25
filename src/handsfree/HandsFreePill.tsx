@@ -28,6 +28,7 @@ import type {
 } from "../lib/types";
 import { HANDS_FREE } from "../lib/words";
 import { formatBytes } from "../lib/format";
+import { useWindowAppearance } from "../lib/useWindowAppearance";
 import { DEFAULT_HANDSFREE_STATUS, isHandsFreeActive } from "../store/handsfree";
 import { FOCUS_RING } from "../components/ui/styles";
 
@@ -96,6 +97,7 @@ export function HandsFreePill(props: {
   previewModels?: HandsFreeVisionModel[];
   embedded?: boolean;
 }) {
+  useWindowAppearance();
   const [status, setStatus] = useState<HandsFreeStatus>(
     props.initialStatus ?? DEFAULT_HANDSFREE_STATUS,
   );
@@ -117,6 +119,8 @@ export function HandsFreePill(props: {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const procRef = useRef<ScriptProcessorNode | null>(null);
+  const startingMicRef = useRef(false);
+  const aliveRef = useRef(true);
 
   const active = isHandsFreeActive(status);
   const showNoVision = !status.supportsVision && status.phase !== "acting" && status.phase !== "guiding";
@@ -208,7 +212,18 @@ export function HandsFreePill(props: {
     setListening(false);
   }
 
-  useEffect(() => () => stopMicHardware(), []);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      const id = voiceIdRef.current;
+      voiceIdRef.current = null;
+      stopMicHardware();
+      if (id) {
+        void ipc.handsfreeVoiceCancel(id).catch(() => undefined);
+      }
+    };
+  }, []);
 
   async function submitText(textOverride?: string) {
     const text = (textOverride ?? input).trim();
@@ -260,11 +275,26 @@ export function HandsFreePill(props: {
       return;
     }
 
+    if (startingMicRef.current) return;
+    startingMicRef.current = true;
     setLocalError(null);
     const id = `hf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let localStream: MediaStream | null = null;
+    let voiceStarted = false;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      localStream = stream;
+      if (!aliveRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       await ipc.handsfreeVoiceStart(id);
+      voiceStarted = true;
+      if (!aliveRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        void ipc.handsfreeVoiceCancel(id).catch(() => undefined);
+        return;
+      }
       voiceIdRef.current = id;
       streamRef.current = stream;
       const ctx = new AudioContext({ sampleRate: 16000 });
@@ -292,16 +322,24 @@ export function HandsFreePill(props: {
       setListening(true);
       setLiveWords("");
     } catch (err) {
-      stopMicHardware();
-      if (voiceIdRef.current) {
-        void ipc.handsfreeVoiceCancel(voiceIdRef.current).catch(() => undefined);
-        voiceIdRef.current = null;
+      if (localStream) {
+        for (const track of localStream.getTracks()) track.stop();
+        if (streamRef.current === localStream) streamRef.current = null;
       }
-      setLocalError(
-        err && typeof err === "object" && "message" in err
-          ? String((err as { message: unknown }).message)
-          : "Could not access the microphone. Check microphone permissions.",
-      );
+      stopMicHardware();
+      if (voiceStarted || voiceIdRef.current === id) {
+        void ipc.handsfreeVoiceCancel(id).catch(() => undefined);
+        if (voiceIdRef.current === id) voiceIdRef.current = null;
+      }
+      if (aliveRef.current) {
+        setLocalError(
+          err && typeof err === "object" && "message" in err
+            ? String((err as { message: unknown }).message)
+            : HANDS_FREE.micAccessFailed,
+        );
+      }
+    } finally {
+      startingMicRef.current = false;
     }
   }
 

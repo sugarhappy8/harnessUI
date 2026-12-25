@@ -46,3 +46,4 @@ Pure, accessible Radix UI + Tailwind primitives (must not import domain stores o
 | `src/store/studio.ts`, `studioLocal.ts`, `studioResults.ts`, `studioRun.ts`, `remix.ts` | Studio composer state, local model catalog/setup, gallery results, active generation jobs, and Studio Remix projects, ingredients, SceneBuilder clips, Flow mode, and Director controls. |
 | `src/store/voice.ts`, `books.ts`, `transcribe.ts`, `dictate.ts`, `readAloud.ts`, `talk.ts` | Voice studio state, long-text audiobooks, long-recording transcription, microphone dictation/live transcript, chat Read Aloud queue, and Talk mode state machine. |
 | `src/store/connect.ts` | My computers pairing code, discovered LAN peers, paired computers, CN4 memory switches/cache cleanup, and sharing status. |
+| `src/store/handsfree.ts` | Hands Free pill status, active mode/speed, steering/confirmation state, and settings snapshot. |

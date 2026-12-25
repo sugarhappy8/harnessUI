@@ -156,6 +156,48 @@ pub unsafe fn disable_webrtc(wk_webview: *mut c_void) -> bool {
     }
 }
 
+/// Disable WebRTC on a live `tauri::WebviewWindow` via `WKPreferences._setPeerConnectionEnabled:`.
+/// Shared by startup windows (via `windows::build_webview_window`), lazy windows (`quickask`,
+/// `handsfree`), and `seal_main_window`.
+pub fn disable_window_webrtc(window: &tauri::WebviewWindow) -> bool {
+    // SAFETY: `pthread_main_np` is a thread-local query with no preconditions.
+    let on_main = unsafe { libc::pthread_main_np() } == 1;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    if window
+        .with_webview(move |wv| {
+            // SAFETY: `wv.inner()` is the live WKWebView on the main thread inside `with_webview`.
+            let ok = unsafe { disable_webrtc(wv.inner()) };
+            let _ = tx.send(ok);
+        })
+        .is_err()
+    {
+        return false;
+    }
+    if on_main {
+        return rx.try_recv().unwrap_or(false);
+    }
+    rx.recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap_or(false)
+}
+
+/// Mark `net` as sealed ONLY when both the default data-store proxy and WebRTC disable succeeded.
+pub fn mark_sealed_if_ready(
+    net: &crate::webview_net::WebviewNet,
+    proxy_configured: bool,
+    webrtc_disabled: bool,
+) {
+    if !proxy_configured || net.port().is_none() {
+        return;
+    }
+    if webrtc_disabled {
+        net.mark_route_set();
+    } else {
+        tracing::warn!(
+            "WebKit preferences did not expose _setPeerConnectionEnabled:; previews stay open"
+        );
+    }
+}
+
 /// Apply the macOS proxy and WebRTC seal to a newly built main window, marking `net` as
 /// sealed ONLY when both the proxy configuration and WebRTC disable succeed.
 pub fn seal_main_window(
@@ -166,21 +208,8 @@ pub fn seal_main_window(
     if !proxy_configured || net.port().is_none() {
         return;
     }
-    let disabled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let disabled_bg = disabled.clone();
-    let _ = window.with_webview(move |wv| {
-        // SAFETY: `wv.inner()` is the live WKWebView on the main thread inside `with_webview`.
-        if unsafe { disable_webrtc(wv.inner()) } {
-            disabled_bg.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    });
-    if disabled.load(std::sync::atomic::Ordering::SeqCst) {
-        net.mark_route_set();
-    } else {
-        tracing::warn!(
-            "WebKit preferences did not expose _setPeerConnectionEnabled:; previews stay open"
-        );
-    }
+    let disabled = disable_window_webrtc(window);
+    mark_sealed_if_ready(net, proxy_configured, disabled);
 }
 
 #[cfg(test)]

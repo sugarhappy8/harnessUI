@@ -328,6 +328,8 @@ export function useActiveRemixProject(): RemixProjectFull | null {
 
 let loadInFlight: Promise<void> | null = null;
 
+const syncingRuns = new Set<string>();
+
 export const useRemix = create<RemixState>((set, get) => ({
   projects: [],
   activeProjectId: null,
@@ -628,7 +630,7 @@ export const useRemix = create<RemixState>((set, get) => ({
       routing: null,
     };
 
-    const run = await api.studioStart(req, true);
+    const run = await api.studioStart(req, false);
     useStudio.getState().applyProgress(run);
     if (state.autoAddOutput) {
       const label = state.prompt.trim().slice(0, 48) || `Shot ${project.clips.length + 1}`;
@@ -651,17 +653,11 @@ export const useRemix = create<RemixState>((set, get) => ({
   syncCompletedRuns: async (live) => {
     const tracked = get().trackedRuns;
     for (const [runId, info] of Object.entries(tracked)) {
-      if (info.added) continue;
+      if (info.added || syncingRuns.has(runId)) continue;
       const run = live[runId];
       if (!run || run.status !== "done" || run.outputs.length === 0) continue;
       const first = run.outputs[0]!;
-      // Mark added optimistically before awaiting so duplicate events never double-insert.
-      set((s) => ({
-        trackedRuns: {
-          ...s.trackedRuns,
-          [runId]: { ...info, added: true },
-        },
-      }));
+      syncingRuns.add(runId);
       try {
         if (info.addAs === "clip") {
           await get().addClip({
@@ -683,8 +679,30 @@ export const useRemix = create<RemixState>((set, get) => ({
             outputId: first.id,
           });
         }
+        set((s) => {
+          const current = s.trackedRuns[runId];
+          if (!current) return s;
+          return {
+            trackedRuns: {
+              ...s.trackedRuns,
+              [runId]: { ...current, added: true },
+            },
+          };
+        });
       } catch (e) {
         console.warn("Studio Remix: could not auto-attach completed run", e);
+        set((s) => {
+          const current = s.trackedRuns[runId];
+          if (!current) return s;
+          return {
+            trackedRuns: {
+              ...s.trackedRuns,
+              [runId]: { ...current, added: false },
+            },
+          };
+        });
+      } finally {
+        syncingRuns.delete(runId);
       }
     }
   },

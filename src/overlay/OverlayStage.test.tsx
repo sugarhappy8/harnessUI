@@ -1,8 +1,17 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OverlayStage } from "./OverlayStage";
 
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => undefined)),
+}));
+
 describe("OverlayStage", () => {
+  it("defaults to idle before the first overlay-annotations event", () => {
+    const { container } = render(<OverlayStage />);
+    expect(container.firstChild).toBeNull();
+  });
+
   it("renders nothing when idle", () => {
     const { container } = render(<OverlayStage state={{ mode: "idle", annotations: [] }} />);
     expect(container.firstChild).toBeNull();

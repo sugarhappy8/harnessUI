@@ -1474,9 +1474,10 @@ impl<'a> Turn<'a> {
             .filter(|n| *n > 0)
             .unwrap_or(self.last_max_tokens);
         if !calls.is_empty() {
+            let mut seen_in_batch: HashSet<String> = HashSet::new();
             let pending: Vec<Pending> = calls
                 .into_iter()
-                .map(|call| self.check_native(call))
+                .map(|call| self.check_native(call, &mut seen_in_batch))
                 .collect();
             return self
                 .run_calls(content, reasoning, pending, output_tokens)
@@ -1554,7 +1555,11 @@ impl<'a> Turn<'a> {
     }
 
     /// Checks a native call: known tool, readable arguments, repair, validation.
-    fn check_native(&self, call: AccumulatedToolCall) -> Pending {
+    fn check_native(
+        &self,
+        call: AccumulatedToolCall,
+        seen_in_batch: &mut HashSet<String>,
+    ) -> Pending {
         let raw = match &call.status {
             ArgumentsStatus::Truncated => RawArgs::CutOff,
             ArgumentsStatus::Object | ArgumentsStatus::NotObject { .. } => {
@@ -1567,18 +1572,16 @@ impl<'a> Turn<'a> {
                 }
             }
         };
-        // Ids must be unique within the chat; some servers number calls per response.
-        let taken = self
-            .earlier
-            .iter()
-            .chain(self.turn.iter())
-            .flat_map(HistoryMessage::tool_calls)
-            .any(|existing| existing.id == call.call.id);
-        let id = if taken || call.call.id.is_empty() {
-            new_call_id()
-        } else {
-            call.call.id
-        };
+        // Ids must be unique within the chat and within the same reply batch.
+        let id = resolve_call_id(
+            call.call.id,
+            self.earlier
+                .iter()
+                .chain(self.turn.iter())
+                .flat_map(HistoryMessage::tool_calls)
+                .map(|existing| existing.id.as_str()),
+            seen_in_batch,
+        );
         self.check(id, call.call.function.name, raw, false)
     }
 
@@ -2327,6 +2330,22 @@ fn has_results(messages: &[HistoryMessage]) -> bool {
     messages.iter().any(|m| m.tool_results().next().is_some())
 }
 
+fn resolve_call_id<'a>(
+    candidate: String,
+    existing: impl IntoIterator<Item = &'a str>,
+    seen_in_batch: &mut HashSet<String>,
+) -> String {
+    let taken =
+        seen_in_batch.contains(&candidate) || existing.into_iter().any(|id| id == candidate);
+    let id = if taken || candidate.is_empty() {
+        new_call_id()
+    } else {
+        candidate
+    };
+    seen_in_batch.insert(id.clone());
+    id
+}
+
 /// The ids of the stored messages the turn's summary stands for.
 fn covered_ids(input: &TurnInput) -> HashSet<i64> {
     input
@@ -2685,5 +2704,19 @@ mod tests {
             Value::Bool(false)
         );
         assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn duplicate_call_ids_in_same_batch_are_deduplicated() {
+        let mut seen = HashSet::new();
+        let first = resolve_call_id("call_1".into(), ["old_1"], &mut seen);
+        let second = resolve_call_id("call_1".into(), ["old_1"], &mut seen);
+        let third = resolve_call_id("old_1".into(), ["old_1"], &mut seen);
+        let empty = resolve_call_id(String::new(), [], &mut seen);
+        assert_eq!(first, "call_1");
+        assert_ne!(second, "call_1");
+        assert_ne!(third, "old_1");
+        assert!(!empty.is_empty());
+        assert_eq!(seen.len(), 4);
     }
 }

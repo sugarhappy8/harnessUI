@@ -311,7 +311,7 @@ mod tests {
         let caps = &conf["app"]["security"]["capabilities"];
         assert_eq!(
             caps,
-            &serde_json::json!(["main", "overlay", "indicator", "quickask"])
+            &serde_json::json!(["main", "overlay", "indicator", "quickask", "handsfree"])
         );
         let csp = conf["app"]["security"]["csp"].as_str().unwrap();
         assert!(csp.contains("script-src 'self';"));
@@ -334,10 +334,10 @@ mod tests {
     }
 
     /// [0.5.0 E1.1] Ctrl or Cmd with + - 0 (and Ctrl with the mouse wheel) make the main window's
-    /// text bigger, smaller and normal again. The computer-use overlay and the Stop window are
-    /// small pieces of screen of a fixed size: they are never zoomed. Tauri's setting is
-    /// `zoomHotkeysEnabled` on a window, and a window that leaves it out has it off, so this
-    /// reads every window of the config and wants it on for `main` alone.
+    /// text bigger, smaller and normal again. The computer-use overlay, Stop window, Quick ask
+    /// box, and Hands Free pill are small pieces of screen of a fixed size: they are never zoomed.
+    /// Tauri's setting is `zoomHotkeysEnabled` on a window, and a window that leaves it out has it
+    /// off, so this reads every window of the config and wants it on for `main` alone.
     #[test]
     fn zoom_keys_are_on_for_the_main_window_only() {
         let conf: serde_json::Value =
@@ -357,11 +357,13 @@ mod tests {
                 "window {label:?}: zoom keys must be on for the main window and off for every other"
             );
         }
-        // Not true for want of windows: all three are in the config.
+        // Not true for want of windows: all five are in the config.
         for label in [
             crate::MAIN_WINDOW,
             crate::OVERLAY_WINDOW,
             crate::overlay::INDICATOR_WINDOW,
+            crate::quickask::QUICKASK_WINDOW,
+            crate::handsfree::HANDSFREE_WINDOW,
         ] {
             assert!(seen.contains(&label), "{label} is not in tauri.conf.json");
         }
@@ -370,7 +372,7 @@ mod tests {
     /// [0.5.0 E1.1] Off Windows, Tauri's zoom keys are a small script in the page that calls the
     /// webview plugin's `set_webview_zoom`. That is a core permission, not an app command (so it
     /// is not in `commands.list`), and `core:default` does not include it: the main window is
-    /// granted it, and the overlay and the Stop window are not.
+    /// granted it, and the overlay, Stop, Quick ask, and Hands Free windows are not.
     #[test]
     fn the_main_window_may_set_its_zoom() {
         let permission = "core:webview:allow-set-webview-zoom";
@@ -394,6 +396,14 @@ mod tests {
             !grants(include_str!("../capabilities/indicator.json")),
             "the Stop window is never zoomed and must not be granted {permission}"
         );
+        assert!(
+            !grants(include_str!("../capabilities/quickask.json")),
+            "Quick ask is never zoomed and must not be granted {permission}"
+        );
+        assert!(
+            !grants(include_str!("../capabilities/handsfree.json")),
+            "Hands Free is never zoomed and must not be granted {permission}"
+        );
     }
 
     /// One version number for the crates, the app's config (what the About box, the updater
@@ -401,7 +411,28 @@ mod tests {
     #[test]
     fn the_version_is_the_same_everywhere() {
         let v = env!("CARGO_PKG_VERSION");
-        assert_eq!(v, "0.8.0");
+        let parts: Vec<&str> = v.split('.').collect();
+        assert!(
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())),
+            "CARGO_PKG_VERSION must be valid major.minor.patch semver, got {v:?}"
+        );
+        let workspace_toml = include_str!("../../Cargo.toml");
+        let workspace_version = workspace_toml
+            .split_once("[workspace.package]")
+            .and_then(|(_, rest)| {
+                rest.lines()
+                    .take_while(|line| !line.trim_start().starts_with('['))
+                    .find_map(|l| l.trim().strip_prefix("version = \""))
+            })
+            .and_then(|s| s.strip_suffix('"'))
+            .expect("Cargo.toml [workspace.package] version");
+        assert_eq!(
+            workspace_version, v,
+            "Cargo.toml workspace version mismatch"
+        );
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let pkg: serde_json::Value =

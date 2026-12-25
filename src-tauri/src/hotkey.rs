@@ -30,12 +30,15 @@ pub struct HotkeyStatus {
 }
 
 #[derive(Default)]
-pub struct Hotkey(Mutex<HotkeyStatus>);
+pub struct Hotkey {
+    status: Mutex<HotkeyStatus>,
+    change_lock: tokio::sync::Mutex<()>,
+}
 
 impl Hotkey {
     /// The current hotkey, as text for the indicator.
     pub fn accelerator(&self) -> Option<String> {
-        self.0
+        self.status
             .lock()
             .ok()
             .filter(|s| s.registered)
@@ -43,10 +46,52 @@ impl Hotkey {
     }
 }
 
+/// Validates a candidate hotkey string before unregistering any working shortcut:
+/// rejects AltGr letter combos, invalid shortcut syntax, and case-insensitive collisions
+/// with the other registered shortcuts.
+fn validate_hotkey_candidate(
+    candidate: &str,
+    other_a: (&str, &'static str, &'static str),
+    other_b: (&str, &'static str, &'static str),
+    target_label: &str,
+) -> AppResult<Shortcut> {
+    if is_altgr_letter_combo(candidate) {
+        return Err(AppError::new(
+            "hotkey_altgr",
+            "That combination types letters on some keyboards. Choose another.",
+            "Try Alt+Space, Option+Space, or a Ctrl+Shift combination.",
+            String::new(),
+        ));
+    }
+    let shortcut = candidate.parse::<Shortcut>().map_err(|e| {
+        AppError::new(
+            "hotkey_unavailable",
+            "That key combination cannot be used.",
+            "Choose a different one.",
+            format!("\"{candidate}\" is not a valid key combination: {e}"),
+        )
+    })?;
+    for (existing, code, message) in [other_a, other_b] {
+        let existing = existing.trim();
+        let collides = !existing.is_empty()
+            && (candidate.eq_ignore_ascii_case(existing)
+                || existing.parse::<Shortcut>().ok() == Some(shortcut));
+        if collides {
+            return Err(AppError::new(
+                code,
+                message,
+                format!("Pick a different key combination for {target_label}."),
+                String::new(),
+            ));
+        }
+    }
+    Ok(shortcut)
+}
+
 /// Stores the hotkey's status and sends it to the main window.
 fn publish(app: &AppHandle, status: HotkeyStatus) {
     if let Some(h) = app.try_state::<Hotkey>()
-        && let Ok(mut s) = h.0.lock()
+        && let Ok(mut s) = h.status.lock()
     {
         *s = status.clone();
     }
@@ -163,6 +208,7 @@ pub(crate) async fn set_handsfree_hotkey(
     hotkey: &Hotkey,
     combo: Option<String>,
 ) -> AppResult<Option<String>> {
+    let _change_guard = hotkey.change_lock.lock().await;
     let previous: Option<String> = state
         .store
         .get_setting(crate::handsfree::HANDSFREE_HOTKEY_SETTING)
@@ -175,44 +221,32 @@ pub(crate) async fn set_handsfree_hotkey(
         .map(|c| c.trim().to_string())
         .filter(|c| !c.is_empty());
     if let Some(ref candidate) = next {
-        if is_altgr_letter_combo(candidate) {
-            return Err(AppError::new(
-                "hotkey_altgr",
-                "That combination types letters on some keyboards. Choose another.",
-                "Try Alt+Space, Option+Space, or a Ctrl+Shift combination.",
-                String::new(),
-            ));
-        }
         let stop_combo = hotkey
-            .0
+            .status
             .lock()
             .map(|s| s.accelerator.clone())
             .unwrap_or_default();
-        if !stop_combo.is_empty() && candidate.eq_ignore_ascii_case(&stop_combo) {
-            return Err(AppError::new(
-                "hotkey_same_as_stop",
-                "That's the Stop shortcut. Choose another.",
-                "Pick a different key combination for Hands Free.",
-                String::new(),
-            ));
-        }
-        let qa_combo: Option<String> = state
+        let qa_combo: String = state
             .store
             .get_setting(crate::quickask::QUICKASK_HOTKEY_SETTING)
             .await
             .ok()
-            .flatten();
-        if qa_combo
-            .as_deref()
-            .is_some_and(|q| !q.trim().is_empty() && candidate.eq_ignore_ascii_case(q.trim()))
-        {
-            return Err(AppError::new(
+            .flatten()
+            .unwrap_or_default();
+        let _ = validate_hotkey_candidate(
+            candidate,
+            (
+                &stop_combo,
+                "hotkey_same_as_stop",
+                "That's the Stop shortcut. Choose another.",
+            ),
+            (
+                &qa_combo,
                 "hotkey_same_as_quickask",
                 "Quick ask already uses that shortcut.",
-                "Pick a different key combination for Hands Free.",
-                String::new(),
-            ));
-        }
+            ),
+            "Hands Free",
+        )?;
     }
 
     if let Some(ref old_str) = previous
@@ -331,6 +365,7 @@ pub async fn set_quickask_hotkey(
     combo: Option<String>,
 ) -> AppResult<QuickAskSettingsDto> {
     crate::commands::only_main_window(window.label())?;
+    let _change_guard = hotkey.change_lock.lock().await;
     let previous: Option<String> = state
         .store
         .get_setting(crate::quickask::QUICKASK_HOTKEY_SETTING)
@@ -343,44 +378,32 @@ pub async fn set_quickask_hotkey(
         .map(|c| c.trim().to_string())
         .filter(|c| !c.is_empty());
     if let Some(ref candidate) = next {
-        if is_altgr_letter_combo(candidate) {
-            return Err(AppError::new(
-                "hotkey_altgr",
-                "That combination types letters on some keyboards. Choose another.",
-                "Try Alt+Space, Option+Space, or a Ctrl+Shift combination.",
-                String::new(),
-            ));
-        }
         let stop_combo = hotkey
-            .0
+            .status
             .lock()
             .map(|s| s.accelerator.clone())
             .unwrap_or_default();
-        if !stop_combo.is_empty() && candidate.eq_ignore_ascii_case(&stop_combo) {
-            return Err(AppError::new(
-                "hotkey_same_as_stop",
-                "That's the Stop shortcut. Choose another.",
-                "Pick a different key combination for Quick ask.",
-                String::new(),
-            ));
-        }
-        let hf_combo: Option<String> = state
+        let hf_combo: String = state
             .store
             .get_setting(crate::handsfree::HANDSFREE_HOTKEY_SETTING)
             .await
             .ok()
-            .flatten();
-        if hf_combo
-            .as_deref()
-            .is_some_and(|h| !h.trim().is_empty() && candidate.eq_ignore_ascii_case(h.trim()))
-        {
-            return Err(AppError::new(
+            .flatten()
+            .unwrap_or_default();
+        let _ = validate_hotkey_candidate(
+            candidate,
+            (
+                &stop_combo,
+                "hotkey_same_as_stop",
+                "That's the Stop shortcut. Choose another.",
+            ),
+            (
+                &hf_combo,
                 "hotkey_same_as_handsfree",
                 "Hands Free already uses that shortcut.",
-                "Pick a different key combination for Quick ask.",
-                String::new(),
-            ));
-        }
+            ),
+            "Quick ask",
+        )?;
     }
 
     if let Some(ref old_str) = previous
@@ -462,22 +485,57 @@ pub async fn quickask_open(window: tauri::WebviewWindow, app: AppHandle) -> AppR
 }
 
 #[tauri::command]
-pub async fn stop_hotkey_status(hotkey: State<'_, Hotkey>) -> AppResult<HotkeyStatus> {
-    Ok(hotkey.0.lock().map(|s| s.clone()).unwrap_or_default())
+pub async fn stop_hotkey_status(
+    window: tauri::WebviewWindow,
+    hotkey: State<'_, Hotkey>,
+) -> AppResult<HotkeyStatus> {
+    crate::commands::only_main_window(window.label())?;
+    Ok(hotkey.status.lock().map(|s| s.clone()).unwrap_or_default())
 }
 
 /// Test-registers `accelerator`; saves it only if registration works, otherwise the
 /// previous hotkey stays.
 #[tauri::command]
 pub async fn set_stop_hotkey(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     hotkey: State<'_, Hotkey>,
     accelerator: String,
 ) -> AppResult<HotkeyStatus> {
+    crate::commands::only_main_window(window.label())?;
+    let _change_guard = hotkey.change_lock.lock().await;
     let accelerator = accelerator.trim().to_string();
+    let qa_combo: String = state
+        .store
+        .get_setting(crate::quickask::QUICKASK_HOTKEY_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let hf_combo: String = state
+        .store
+        .get_setting(crate::handsfree::HANDSFREE_HOTKEY_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let _ = validate_hotkey_candidate(
+        &accelerator,
+        (
+            &qa_combo,
+            "hotkey_same_as_quickask",
+            "Quick ask already uses that shortcut.",
+        ),
+        (
+            &hf_combo,
+            "hotkey_same_as_handsfree",
+            "Hands Free already uses that shortcut.",
+        ),
+        "Stop",
+    )?;
     let previous = hotkey
-        .0
+        .status
         .lock()
         .map(|s| s.accelerator.clone())
         .unwrap_or_default();
@@ -545,5 +603,56 @@ mod tests {
         assert!(!lost.registered);
         assert_eq!(lost.accelerator, "Control+Alt+Backspace");
         assert_eq!(lost.error.as_deref(), Some("busy"));
+    }
+
+    #[test]
+    fn validate_hotkey_candidate_checks_syntax_altgr_and_all_collisions() {
+        let stop = (
+            DEFAULT_HOTKEY,
+            "hotkey_same_as_stop",
+            "That's the Stop shortcut. Choose another.",
+        );
+        let qa = (
+            "Alt+Space",
+            "hotkey_same_as_quickask",
+            "Quick ask already uses that shortcut.",
+        );
+        let hf = (
+            "Control+Shift+H",
+            "hotkey_same_as_handsfree",
+            "Hands Free already uses that shortcut.",
+        );
+
+        assert_eq!(
+            validate_hotkey_candidate("Not+A+RealKey!!!", stop, qa, "Hands Free")
+                .unwrap_err()
+                .code,
+            "hotkey_unavailable"
+        );
+        assert_eq!(
+            validate_hotkey_candidate("Control+Alt+K", stop, qa, "Stop")
+                .unwrap_err()
+                .code,
+            "hotkey_altgr"
+        );
+        assert_eq!(
+            validate_hotkey_candidate("control+alt+backspace", stop, qa, "Hands Free")
+                .unwrap_err()
+                .code,
+            "hotkey_same_as_stop"
+        );
+        assert_eq!(
+            validate_hotkey_candidate("alt+space", qa, hf, "Stop")
+                .unwrap_err()
+                .code,
+            "hotkey_same_as_quickask"
+        );
+        assert_eq!(
+            validate_hotkey_candidate("ctrl+shift+h", qa, hf, "Stop")
+                .unwrap_err()
+                .code,
+            "hotkey_same_as_handsfree"
+        );
+        assert!(validate_hotkey_candidate("Control+Shift+J", stop, qa, "Hands Free").is_ok());
     }
 }

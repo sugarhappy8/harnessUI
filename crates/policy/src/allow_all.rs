@@ -36,8 +36,8 @@
 //! or a program does once it runs cannot be seen from here.
 
 use crate::command::{
-    DELETES, ELEVATION, GIT_KNOWN, INLINE, Parsed, SYSTEM, Shell, SimpleCommand, WRAPPERS,
-    is_read_only, parse_lenient, program_name,
+    DELETES, ELEVATION, GIT_KNOWN, Parsed, SYSTEM, Shell, SimpleCommand, WRAPPERS, has_inline_flag,
+    is_read_only, parse_lenient, program_name, rg_runs_pre, sort_runs_program,
 };
 use crate::engine::KeepAsking;
 use crate::files::{WriteKind, always_ask_reason};
@@ -264,43 +264,140 @@ fn serves_files(name: &str, args: &[String]) -> bool {
 /// [0.6.5 E3.8a] Whether a simple command installs or downloads packages from the
 /// internet. Single list shared by confinement and any future package-install checks.
 pub fn installs_packages(name: &str, args: &[String]) -> bool {
-    fn first_non_flag(slice: &[String]) -> Option<(usize, &str)> {
-        slice
-            .iter()
-            .enumerate()
-            .find(|(_, a)| !a.starts_with('-'))
-            .map(|(i, a)| (i, a.as_str()))
+    fn first_subcommand<'a>(
+        slice: &'a [String],
+        value_flags: &[&str],
+        skip_plus: bool,
+    ) -> Option<(usize, &'a str)> {
+        let mut i = 0;
+        while i < slice.len() {
+            let a = slice[i].as_str();
+            if a == "--" {
+                return None;
+            }
+            if skip_plus && a.starts_with('+') {
+                i += 1;
+                continue;
+            }
+            if value_flags.contains(&a) {
+                i += 2;
+                continue;
+            }
+            if a.starts_with('-') {
+                i += 1;
+                continue;
+            }
+            return Some((i, a));
+        }
+        None
     }
+    const NPM_VALUE_FLAGS: &[&str] = &[
+        "-w",
+        "--workspace",
+        "--prefix",
+        "-c",
+        "--cache",
+        "--registry",
+        "--userconfig",
+        "--loglevel",
+        "--color",
+        "--script-shell",
+        "--node-options",
+    ];
+    const PNPM_VALUE_FLAGS: &[&str] = &[
+        "-c",
+        "--dir",
+        "-f",
+        "--filter",
+        "--workspace-dir",
+        "--config",
+        "--store-dir",
+        "--registry",
+        "--loglevel",
+        "--color",
+    ];
+    const YARN_VALUE_FLAGS: &[&str] = &[
+        "--cwd",
+        "--modules-folder",
+        "--cache-folder",
+        "--registry",
+        "--mutex",
+    ];
+    const BUN_VALUE_FLAGS: &[&str] = &["--cwd", "-c", "--config", "--env-file", "--backend"];
+    const CARGO_VALUE_FLAGS: &[&str] = &[
+        "-z",
+        "--config",
+        "--color",
+        "-c",
+        "--target-dir",
+        "--manifest-path",
+        "--explain",
+    ];
+    const UV_VALUE_FLAGS: &[&str] = &[
+        "--directory",
+        "--project",
+        "--cache-dir",
+        "--config-file",
+        "--color",
+        "--python",
+        "-p",
+    ];
+    const PIP_VALUE_FLAGS: &[&str] = &[
+        "-i",
+        "--index-url",
+        "--extra-index-url",
+        "--proxy",
+        "--cache-dir",
+        "--python",
+        "--trusted-host",
+        "--retries",
+        "--timeout",
+        "--exists-action",
+        "--log",
+        "--root-user-action",
+    ];
+    const PIPX_VALUE_FLAGS: &[&str] = &["--python", "--spec", "--index-url", "--pip-args"];
     match name {
         "npx" | "bunx" | "uvx" => true,
         "npm" | "pnpm" | "yarn" | "bun" => {
-            let Some((_, sub)) = first_non_flag(args) else {
+            let flags = match name {
+                "npm" => NPM_VALUE_FLAGS,
+                "pnpm" => PNPM_VALUE_FLAGS,
+                "yarn" => YARN_VALUE_FLAGS,
+                _ => BUN_VALUE_FLAGS,
+            };
+            let Some((_, sub)) = first_subcommand(args, flags, false) else {
                 return false;
             };
             matches!(sub, "install" | "i" | "add" | "ci")
                 || (matches!(name, "pnpm" | "yarn") && sub == "dlx")
         }
-        "pipx" => first_non_flag(args).is_some_and(|(_, s)| matches!(s, "install" | "run")),
+        "pipx" => first_subcommand(args, PIPX_VALUE_FLAGS, false)
+            .is_some_and(|(_, s)| matches!(s, "install" | "run")),
         "uv" => {
-            let Some((idx, sub)) = first_non_flag(args) else {
+            let Some((idx, sub)) = first_subcommand(args, UV_VALUE_FLAGS, false) else {
                 return false;
             };
             sub == "add"
                 || (sub == "pip"
-                    && first_non_flag(&args[idx + 1..]).is_some_and(|(_, s)| s == "install"))
+                    && first_subcommand(&args[idx + 1..], UV_VALUE_FLAGS, false)
+                        .is_some_and(|(_, s)| s == "install"))
         }
-        "cargo" => first_non_flag(args).is_some_and(|(_, s)| matches!(s, "install" | "fetch")),
-        "go" => first_non_flag(args).is_some_and(|(_, s)| matches!(s, "get" | "install")),
-        "gem" | "brew" => first_non_flag(args).is_some_and(|(_, s)| s == "install"),
+        "cargo" => first_subcommand(args, CARGO_VALUE_FLAGS, true)
+            .is_some_and(|(_, s)| matches!(s, "install" | "fetch")),
+        "go" => first_subcommand(args, &["-c"], false)
+            .is_some_and(|(_, s)| matches!(s, "get" | "install")),
+        "gem" | "brew" => first_subcommand(args, &[], false).is_some_and(|(_, s)| s == "install"),
         n if n == "pip" || n == "pip3" || n.starts_with("pip3.") => {
-            first_non_flag(args).is_some_and(|(_, s)| s == "install")
+            first_subcommand(args, PIP_VALUE_FLAGS, false).is_some_and(|(_, s)| s == "install")
         }
         n if n == "py" || n.starts_with("python") || n.starts_with("pypy") => {
             if let Some(pos) = args
                 .windows(2)
                 .position(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3"))
             {
-                first_non_flag(&args[pos + 2..]).is_some_and(|(_, s)| s == "install")
+                first_subcommand(&args[pos + 2..], PIP_VALUE_FLAGS, false)
+                    .is_some_and(|(_, s)| s == "install")
             } else {
                 false
             }
@@ -481,7 +578,17 @@ fn simple(command: &SimpleCommand, found: &mut Found) {
         {
             found.opaque = true;
         }
+        for (idx, arg) in args.iter().enumerate() {
+            if matches!(arg.as_str(), "-fprint" | "-fprint0" | "-fprintf" | "-fls")
+                && let Some(target) = command.args.get(idx + 1)
+            {
+                sensitive_place(target, found);
+            }
+        }
         return;
+    }
+    if (name == "rg" && rg_runs_pre(&args)) || (name == "sort" && sort_runs_program(&args)) {
+        found.opaque = true;
     }
     if name == "git" {
         git(command, &args, found);
@@ -506,13 +613,7 @@ fn simple(command: &SimpleCommand, found: &mut Found) {
     if serves_files(name, &args) {
         found.network = true;
     }
-    let inline_flag = INLINE.iter().any(|(interp, flags)| {
-        (name == *interp
-            || name.starts_with(&format!("{interp}3"))
-            || name.starts_with(&format!("{interp}2")))
-            && flags.iter().any(|f| has(f))
-    });
-    if inline_flag {
+    if has_inline_flag(name, &command.args, &args) {
         found.opaque = true;
     }
     if let Some(letters) = code_flags(name) {
@@ -710,10 +811,15 @@ fn git(command: &SimpleCommand, args: &[String], found: &mut Found) {
         ["--upload-pack", "--receive-pack", "--exec", "--config"]
             .iter()
             .any(|flag| a.starts_with(flag))
-            || (a == "-x" && sub == "rebase")
-            || (a == "-c" && sub == "clone")
-            || (a == "-u" && sub == "clone")
-    }) || (sub == "bisect" && rest.first().map(String::as_str) == Some("run"))
+            || (a.starts_with("-x") && sub == "rebase")
+            || (a.starts_with("-c") && sub == "clone")
+            || (a.starts_with("-u") && sub == "clone")
+    }) || (sub == "bisect"
+        && rest
+            .iter()
+            .find(|a| !a.starts_with('-'))
+            .map(String::as_str)
+            == Some("run"))
         || (sub == "submodule" && has("foreach"));
     if runs_a_command {
         found.opaque = true;
@@ -1096,6 +1202,40 @@ fn may_hide_or_reach(shell: Shell, line: &str) -> bool {
         || (shell == Shell::Posix && reaches_by_name(shell, &unquoted))
 }
 
+/// POSIX environment variables that inject code or alter which binary/library/startup
+/// script runs.
+const EXEC_HIJACK_ENV: &[&str] = &[
+    "ld_preload",
+    "ld_library_path",
+    "ld_audit",
+    "dyld_insert_libraries",
+    "dyld_library_path",
+    "dyld_framework_path",
+    "dyld_fallback_library_path",
+    "node_options",
+    "bash_env",
+    "env",
+    "pythonstartup",
+    "pythonpath",
+    "rubyopt",
+    "rubylib",
+    "perl5opt",
+    "perl5lib",
+    "git_ssh_command",
+    "git_ssh",
+    "git_exec_path",
+    "git_config_global",
+    "git_config_system",
+    "git_external_diff",
+    "git_pager",
+    "git_editor",
+    "pager",
+    "editor",
+    "visual",
+    "ifs",
+    "path",
+];
+
 /// What stands where a program's name belongs, in every command of the line.
 fn hides_by_position(shell: Shell, lower: &str) -> bool {
     for segment in segments(lower).flat_map(|s| s.split('|')) {
@@ -1105,14 +1245,18 @@ fn hides_by_position(shell: Shell, lower: &str) -> bool {
         ] {
             start = start.strip_prefix(keyword).unwrap_or(start).trim_start();
         }
-        // `FOO=1 BAR=2 program`: the settings in front of a program are not its name.
+        // `FOO=1 BAR=2 program`: the settings in front of a program are not its name,
+        // unless one of them alters which binary, library, or startup script runs.
         if shell == Shell::Posix {
             while let Some((first, rest)) = start.split_once(char::is_whitespace) {
-                let is_setting = first.split_once('=').is_some_and(|(name, _)| {
+                let setting = first.split_once('=').filter(|(name, _)| {
                     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 });
-                if !is_setting {
+                let Some((name, _)) = setting else {
                     break;
+                };
+                if EXEC_HIJACK_ENV.contains(&name) {
+                    return true;
                 }
                 start = rest.trim_start();
             }
@@ -1452,10 +1596,56 @@ mod internet_tests {
             "git commit -m hi",
             "python3 script.py",
             "echo $(uname)",
+            "npm -w pkg test",
+            "cargo +nightly test",
+            "npm run install",
         ] {
             let v = classify(Shell::Posix, line);
             assert!(!v.internet, "expected internet=false for {line:?}");
         }
+        // LOW-18: leading value flags and cargo +toolchain.
+        for line in [
+            "npm -w pkg install",
+            "npm --prefix apps/web ci",
+            "pnpm -F web add react",
+            "yarn --cwd app add lodash",
+            "bun --cwd app install",
+            "cargo +nightly install ripgrep",
+            "cargo +1.80.0 fetch",
+            "uv --directory sub pip install ruff",
+            "pip --index-url https://example.com install requests",
+            "go -C sub get example.com/pkg",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.internet, "expected internet=true for {line:?}");
+        }
+        // SEC-01 in Allow-all: opaque + scanned even with trailing positional args.
+        let v = classify(Shell::Posix, "node --eval='rm -rf /' dummy");
+        assert!(v.keep_asking.is_some());
+        assert!(v.network);
+        // SEC-09: attached git flags and bisect run after flags.
+        for line in [
+            "git rebase -xid main",
+            "git clone -ccore.sshCommand=id https://example.com/r.git",
+            "git clone -u/tmp/evil https://example.com/r.git",
+            "git bisect --no-checkout run ./check.sh",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.network, "expected network=true (opaque) for {line:?}");
+        }
+        // SEC-11: execution-hijacking POSIX env prefixes set network=true.
+        for line in [
+            "LD_PRELOAD=/tmp/evil.so ls *.rs",
+            "DYLD_INSERT_LIBRARIES=/tmp/evil.dylib cat a.txt",
+            "NODE_OPTIONS=--require=/tmp/evil.js node app.js",
+            "BASH_ENV=/tmp/evil.sh bash script.sh",
+            "PYTHONSTARTUP=/tmp/evil.py python3 script.py",
+            "GIT_SSH_COMMAND=/tmp/evil git status",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.network, "expected network=true for {line:?}");
+        }
+        assert!(!classify(Shell::Posix, "FOO=1 npm test").network);
     }
 }
 

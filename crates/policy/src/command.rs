@@ -587,27 +587,140 @@ pub(crate) const INLINE: &[(&str, &[&str])] = &[
     ("python", &["-c"]),
     ("python3", &["-c"]),
     ("py", &["-c"]),
-    ("node", &["-e", "--eval", "-p", "--print"]),
+    ("node", &["-e", "--eval", "-p", "--print", "--command"]),
     ("deno", &["eval"]),
-    ("bun", &["-e", "--eval"]),
+    ("bun", &["-e", "--eval", "--command"]),
     ("ruby", &["-e"]),
     ("perl", &["-e", "-E"]),
     ("php", &["-r"]),
-    ("bash", &["-c"]),
-    ("sh", &["-c"]),
-    ("zsh", &["-c"]),
-    ("fish", &["-c"]),
-    ("dash", &["-c"]),
-    ("pwsh", &["-c", "-command", "-encodedcommand", "-ec", "-e"]),
+    ("bash", &["-c", "--command"]),
+    ("sh", &["-c", "--command"]),
+    ("zsh", &["-c", "--command"]),
+    ("fish", &["-c", "--command"]),
+    ("dash", &["-c", "--command"]),
+    (
+        "pwsh",
+        &[
+            "-c",
+            "-command",
+            "--command",
+            "-encodedcommand",
+            "-ec",
+            "-e",
+        ],
+    ),
     (
         "powershell",
-        &["-c", "-command", "-encodedcommand", "-ec", "-e"],
+        &[
+            "-c",
+            "-command",
+            "--command",
+            "-encodedcommand",
+            "-ec",
+            "-e",
+        ],
     ),
     ("osascript", &["-e"]),
     ("lua", &["-e"]),
     ("r", &["-e"]),
     ("rscript", &["-e"]),
 ];
+
+/// Whether `name` is called with an inline-code flag, including `--flag=...`, attached
+/// short forms (`-e...`, `-p...`), and bundled short flags (`bash -lc`, `sh -ec`).
+pub(crate) fn has_inline_flag(name: &str, args: &[String], args_lower: &[String]) -> bool {
+    INLINE.iter().any(|(interp, flags)| {
+        let is_interp = name == *interp
+            || name.starts_with(&format!("{interp}3"))
+            || name.starts_with(&format!("{interp}2"));
+        if !is_interp {
+            return false;
+        }
+        let is_powershell = matches!(*interp, "pwsh" | "powershell");
+        flags.iter().any(|flag| {
+            args.iter()
+                .zip(args_lower.iter())
+                .take_while(|(_, lower)| *lower != "--")
+                .any(|(raw, lower)| {
+                    if is_powershell {
+                        lower == flag
+                            || lower
+                                .strip_prefix(flag)
+                                .is_some_and(|rest| rest.starts_with([':', '=']))
+                    } else if flag.starts_with("--") {
+                        lower == flag
+                            || lower
+                                .strip_prefix(flag)
+                                .is_some_and(|rest| rest.starts_with('='))
+                    } else if flag.len() == 2 && flag.starts_with('-') {
+                        let ch = flag.as_bytes()[1] as char;
+                        raw.starts_with('-') && !raw.starts_with("--") && raw[1..].contains(ch)
+                    } else {
+                        lower == flag
+                    }
+                })
+        })
+    })
+}
+
+pub(crate) fn sort_runs_program(args_lower: &[String]) -> bool {
+    args_lower
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a.starts_with("--compress-p"))
+}
+
+fn sort_writes_output(args_lower: &[String]) -> bool {
+    args_lower.iter().take_while(|a| *a != "--").any(|a| {
+        a.starts_with("--out")
+            || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('o'))
+    })
+}
+
+fn uniq_writes_output(args: &[String]) -> bool {
+    let mut positionals = 0usize;
+    let mut i = 0;
+    let mut after_dd = false;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if !after_dd && a == "--" {
+            after_dd = true;
+            i += 1;
+            continue;
+        }
+        if !after_dd && a.starts_with('-') && a != "-" {
+            if matches!(
+                a,
+                "-f" | "-s" | "-w" | "--skip-fields" | "--skip-chars" | "--check-chars"
+            ) {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        positionals += 1;
+        if positionals >= 2 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub(crate) fn rg_runs_pre(args_lower: &[String]) -> bool {
+    args_lower
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--pre" || a.starts_with("--pre="))
+}
+
+fn git_writes_output(args_lower: &[String]) -> bool {
+    args_lower
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--output" || a.starts_with("--output="))
+}
 const GIT_READ: &[&str] = &[
     "status",
     "log",
@@ -733,7 +846,6 @@ pub(crate) const READ_ONLY: &[&str] = &[
 pub fn always_ask(cmd: &SimpleCommand) -> Option<String> {
     let name = program_name(&cmd.program);
     let args_lower: Vec<String> = cmd.args.iter().map(|a| a.to_ascii_lowercase()).collect();
-    let has = |flag: &str| args_lower.iter().any(|a| a == flag);
     if DELETES.contains(&name.as_str()) {
         return Some(format!("{} deletes files", cmd.program));
     }
@@ -749,24 +861,30 @@ pub fn always_ask(cmd: &SimpleCommand) -> Option<String> {
     if WRAPPERS.contains(&name.as_str()) {
         return Some(format!("{} runs another command", cmd.program));
     }
-    if name == "find"
-        && args_lower.iter().any(|a| {
+    if name == "find" {
+        if args_lower.iter().any(|a| {
             matches!(
                 a.as_str(),
                 "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir"
             )
-        })
-    {
-        return Some("find with -delete or -exec changes or runs things".into());
-    }
-    for (interp, flags) in INLINE {
-        if (name == *interp
-            || name.starts_with(&format!("{interp}3"))
-            || name.starts_with(&format!("{interp}2")))
-            && flags.iter().any(|f| has(f))
-        {
-            return Some(format!("{} runs inline code", cmd.program));
+        }) {
+            return Some("find with -delete or -exec changes or runs things".into());
         }
+        if args_lower
+            .iter()
+            .any(|a| matches!(a.as_str(), "-fprint" | "-fprint0" | "-fprintf" | "-fls"))
+        {
+            return Some("find with -fprint or -fls writes to a file".into());
+        }
+    }
+    if name == "rg" && rg_runs_pre(&args_lower) {
+        return Some("rg --pre runs another command".into());
+    }
+    if name == "sort" && sort_runs_program(&args_lower) {
+        return Some("sort --compress-program runs another command".into());
+    }
+    if has_inline_flag(&name, &cmd.args, &args_lower) {
+        return Some(format!("{} runs inline code", cmd.program));
     }
     if name == "git" {
         // Git's options are case-sensitive: -c sets config (can run programs), -C changes
@@ -817,6 +935,7 @@ pub fn is_read_only(cmd: &SimpleCommand) -> bool {
     if always_ask(cmd).is_some() {
         return false;
     }
+    let args_lower: Vec<String> = cmd.args.iter().map(|a| a.to_ascii_lowercase()).collect();
     if name == "git" {
         // The subcommand after any -C <dir> / --git-dir <dir> options.
         let mut i = 0;
@@ -830,10 +949,21 @@ pub fn is_read_only(cmd: &SimpleCommand) -> bool {
                 1
             };
         }
-        return cmd
+        let sub_read = cmd
             .args
             .get(i)
             .is_some_and(|s| GIT_READ.contains(&s.as_str()));
+        return sub_read
+            && !git_writes_output(&args_lower[i.saturating_add(1).min(args_lower.len())..]);
+    }
+    if name == "sort" && sort_writes_output(&args_lower) {
+        return false;
+    }
+    if name == "uniq" && uniq_writes_output(&cmd.args) {
+        return false;
+    }
+    if name == "rg" && rg_runs_pre(&args_lower) {
+        return false;
     }
     READ_ONLY.contains(&name.as_str())
 }
@@ -1196,5 +1326,104 @@ mod tests {
         assert_eq!(program_name("C:\\Windows\\System32\\cmd.exe"), "cmd");
         assert_eq!(program_name("/usr/bin/git"), "git");
         assert_eq!(program_name("Remove-Item"), "remove-item");
+    }
+
+    #[test]
+    fn inline_eval_and_read_only_write_exec_bypasses_are_blocked() {
+        // SEC-01: attached, equals, trailing positional args, and bundled shell flags.
+        for line in [
+            "node --eval='console.log(1)' dummy",
+            "node --print='1+1' dummy",
+            "node -e'console.log(1)' dummy",
+            "node -p'1+1' dummy",
+            "bun --eval='console.log(1)' dummy",
+            "bun -e'console.log(1)' dummy",
+            "bash -lc 'rm -rf /'",
+            "sh -ec 'id'",
+            "fish --command='id'",
+            "python3 -uc 'import os'",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.always_ask.is_some(), "expected always_ask for {line:?}");
+            assert!(!v.read_only, "expected !read_only for {line:?}");
+        }
+        // Benign interpreter invocations remain allowed.
+        for line in [
+            "node script.js",
+            "node --test",
+            "node --version",
+            "python3 script.py",
+            "ruby -Eutf-8 script.rb",
+            "bash script.sh",
+            "node script.js -- -e",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.always_ask.is_none(), "unexpected always_ask for {line:?}");
+        }
+        // SEC-02: write/exec flags are never read-only (and sensitive targets keep asking).
+        let v = classify(
+            Shell::Posix,
+            "sort -o /home/u/.ssh/authorized_keys data.txt",
+        );
+        assert!(!v.read_only);
+        assert!(v.keep_asking.is_some());
+        for line in [
+            "sort -o out.txt in.txt",
+            "sort --output=out.txt in.txt",
+            "sort -noout.txt in.txt",
+            "sort --compress-program=sh in.txt",
+            "uniq in.txt out.txt",
+            "uniq -f 2 in.txt out.txt",
+            "uniq - out.txt",
+            "find . -fprint out.txt",
+            "find . -fprint0 out.txt",
+            "find . -fprintf out.txt '%p\\n'",
+            "find . -fls out.txt",
+            "rg --pre=sh foo",
+            "rg --pre sh foo",
+            "git diff --output=patch.txt",
+            "git log --output out.txt",
+            "git show --output=show.txt HEAD",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(!v.read_only, "expected !read_only for {line:?}");
+        }
+        // Benign read-only invocations stay read-only.
+        for line in [
+            "sort file.txt",
+            "sort -n -r -k2 file.txt",
+            "sort -u file.txt",
+            "uniq -c file.txt",
+            "uniq -f 1 file.txt",
+            "find . -name '*.rs'",
+            "rg foo src",
+            "rg -- --pre src",
+            "git diff HEAD~1",
+            "git log -n 5",
+        ] {
+            let v = classify(Shell::Posix, line);
+            assert!(v.read_only, "expected read_only for {line:?}");
+        }
+        assert!(
+            classify(Shell::Posix, "rg --pre=sh foo")
+                .always_ask
+                .is_some()
+        );
+        assert!(
+            classify(
+                Shell::Posix,
+                "find . -fprintf /home/u/.ssh/authorized_keys x"
+            )
+            .always_ask
+            .is_some()
+        );
+        assert!(
+            classify(
+                Shell::Posix,
+                "find . -fprintf /home/u/.ssh/authorized_keys x"
+            )
+            .keep_asking
+            .is_some()
+        );
     }
 }

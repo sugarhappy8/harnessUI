@@ -254,4 +254,12 @@ describe("ConfirmRun", () => {
     expect(useStudio.getState()).toMatchObject({ starting: false, pending: null, pendingEstimate: null });
     expect((screen.getByRole("button", { name: /Create/ }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("forwards the server-issued confirmToken when confirming", async () => {
+    await show("video", est({ usd: 0.09, reasons: ["video"], confirmToken: "tok-abc" }));
+    await create();
+    const asked: StartRequest | null = useStudio.getState().pending;
+    await click(screen.getByRole("button", { name: "Make video" }));
+    expect(api.studioStart).toHaveBeenCalledWith(asked, true, "tok-abc");
+  });
 });

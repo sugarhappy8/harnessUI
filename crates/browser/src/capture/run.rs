@@ -73,25 +73,43 @@ pub(crate) struct Captured {
 struct Guard {
     b: Arc<Browser>,
     session: String,
+    id: u64,
     done: bool,
 }
 
 impl Guard {
     async fn start(b: &Arc<Browser>, session: &str, tab: &str) -> Self {
-        b.lock().capture = Some(CaptureLog::new(session, tab));
+        let log = CaptureLog::new(session, tab);
+        let id = log.id;
+        {
+            let mut s = b.lock();
+            b.capture_gen
+                .fetch_max(id, std::sync::atomic::Ordering::SeqCst);
+            s.capture = Some(log);
+        }
         b.set_capture_checks(true).await;
         b.watch_capture(tab).await;
         Self {
             b: b.clone(),
             session: session.to_string(),
+            id,
             done: false,
+        }
+    }
+
+    fn take_capture(&self) -> Option<CaptureLog> {
+        let mut s = self.b.lock();
+        if s.capture.as_ref().is_some_and(|c| c.id == self.id) {
+            s.capture.take()
+        } else {
+            None
         }
     }
 
     async fn finish(mut self) {
         self.done = true;
-        let log = self.b.lock().capture.take();
-        restore(&self.b, &self.session, log).await;
+        let log = self.take_capture();
+        restore(&self.b, &self.session, log, self.id).await;
     }
 }
 
@@ -100,18 +118,24 @@ impl Drop for Guard {
         if self.done {
             return;
         }
-        let log = self.b.lock().capture.take();
+        let log = self.take_capture();
         let b = self.b.clone();
         let session = self.session.clone();
+        let id = self.id;
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move { restore(&b, &session, log).await });
+            handle.spawn(async move { restore(&b, &session, log, id).await });
         }
     }
 }
 
-async fn restore(b: &Browser, session: &str, log: Option<CaptureLog>) {
+fn restore_still_current(b: &Browser, id: u64) -> bool {
+    let s = b.lock();
+    b.capture_gen.load(std::sync::atomic::Ordering::SeqCst) == id && s.capture.is_none()
+}
+
+async fn restore(b: &Browser, session: &str, log: Option<CaptureLog>, id: u64) {
     // A capture that started meanwhile keeps its own settings.
-    if b.lock().capture.is_some() {
+    if !restore_still_current(b, id) {
         return;
     }
     if let Some(log) = log {
@@ -123,6 +147,9 @@ async fn restore(b: &Browser, session: &str, log: Option<CaptureLog>) {
             .collect();
         b.unwatch_capture(frames, log.workers, log.held_workers)
             .await;
+    }
+    if !restore_still_current(b, id) {
+        return;
     }
     b.set_capture_checks(false).await;
     for (method, params) in [
@@ -136,6 +163,9 @@ async fn restore(b: &Browser, session: &str, log: Option<CaptureLog>) {
         // Reset buffer sizes to defaults without disabling Network events (0.6.0 E4.3).
         ("Network.enable", json!({})),
     ] {
+        if !restore_still_current(b, id) {
+            return;
+        }
         let _ = b.cdp.call(method, params, Some(session), CMD).await;
     }
 }
@@ -1911,6 +1941,13 @@ mod tests {
             ..ok
         };
         assert!(usable(&v6, &checked, &policy).is_err());
+    }
+
+    #[test]
+    fn capture_log_ids_are_monotonic() {
+        let first = CaptureLog::new("s1", "t1");
+        let second = CaptureLog::new("s2", "t2");
+        assert!(second.id > first.id);
     }
 
     #[test]

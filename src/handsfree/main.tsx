@@ -1,20 +1,26 @@
 import "../lib/freeze";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { WindowErrorBoundary } from "../components/ErrorBoundary";
+import { rootErrorHandlers } from "../lib/crash";
 import { installTrustedTypes } from "../lib/trustedTypes";
+import { applyTextSize, loadTextSize } from "../lib/textSize";
 import { applyTheme, loadTheme } from "../lib/theme";
 import { HandsFreePill } from "./HandsFreePill";
 import "../styles.css";
 
 installTrustedTypes();
 applyTheme(loadTheme());
+applyTextSize(loadTextSize());
 
 const root = document.getElementById("handsfree-root");
 if (root) {
-  createRoot(root).render(
+  createRoot(root, rootErrorHandlers(root)).render(
     <StrictMode>
       <div className="flex min-h-screen items-start justify-center bg-transparent p-2">
-        <HandsFreePill />
+        <WindowErrorBoundary name="HandsFreePill">
+          <HandsFreePill />
+        </WindowErrorBoundary>
       </div>
     </StrictMode>,
   );

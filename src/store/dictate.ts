@@ -485,18 +485,21 @@ export const useDictate = create<DictateState>()((set, get) => {
         stopAsked = true;
         return;
       }
+      const mine = press;
       stopTicking();
       const rec = recorder;
       const onText = deliver;
       recorder = null;
       deliver = null;
       const audio = await rec.stop();
+      if (press !== mine) return;
       await send(audio, where, onText);
     },
 
     cancel() {
       const { phase } = get();
       if (phase === "idle") return;
+      press += 1;
       stopTicking();
       recorder?.cancel();
       recorder = null;

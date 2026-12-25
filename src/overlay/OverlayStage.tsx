@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { OverlayAnnotation, OverlayStatePayload } from "../lib/types";
+import { useWindowAppearance } from "../lib/useWindowAppearance";
 
 export const OVERLAY_ANNOTATIONS_EVENT = "overlay-annotations";
 
@@ -120,8 +121,9 @@ function AnnotationItem({ item, guide }: { item: OverlayAnnotation; guide: boole
  * - `idle`: renders nothing.
  */
 export function OverlayStage(props: { state?: OverlayStatePayload }) {
+  useWindowAppearance();
   const [liveState, setLiveState] = useState<OverlayStatePayload>({
-    mode: "computer",
+    mode: "idle",
     annotations: [],
   });
 

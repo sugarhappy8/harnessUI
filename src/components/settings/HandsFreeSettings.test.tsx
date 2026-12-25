@@ -85,4 +85,62 @@ describe("HandsFreeSettings", () => {
       expect(ipc.handsfreeOpen).toHaveBeenCalled();
     });
   });
+
+  it("rolls back optimistic mode change when handsfreeSetSettings rejects (A6)", async () => {
+    vi.mocked(ipc.handsfreeSetSettings).mockRejectedValue({
+      code: "fail",
+      message: "Could not save setting",
+      nextStep: "",
+      details: "",
+    });
+    render(<HandsFreeSettings />);
+    await waitFor(() => expect(ipc.handsfreeSettings).toHaveBeenCalled());
+
+    const doItBtn = screen.getByRole("button", { name: /Do it/ });
+    const guideBtn = screen.getByRole("button", { name: /Guide me/ });
+    expect(doItBtn.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(guideBtn);
+    await waitFor(() => expect(screen.getByText("Could not save setting")).toBeTruthy());
+    expect(doItBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(guideBtn.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("ignores stale out-of-order handsfreeSetSettings responses (A6)", async () => {
+    const base = {
+      shortcut: null,
+      defaultMode: "act" as const,
+      speed: "turbo" as const,
+      pauseOnMouseMove: true,
+      confirmSensitive: true,
+      speakStatus: false,
+      customInstructions: "",
+    };
+    let resolveFirst!: (v: typeof base) => void;
+    let resolveSecond!: (v: typeof base) => void;
+    let callCount = 0;
+    vi.mocked(ipc.handsfreeSetSettings).mockImplementation(() => {
+      callCount += 1;
+      return new Promise((res) => {
+        if (callCount === 1) resolveFirst = res as typeof resolveFirst;
+        else resolveSecond = res as typeof resolveSecond;
+      });
+    });
+
+    render(<HandsFreeSettings />);
+    await waitFor(() => expect(ipc.handsfreeSettings).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: /Guide me/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Do it/ }));
+
+    resolveSecond({ ...base, defaultMode: "act" });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Do it/ }).getAttribute("aria-pressed")).toBe("true");
+    });
+
+    // Older first response arrives late with "guide" — must be ignored.
+    resolveFirst({ ...base, defaultMode: "guide" as never });
+    await Promise.resolve();
+    expect(screen.getByRole("button", { name: /Do it/ }).getAttribute("aria-pressed")).toBe("true");
+  });
 });

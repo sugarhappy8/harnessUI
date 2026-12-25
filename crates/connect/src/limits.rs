@@ -35,6 +35,10 @@ pub const MEDIA_MAX_REFS: usize = 8;
 pub const MEDIA_MAX_RESULT_PARTS: usize = 8;
 /// Media: an added picture or a picture result (`MediaLimits::picture_cap`, 50 MiB).
 pub const MEDIA_PICTURE_MAX: u64 = 50 * 1024 * 1024;
+/// Media: total declared payload bytes allowed across one ask (64 MiB).
+pub const MEDIA_MAX_ASK_BYTES: u64 = 64 * 1024 * 1024;
+/// Media: aggregate in-flight upload payload bytes buffered across all open streams (128 MiB).
+pub const MEDIA_MAX_IN_FLIGHT_BYTES: u64 = 128 * 1024 * 1024;
 /// Media: a video result (`MediaLimits` video cap, 1 GiB).
 pub const MEDIA_VIDEO_MAX: u64 = 1024 * 1024 * 1024;
 /// Media: a spoken WAV result (32 MiB).
@@ -43,6 +47,12 @@ pub const SPOKEN_MAX: u64 = 32 * 1024 * 1024;
 pub const MEDIA_ENGINES_MAX: u64 = 1024 * 1024;
 /// Media: audio sent to be turned into text (the dictation file cap, 32 MiB).
 pub const MEDIA_AUDIO_MAX: u64 = 32 * 1024 * 1024;
+/// Media: total wall-clock deadline for transferring one payload or small result part (5 min).
+pub const MEDIA_MAX_TRANSFER_SECS: u64 = 300;
+/// Media: minimum sustained rate assumed when sizing deadlines for streamed large parts (512 KiB/s).
+pub const MEDIA_STREAM_MIN_BYTES_PER_SEC: u64 = 512 * 1024;
+/// Media: maximum total wall-clock deadline for one streamed large part such as a 1 GiB video (30 min).
+pub const MEDIA_MAX_STREAM_TRANSFER_SECS: u64 = 1800;
 /// Media: characters in one speak ask (Voice's `MAX_READ_CHARS`).
 pub const MEDIA_SPEAK_MAX_CHARS: usize = 2000;
 /// Media: the guest resets a job stream nobody has checked for 10 minutes.
@@ -204,6 +214,7 @@ pub struct MediaTimes {
     pub keepalive: Duration,
     pub silence: Duration,
     pub progress_min: Duration,
+    pub max_transfer: Duration,
 }
 
 impl Default for MediaTimes {
@@ -213,6 +224,7 @@ impl Default for MediaTimes {
             keepalive: Duration::from_secs(MEDIA_KEEPALIVE_SECS),
             silence: Duration::from_secs(MEDIA_SILENCE_SECS),
             progress_min: Duration::from_millis(MEDIA_PROGRESS_MIN_MILLIS),
+            max_transfer: Duration::from_secs(MEDIA_MAX_TRANSFER_SECS),
         }
     }
 }

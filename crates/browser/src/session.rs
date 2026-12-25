@@ -435,6 +435,13 @@ pub(crate) struct Browser {
     /// [0.0.7 P7] Every request of every target is paused and checked, not only page loads:
     /// on while `browser_capture_site` runs, so every file it saves came through the checks.
     capture_checks: std::sync::atomic::AtomicBool,
+    /// Monotonic generation of the active or most recent capture, preventing stale async
+    /// `restore` tasks from disabling a newer capture's checks or clearing its overrides.
+    pub capture_gen: std::sync::atomic::AtomicU64,
+    /// Serializes default-context `Target.createTarget` so `pending_default_chat` cannot race.
+    default_create_lock: tokio::sync::Mutex<()>,
+    /// Wakes `close()`'s graceful wait immediately when `kill_now()` is invoked.
+    kill_requested: tokio::sync::Notify,
 }
 
 impl Browser {
@@ -470,6 +477,9 @@ impl Browser {
             stderr_tail,
             epoch,
             capture_checks: std::sync::atomic::AtomicBool::new(false),
+            capture_gen: std::sync::atomic::AtomicU64::new(0),
+            default_create_lock: tokio::sync::Mutex::new(()),
+            kill_requested: tokio::sync::Notify::new(),
         });
         tokio::spawn(Self::run_events(Arc::downgrade(&browser), events));
         let setup = async {
@@ -658,6 +668,7 @@ impl Browser {
                 .active_for_mode(chat_id, false)
                 .ok_or_else(|| "no browser tab is open".into())
         } else {
+            let _create_guard = self.default_create_lock.lock().await;
             self.lock().pending_default_chat = Some(chat_id);
             let created = self
                 .cdp
@@ -669,7 +680,9 @@ impl Browser {
                 )
                 .await;
             if let Err(e) = created {
-                self.lock().pending_default_chat = None;
+                if self.lock().pending_default_chat == Some(chat_id) {
+                    self.lock().pending_default_chat = None;
+                }
                 return Err(e.to_string());
             }
             self.wait_for(
@@ -874,13 +887,15 @@ impl Browser {
             .cdp
             .call("Browser.close", json!({}), None, Duration::from_secs(2))
             .await;
-        if let Some(mut child) = self.child.lock().await.take() {
+        let child = self.child.lock().await.take();
+        if let Some(mut child) = child {
             // Give Chrome a moment to finish flushing its saved profile (cookies and
             // sign-ins) after Browser.close before falling back to a forced kill.
-            if tokio::time::timeout(Duration::from_secs(3), child.wait())
-                .await
-                .is_err()
-            {
+            let graceful = tokio::select! {
+                res = tokio::time::timeout(Duration::from_secs(3), child.wait()) => res.is_ok(),
+                _ = self.kill_requested.notified() => false,
+            };
+            if !graceful {
                 let _ = child.start_kill();
                 let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
             }
@@ -890,6 +905,7 @@ impl Browser {
     /// Synchronous last resort (drop): cancels everything and kills the process tree.
     pub fn kill_now(&self) {
         self.shutdown.cancel();
+        self.kill_requested.notify_one();
         if let Ok(mut child) = self.child.try_lock()
             && let Some(child) = child.as_mut()
         {

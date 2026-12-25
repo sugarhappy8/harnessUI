@@ -108,14 +108,23 @@ export async function setActiveSplitPeer(
   enabled: boolean,
 ): Promise<void> {
   const { setDeviceAllowed } = useConnect.getState();
+  const disabledIds: string[] = [];
   if (enabled) {
     for (const d of devices) {
       if (d.id !== peerId && d.borrowMemory) {
         await setDeviceAllowed({ id: d.id, borrowMemory: false });
+        disabledIds.push(d.id);
       }
     }
   }
-  await setDeviceAllowed({ id: peerId, borrowMemory: enabled });
+  try {
+    await setDeviceAllowed({ id: peerId, borrowMemory: enabled });
+  } catch (err) {
+    for (const prevId of disabledIds) {
+      await setDeviceAllowed({ id: prevId, borrowMemory: true }).catch(() => undefined);
+    }
+    throw err;
+  }
 }
 
 function openMyComputers() {
@@ -130,6 +139,7 @@ export function SplitLoadPickerBar(props: {
   const connectStatus = useConnect((s) => s.status);
   const devices = connectStatus?.devices ?? [];
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (devices.length === 0) return null;
 
@@ -151,8 +161,15 @@ export function SplitLoadPickerBar(props: {
 
   async function toggle() {
     setBusy(true);
+    setError(null);
     try {
       await setActiveSplitPeer(devices, active.id, !on);
+    } catch (err) {
+      setError(
+        err && typeof err === "object" && "message" in err
+          ? String((err as { message: unknown }).message)
+          : String(err),
+      );
     } finally {
       setBusy(false);
     }
@@ -211,6 +228,11 @@ export function SplitLoadPickerBar(props: {
           : CONNECT.splitAutoBadge}{" "}
         · {readiness.text}
       </p>
+      {error && (
+        <p role="alert" className="text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -224,6 +246,7 @@ export function SplitLoadSettingsCard(props: {
   const connectStatus = useConnect((s) => s.status);
   const devices = connectStatus?.devices ?? [];
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [toggledSinceLoad, setToggledSinceLoad] = useState(false);
 
   if (devices.length === 0) {
@@ -259,9 +282,16 @@ export function SplitLoadSettingsCard(props: {
 
   async function applyPeer(peerId: string, nextOn: boolean) {
     setBusy(true);
+    setError(null);
     try {
       await setActiveSplitPeer(devices, peerId, nextOn);
       if (props.loaded) setToggledSinceLoad(true);
+    } catch (err) {
+      setError(
+        err && typeof err === "object" && "message" in err
+          ? String((err as { message: unknown }).message)
+          : String(err),
+      );
     } finally {
       setBusy(false);
     }
@@ -303,9 +333,16 @@ export function SplitLoadSettingsCard(props: {
           id="model-split-peer"
           label="Paired computer"
           value={active.id}
+          disabled={busy}
           options={devices.map((d) => ({ value: d.id, label: d.name }))}
           onChange={(id) => void applyPeer(id, true)}
         />
+      )}
+
+      {error && (
+        <p role="alert" className="text-xs text-danger">
+          {error}
+        </p>
       )}
 
       {showActiveBar && split ? (

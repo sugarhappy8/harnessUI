@@ -105,12 +105,14 @@ export function ImportDialog() {
     setSeen(kind);
     if (kind !== null) {
       setStep({ at: "choosing" });
+      setByHand(null);
       setNotice(false);
       setOpening((n) => n + 1);
     }
   }
 
   const read = useCallback(async (path: string, mine: number) => {
+    asked.current++;
     setStep({ at: "reading", path });
     setByHand(null);
     try {
@@ -154,6 +156,7 @@ export function ImportDialog() {
 
   const close = () => {
     run.current++;
+    asked.current++;
     openImport(null);
   };
 

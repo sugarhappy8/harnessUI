@@ -2,8 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, ExternalLink, Square } from "lucide-react";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { ArrowUp, Check, Copy, ExternalLink, Square } from "lucide-react";
+import { isTauri } from "../lib/ipc";
 import type { ErrorInfo, TurnStreamEvent } from "../lib/types";
+import { useWindowAppearance } from "../lib/useWindowAppearance";
 import { QUICK_ASK } from "../lib/words";
 import { Markdown } from "../components/Markdown";
 import { SwitchField } from "../components/ui/SwitchField";
@@ -25,7 +28,7 @@ function toQuickError(err: unknown): ErrorInfo {
     const e = err as Partial<ErrorInfo>;
     return {
       code: e.code ?? "error",
-      message: e.message ?? "Quick ask could not answer.",
+      message: e.message ?? QUICK_ASK.errorFallback,
       nextStep: e.nextStep ?? "",
       details: e.details ?? "",
     };
@@ -35,6 +38,7 @@ function toQuickError(err: unknown): ErrorInfo {
 
 /** Floating Quick ask box (560x380) shown over any app. */
 export function QuickAsk() {
+  useWindowAppearance();
   const [question, setQuestion] = useState("");
   const [includeCopied, setIncludeCopied] = useState(false);
   const [copied, setCopied] = useState<ClipboardPeek | null>(null);
@@ -44,14 +48,40 @@ export function QuickAsk() {
   const [running, setRunning] = useState(false);
   const [chatId, setChatId] = useState<number | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [copiedAnswer, setCopiedAnswer] = useState(false);
+
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const runTokenRef = useRef(0);
+  const clipTokenRef = useRef(0);
+  const runningRef = useRef(false);
+  const chatIdRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    runningRef.current = running;
+  }, [running]);
+
+  useEffect(() => {
+    chatIdRef.current = chatId;
+  }, [chatId]);
+
+  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
+
+  // Auto-size textarea cleanly up to a compact cap.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(120, Math.max(38, el.scrollHeight))}px`;
+  }, [question]);
 
   async function refreshClipboard() {
+    const token = ++clipTokenRef.current;
     try {
       const peek = await invoke<ClipboardPeek>("quickask_peek");
-      setCopied(peek);
+      if (token === clipTokenRef.current) setCopied(peek);
     } catch {
-      setCopied(null);
+      if (token === clipTokenRef.current) setCopied(null);
     }
   }
 
@@ -59,12 +89,16 @@ export function QuickAsk() {
     let alive = true;
     const unlistenPromise = listen<QuickAskOpenedPayload>("quickask-opened", (e) => {
       if (!alive) return;
+      runTokenRef.current += 1;
+      clipTokenRef.current += 1;
       const p = e.payload;
       setQuestion("");
       setAnswer("");
       setChatId(null);
       setError(null);
       setRunning(false);
+      setCopiedAnswer(false);
+      window.clearTimeout(copiedTimerRef.current);
       setModelReady(p.modelReady);
       setModelName(p.modelName);
       setIncludeCopied(p.includeCopied);
@@ -82,6 +116,7 @@ export function QuickAsk() {
       }
     };
     const onBlur = () => {
+      if (runningRef.current) return;
       void invoke("quickask_hide", { openMain: false });
     };
     window.addEventListener("keydown", onKeyDown);
@@ -89,6 +124,8 @@ export function QuickAsk() {
 
     return () => {
       alive = false;
+      runTokenRef.current += 1;
+      clipTokenRef.current += 1;
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onBlur);
       void unlistenPromise.then((u) => u());
@@ -100,6 +137,7 @@ export function QuickAsk() {
     if (next) {
       await refreshClipboard();
     } else {
+      clipTokenRef.current += 1;
       setCopied(null);
     }
   }
@@ -111,13 +149,17 @@ export function QuickAsk() {
       setError({ code: "too_long", message: QUICK_ASK.tooLong, nextStep: "", details: "" });
       return;
     }
+    const token = ++runTokenRef.current;
     setRunning(true);
     setAnswer("");
     setChatId(null);
     setError(null);
+    setCopiedAnswer(false);
+    window.clearTimeout(copiedTimerRef.current);
 
     const ch = new Channel<TurnStreamEvent>();
     ch.onmessage = (ev) => {
+      if (token !== runTokenRef.current) return;
       if (ev.type === "content") {
         setAnswer((prev) => prev + ev.text);
       } else if (ev.type === "finished" && ev.status === "error" && ev.message) {
@@ -130,11 +172,15 @@ export function QuickAsk() {
         includeCopied,
         onEvent: ch,
       });
+      if (token !== runTokenRef.current) return;
       setChatId(res.chatId);
     } catch (err) {
+      if (token !== runTokenRef.current) return;
       setError(toQuickError(err));
     } finally {
-      setRunning(false);
+      if (token === runTokenRef.current) {
+        setRunning(false);
+      }
     }
   }
 
@@ -146,12 +192,42 @@ export function QuickAsk() {
     }
   }
 
-  async function continueInChat() {
-    if (chatId == null) return;
+  async function continueInChat(id = chatIdRef.current) {
+    if (id == null) return;
     try {
-      await invoke("quickask_continue", { chatId });
+      await invoke("quickask_continue", { chatId: id });
     } catch (err) {
       setError(toQuickError(err));
+    }
+  }
+
+  async function copyAnswer() {
+    if (!answer) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(answer);
+      } else if (isTauri()) {
+        await writeText(answer);
+      } else {
+        throw new Error("Clipboard unavailable.");
+      }
+      window.clearTimeout(copiedTimerRef.current);
+      setCopiedAnswer(true);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedAnswer(false), 1500);
+    } catch {
+      if (isTauri()) {
+        try {
+          await writeText(answer);
+          window.clearTimeout(copiedTimerRef.current);
+          setCopiedAnswer(true);
+          copiedTimerRef.current = window.setTimeout(() => setCopiedAnswer(false), 1500);
+          return;
+        } catch {
+          // ignore
+        }
+      }
+      window.clearTimeout(copiedTimerRef.current);
+      setCopiedAnswer(false);
     }
   }
 
@@ -171,25 +247,39 @@ export function QuickAsk() {
       ) : (
         <>
           <form
-            className="flex items-center gap-2"
+            className="flex items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               void submit();
             }}
           >
-            <input
+            <textarea
               ref={inputRef}
+              rows={1}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                  if (chatIdRef.current !== null && !runningRef.current) {
+                    e.preventDefault();
+                    void continueInChat(chatIdRef.current);
+                  }
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void submit();
+                }
+              }}
               placeholder={QUICK_ASK.placeholder}
               aria-label={QUICK_ASK.placeholder}
-              className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2 text-sm focus:border-accent focus:outline-none"
+              className="max-h-[120px] min-h-[38px] min-w-0 flex-1 resize-none rounded-xl border border-border bg-bg px-3 py-2 text-sm focus:border-accent focus:outline-none"
             />
             {running ? (
               <button
                 type="button"
                 onClick={() => void stop()}
-                aria-label="Stop"
+                aria-label={QUICK_ASK.stop}
                 className={SECONDARY_BUTTON}
               >
                 <Square size={14} aria-hidden />
@@ -198,7 +288,7 @@ export function QuickAsk() {
               <button
                 type="submit"
                 disabled={!question.trim()}
-                aria-label="Send"
+                aria-label={QUICK_ASK.send}
                 className={`${PRIMARY_BUTTON} disabled:opacity-50`}
               >
                 <ArrowUp size={15} aria-hidden />
@@ -243,16 +333,29 @@ export function QuickAsk() {
 
           <div className="mt-2 flex items-center justify-between gap-2 text-xs text-fg-muted">
             <span>{QUICK_ASK.noTools}</span>
-            {chatId !== null && !running && (
-              <button
-                type="button"
-                onClick={() => void continueInChat()}
-                className={`${SECONDARY_BUTTON} flex items-center gap-1`}
-              >
-                <ExternalLink size={12} aria-hidden />
-                {QUICK_ASK.continueInChat}
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              {answer && (
+                <button
+                  type="button"
+                  onClick={() => void copyAnswer()}
+                  aria-label={copiedAnswer ? QUICK_ASK.copied : QUICK_ASK.copy}
+                  className={`${SECONDARY_BUTTON} flex items-center gap-1`}
+                >
+                  {copiedAnswer ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
+                  {copiedAnswer ? QUICK_ASK.copied : QUICK_ASK.copy}
+                </button>
+              )}
+              {chatId !== null && !running && (
+                <button
+                  type="button"
+                  onClick={() => void continueInChat(chatId)}
+                  className={`${SECONDARY_BUTTON} flex items-center gap-1`}
+                >
+                  <ExternalLink size={12} aria-hidden />
+                  {QUICK_ASK.continueInChat}
+                </button>
+              )}
+            </div>
           </div>
         </>
       )}

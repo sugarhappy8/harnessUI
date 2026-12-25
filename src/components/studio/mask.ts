@@ -265,16 +265,22 @@ async function zlibDeflate(raw: Uint8Array): Promise<Uint8Array> {
   const writer = cs.writable.getWriter();
   const copy = new Uint8Array(raw.byteLength);
   copy.set(raw);
-  void writer.write(copy);
-  void writer.close();
+  const writeDone = writer.write(copy).then(() => writer.close());
   const chunks: Uint8Array[] = [];
   const reader = cs.readable.getReader();
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    total += value.byteLength;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    await writeDone;
+  } catch (err) {
+    await reader.cancel(err).catch(() => undefined);
+    await writeDone.catch(() => undefined);
+    throw err;
   }
   const out = new Uint8Array(total);
   let offset = 0;

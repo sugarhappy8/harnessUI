@@ -11,7 +11,7 @@ For machine-readable module/command/store lookup, see [docs/architecture/codebas
 | Path | Purpose |
 | --- | --- |
 | `src/` | React 19 + TypeScript + Tailwind CSS v4 frontend (UI components, Zustand stores, IPC wrappers, UI copy, Vitest tests). |
-| `src-tauri/` | Tauri v2 desktop host crate (`app`): `AppState`, 433 Tauri IPC commands, turn orchestration, download manager, Quick Ask, Scheduled tasks, Studio/Voice/Connect/Library/Projects/Backup hosts, window lifecycle, CSP, and OS packaging. |
+| `src-tauri/` | Tauri v2 desktop host crate (`app`): `AppState`, 454 Tauri IPC commands, turn orchestration, download manager, Quick Ask, Scheduled tasks, Studio/Voice/Connect/Library/Projects/Backup hosts, window lifecycle, CSP, and OS packaging. |
 | `crates/` | 15 focused internal Rust crates forming a strictly acyclic dependency DAG (zero circular crate dependencies). |
 | `docs/architecture/` | Structured architectural documentation (11 focused guides + generated `codebase-index.json`). |
 | `docs/` | Feature guides (`mcp-guide.md`, `skills-guide.md`, `relay-guide.md`), specs (`SPEC.md`, `MILESTONES.md`), and per-release dev notes (`docs/dev/`). |

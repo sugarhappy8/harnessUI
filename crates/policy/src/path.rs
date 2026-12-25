@@ -437,11 +437,20 @@ impl PathSandbox {
         let mut forb = Vec::new();
         for f in forbidden {
             if let Ok(lex) = lexical(f, None, flavor) {
-                forb.push((lex.clone(), default_case(flavor)));
-                if let Ok(Some(c)) = fs.canonicalize(&lex.to_string())
-                    && let Ok(cl) = lexical(&c, None, flavor)
-                {
-                    forb.push((cl, default_case(flavor)));
+                match canonicalize_ancestors(flavor, &lex, fs) {
+                    Ok((cl, canon_existing, exists)) => {
+                        let case = case_of(&canon_existing);
+                        let lex_case = if exists {
+                            case_of(&lex.to_string())
+                        } else {
+                            case
+                        };
+                        forb.push((lex, lex_case));
+                        forb.push((cl, case));
+                    }
+                    Err(_) => {
+                        forb.push((lex, default_case(flavor)));
+                    }
                 }
             }
         }
@@ -460,8 +469,10 @@ impl PathSandbox {
     }
 
     fn forbidden_hit(&self, p: &LexicalPath) -> bool {
-        // Refused if the path is inside a forbidden folder, or if a forbidden folder is
-        // inside the path (a working directory of the app's parent would expose it).
+        // Refused if the path is equal to or inside a forbidden folder. Callers such as
+        // `crates/tools` (files, terminal) and `crates/reverse` (walk, describe) enforce
+        // listing, traversal, and destruction rules for ancestor folders holding a
+        // forbidden folder.
         self.forbidden.iter().any(|(f, case)| {
             let case = if self.flavor == Flavor::Windows {
                 CaseRule::Insensitive
@@ -535,29 +546,8 @@ impl PathSandbox {
         lex: &LexicalPath,
         fs: &dyn Fs,
     ) -> Result<(LexicalPath, bool), PathError> {
-        let mut existing = lex.clone();
-        let mut remainder: Vec<String> = Vec::new();
-        loop {
-            match fs
-                .canonicalize(&existing.to_string())
-                .map_err(PathError::Io)?
-            {
-                Some(c) => {
-                    let mut canon =
-                        lexical(&c, None, self.flavor).map_err(|_| PathError::RemoteResolution)?;
-                    let exists = remainder.is_empty();
-                    remainder.reverse();
-                    canon.components.extend(remainder);
-                    return Ok((canon, exists));
-                }
-                None => {
-                    let Some(last) = existing.components.pop() else {
-                        return Err(PathError::Io("no part of the path exists".into()));
-                    };
-                    remainder.push(last);
-                }
-            }
-        }
+        let (canon, _existing, exists) = canonicalize_ancestors(self.flavor, lex, fs)?;
+        Ok((canon, exists))
     }
 
     /// Step 5: immediately before the side effect, resolve again and refuse if the
@@ -577,6 +567,34 @@ impl PathSandbox {
             return Err(PathError::ChangedSincePreview);
         }
         Ok(())
+    }
+}
+
+fn canonicalize_ancestors(
+    flavor: Flavor,
+    lex: &LexicalPath,
+    fs: &dyn Fs,
+) -> Result<(LexicalPath, String, bool), PathError> {
+    let mut existing = lex.clone();
+    let mut remainder: Vec<String> = Vec::new();
+    loop {
+        let existing_str = existing.to_string();
+        match fs.canonicalize(&existing_str).map_err(PathError::Io)? {
+            Some(c) => {
+                let mut canon =
+                    lexical(&c, None, flavor).map_err(|_| PathError::RemoteResolution)?;
+                let exists = remainder.is_empty();
+                remainder.reverse();
+                canon.components.extend(remainder);
+                return Ok((canon, c, exists));
+            }
+            None => {
+                let Some(last) = existing.components.pop() else {
+                    return Err(PathError::Io("no part of the path exists".into()));
+                };
+                remainder.push(last);
+            }
+        }
     }
 }
 
@@ -978,6 +996,49 @@ pub(crate) mod tests {
         assert_eq!(
             sb.check("/home/u/d/app.db", None, &fs),
             Err(PathError::Forbidden)
+        );
+        // Ancestor folders containing a forbidden folder remain reachable from
+        // PathSandbox so callers can list siblings, run benign commands, or return
+        // specific "holds the app's own folders" refusals; paths inside remain refused.
+        let fs = FakeFs::posix(&["/home", "/home/u", "/home/u/app", "/home/u/app/secret"]);
+        let sb = posix_sandbox(&fs, &["/home"], &["/home/u/app"]);
+        assert_eq!(sb.check("/home/u", None, &fs).unwrap().canonical, "/home/u");
+        assert_eq!(sb.check("/home", None, &fs).unwrap().canonical, "/home");
+        assert_eq!(
+            sb.check("/home/u/app", None, &fs),
+            Err(PathError::Forbidden)
+        );
+        assert_eq!(
+            sb.check("/home/u/app/secret", None, &fs),
+            Err(PathError::Forbidden)
+        );
+        // SEC-08: non-existent forbidden path under a symlinked parent uses ancestor
+        // canonicalization and queries case_of on the canonical target ancestor.
+        let fs = FakeFs::posix(&["/private", "/private/var", "/private/var/proj"])
+            .link("/var", "/private/var");
+        let (sb, skipped) = PathSandbox::new(
+            Flavor::Posix,
+            &["/private/var/proj".into()],
+            &["/var/proj/secret".into()],
+            &fs,
+            &|p| {
+                if p.starts_with("/private/var") {
+                    CaseRule::Insensitive
+                } else {
+                    CaseRule::Sensitive
+                }
+            },
+        );
+        assert!(skipped.is_empty());
+        assert_eq!(
+            sb.check("/private/var/proj/SECRET/key", None, &fs),
+            Err(PathError::Forbidden)
+        );
+        assert_eq!(
+            sb.check("/private/var/proj/ok.txt", None, &fs)
+                .unwrap()
+                .canonical,
+            "/private/var/proj/ok.txt"
         );
     }
 

@@ -2631,21 +2631,42 @@ mod tests {
     /// The string values of the block `export const <name> = { … }` in the webview's words,
     /// by key.
     fn words_block(name: &str) -> Vec<(&'static str, &'static str)> {
-        const WORDS_FILES: &[&str] = &[
-            include_str!("../../src/lib/words.ts"),
-            include_str!("../../src/lib/words/runtime.ts"),
-            include_str!("../../src/lib/words/hardware.ts"),
-            include_str!("../../src/lib/words/studio.ts"),
-            include_str!("../../src/lib/words/models.ts"),
-            include_str!("../../src/lib/words/voice.ts"),
-            include_str!("../../src/lib/words/chat.ts"),
-            include_str!("../../src/lib/words/connect.ts"),
-            include_str!("../../src/lib/words/settings.ts"),
+        const WORDS_FILES: &[(&str, &str)] = &[
+            ("words.ts", include_str!("../../src/lib/words.ts")),
+            ("runtime.ts", include_str!("../../src/lib/words/runtime.ts")),
+            (
+                "hardware.ts",
+                include_str!("../../src/lib/words/hardware.ts"),
+            ),
+            ("studio.ts", include_str!("../../src/lib/words/studio.ts")),
+            ("models.ts", include_str!("../../src/lib/words/models.ts")),
+            ("voice.ts", include_str!("../../src/lib/words/voice.ts")),
+            ("chat.ts", include_str!("../../src/lib/words/chat.ts")),
+            ("connect.ts", include_str!("../../src/lib/words/connect.ts")),
+            (
+                "settings.ts",
+                include_str!("../../src/lib/words/settings.ts"),
+            ),
+            (
+                "handsfree.ts",
+                include_str!("../../src/lib/words/handsfree.ts"),
+            ),
         ];
+        let words_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/words");
+        for entry in std::fs::read_dir(&words_dir).expect("src/lib/words dir") {
+            let path = entry.expect("words dir entry").path();
+            if path.extension().is_some_and(|e| e == "ts") {
+                let file_name = path.file_name().unwrap().to_str().unwrap();
+                assert!(
+                    WORDS_FILES.iter().any(|(name, _)| *name == file_name),
+                    "src/lib/words/{file_name} is missing from hub::tests::words_block WORDS_FILES"
+                );
+            }
+        }
         let start = format!("export const {name} = {{");
         let block = WORDS_FILES
             .iter()
-            .find_map(|src| src.split_once(&start).map(|(_, rest)| rest))
+            .find_map(|(_, src)| src.split_once(&start).map(|(_, rest)| rest))
             .unwrap_or_else(|| panic!("words.ts modules have no {name}"));
         let block = block.split_once("\n}").expect("the block's end").0;
         block

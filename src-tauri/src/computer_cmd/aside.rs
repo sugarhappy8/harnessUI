@@ -233,6 +233,17 @@ pub fn turn_started(chat_id: i64) -> u64 {
     ASIDE.turn_started(chat_id)
 }
 
+/// Marks a Hands Free run active so stepping aside may minimise the main window while leaving
+/// the Hands Free pill visible.
+pub fn handsfree_started() -> u64 {
+    ASIDE.turn_started(computer::HANDSFREE_ASIDE_CHAT_ID)
+}
+
+/// Marks a Hands Free run finished, restoring the main window if Hands Free minimised it.
+pub fn handsfree_ended(app: &AppHandle, turn: u64) {
+    turn_ended(app, computer::HANDSFREE_ASIDE_CHAT_ID, turn);
+}
+
 /// The user answered an approval card of this chat with Allow. Counts for stepping aside
 /// only for computer input.
 pub fn card_approved(chat_id: i64, action: &policy::Action) {

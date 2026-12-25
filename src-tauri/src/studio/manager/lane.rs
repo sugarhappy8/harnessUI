@@ -46,7 +46,7 @@
 
 use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
@@ -595,6 +595,7 @@ impl StudioManager {
                 over_15_min: gen_eta::over_15_min(v.word, v.eta.as_ref()),
                 reason: v.reason.clone(),
             }),
+            confirm_token: None,
         })
     }
 
@@ -1405,6 +1406,21 @@ impl Inner {
         change(live.entry(run_id.to_owned()).or_default())
     }
 
+    /// Applies a `run_upscale` progress/stall/retry event to `run_id`'s live state. Returns
+    /// `true` when the change should be emitted immediately (`Stalled` / `Retrying`).
+    fn record_upscale_event(&self, run_id: &str, ev: runtime::sd::RunEvent) -> bool {
+        self.with_live(run_id, |live| {
+            let status = live.status.get_or_insert(LocalRunStatus {
+                progress: None,
+                stalled: false,
+                retrying: false,
+                outputs: 0,
+                failure: None,
+            });
+            apply_upscale_event(status, ev)
+        })
+    }
+
     /// Forgets run `run_id`'s live state, once Studio no longer follows it.
     pub(super) fn forget_live(&self, run_id: &str) {
         self.local_live
@@ -1477,6 +1493,61 @@ impl Inner {
             .await;
             return;
         };
+        let row = match self.deps.store.get_creation_run(&job.run_id).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return,
+            Err(e) => {
+                self.end_run(job, Ending::failed(e.into(), Some(false)), None)
+                    .await;
+                return;
+            }
+        };
+        let row_ref = &row;
+        let card = acquire_upscale_card(lane.hardware.as_ref(), |need| async move {
+            let card = self.take_card(t, lane, &need, row_ref).await;
+            self.with_live(&job.run_id, |live| live.waiting_for = None);
+            card
+        })
+        .await;
+        let (grant, _hold) = match card {
+            Card::Granted(grant, hold) => (grant, hold),
+            Card::JudgeAgain => unreachable!("acquire_upscale_card retries JudgeAgain"),
+            Card::KeptChat => {
+                self.end_run(
+                    job,
+                    Ending::failed(errors::chat_model_kept(), Some(false)),
+                    None,
+                )
+                .await;
+                return;
+            }
+            Card::NotStarted => {
+                self.end_run(
+                    job,
+                    Ending::failed(errors::not_sent(Company::Local), Some(false)),
+                    None,
+                )
+                .await;
+                return;
+            }
+            Card::Stopped => {
+                self.end_run(job, Ending::stopped(job, Some(false)), None)
+                    .await;
+                return;
+            }
+            Card::Shutdown => return,
+        };
+        let processor_only = matches!(grant, Grant::UseProcessor { .. });
+        let unloaded = match &grant {
+            Grant::AfterUnload { unloaded } | Grant::UseProcessor { unloaded } => unloaded.clone(),
+            Grant::Alongside => None,
+        };
+        if let Some(path) = &unloaded {
+            *self
+                .local_unloaded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(path.clone());
+        }
         let started = self.deps.clock.now_ms();
         let clock = Instant::now();
         let running = store::CreationPatch {
@@ -1498,20 +1569,51 @@ impl Inner {
             out_dir: t.scratch.clone(),
             out_stem: job.run_id.clone(),
             backend: None,
-            processor_only: false,
+            processor_only,
             threads: None,
         };
         let run_id = job.run_id.clone();
-        let live_map = self.local_live.lock().ok().map(|_| ());
-        let _ = live_map;
-        let result = runtime::sd::run_upscale(
-            &engine,
-            &ujob,
-            runtime::sd::RunLimits::default(),
-            t.token.clone(),
-            &|_ev| {},
-        )
-        .await;
+        let result = {
+            let tick = Notify::new();
+            let urgent = std::sync::atomic::AtomicBool::new(false);
+            let on_event = |ev| {
+                if self.record_upscale_event(&run_id, ev) {
+                    urgent.store(true, Ordering::Release);
+                }
+                tick.notify_one();
+            };
+            let upscale_fut = runtime::sd::run_upscale(
+                &engine,
+                &ujob,
+                runtime::sd::RunLimits::default(),
+                t.token.clone(),
+                &on_event,
+            );
+            tokio::pin!(upscale_fut);
+            let mut last_event = Instant::now();
+            let mut dirty = false;
+            loop {
+                tokio::select! {
+                    res = &mut upscale_fut => break res,
+                    () = tick.notified() => {
+                        if urgent.swap(false, Ordering::AcqRel)
+                            || last_event.elapsed() >= PROGRESS_EVERY
+                        {
+                            self.emit(&run_id).await;
+                            last_event = Instant::now();
+                            dirty = false;
+                        } else {
+                            dirty = true;
+                        }
+                    }
+                    () = tokio::time::sleep(PROGRESS_EVERY.saturating_sub(last_event.elapsed())), if dirty => {
+                        self.emit(&run_id).await;
+                        last_event = Instant::now();
+                        dirty = false;
+                    }
+                }
+            }
+        };
         let files = match result {
             Ok(out) => out.files,
             Err(runtime::sd::failure::SdFailure::Cancelled) => {
@@ -1589,8 +1691,23 @@ impl Inner {
             created,
         };
         let label_path = out_png.clone();
-        let _ =
-            tokio::task::spawn_blocking(move || label_file(&label_path, "image/png", &label)).await;
+        let labeled =
+            tokio::task::spawn_blocking(move || label_file(&label_path, "image/png", &label))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+        if let Err(e) = labeled {
+            tracing::warn!(run = %run_id, "upscaled output could not be labelled: {e}");
+            let err = AppError::new(
+                "studio_upscale_failed",
+                "Could not label the enlarged picture.",
+                "Try again.",
+                e,
+            );
+            self.end_run(job, Ending::failed(err, Some(false)), Some(started))
+                .await;
+            return;
+        }
         if let Err(e) = tokio::fs::copy(&out_png, &final_path).await {
             let err = AppError::new(
                 "studio_upscale_failed",
@@ -1626,6 +1743,7 @@ impl Inner {
         };
         if let Err(e) = self.deps.store.insert_creation_output(row).await {
             tracing::warn!(run = %run_id, "upscaled output row insert failed: {e}");
+            let _ = tokio::fs::remove_file(&final_path).await;
             self.end_run(
                 job,
                 Ending::failed(errors::upscale_failed(), Some(false)),
@@ -1709,22 +1827,14 @@ impl StudioManager {
             ));
         }
         let gallery = self.inner.gallery();
-        let src_path = {
-            let p = Path::new(&out.path);
-            if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                gallery.root().join(p)
-            }
-        };
-        if !src_path.is_file() {
+        let Some(src_path) = contain_existing_file(gallery.root(), &out.path) else {
             return Err(AppError::new(
                 "studio_output_missing",
                 "That picture file is no longer on disk.",
                 String::new(),
                 out.path,
             ));
-        }
+        };
         let (in_w, in_h) = match (out.width, out.height) {
             (Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
             _ => image::image_dimensions(&src_path).map_err(|_| errors::upscale_failed())?,
@@ -1734,17 +1844,9 @@ impl StudioManager {
             .ok_or_else(errors::no_upscaler)?;
         let net_scale = chosen.scale;
         crate::studio::upscalers::validate_upscale_dimensions(in_w, in_h, scale, net_scale)?;
-        let upscaler_path = {
-            let p = Path::new(&chosen.file);
-            if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                models_dir.join(p)
-            }
-        };
-        if !upscaler_path.is_file() {
+        let Some(upscaler_path) = contain_existing_file(models_dir, &chosen.file) else {
             return Err(errors::no_upscaler());
-        }
+        };
         let source_stem = src_path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1825,6 +1927,33 @@ impl StudioManager {
     }
 }
 
+/// Acquires the graphics card for a local upscale run, recomputing `StudioNeed` on every
+/// iteration so `Card::JudgeAgain` observes updated hardware and chat VRAM state instead of
+/// spinning on a stale `judged_with`.
+async fn acquire_upscale_card<F, Fut>(
+    hardware: &dyn crate::studio::deps::LocalHardware,
+    mut ask: F,
+) -> Card
+where
+    F: FnMut(StudioNeed) -> Fut,
+    Fut: std::future::Future<Output = Card>,
+{
+    loop {
+        let (target, _, _) = hardware.target().await;
+        let need = StudioNeed {
+            alongside: false,
+            after_unload: true,
+            processor_ok: true,
+            shared_memory: matches!(target, models::fit::Target::AppleUnified { .. }),
+            judged_with: hardware.chat_device_bytes(),
+        };
+        let card = ask(need).await;
+        if !matches!(card, Card::JudgeAgain) {
+            return card;
+        }
+    }
+}
+
 /// Kills engine job `remote_id`'s whole tree and removes its folder.
 pub(super) async fn stop_engine(
     provider: &dyn crate::studio::local::LocalProvider,
@@ -1832,5 +1961,200 @@ pub(super) async fn stop_engine(
 ) {
     if let Err(e) = provider.cancel(remote_id).await {
         tracing::warn!("a local Studio run's engine was not stopped: {e}");
+    }
+}
+
+/// Applies one `runtime::sd::RunEvent` to a local upscale run's live status.
+/// Returns `true` for urgent transitions (`Stalled`, `Retrying`) that should emit right away.
+fn apply_upscale_event(status: &mut LocalRunStatus, ev: runtime::sd::RunEvent) -> bool {
+    match ev {
+        runtime::sd::RunEvent::Progress(progress) => {
+            status.progress = Some(progress);
+            status.stalled = false;
+            false
+        }
+        runtime::sd::RunEvent::Stalled => {
+            status.stalled = true;
+            true
+        }
+        runtime::sd::RunEvent::Retrying(_) => {
+            status.retrying = true;
+            status.stalled = false;
+            true
+        }
+    }
+}
+
+fn contain_existing_file(root: &Path, raw: &str) -> Option<PathBuf> {
+    if raw.is_empty() || raw.contains('\0') {
+        return None;
+    }
+    let p = Path::new(raw);
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    let candidate = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    };
+    let meta = std::fs::symlink_metadata(&candidate).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let canon_file = std::fs::canonicalize(&candidate).ok()?;
+    if !canon_file.starts_with(&canon_root) {
+        return None;
+    }
+    Some(canon_file)
+}
+
+#[cfg(test)]
+mod upscale_event_tests {
+    use super::*;
+
+    fn blank_status() -> LocalRunStatus {
+        LocalRunStatus {
+            progress: None,
+            stalled: false,
+            retrying: false,
+            outputs: 0,
+            failure: None,
+        }
+    }
+
+    #[test]
+    fn upscale_events_update_live_status_and_flag_urgent_transitions() {
+        let mut status = blank_status();
+        assert!(apply_upscale_event(
+            &mut status,
+            runtime::sd::RunEvent::Stalled
+        ));
+        assert!(status.stalled);
+
+        let progress = LocalProgress {
+            stage: LocalStage::Drawing,
+            step: 1,
+            steps: 4,
+            picture: 1,
+            pictures: 1,
+            pass: 1,
+            passes: 1,
+            elapsed_ms: 120,
+            sec_per_step: Some(0.12),
+        };
+        assert!(!apply_upscale_event(
+            &mut status,
+            runtime::sd::RunEvent::Progress(progress.clone())
+        ));
+        assert!(!status.stalled);
+        assert_eq!(status.progress, Some(progress));
+
+        assert!(apply_upscale_event(
+            &mut status,
+            runtime::sd::RunEvent::Stalled
+        ));
+        assert!(status.stalled);
+
+        assert!(apply_upscale_event(
+            &mut status,
+            runtime::sd::RunEvent::Retrying(runtime::sd::failure::SdFailure::OutOfMemory)
+        ));
+        assert!(status.retrying);
+        assert!(!status.stalled);
+    }
+
+    #[test]
+    fn contain_existing_file_rejects_traversal_and_outside_paths() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().join("gallery");
+        let outside = dir.path().join("outside.png");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&outside, b"outside").unwrap();
+        let inside = root.join("ok.png");
+        std::fs::write(&inside, b"inside").unwrap();
+
+        assert!(contain_existing_file(&root, "ok.png").is_some());
+        assert!(contain_existing_file(&root, "../outside.png").is_none());
+        assert!(contain_existing_file(&root, &outside.to_string_lossy()).is_none());
+        #[cfg(unix)]
+        {
+            let link = root.join("link.png");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(contain_existing_file(&root, "link.png").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn upscale_card_loop_refreshes_need_on_judge_again() {
+        use std::sync::Mutex;
+
+        struct ChangingHardware {
+            state: Mutex<(models::fit::Target, Option<u64>)>,
+        }
+
+        #[async_trait::async_trait]
+        impl crate::studio::deps::LocalHardware for ChangingHardware {
+            async fn target(&self) -> (models::fit::Target, String, Option<String>) {
+                let target = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+                    .clone();
+                (target, "vulkan".into(), None)
+            }
+
+            async fn device_total_bytes(&self) -> Option<u64> {
+                Some(16 * 1024 * 1024 * 1024)
+            }
+
+            fn chat_device_bytes(&self) -> Option<u64> {
+                self.state.lock().unwrap_or_else(PoisonError::into_inner).1
+            }
+
+            fn logical_cores(&self) -> usize {
+                8
+            }
+        }
+
+        let hw = ChangingHardware {
+            state: Mutex::new((
+                models::fit::Target::Gpu {
+                    name: "GPU".into(),
+                    free_bytes: 16 * 1024 * 1024 * 1024,
+                    ram_free_bytes: Some(32 * 1024 * 1024 * 1024),
+                },
+                None,
+            )),
+        };
+        let mut seen = Vec::new();
+        let card = acquire_upscale_card(&hw, |need| {
+            let attempt = seen.len();
+            seen.push(need);
+            let next = if attempt == 0 {
+                *hw.state.lock().unwrap_or_else(PoisonError::into_inner) = (
+                    models::fit::Target::AppleUnified {
+                        working_set_bytes: 24 * 1024 * 1024 * 1024,
+                        ram_free_bytes: Some(32 * 1024 * 1024 * 1024),
+                    },
+                    Some(5 * 1024 * 1024 * 1024),
+                );
+                Card::JudgeAgain
+            } else {
+                Card::Granted(Grant::Alongside, Box::new(()))
+            };
+            async move { next }
+        })
+        .await;
+        assert!(matches!(card, Card::Granted(Grant::Alongside, _)));
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].judged_with, None);
+        assert!(!seen[0].shared_memory);
+        assert_eq!(seen[1].judged_with, Some(5 * 1024 * 1024 * 1024));
+        assert!(seen[1].shared_memory);
     }
 }

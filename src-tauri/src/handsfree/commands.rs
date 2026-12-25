@@ -278,6 +278,14 @@ pub async fn handsfree_load_vision_model(
     Ok(status)
 }
 
+fn voice_owner(label: &str) -> &'static str {
+    if label == HANDSFREE_WINDOW {
+        HANDSFREE_WINDOW
+    } else {
+        crate::MAIN_WINDOW
+    }
+}
+
 #[tauri::command]
 pub async fn handsfree_voice_start(
     window: tauri::WebviewWindow,
@@ -295,13 +303,14 @@ pub async fn handsfree_voice_start(
         Some(m) => m,
         None => return Err(crate::dictate::errors::no_model()),
     };
-    let target = if window.label() == HANDSFREE_WINDOW {
-        HANDSFREE_WINDOW
-    } else {
-        crate::MAIN_WINDOW
-    };
-    live.start_for_window(&app, target, &engine, &model.files(), id)
-        .await
+    live.start_for_window(
+        &app,
+        voice_owner(window.label()),
+        &engine,
+        &model.files(),
+        id,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -315,7 +324,7 @@ pub async fn handsfree_voice_append(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    live.append(&id, &pcm)
+    live.append_for_window(voice_owner(window.label()), &id, &pcm)
 }
 
 #[tauri::command]
@@ -328,7 +337,8 @@ pub async fn handsfree_voice_commit(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    live.commit(&id).await
+    live.commit_for_window(voice_owner(window.label()), &id)
+        .await
 }
 
 #[tauri::command]
@@ -341,8 +351,7 @@ pub async fn handsfree_voice_cancel(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    live.cancel(&id);
-    Ok(())
+    live.cancel_for_window(voice_owner(window.label()), &id)
 }
 
 #[tauri::command]

@@ -75,4 +75,12 @@ export const HANDS_FREE = {
   visionMissing: "No vision model loaded",
   openModels: "Open Models",
   openPermissions: "Check permissions",
+  micAccessFailed: "Could not access the microphone. Check microphone permissions.",
+} as const;
+
+export const INDICATOR = {
+  defaultHotkey: "the stop hotkey",
+  prefix: "AI is controlling this computer. Press",
+  suffix: "to stop.",
+  stop: "Stop",
 } as const;

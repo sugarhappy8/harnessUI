@@ -269,7 +269,7 @@ impl fmt::Debug for PairKey {
 pub fn sanitize_name(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .filter(|c| !c.is_control() && !is_bidi_override(*c))
+        .filter(|c| !c.is_control() && !is_invisible_or_bidi(*c))
         .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
@@ -283,7 +283,7 @@ pub fn sanitize_name(raw: &str) -> String {
 pub fn sanitize_user_name(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .chars()
-        .filter(|c| !c.is_control() && !is_bidi_override(*c))
+        .filter(|c| !c.is_control() && !is_invisible_or_bidi(*c))
         .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
@@ -293,8 +293,17 @@ pub fn sanitize_user_name(raw: &str) -> Option<String> {
     }
 }
 
-fn is_bidi_override(c: char) -> bool {
-    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+fn is_invisible_or_bidi(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 /// Stored under settings key `connectSettings`.
@@ -682,6 +691,20 @@ mod tests {
                 device_id: id,
                 provider_id: Some(42),
             }
+        );
+    }
+
+    #[test]
+    fn sanitize_strips_zero_width_and_directional_marks() {
+        assert_eq!(sanitize_name("\u{200B}\u{200E}"), FALLBACK_COMPUTER_NAME);
+        assert_eq!(sanitize_user_name("\u{FEFF}\u{200B}"), None);
+        assert_eq!(
+            sanitize_name("Home\u{200F}Mac\u{00AD}\u{061C}\u{2060}\u{202E}"),
+            "HomeMac"
+        );
+        assert_eq!(
+            sanitize_user_name("\u{200C}Studio\u{200D}\u{2066}\u{2069}PC\u{FEFF}"),
+            Some("StudioPC".to_owned())
         );
     }
 }

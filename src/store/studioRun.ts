@@ -169,11 +169,14 @@ export function createRun(
    *  for a cloud run, today's spending is read again. The backend's `studio_needs_confirmation`
    *  opens the confirmation with the estimate for this very press, which stays pending; any
    *  other refusal ends the press with why. */
-  const send = async (req: StartRequest, confirmed: boolean): Promise<Run | null> => {
+  const send = async (req: StartRequest, confirmed: boolean, confirmToken?: string | null): Promise<Run | null> => {
     const tab = req.kind;
     let run: Run;
     try {
-      run = await api.studioStart(req, confirmed);
+      run =
+        confirmToken != null
+          ? await api.studioStart(req, confirmed, confirmToken)
+          : await api.studioStart(req, confirmed);
     } catch (e) {
       const error = toErrorInfo(e);
       if (error.code !== NEEDS_CONFIRMATION || confirmed) {
@@ -277,7 +280,7 @@ export function createRun(
           return null;
         }
       }
-      return send(req, true);
+      return send(req, true, pendingEstimate.confirmToken);
     },
     cancelStart: () => set({ starting: false, pending: null, pendingEstimate: null }),
   };

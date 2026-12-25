@@ -248,9 +248,7 @@ impl PairWindowManager {
     #[must_use]
     pub fn is_open(&self) -> bool {
         let now = self.clock.now_unix_secs();
-        let Ok(mut guard) = self.state.lock() else {
-            return false;
-        };
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref w) = guard.active
             && (now >= w.expires_at || w.used)
         {
@@ -287,7 +285,7 @@ impl PairWindowManager {
         relay: Option<String>,
     ) -> Result<OpenedPairWindow, PairRefusal> {
         let now = self.clock.now_unix_secs();
-        let mut guard = self.state.lock().expect("window mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let hour_ago = now.saturating_sub(3600);
         while guard
             .opened_history
@@ -361,8 +359,9 @@ impl PairWindowManager {
         let old = self
             .state
             .lock()
-            .ok()
-            .and_then(|mut g| g.active.take())
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .take()
             .and_then(|w| w.instance_name);
         self.withdraw(old);
     }
@@ -374,7 +373,7 @@ impl PairWindowManager {
         candidate: &[u8],
     ) -> Result<(u64, Zeroizing<[u8; 16]>), PairRefusal> {
         let now = self.clock.now_unix_secs();
-        let mut guard = self.state.lock().expect("window mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(win) = guard.active.as_mut() else {
             return Err(PairRefusal::Expired);
         };
@@ -404,7 +403,7 @@ impl PairWindowManager {
     /// Snapshots the active 6-digit code for starting a SPAKE2 handshake (refusing expired/used).
     pub fn peek_code_for_spake(&self) -> Result<(u64, PairCode), PairRefusal> {
         let now = self.clock.now_unix_secs();
-        let mut guard = self.state.lock().expect("window mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(win) = guard.active.as_ref() else {
             return Err(PairRefusal::Expired);
         };
@@ -423,7 +422,7 @@ impl PairWindowManager {
     /// Spends a wrong try on the given window (for a failed SPAKE2 confirmation MAC), closing
     /// the window when tries hit zero.
     pub fn record_wrong_try(&self, window_id: u64) -> PairRefusal {
-        let mut guard = self.state.lock().expect("window mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(win) = guard.active.as_mut() else {
             return PairRefusal::Expired;
         };
@@ -443,7 +442,7 @@ impl PairWindowManager {
     /// Reserves the window once SPAKE2 confirmation succeeded, preventing concurrent guests.
     pub fn reserve_after_spake(&self, window_id: u64) -> Result<(), PairRefusal> {
         let now = self.clock.now_unix_secs();
-        let mut guard = self.state.lock().expect("window mutex poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(win) = guard.active.as_mut() else {
             return Err(PairRefusal::Expired);
         };
@@ -462,13 +461,14 @@ impl PairWindowManager {
 
     /// Marks the window finished (accepted, declined, or timed out) and withdraws its mDNS record.
     pub fn finish_window(&self, window_id: u64) {
-        let old = self.state.lock().ok().and_then(|mut g| {
+        let old = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if g.active.as_ref().is_some_and(|w| w.id == window_id) {
                 g.active.take().and_then(|w| w.instance_name)
             } else {
                 None
             }
-        });
+        };
         self.withdraw(old);
     }
 
@@ -489,25 +489,32 @@ pub fn validate_qr_before_dial(
     now_unix_secs: u64,
     max_skew_secs: u64,
 ) -> Result<QrPayload, PairRefusal> {
-    validate_qr_before_dial_inner(text, now_unix_secs, max_skew_secs, false)
+    validate_qr_before_dial_inner(text, now_unix_secs, max_skew_secs, false, false)
 }
 
 fn validate_qr_before_dial_inner(
     text: &str,
     now_unix_secs: u64,
     max_skew_secs: u64,
+    allow_loopback: bool,
     allow_test_relay: bool,
 ) -> Result<QrPayload, PairRefusal> {
     #[cfg(test)]
     let decoded = if allow_test_relay {
         QrPayload::decode_allowing_test_relay(text)
+    } else if allow_loopback {
+        QrPayload::decode_with_loopback(text)
     } else {
         QrPayload::decode(text)
     };
     #[cfg(not(test))]
     let decoded = {
         let _ = allow_test_relay;
-        QrPayload::decode(text)
+        if allow_loopback {
+            QrPayload::decode_with_loopback(text)
+        } else {
+            QrPayload::decode(text)
+        }
     };
     let payload = match decoded {
         Ok(p) => p,
@@ -523,6 +530,39 @@ fn validate_qr_before_dial_inner(
 
 // ---- Host-side protocol handlers ------------------------------------------------------------
 
+const PAIR_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct WindowReservation<'a> {
+    windows: &'a PairWindowManager,
+    id: u64,
+    active: bool,
+}
+
+impl<'a> WindowReservation<'a> {
+    fn new(windows: &'a PairWindowManager, id: u64) -> Self {
+        Self {
+            windows,
+            id,
+            active: true,
+        }
+    }
+
+    fn finish(mut self) {
+        if self.active {
+            self.active = false;
+            self.windows.finish_window(self.id);
+        }
+    }
+}
+
+impl Drop for WindowReservation<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.windows.finish_window(self.id);
+        }
+    }
+}
+
 /// Runs the host side of `ALPN_PAIR_QR` on an accepted QUIC connection.
 pub async fn handle_host_pair_qr(
     conn: Connection,
@@ -532,18 +572,25 @@ pub async fn handle_host_pair_qr(
     decider: Arc<dyn HostPairDecider>,
 ) -> Result<PairOutcome, PairRefusal> {
     let guest_id = DeviceId::from_endpoint_id(conn.remote_id());
-    let (mut send, mut recv) = conn
-        .accept_bi()
+    let (mut send, mut recv) = tokio::time::timeout(PAIR_FRAME_TIMEOUT, conn.accept_bi())
         .await
+        .map_err(|_| PairRefusal::TimedOut)?
         .map_err(|_| PairRefusal::Unreachable)?;
-    let msg: PairMessage = match read_frame(&mut recv).await {
-        Ok(m) => m,
-        Err(ProtocolError::Oversize(_) | ProtocolError::Malformed(_) | ProtocolError::Empty) => {
-            conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
-            return Err(PairRefusal::Wrong);
-        }
-        Err(_) => return Err(PairRefusal::Unreachable),
-    };
+    let msg: PairMessage =
+        match tokio::time::timeout(PAIR_FRAME_TIMEOUT, read_frame(&mut recv)).await {
+            Ok(Ok(m)) => m,
+            Ok(Err(
+                ProtocolError::Oversize(_) | ProtocolError::Malformed(_) | ProtocolError::Empty,
+            )) => {
+                conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
+                return Err(PairRefusal::Wrong);
+            }
+            Err(_) => {
+                conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"timeout");
+                return Err(PairRefusal::TimedOut);
+            }
+            Ok(Err(_)) => return Err(PairRefusal::Unreachable),
+        };
     let PairMessage::PairHello {
         v: _,
         secret: secret_b64,
@@ -563,6 +610,7 @@ pub async fn handle_host_pair_qr(
             return Err(refusal);
         }
     };
+    let reservation = WindowReservation::new(&windows, window_id);
 
     let guest_name = sanitize_name(&raw_guest_name);
     let check_code = CheckCode::from_connection(&conn, &host_id, &guest_id)
@@ -579,7 +627,7 @@ pub async fn handle_host_pair_qr(
     )
     .await;
 
-    windows.finish_window(window_id);
+    reservation.finish();
     match accepted {
         Ok(()) => {
             let exporter = export_32(&conn, PAIR_KEY_EXPORTER_LABEL, &host_id, &guest_id)?;
@@ -620,18 +668,25 @@ pub async fn handle_host_pair_code(
     decider: Arc<dyn HostPairDecider>,
 ) -> Result<PairOutcome, PairRefusal> {
     let guest_id = DeviceId::from_endpoint_id(conn.remote_id());
-    let (mut send, mut recv) = conn
-        .accept_bi()
+    let (mut send, mut recv) = tokio::time::timeout(PAIR_FRAME_TIMEOUT, conn.accept_bi())
         .await
+        .map_err(|_| PairRefusal::TimedOut)?
         .map_err(|_| PairRefusal::Unreachable)?;
-    let msg: PairMessage = match read_frame(&mut recv).await {
-        Ok(m) => m,
-        Err(ProtocolError::Oversize(_) | ProtocolError::Malformed(_) | ProtocolError::Empty) => {
-            conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
-            return Err(PairRefusal::Wrong);
-        }
-        Err(_) => return Err(PairRefusal::Unreachable),
-    };
+    let msg: PairMessage =
+        match tokio::time::timeout(PAIR_FRAME_TIMEOUT, read_frame(&mut recv)).await {
+            Ok(Ok(m)) => m,
+            Ok(Err(
+                ProtocolError::Oversize(_) | ProtocolError::Malformed(_) | ProtocolError::Empty,
+            )) => {
+                conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
+                return Err(PairRefusal::Wrong);
+            }
+            Err(_) => {
+                conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"timeout");
+                return Err(PairRefusal::TimedOut);
+            }
+            Ok(Err(_)) => return Err(PairRefusal::Unreachable),
+        };
     let PairMessage::PairCodeInit {
         v: _,
         m_guest: m_guest_b64,
@@ -672,14 +727,21 @@ pub async fn handle_host_pair_code(
         }
     };
 
-    let confirm_msg: PairMessage = match read_frame(&mut recv).await {
-        Ok(m) => m,
-        Err(ProtocolError::Oversize(_) | ProtocolError::Malformed(_) | ProtocolError::Empty) => {
-            conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
-            return Err(PairRefusal::Wrong);
-        }
-        Err(_) => return Err(PairRefusal::Unreachable),
-    };
+    let confirm_msg: PairMessage =
+        match tokio::time::timeout(PAIR_FRAME_TIMEOUT, read_frame(&mut recv)).await {
+            Ok(Ok(m)) => m,
+            Ok(Err(
+                ProtocolError::Oversize(_) | ProtocolError::Malformed(_) | ProtocolError::Empty,
+            )) => {
+                conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad frame");
+                return Err(PairRefusal::Wrong);
+            }
+            Err(_) => {
+                conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"timeout");
+                return Err(PairRefusal::TimedOut);
+            }
+            Ok(Err(_)) => return Err(PairRefusal::Unreachable),
+        };
     let PairMessage::PairCodeGuestConfirm { mac: guest_mac_b64 } = confirm_msg else {
         conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"unexpected");
         return Err(PairRefusal::Wrong);
@@ -707,6 +769,7 @@ pub async fn handle_host_pair_code(
         send_refusal(&conn, &mut send, &refusal).await;
         return Err(refusal);
     }
+    let reservation = WindowReservation::new(&windows, window_id);
 
     let host_mac = compute_confirm_mac(
         &k_conf,
@@ -723,10 +786,7 @@ pub async fn handle_host_pair_code(
         },
     )
     .await
-    .map_err(|_| {
-        windows.finish_window(window_id);
-        PairRefusal::Unreachable
-    })?;
+    .map_err(|_| PairRefusal::Unreachable)?;
 
     let guest_name = sanitize_name(&raw_guest_name);
     let check_code = CheckCode::from_connection(&conn, &host_id, &guest_id)
@@ -743,7 +803,7 @@ pub async fn handle_host_pair_code(
     )
     .await;
 
-    windows.finish_window(window_id);
+    reservation.finish();
     match accepted {
         Ok(()) => {
             let exporter = export_32(&conn, PAIR_KEY_EXPORTER_LABEL, &host_id, &guest_id)?;
@@ -860,6 +920,39 @@ pub async fn guest_pair_with_qr_with_relay(
         clock,
         limits,
         false,
+        false,
+        on_check_code,
+    )
+    .await
+}
+
+/// Internal variant used by [`crate::ConnectNode::pair_with_qr`] so nodes explicitly bound to
+/// `BindMode::Loopback` can pair in loopback integration tests while LAN nodes strictly reject
+/// loopback QR addresses.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn guest_pair_with_qr_for_node(
+    endpoint: &Endpoint,
+    guest_id: DeviceId,
+    guest_name: &str,
+    app_version: &str,
+    qr_text: &str,
+    our_relay: Option<&iroh::RelayUrl>,
+    clock: &dyn Clock,
+    limits: PairLimits,
+    allow_loopback: bool,
+    on_check_code: impl FnOnce(CheckCode),
+) -> Result<PairOutcome, PairRefusal> {
+    guest_pair_with_qr_inner(
+        endpoint,
+        guest_id,
+        guest_name,
+        app_version,
+        qr_text,
+        our_relay,
+        clock,
+        limits,
+        allow_loopback,
+        false,
         on_check_code,
     )
     .await
@@ -889,6 +982,7 @@ pub async fn guest_pair_with_qr_test_relay(
         clock,
         limits,
         true,
+        true,
         on_check_code,
     )
     .await
@@ -904,6 +998,7 @@ async fn guest_pair_with_qr_inner(
     our_relay: Option<&iroh::RelayUrl>,
     clock: &dyn Clock,
     limits: PairLimits,
+    allow_loopback: bool,
     allow_test_relay: bool,
     on_check_code: impl FnOnce(CheckCode),
 ) -> Result<PairOutcome, PairRefusal> {
@@ -911,6 +1006,7 @@ async fn guest_pair_with_qr_inner(
         qr_text,
         clock.now_unix_secs(),
         limits.qr_max_clock_skew_secs,
+        allow_loopback,
         allow_test_relay,
     )?;
 
@@ -918,6 +1014,11 @@ async fn guest_pair_with_qr_inner(
         .addrs
         .iter()
         .copied()
+        .filter(|addr| {
+            addr.port() != 0
+                && (crate::route::is_lan_advertisable(addr.ip())
+                    || (allow_loopback && addr.ip().is_loopback()))
+        })
         .map(TransportAddr::Ip)
         .collect();
 
@@ -1321,12 +1422,13 @@ mod tests {
             .await
         });
 
-        let res = guest_pair_with_qr(
+        let res = guest_pair_with_qr_test_relay(
             &guest_ep,
             guest_id,
             "Guest",
             "0.6.0",
             &opened.qr_text,
+            None,
             clock.as_ref(),
             PairLimits::default(),
             |_| {},
@@ -1375,12 +1477,13 @@ mod tests {
             handle_host_pair_qr(conn, host_id, "Host".into(), mgr_h, Arc::new(NeverDecider)).await
         });
 
-        let res = guest_pair_with_qr(
+        let res = guest_pair_with_qr_test_relay(
             &guest_ep,
             guest_id,
             "Guest",
             "0.6.0",
             &opened.qr_text,
+            None,
             clock.as_ref(),
             PairLimits::default(),
             |_| {},
@@ -1508,12 +1611,13 @@ mod tests {
             u32::MAX - 1000,
             vec!["127.0.0.1:1".parse().unwrap()],
         );
-        let res = guest_pair_with_qr(
+        let res = guest_pair_with_qr_test_relay(
             &guest_ep,
             guest_id,
             "Guest",
             "0.6.0",
             &payload.encode(),
+            None,
             &SystemClock,
             limits,
             |_| {},
@@ -1556,5 +1660,53 @@ mod tests {
             .find(|a| a.is_ipv4())
             .expect("host bound v4");
         (host_ep, guest_ep, host_id, guest_id, host_addr)
+    }
+
+    #[test]
+    fn poisoned_window_mutex_recovers_cleanly() {
+        let clock = Arc::new(FakeClock::new(1_700_000_000));
+        let mgr = PairWindowManager::new(PairLimits::default(), clock, None);
+        let host_id = DeviceKey::generate().device_id();
+        let addr: SocketAddr = "127.0.0.1:4242".parse().unwrap();
+        let _ = mgr
+            .open(host_id, "Host", 4242, vec![addr], true)
+            .expect("open window");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = mgr.state.lock().unwrap();
+            panic!("simulated panic while holding pairing mutex");
+        }));
+        assert!(mgr.state.is_poisoned());
+        assert!(mgr.is_open(), "is_open should recover after poison");
+        let (window_id, _code) = mgr.peek_code_for_spake().expect("recover peek");
+        assert_eq!(mgr.record_wrong_try(window_id), PairRefusal::Wrong);
+        assert!(mgr.reserve_after_spake(window_id).is_ok());
+        assert_eq!(mgr.check_qr_and_reserve(&[0u8; 16]), Err(PairRefusal::Used));
+        mgr.finish_window(window_id);
+        assert!(!mgr.is_open(), "finish_window should recover after poison");
+        let reopened = mgr.open(host_id, "Host", 4242, vec![addr], true);
+        assert!(reopened.is_ok(), "reopen should recover after poison");
+        assert!(mgr.is_open(), "reopened window should be open after poison");
+        mgr.cancel();
+        assert!(!mgr.is_open(), "cancel should recover after poison");
+    }
+
+    #[test]
+    fn window_reservation_releases_window_on_drop() {
+        let clock = Arc::new(FakeClock::new(1_700_000_000));
+        let mgr = PairWindowManager::new(PairLimits::default(), clock, None);
+        let host_id = DeviceKey::generate().device_id();
+        let addr: SocketAddr = "192.168.1.42:4242".parse().unwrap();
+        let opened = mgr.open(host_id, "Host", 4242, vec![addr], false).unwrap();
+        let payload = QrPayload::decode(&opened.qr_text).unwrap();
+        {
+            let (window_id, _secret) = mgr.check_qr_and_reserve(&*payload.secret).unwrap();
+            let _guard = WindowReservation::new(&mgr, window_id);
+            assert_eq!(
+                mgr.check_qr_and_reserve(&*payload.secret),
+                Err(PairRefusal::Used)
+            );
+            // Drop simulates early error return (e.g. CheckCode failure) or cancellation.
+        }
+        assert!(!mgr.is_open(), "dropped reservation must finish window");
     }
 }

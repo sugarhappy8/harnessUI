@@ -269,7 +269,11 @@ fn is_interactive(node: &AxNode) -> bool {
             ))
 }
 
-/// Collapses whitespace, drops control characters, escapes quotes and cuts to `max`.
+/// Deepest accessibility tree nesting rendered (prevents stack overflow on hostile trees).
+const MAX_DEPTH: usize = 64;
+
+/// Collapses whitespace, drops control characters, escapes backslashes and quotes, makes
+/// bidi/zero-width characters visible, and cuts to `max`.
 pub fn clean_text(text: &str, max: usize) -> String {
     let mut out = String::new();
     let mut space = false;
@@ -285,11 +289,12 @@ pub fn clean_text(text: &str, max: usize) -> String {
             out.push(' ');
             space = false;
         }
-        if c == '"' {
+        if c == '\\' || c == '"' {
             out.push('\\');
         }
         out.push(c);
     }
+    let out = policy::sanitize::visible(&out);
     if out.chars().count() > max {
         let cut: String = out.chars().take(max.saturating_sub(1)).collect();
         format!("{cut}…")
@@ -340,7 +345,7 @@ impl<'a> Renderer<'a, '_> {
     }
 
     fn line(&mut self, node: &AxNode, depth: usize) -> String {
-        let indent = "  ".repeat(depth + self.ctx.depth_offset);
+        let indent = "  ".repeat(depth.saturating_add(self.ctx.depth_offset).min(MAX_DEPTH));
         let name = clean_text(&node.name, MAX_NAME);
         if node.role == "StaticText" {
             return format!("{indent}- text: \"{name}\"");
@@ -350,7 +355,7 @@ impl<'a> Renderer<'a, '_> {
             s.push_str(&format!(" \"{name}\""));
         }
         if let Some(level) = node.prop("level") {
-            s.push_str(&format!(" [level={level}]"));
+            s.push_str(&format!(" [level={}]", clean_text(level, 16)));
         }
         for (prop, shown) in [
             ("checked", "checked"),
@@ -394,6 +399,9 @@ impl<'a> Renderer<'a, '_> {
 
     /// The lines for `id` and its subtree at `depth`.
     fn visit(&mut self, id: &'a str, depth: usize, parent_name: &str) -> Vec<String> {
+        if depth >= MAX_DEPTH || self.visiting.len() >= MAX_DEPTH {
+            return Vec::new();
+        }
         let Some(node) = self.by_id.get(id).copied() else {
             return Vec::new();
         };
@@ -843,5 +851,46 @@ mod tests {
             &mut alloc,
         );
         assert_eq!(out.lines, vec!["- list \"L\""]);
+    }
+
+    #[test]
+    fn clean_text_sanitizes_bidi_zero_width_and_backslash() {
+        assert_eq!(
+            clean_text("Cancel\u{202E}\u{200B} \\\"", 80),
+            "Cancel\\u{202E}\\u{200B} \\\\\\\""
+        );
+    }
+
+    #[test]
+    fn deep_tree_does_not_overflow_stack() {
+        let n = 500;
+        let nodes: Vec<AxNode> = (0..n)
+            .map(|i| AxNode {
+                id: i.to_string(),
+                role: "group".into(),
+                name: format!("n{i}"),
+                value: None,
+                backend_id: None,
+                ignored: false,
+                props: Vec::new(),
+                children: if i + 1 < n {
+                    vec![(i + 1).to_string()]
+                } else {
+                    Vec::new()
+                },
+            })
+            .collect();
+        let b = HashMap::new();
+        let mut alloc = refs();
+        let out = render_tree(
+            &nodes,
+            RenderContext {
+                bounds: &b,
+                viewport: None,
+                depth_offset: 0,
+            },
+            &mut alloc,
+        );
+        assert!(out.lines.len() <= MAX_DEPTH);
     }
 }

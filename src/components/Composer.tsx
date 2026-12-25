@@ -339,17 +339,29 @@ export function Composer(props: {
   const clampedActive = Math.min(active, Math.max(0, totalMentions - 1));
   const enabledSkills = useMemo(() => skills.filter((s) => s.enabled), [skills]);
 
+  const toolsReqRef = useRef(0);
+  const previewReqRef = useRef(0);
+  const pendingFillRef = useRef(pendingFill);
+  useEffect(() => {
+    pendingFillRef.current = pendingFill;
+  }, [pendingFill]);
+
   // Loads skills and whether `load_skill` / `reverse` tools are enabled for this chat (on menu or "/" open).
   const loadSkillSources = useCallback(() => {
+    const req = ++toolsReqRef.current;
+    const reqChatId = chatId;
     const listSkills = ipcFn("listSkills");
     if (listSkills) {
       listSkills()
-        .then((list) => setSkills(list.skills))
+        .then((list) => {
+          if (req === toolsReqRef.current && shownNow.current === reqChatId) setSkills(list.skills);
+        })
         .catch(() => undefined);
     }
     const listChatTools = ipcFn("listChatTools");
     const listPromptTools = ipcFn("listPromptTools");
     const applyTools = (tools: Awaited<ReturnType<typeof ipc.listChatTools>>) => {
+      if (req !== toolsReqRef.current || shownNow.current !== reqChatId) return;
       const loadSkill = tools.find((t) => t.exposed === "load_skill" || t.original === "load_skill");
       setSkillsOn(loadSkill ? loadSkill.enabledInChat && loadSkill.available : true);
       const openBin = tools.find(
@@ -497,8 +509,11 @@ export function Composer(props: {
     setActive(0);
     const previewMcpResource = ipcFn("previewMcpResource");
     if (!previewMcpResource) return;
+    const req = ++previewReqRef.current;
+    const reqChatId = chatId;
     previewMcpResource(resource.server, resource.uri)
       .then((preview) => {
+        if (req !== previewReqRef.current || shownNow.current !== reqChatId) return;
         setMcpPreview({
           previewId: preview.previewId,
           server: preview.server,
@@ -509,6 +524,7 @@ export function Composer(props: {
         });
       })
       .catch((err) => {
+        if (req !== previewReqRef.current || shownNow.current !== reqChatId) return;
         setDraft((d) => ({ ...d, problem: messageOf(err) }));
       });
   }
@@ -589,10 +605,13 @@ export function Composer(props: {
   function requestMcpPromptPreview(prompt: McpPromptInfo, args: Record<string, string>) {
     const previewMcpPrompt = ipcFn("previewMcpPrompt");
     if (!previewMcpPrompt) return;
+    const req = ++previewReqRef.current;
+    const reqChatId = chatId;
     setFillBusy(true);
     setFillError(null);
     previewMcpPrompt(prompt.server, prompt.name, args)
       .then((preview) => {
+        if (req !== previewReqRef.current || shownNow.current !== reqChatId) return;
         setPendingFill(null);
         setMcpPreview({
           previewId: preview.previewId,
@@ -604,14 +623,15 @@ export function Composer(props: {
         });
       })
       .catch((err) => {
-        if (pendingFill) {
+        if (req !== previewReqRef.current || shownNow.current !== reqChatId) return;
+        if (pendingFillRef.current) {
           setFillError(messageOf(err));
         } else {
           setDraft((d) => ({ ...d, problem: messageOf(err) }));
         }
       })
       .finally(() => {
-        setFillBusy(false);
+        if (req === previewReqRef.current) setFillBusy(false);
       });
   }
 

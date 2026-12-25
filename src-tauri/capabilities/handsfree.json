@@ -1,6 +1,8 @@
 {
+  "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "handsfree",
   "description": "Hands Free floating pill: only its own scoped commands and event listeners",
+  "local": true,
   "windows": ["handsfree"],
   "permissions": [
     "core:event:allow-listen",

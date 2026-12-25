@@ -524,7 +524,7 @@ def p_markdown(c, notes):
 def p_settings(c, notes):
     s = c.s
     s.click_button("Settings")
-    tabs = ["General", "Saved prompts", "Scheduled tasks", "Quick ask", "Local models", "Endpoints",
+    tabs = ["General", "Saved prompts", "Scheduled tasks", "Quick ask", "Hands free", "Local models", "Endpoints",
             "Hugging Face", "Models and disk", "Library", "MCP servers", "Skills", "Git", "Browser",
             "Computer use", "Permissions", "My computers", "Audit log", "What this app contacted", "Diagnostics"]
     for tab in tabs:
@@ -582,11 +582,11 @@ function coveredParts(dialog) {
 
 
 def settings_section_list(s, notes):
-    """The Settings section list at the default window size (1200 x 800) shows every
-    section inside the dialog, one line each (Reverse engineering may wrap); in shorter
-    windows (680 px, and the 480 px minimum) the list scrolls inside the dialog and every
-    section can be scrolled to and clicked with a real pointer click. At every size the
-    dialog's title and Close button are on top, not under the chat's header bar."""
+    """The Settings section list contains all 25 grouped sections (including Hands free), one line
+    each (Reverse engineering and What this app contacted may wrap). At the default window size
+    (1200 x 800) and shorter windows (680 px, and the 480 px minimum), any overflowing section list
+    scrolls cleanly inside the dialog so every section can be scrolled to and reached. At every
+    size the dialog's title and Close button are on top, not under the chat's header bar."""
 
     def geometry(label=None):
         return s.execute(
@@ -635,12 +635,16 @@ def settings_section_list(s, notes):
         wrapped = [t["label"] for t in geo["tabs"] if t["height"] > one_line * 1.4]
         outside = [t["label"] for t in geo["tabs"] if not inside(geo, t)]
         notes.append(f"section list at 1200x800 (inner height {geo['inner']}): dialog {geo['dialogTop']:.0f}-"
-                     f"{geo['dialogBottom']:.0f}, list {geo['listTop']:.0f}-{geo['listBottom']:.0f}, last tab ends at "
-                     f"{geo['tabs'][-1]['bottom']:.0f}; on two lines: {wrapped}; outside: {outside}")
+                     f"{geo['dialogBottom']:.0f}, list {geo['listTop']:.0f}-{geo['listBottom']:.0f}, "
+                     f"{geo['clientHeight']} of {geo['scrollHeight']} px shown (scrollTop {geo['scrollTop']:.0f}, "
+                     f"overflow-y {geo['overflowY']}), last tab ends at {geo['tabs'][-1]['bottom']:.0f}; "
+                     f"on two lines: {wrapped}; outside viewport: {outside}")
         s.screenshot(str(OUT / "settings-sections-1200x800.png"))
-        assert len(labels) == 24 and labels[-1] == "Diagnostics", labels
+        assert len(labels) == 25 and "Hands free" in labels and labels[-1] == "Diagnostics", labels
         assert geo["dialogTop"] >= 0 and geo["dialogBottom"] <= geo["inner"] + 0.5, geo
         assert geo["uncovered"], f"the dialog's title or Close button is covered at 1200x800: {geo['covered']}"
+        if geo["scrollHeight"] > geo["clientHeight"]:
+            assert geo["overflowY"] in ("auto", "scroll"), geo
         for label in labels:
             g = geometry(label)
             tab = next(t for t in g["tabs"] if t["label"] == label)

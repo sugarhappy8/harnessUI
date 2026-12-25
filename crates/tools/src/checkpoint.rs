@@ -986,9 +986,26 @@ fn digest_hex(bytes: &[u8]) -> String {
 fn still_as_undone(path: &Path, before: &Before) -> bool {
     match (std::fs::symlink_metadata(path), before) {
         (Err(e), Before::Absent) => e.kind() == std::io::ErrorKind::NotFound,
-        (Ok(m), Before::Saved { sha256, .. }) => {
-            m.file_type().is_file()
-                && std::fs::read(path).is_ok_and(|bytes| &sha256_hex(&bytes) == sha256)
+        (Ok(m), Before::Saved { sha256, bytes, .. }) => {
+            if !m.file_type().is_file() || m.len() != *bytes {
+                return false;
+            }
+            use std::io::Read as _;
+            let Ok(f) = std::fs::File::open(path) else {
+                return false;
+            };
+            if !f
+                .metadata()
+                .is_ok_and(|fm| fm.is_file() && fm.len() == *bytes)
+            {
+                return false;
+            }
+            let mut data = Vec::new();
+            f.take(bytes.saturating_add(1))
+                .read_to_end(&mut data)
+                .is_ok()
+                && data.len() as u64 == *bytes
+                && &sha256_hex(&data) == sha256
         }
         _ => false,
     }
@@ -1562,5 +1579,24 @@ mod tests {
             e.cp.diff(1, 11, &txt.display().to_string()),
             Err(DiffError::ChangedSince)
         );
+    }
+
+    #[test]
+    fn still_as_undone_rejects_mismatched_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.txt");
+        std::fs::write(&p, b"hello").unwrap();
+        let ok = Before::Saved {
+            blob: "copy".into(),
+            sha256: sha256_hex(b"hello"),
+            bytes: 5,
+        };
+        assert!(still_as_undone(&p, &ok));
+        let wrong_len = Before::Saved {
+            blob: "copy".into(),
+            sha256: sha256_hex(b"hello"),
+            bytes: 4,
+        };
+        assert!(!still_as_undone(&p, &wrong_len));
     }
 }

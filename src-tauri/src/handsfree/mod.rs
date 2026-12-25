@@ -239,6 +239,7 @@ pub(crate) struct Inner {
     pub steering: VecDeque<String>,
     pub pending_confirm: Option<PendingConfirm>,
     pub pause_requested: bool,
+    pub guide_next_ready: bool,
     pub resume_notify: Arc<Notify>,
     pub guide_next_notify: Arc<Notify>,
 }
@@ -252,10 +253,33 @@ impl Default for Inner {
             steering: VecDeque::new(),
             pending_confirm: None,
             pause_requested: false,
+            guide_next_ready: false,
             resume_notify: Arc::new(Notify::new()),
             guide_next_notify: Arc::new(Notify::new()),
         }
     }
+}
+
+fn reset_locked(g: &mut Inner) {
+    g.run_id = g.run_id.wrapping_add(1);
+    if let Some(c) = g.cancel.take() {
+        c.cancel();
+    }
+    if let Some(pending) = g.pending_confirm.take() {
+        let _ = pending.tx.send(ConfirmDecision::Stop);
+    }
+    g.steering.clear();
+    g.pause_requested = false;
+    g.guide_next_ready = false;
+    g.resume_notify.notify_waiters();
+    g.guide_next_notify.notify_waiters();
+    g.status.phase = HandsFreePhase::Idle;
+    g.status.pending_confirmation = None;
+    g.status.paused_reason = None;
+    g.status.error = None;
+    g.status.error_code = None;
+    g.status.guide_message = None;
+    g.status.caption = String::new();
 }
 
 /// Parameters for starting a new Hands Free session run.
@@ -301,6 +325,7 @@ impl HandsFreeManager {
         g.cancel = Some(cancel.clone());
         g.steering.clear();
         g.pause_requested = false;
+        g.guide_next_ready = false;
         g.resume_notify = Arc::new(Notify::new());
         g.guide_next_notify = Arc::new(Notify::new());
         g.status = HandsFreeStatusDto {
@@ -343,14 +368,21 @@ impl HandsFreeManager {
         Some(g.status.clone())
     }
 
+    pub fn is_current_run(&self, run_id: u64) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.run_id == run_id
+    }
+
     pub fn push_steer(&self, instruction: String) -> Option<HandsFreeStatusDto> {
         let trimmed = instruction.trim().to_string();
         if trimmed.is_empty() {
             return None;
         }
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.cancel.as_ref()?;
         g.steering.push_back(trimmed);
         g.status.caption = "Got it — adjusting course…".into();
+        g.guide_next_ready = true;
         g.guide_next_notify.notify_waiters();
         if g.status.phase == HandsFreePhase::Paused {
             g.pause_requested = false;
@@ -372,6 +404,9 @@ impl HandsFreeManager {
     pub fn request_pause(&self, reason: Option<String>) -> Option<HandsFreeStatusDto> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.cancel.as_ref()?;
+        if g.status.phase == HandsFreePhase::Confirming {
+            return None;
+        }
         g.pause_requested = true;
         g.status.phase = HandsFreePhase::Paused;
         g.status.paused_reason =
@@ -400,8 +435,29 @@ impl HandsFreeManager {
         Some(g.status.clone())
     }
 
+    pub fn enter_guiding(&self, run_id: u64, label: String) -> Option<HandsFreeStatusDto> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.run_id != run_id {
+            return None;
+        }
+        g.guide_next_ready = false;
+        g.status.phase = HandsFreePhase::Guiding;
+        g.status.guide_message = Some(label.clone());
+        g.status.caption = label;
+        Some(g.status.clone())
+    }
+
+    pub fn take_guide_next(&self, run_id: u64) -> bool {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.run_id != run_id {
+            return false;
+        }
+        std::mem::take(&mut g.guide_next_ready)
+    }
+
     pub fn next_guide_step(&self) {
-        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.guide_next_ready = true;
         g.guide_next_notify.notify_waiters();
     }
 
@@ -443,10 +499,7 @@ impl HandsFreeManager {
         }
         g.status.pending_confirmation = None;
         if decision == ConfirmDecision::Stop {
-            if let Some(c) = g.cancel.take() {
-                c.cancel();
-            }
-            g.status.phase = HandsFreePhase::Idle;
+            reset_locked(&mut g);
             g.status.caption = "Stopped".into();
         } else {
             g.status.phase = HandsFreePhase::Acting;
@@ -456,24 +509,7 @@ impl HandsFreeManager {
 
     pub fn stop(&self) -> HandsFreeStatusDto {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.run_id = g.run_id.wrapping_add(1);
-        if let Some(c) = g.cancel.take() {
-            c.cancel();
-        }
-        if let Some(pending) = g.pending_confirm.take() {
-            let _ = pending.tx.send(ConfirmDecision::Stop);
-        }
-        g.steering.clear();
-        g.pause_requested = false;
-        g.resume_notify.notify_waiters();
-        g.guide_next_notify.notify_waiters();
-        g.status.phase = HandsFreePhase::Idle;
-        g.status.pending_confirmation = None;
-        g.status.paused_reason = None;
-        g.status.error = None;
-        g.status.error_code = None;
-        g.status.guide_message = None;
-        g.status.caption = String::new();
+        reset_locked(&mut g);
         g.status.clone()
     }
 

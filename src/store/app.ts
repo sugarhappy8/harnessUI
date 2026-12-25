@@ -292,6 +292,7 @@ let modelOptionsRead = 0;
  *  typed quickly, can send reads that cross and come back in either order, and the older answer
  *  must not take the place of the newer. */
 let chatsRead = 0;
+let chatOpen = 0;
 
 /** [0.5.0 A6] How many chats the list asks for to start with, and how many more each press of
  *  *Show older chats* adds. */
@@ -468,6 +469,7 @@ export const useApp = create<AppState>((set, get) => {
     notice: ErrorInfo | undefined,
     started: boolean,
   ) {
+    flushStreamBuffer(chatId, true);
     const back = !started && notice !== undefined && !(chatId in get().stoppedTurns);
     set({
       ...(get().generation === generation ? { generation: null } : {}),
@@ -779,11 +781,13 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     openChat: async (chatId) => {
+      const read = ++chatOpen;
       if (chatId === null) {
         set({ activeChatId: null, detail: null });
         return;
       }
       const detail = await ipc.getChat(chatId);
+      if (read !== chatOpen) return;
       set({ activeChatId: chatId, detail });
       // [0.4.0 A2] The cards of this chat's tool calls name MCP tools by their servers' titles.
       refreshToolTitles();
@@ -824,6 +828,7 @@ export const useApp = create<AppState>((set, get) => {
 
     deleteChat: async (chatId) => {
       await ipc.deleteChat(chatId);
+      flushStreamBuffer(chatId, true);
       newestPick.delete(chatId);
       beforeSwitch.delete(chatId);
       // [0.3.0 F3] What was written in its message box goes with it.
@@ -897,6 +902,7 @@ export const useApp = create<AppState>((set, get) => {
             // It is: the chat shows it (when it is still the open chat), the error says why no
             // reply came, and the chat's notice offers to ask for the reply again. The message
             // counts as taken, so the box that sent it empties and it is not sent twice.
+            flushStreamBuffer(id, true);
             set({
               ...(get().generation === generation ? { generation: null } : {}),
               ...(get().activeChatId === id ? { detail: kept } : {}),

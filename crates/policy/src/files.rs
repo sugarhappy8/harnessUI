@@ -82,7 +82,7 @@ pub fn always_ask_reason(canonical: &str, kind: WriteKind, flavor: Flavor) -> Op
     if dirs.contains(&".git") || *name == ".git" {
         return Some("writing inside a .git folder always asks");
     }
-    if dirs.iter().any(|d| SENSITIVE_DIRS.contains(d)) {
+    if dirs.iter().any(|d| SENSITIVE_DIRS.contains(d)) || SENSITIVE_DIRS.contains(name) {
         return Some("writing to ssh, gpg or autostart folders always asks");
     }
     if dirs.iter().any(|d| CODING_APP_DIRS.contains(d))
@@ -264,13 +264,18 @@ mod tests {
             "/home/u/.config/fish/config.fish",
             "/home/u/.gitconfig",
             "/home/u/.config/git/config",
+            "/home/u/.ssh",
             "/home/u/.ssh/config",
             "/home/u/.ssh/authorized_keys",
+            "/home/u/.gnupg",
+            "/Users/u/Library/LaunchAgents",
             "/Users/u/Library/LaunchAgents/com.evil.plist",
+            "/Library/LaunchDaemons",
             "/Library/LaunchDaemons/x.plist",
             "/home/u/.config/autostart/x.desktop",
         ] {
             assert!(always_ask_reason(p, WriteKind::Edit, P).is_some(), "{p}");
+            assert!(always_ask_reason(p, WriteKind::Create, P).is_some(), "{p}");
         }
         for p in [
             "C:\\Users\\me\\proj\\.git\\HEAD",

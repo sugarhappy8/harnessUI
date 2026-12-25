@@ -1392,8 +1392,8 @@ fn prepare_external_tools(tools: Vec<Tool>) -> Vec<PreparedTool> {
                     .as_deref()
                     .or_else(|| tool.annotations.as_ref().and_then(|a| a.title.as_deref())),
             );
-            let fingerprint = fingerprint(&original, raw_description, &input_schema, destructive);
             let compiled = CompiledSchema::compile(&input_schema);
+            let fingerprint = fingerprint(&original, raw_description, &input_schema, destructive);
             if matches!(compiled, Err(SchemaError::TooLarge)) {
                 input_schema = serde_json::json!({"type": "object"});
             }

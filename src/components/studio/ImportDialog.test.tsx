@@ -439,4 +439,47 @@ describe("ImportDialog", () => {
     expect(useStudio.getState().importOpen).toBeNull();
     expect(api.studioImportInspect).not.toHaveBeenCalled();
   });
+
+  it("ignores stale setupPlan responses after closing and reopening for another file (TAIL-04)", async () => {
+    await load();
+    let resolvePlan!: (p: ReturnType<typeof plan>) => void;
+    vi.mocked(api.studioSetupPlan).mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolvePlan = res;
+        }),
+    );
+    const sdxlType = { id: "sdxl-checkpoint", name: "SDXL", kind: "picture" } as const;
+    const unplaced = (path: string) =>
+      inspection({
+        path,
+        label: { cannotRun: { reason: "unknownWeights", version: null } },
+        plan: null,
+        byHandRecipes: [sdxlType],
+      });
+    vi.mocked(api.studioImportInspect).mockResolvedValueOnce(unplaced("/tmp/a.safetensors"));
+    await openFor("model", "/tmp/a.safetensors");
+    await click(within(theDialog()).getByRole("button", { name: "Set it up yourself" }));
+    fireEvent.pointerDown(within(theDialog()).getByRole("combobox", { name: "Model type" }), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    await click(screen.getByRole("option", { name: /^SDXL/ }));
+
+    // Close and reopen for File B while File A's setupPlan is pending.
+    await click(within(theDialog()).getByRole("button", { name: "Cancel" }));
+    vi.mocked(api.studioImportInspect).mockResolvedValueOnce(unplaced("/tmp/b.safetensors"));
+    await act(async () => {
+      useStudio.getState().openImport("model");
+    });
+    await flush();
+
+    // Resolving File A's stale plan must NOT enable Add for File B.
+    await act(async () => {
+      resolvePlan(plan({ recipe: sdxlType, recipes: [sdxlType], canDownload: true }));
+    });
+    await flush();
+    expect(within(theDialog()).queryByRole("button", { name: "Add" })).toBeNull();
+  });
 });

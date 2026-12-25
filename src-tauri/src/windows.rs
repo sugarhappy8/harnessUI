@@ -91,11 +91,27 @@ pub fn build_webview_window(
     let _ = proxy_port;
 
     let window = builder.build()?;
+    #[cfg(target_os = "macos")]
+    if should_disable_webrtc_for_window(proxy_port)
+        && !webview_net::macos::disable_window_webrtc(&window)
+    {
+        tracing::warn!(
+            window = %config.label,
+            "WebKit preferences did not expose _setPeerConnectionEnabled:"
+        );
+    }
     #[cfg(all(target_os = "linux", debug_assertions))]
     if let Some(port) = proxy_port {
         webview_net::allow_linux_dev_loopback(&window, port);
     }
     Ok(window)
+}
+
+/// Pure policy helper: every macOS webview window built while the loopback proxy is active
+/// must disable WebRTC so UDP cannot bypass the refusing HTTP proxy.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn should_disable_webrtc_for_window(proxy_port: Option<u16>) -> bool {
+    proxy_port.is_some()
 }
 
 /// Shared WebView environment computed once in `create_windows` and reused by every lazy
@@ -186,8 +202,22 @@ mod tests {
 
     #[test]
     fn webview_net_managed_type_is_arc() {
-        fn assert_arc_webview_net(_: &Arc<webview_net::WebviewNet>) {}
-        let net: Arc<webview_net::WebviewNet> = webview_net::WebviewNet::start();
-        assert_arc_webview_net(&net);
+        let _: fn() -> Arc<webview_net::WebviewNet> = webview_net::WebviewNet::start;
+    }
+
+    #[test]
+    fn macos_webrtc_seal_applies_to_all_windows_when_proxy_is_active() {
+        assert!(should_disable_webrtc_for_window(Some(41234)));
+        assert!(!should_disable_webrtc_for_window(None));
+        let src = include_str!("windows.rs");
+        assert!(
+            src.contains("webview_net::macos::disable_window_webrtc(&window)"),
+            "build_webview_window must disable WebRTC on every macOS window"
+        );
+        let mac_src = include_str!("webview_net/macos.rs");
+        assert!(
+            mac_src.contains("let disabled = disable_window_webrtc(window);"),
+            "seal_main_window must reuse disable_window_webrtc"
+        );
     }
 }

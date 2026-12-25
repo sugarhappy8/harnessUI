@@ -355,10 +355,10 @@ pub fn parse_response(raw: &str) -> Result<ParsedStep, String> {
 
     let mut actions = Vec::new();
     if let Some(arr) = obj.get("actions").and_then(Value::as_array) {
-        for item in arr.iter().take(MAX_BATCH_ACTIONS) {
-            if let Some(act) = parse_one_action(item) {
-                actions.push(act);
-            }
+        for (idx, item) in arr.iter().take(MAX_BATCH_ACTIONS).enumerate() {
+            let act = parse_one_action(item)
+                .ok_or_else(|| format!("Invalid action at index {idx} in batched response."))?;
+            actions.push(act);
         }
     } else if let Some(single) = obj.get("action").filter(|v| v.is_object()) {
         if let Some(act) = parse_one_action(single) {
@@ -432,5 +432,17 @@ mod tests {
     #[test]
     fn errors_cleanly_on_non_json() {
         assert!(parse_response("I am not sure what to do.").is_err());
+    }
+
+    #[test]
+    fn rejects_entire_batch_when_any_action_is_invalid() {
+        let bad_first = r#"{"actions":[{"type":"click","coord":[999]},{"type":"type","text":"hello"},{"type":"key","keys":"Enter"}]}"#;
+        let err = parse_response(bad_first).unwrap_err();
+        assert!(err.contains("index 0"), "unexpected error: {err}");
+
+        let bad_second =
+            r#"{"actions":[{"type":"click","coord":[100,200]},{"type":"unknown_tool"}]}"#;
+        let err = parse_response(bad_second).unwrap_err();
+        assert!(err.contains("index 1"), "unexpected error: {err}");
     }
 }

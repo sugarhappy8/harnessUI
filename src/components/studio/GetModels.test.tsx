@@ -1333,5 +1333,46 @@ describe("0.8.0 power & quality catalog tiers and capability filters", () => {
     await click(within(capBar).getByRole("button", { name: "With sound" }));
     within(rec).getByRole("article", { name: lightFast.name });
   });
+
+  it("displays pendingSearch in the search input immediately (TAIL-08)", async () => {
+    vi.mocked(api.studioLocalSearch).mockResolvedValue({ items: [] });
+    await showLocal(LOCAL, { open: false });
+    act(() => {
+      useStudio.setState({ pendingSearch: "esrgan", localView: true });
+    });
+    await waitFor(() => {
+      const box = screen.getByRole("searchbox", { name: "Search Hugging Face" }) as HTMLInputElement;
+      expect(box.value).toBe("esrgan");
+    });
+    expect(api.studioLocalSearch).toHaveBeenCalledWith("esrgan", "pictures");
+  });
+
+  it("does not loop infinitely when popular search resolves after localSearch changed (TAIL-05)", async () => {
+    await showLocal(LOCAL, { open: false });
+    let resolvePop!: (page: { items: LocalSearchHit[] }) => void;
+    let calls = 0;
+    vi.mocked(api.studioLocalSearch).mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((res) => {
+          resolvePop = res;
+        });
+      }
+      // Keep localSearch mismatched on retry too — must stop after 1 bounded retry, never loop.
+      useStudio.setState({ localSearch: { text: "other", filter: "video", hits: [] } });
+      return Promise.resolve({ items: [] });
+    });
+    await click(within(screen.getByRole("banner")).getByRole("button", { name: "Get models" }));
+    expect(calls).toBe(1);
+    act(() => {
+      useStudio.setState({ localSearch: { text: "other", filter: "video", hits: [] } });
+    });
+    await act(async () => {
+      resolvePop({ items: [sdxlHit] });
+    });
+    await flush();
+    await flush();
+    expect(calls).toBeLessThanOrEqual(2);
+  });
 });
 

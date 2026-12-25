@@ -30,9 +30,11 @@ use tokio::sync::watch;
 
 use crate::identity::DeviceId;
 use crate::limits::{
-    CLOSE_CODE_PROTOCOL_ERROR, MEDIA_AUDIO_MAX, MEDIA_ENGINES_MAX, MEDIA_MAX_REFS,
-    MEDIA_MAX_RESULT_PARTS, MEDIA_MAX_STREAMS_PER_DEVICE, MEDIA_MAX_STREAMS_TOTAL,
-    MEDIA_PICTURE_MAX, MEDIA_SPEAK_MAX_CHARS, MEDIA_VIDEO_MAX, MediaTimes, SPOKEN_MAX,
+    CLOSE_CODE_PROTOCOL_ERROR, MEDIA_AUDIO_MAX, MEDIA_ENGINES_MAX, MEDIA_MAX_ASK_BYTES,
+    MEDIA_MAX_IN_FLIGHT_BYTES, MEDIA_MAX_REFS, MEDIA_MAX_RESULT_PARTS,
+    MEDIA_MAX_STREAM_TRANSFER_SECS, MEDIA_MAX_STREAMS_PER_DEVICE, MEDIA_MAX_STREAMS_TOTAL,
+    MEDIA_MAX_TRANSFER_SECS, MEDIA_PICTURE_MAX, MEDIA_SPEAK_MAX_CHARS,
+    MEDIA_STREAM_MIN_BYTES_PER_SEC, MEDIA_VIDEO_MAX, MediaTimes, SPOKEN_MAX,
 };
 use crate::link::{BoxFuture, LinkError};
 use crate::protocol::{ProtocolError, read_raw_frame, write_frame};
@@ -227,6 +229,7 @@ pub struct MediaCaps {
     pub engines: u64,
     pub audio: u64,
     pub max_refs: usize,
+    pub max_ask_bytes: u64,
     pub max_parts: usize,
     pub speak_chars: usize,
 }
@@ -240,6 +243,7 @@ impl Default for MediaCaps {
             engines: MEDIA_ENGINES_MAX,
             audio: MEDIA_AUDIO_MAX,
             max_refs: MEDIA_MAX_REFS,
+            max_ask_bytes: MEDIA_MAX_ASK_BYTES,
             max_parts: MEDIA_MAX_RESULT_PARTS,
             speak_chars: MEDIA_SPEAK_MAX_CHARS,
         }
@@ -295,11 +299,16 @@ impl MediaCaps {
                 if refs.len() > self.max_refs {
                     return Err(codes::TOO_LARGE);
                 }
+                let mut total_bytes = 0u64;
                 for r in refs {
                     if !PICTURE_MIMES.contains(&r.mime.trim().to_ascii_lowercase().as_str()) {
                         return Err(codes::BAD_ASK);
                     }
                     if r.size == 0 || r.size > self.picture {
+                        return Err(codes::TOO_LARGE);
+                    }
+                    total_bytes = total_bytes.checked_add(r.size).ok_or(codes::TOO_LARGE)?;
+                    if total_bytes > self.max_ask_bytes {
                         return Err(codes::TOO_LARGE);
                     }
                 }
@@ -318,7 +327,7 @@ impl MediaCaps {
                 if !AUDIO_MIMES.contains(&kind.trim().to_ascii_lowercase().as_str()) {
                     return Err(codes::BAD_ASK);
                 }
-                if *size == 0 || *size > self.audio {
+                if *size == 0 || *size > self.audio || *size > self.max_ask_bytes {
                     return Err(codes::TOO_LARGE);
                 }
                 Ok(())
@@ -386,7 +395,8 @@ impl MediaError {
 const CHUNK: usize = 64 * 1024;
 
 /// Reads exactly `size` bytes into memory, refusing a size over `cap` before reading, and ending
-/// as [`MediaError::Lost`] when no byte arrives within `silence`.
+/// as [`MediaError::Lost`] when no byte arrives within `silence` or when the total transfer
+/// exceeds [`MEDIA_MAX_TRANSFER_SECS`].
 pub async fn read_exact_capped<R>(
     reader: &mut R,
     size: u64,
@@ -396,12 +406,33 @@ pub async fn read_exact_capped<R>(
 where
     R: AsyncRead + Unpin,
 {
+    read_exact_capped_with_deadline(
+        reader,
+        size,
+        cap,
+        silence,
+        std::time::Duration::from_secs(MEDIA_MAX_TRANSFER_SECS),
+    )
+    .await
+}
+
+/// Same as [`read_exact_capped`] with an explicit total transfer deadline.
+pub async fn read_exact_capped_with_deadline<R>(
+    reader: &mut R,
+    size: u64,
+    cap: u64,
+    silence: std::time::Duration,
+    max_transfer: std::time::Duration,
+) -> Result<Vec<u8>, MediaError>
+where
+    R: AsyncRead + Unpin,
+{
     if size > cap {
         return Err(MediaError::TooLarge);
     }
     let len = usize::try_from(size).map_err(|_| MediaError::TooLarge)?;
     let mut buf = Vec::with_capacity(len.min(CHUNK * 16));
-    read_exact_into(reader, size, cap, silence, &mut buf).await?;
+    read_exact_into_with_deadline(reader, size, cap, silence, max_transfer, &mut buf).await?;
     Ok(buf)
 }
 
@@ -418,31 +449,66 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    read_exact_into_with_deadline(
+        reader,
+        size,
+        cap,
+        silence,
+        std::time::Duration::from_secs(MEDIA_MAX_TRANSFER_SECS),
+        writer,
+    )
+    .await
+}
+
+fn stream_transfer_deadline(base: std::time::Duration, size: u64) -> std::time::Duration {
+    let needed_secs = size.div_ceil(MEDIA_STREAM_MIN_BYTES_PER_SEC);
+    let max_stream = std::time::Duration::from_secs(MEDIA_MAX_STREAM_TRANSFER_SECS);
+    base.max(std::time::Duration::from_secs(needed_secs).min(max_stream))
+}
+
+/// Same as [`read_exact_into`] with an explicit total transfer deadline in addition to the
+/// per-read `silence` timeout.
+pub async fn read_exact_into_with_deadline<R, W>(
+    reader: &mut R,
+    size: u64,
+    cap: u64,
+    silence: std::time::Duration,
+    max_transfer: std::time::Duration,
+    writer: &mut W,
+) -> Result<u64, MediaError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     if size > cap {
         return Err(MediaError::TooLarge);
     }
-    let mut left = size;
-    let mut chunk = vec![0u8; CHUNK];
-    while left > 0 {
-        let want = usize::try_from(left.min(CHUNK as u64)).unwrap_or(CHUNK);
-        let n = tokio::time::timeout(silence, reader.read(&mut chunk[..want]))
-            .await
-            .map_err(|_| MediaError::Lost)?
-            .map_err(|e| MediaError::Closed(e.to_string()))?;
-        if n == 0 {
-            return Err(MediaError::Protocol("shorter than declared".into()));
+    tokio::time::timeout(max_transfer, async {
+        let mut left = size;
+        let mut chunk = vec![0u8; CHUNK];
+        while left > 0 {
+            let want = usize::try_from(left.min(CHUNK as u64)).unwrap_or(CHUNK);
+            let n = tokio::time::timeout(silence, reader.read(&mut chunk[..want]))
+                .await
+                .map_err(|_| MediaError::Lost)?
+                .map_err(|e| MediaError::Closed(e.to_string()))?;
+            if n == 0 {
+                return Err(MediaError::Protocol("shorter than declared".into()));
+            }
+            writer
+                .write_all(&chunk[..n])
+                .await
+                .map_err(|e| MediaError::Closed(e.to_string()))?;
+            left -= n as u64;
         }
         writer
-            .write_all(&chunk[..n])
+            .flush()
             .await
             .map_err(|e| MediaError::Closed(e.to_string()))?;
-        left -= n as u64;
-    }
-    writer
-        .flush()
-        .await
-        .map_err(|e| MediaError::Closed(e.to_string()))?;
-    Ok(size)
+        Ok(size)
+    })
+    .await
+    .map_err(|_| MediaError::Lost)?
 }
 
 /// Checks that nothing follows the last declared byte: more ends the stream as an error.
@@ -659,6 +725,7 @@ impl StreamLimiter {
 pub struct MediaDoor {
     host: Arc<std::sync::RwLock<Option<Arc<dyn MediaHost>>>>,
     limiter: Arc<StreamLimiter>,
+    in_flight_budget: Arc<tokio::sync::Semaphore>,
     caps: MediaCaps,
     times: MediaTimes,
 }
@@ -672,17 +739,23 @@ impl std::fmt::Debug for MediaDoor {
     }
 }
 
+fn budget_kib(bytes: u64) -> Result<u32, ()> {
+    u32::try_from(bytes.div_ceil(1024)).map_err(|_| ())
+}
+
 impl MediaDoor {
     /// A door serving `host`; `None` refuses every job as not offered until
     /// [`Self::set_host`] gives it one (the app's state is built after the node starts).
     #[must_use]
     pub fn new(host: Option<Arc<dyn MediaHost>>, caps: MediaCaps, times: MediaTimes) -> Self {
+        let permits = budget_kib(MEDIA_MAX_IN_FLIGHT_BYTES).unwrap_or(128 * 1024) as usize;
         Self {
             host: Arc::new(std::sync::RwLock::new(host)),
             limiter: Arc::new(StreamLimiter::new(
                 MEDIA_MAX_STREAMS_PER_DEVICE,
                 MEDIA_MAX_STREAMS_TOTAL,
             )),
+            in_flight_budget: Arc::new(tokio::sync::Semaphore::new(permits)),
             caps,
             times,
         }
@@ -773,16 +846,59 @@ impl MediaDoor {
             return;
         }
 
-        // The declared payloads, exactly, each checked against its cap before reading.
+        // The declared payloads, bounded by the global in-flight RAM budget before reading.
+        let declared_payloads = ask.payloads();
+        let total_declared = declared_payloads
+            .iter()
+            .try_fold(0u64, |acc, (_, _, size)| acc.checked_add(*size));
+        let Some(total_declared) = total_declared else {
+            Self::refuse(&mut send, codes::TOO_LARGE).await;
+            Self::report(
+                Some(&host),
+                rep(0, 0, MediaOutcome::Refused(codes::TOO_LARGE.into())),
+            );
+            return;
+        };
+        let _budget_permit = if total_declared > 0 {
+            let Ok(permits) = budget_kib(total_declared) else {
+                Self::refuse(&mut send, codes::TOO_LARGE).await;
+                Self::report(
+                    Some(&host),
+                    rep(0, 0, MediaOutcome::Refused(codes::TOO_LARGE.into())),
+                );
+                return;
+            };
+            match Arc::clone(&self.in_flight_budget).try_acquire_many_owned(permits) {
+                Ok(p) => Some(p),
+                Err(_) => {
+                    Self::refuse(&mut send, codes::BUSY).await;
+                    Self::report(
+                        Some(&host),
+                        rep(0, 0, MediaOutcome::Refused(codes::BUSY.into())),
+                    );
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let mut payloads = Vec::new();
         let mut bytes_in = 0u64;
-        for (role, mime, size) in ask.payloads() {
+        for (role, mime, size) in declared_payloads {
             let cap = if role == "audio" {
                 self.caps.audio
             } else {
                 self.caps.picture
             };
-            match read_exact_capped(&mut recv, size, cap, self.times.silence).await {
+            match read_exact_capped_with_deadline(
+                &mut recv,
+                size,
+                cap,
+                self.times.silence,
+                self.times.max_transfer,
+            )
+            .await
+            {
                 Ok(bytes) => {
                     bytes_in += size;
                     payloads.push(MediaBlob { role, mime, bytes });
@@ -1146,7 +1262,14 @@ impl MediaJobStream {
     /// Reads one declared part into memory (pictures, WAVs, the engines answer).
     pub async fn read_part(&mut self, decl: &PartDecl) -> Result<Vec<u8>, MediaError> {
         let cap = self.caps.for_part(&decl.mime).ok_or(MediaError::TooLarge)?;
-        read_exact_capped(&mut self.recv, decl.size, cap, self.times.silence).await
+        read_exact_capped_with_deadline(
+            &mut self.recv,
+            decl.size,
+            cap,
+            self.times.silence,
+            self.times.max_transfer,
+        )
+        .await
     }
 
     /// Copies one declared part into `writer` (a video written straight to its file).
@@ -1159,7 +1282,16 @@ impl MediaJobStream {
         W: AsyncWrite + Unpin,
     {
         let cap = self.caps.for_part(&decl.mime).ok_or(MediaError::TooLarge)?;
-        read_exact_into(&mut self.recv, decl.size, cap, self.times.silence, writer).await
+        let deadline = stream_transfer_deadline(self.times.max_transfer, decl.size);
+        read_exact_into_with_deadline(
+            &mut self.recv,
+            decl.size,
+            cap,
+            self.times.silence,
+            deadline,
+            writer,
+        )
+        .await
     }
 
     /// After the last part: nothing may follow.
@@ -1376,6 +1508,108 @@ mod tests {
         assert_eq!(
             MediaError::from_link(&LinkError::OlderApp),
             MediaError::UpdateBoth
+        );
+    }
+
+    #[test]
+    fn studio_ask_combined_refs_over_total_cap_are_refused() {
+        let caps = MediaCaps::default();
+        let studio = |refs: Vec<RefDecl>| MediaAsk::Studio {
+            v: 1,
+            kind: "picture".into(),
+            model: "sdxl".into(),
+            prompt: "a lighthouse".into(),
+            settings: serde_json::Value::Null,
+            refs,
+        };
+        let pic = |size| RefDecl {
+            role: "reference".into(),
+            mime: "image/png".into(),
+            size,
+        };
+        assert!(
+            caps.check_ask(&studio(vec![pic(32 * 1024 * 1024), pic(32 * 1024 * 1024)]))
+                .is_ok()
+        );
+        assert_eq!(
+            caps.check_ask(&studio(vec![pic(40 * 1024 * 1024), pic(40 * 1024 * 1024)])),
+            Err(codes::TOO_LARGE)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn trickle_transfer_ends_at_total_deadline() {
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+        use std::time::Duration;
+
+        struct TrickleReader {
+            interval: Duration,
+            timer: Option<Pin<Box<tokio::time::Sleep>>>,
+        }
+        impl AsyncRead for TrickleReader {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                if self.timer.is_none() {
+                    self.timer = Some(Box::pin(tokio::time::sleep(self.interval)));
+                }
+                if let Some(t) = self.timer.as_mut() {
+                    match t.as_mut().poll(cx) {
+                        Poll::Ready(()) => {
+                            self.timer = None;
+                            buf.put_slice(b"x");
+                            Poll::Ready(Ok(()))
+                        }
+                        Poll::Pending => Poll::Pending,
+                    }
+                } else {
+                    Poll::Pending
+                }
+            }
+        }
+
+        let mut reader = TrickleReader {
+            interval: Duration::from_secs(5),
+            timer: None,
+        };
+        let mut sink = Vec::new();
+        let res = read_exact_into_with_deadline(
+            &mut reader,
+            100,
+            100,
+            Duration::from_secs(10),
+            Duration::from_secs(12),
+            &mut sink,
+        )
+        .await;
+        assert_eq!(res, Err(MediaError::Lost));
+        assert!(sink.len() < 10);
+    }
+
+    #[test]
+    fn stream_transfer_deadline_scales_for_large_video_parts() {
+        use std::time::Duration;
+
+        let base = Duration::from_secs(MEDIA_MAX_TRANSFER_SECS);
+        // Small payloads keep the base deadline.
+        assert_eq!(stream_transfer_deadline(base, 10 * 1024 * 1024), base);
+        // Short test base deadlines stay short for tiny parts.
+        assert_eq!(
+            stream_transfer_deadline(Duration::from_secs(2), 100),
+            Duration::from_secs(2)
+        );
+        // 300 MiB scales above 300s (600s at 512 KiB/s).
+        assert_eq!(
+            stream_transfer_deadline(base, 300 * 1024 * 1024),
+            Duration::from_secs(600)
+        );
+        // 1 GiB is capped at MEDIA_MAX_STREAM_TRANSFER_SECS (1800s).
+        assert_eq!(
+            stream_transfer_deadline(base, MEDIA_VIDEO_MAX),
+            Duration::from_secs(MEDIA_MAX_STREAM_TRANSFER_SECS)
         );
     }
 }

@@ -82,8 +82,12 @@ export const studioGetPrefs = () => invoke<StudioPrefs>("studio_get_prefs");
 
 // ---- the changing commands ----------------------------------------------------------------
 
-/** Create: records the run and queues it; `confirmed` says the user confirmed it. */
-export const studioStart = (req: StartRequest, confirmed: boolean) => invoke<Run>("studio_start", { req, confirmed });
+/** Create: records the run and queues it; when confirmation is required, `confirmToken` carries
+ *  the short-lived single-use token returned by `studioEstimate`. */
+export const studioStart = (req: StartRequest, confirmed: boolean, confirmToken?: string | null) =>
+  confirmToken != null
+    ? invoke<Run>("studio_start", { req, confirmed, confirmToken })
+    : invoke<Run>("studio_start", { req, confirmed });
 /** Cancel, Stop, Stop watching. */
 export const studioCancel = (runId: string) => invoke<Run>("studio_cancel", { runId });
 /** *Get it anyway*, *Check again*: never creates. */

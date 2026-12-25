@@ -1,5 +1,5 @@
 // [0.8.5] Settings -> Hands free: shortcut, default mode & speed, safety brakes, and readiness.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Eye, Hand, ShieldCheck, Zap } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type {
@@ -52,15 +52,27 @@ export function HandsFreeSettings(props: {
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  const seqRef = useRef(0);
+  const settingsRef = useRef<HandsFreeSettingsDto>(DEFAULT_SETTINGS);
   const status = useHandsFree((s) => s.status);
   const refreshStatus = useHandsFree((s) => s.refresh);
 
   useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
     let alive = true;
+    const seq = seqRef.current;
     void refreshStatus();
     ipc
       .handsfreeSettings()
-      .then((s) => alive && setSettings(s))
+      .then((s) => {
+        if (alive && seqRef.current === seq) {
+          settingsRef.current = s;
+          setSettings(s);
+        }
+      })
       .catch((err) => alive && setError(toErrorInfo(err)));
     return () => {
       alive = false;
@@ -86,30 +98,44 @@ export function HandsFreeSettings(props: {
   }, [recording]);
 
   async function saveHotkey(combo: string | null) {
+    const seq = ++seqRef.current;
     setBusy(true);
     setError(null);
     try {
       const next = await ipc.handsfreeSetHotkey(combo);
-      setSettings(next);
+      if (seq === seqRef.current) {
+        settingsRef.current = next;
+        setSettings(next);
+      }
     } catch (err) {
-      setError(toErrorInfo(err));
+      if (seq === seqRef.current) setError(toErrorInfo(err));
     } finally {
-      setBusy(false);
+      if (seq === seqRef.current) setBusy(false);
     }
   }
 
   async function patchSettings(patch: Partial<HandsFreeSettingsDto>) {
-    const draft: HandsFreeSettingsDto = { ...settings, ...patch };
+    const seq = ++seqRef.current;
+    const prev = settingsRef.current;
+    const draft: HandsFreeSettingsDto = { ...prev, ...patch };
+    settingsRef.current = draft;
     setSettings(draft);
     setBusy(true);
     setError(null);
     try {
       const next = await ipc.handsfreeSetSettings(draft);
-      setSettings(next);
+      if (seq === seqRef.current) {
+        settingsRef.current = next;
+        setSettings(next);
+      }
     } catch (err) {
-      setError(toErrorInfo(err));
+      if (seq === seqRef.current) {
+        settingsRef.current = prev;
+        setSettings(prev);
+        setError(toErrorInfo(err));
+      }
     } finally {
-      setBusy(false);
+      if (seq === seqRef.current) setBusy(false);
     }
   }
 
