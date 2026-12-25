@@ -906,6 +906,7 @@ mod tests {
             write: 1,
             never_write: 1,
             parents: 1,
+            never_read: 0,
             network: Network::Off,
         };
         assert_ne!(

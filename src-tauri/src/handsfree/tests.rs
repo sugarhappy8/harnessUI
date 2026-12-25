@@ -25,23 +25,70 @@ async fn spawn_mock_vision(replies: Vec<String>) -> (String, tokio::task::JoinHa
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
-            let mut buf = vec![0u8; 65536];
-            let _ = sock.read(&mut buf).await;
-            let reply = queue
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| r#"{"type":"done","message":"Finished"}"#.into());
-            let chunk = serde_json::json!({
-                "choices": [{ "delta": { "content": reply } }]
+            let queue = queue.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let (head_end, length, chunked) = loop {
+                    let Ok(n) = sock.read(&mut chunk).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        let chunked = head.lines().any(|l| {
+                            l.strip_prefix("transfer-encoding:")
+                                .is_some_and(|v| v.contains("chunked"))
+                        });
+                        break (end + 4, length, chunked);
+                    }
+                };
+                if chunked {
+                    while !buf[head_end..].ends_with(b"0\r\n\r\n") {
+                        let Ok(n) = sock.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                } else {
+                    while buf.len() < head_end + length {
+                        let Ok(n) = sock.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                }
+                let reply = queue
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_else(|| r#"{"type":"done","message":"Finished"}"#.into());
+                let payload = serde_json::json!({
+                    "choices": [{ "delta": { "content": reply } }]
+                });
+                let body = format!("data: {payload}\n\ndata: [DONE]\n\n");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.flush().await;
+                let _ = sock.shutdown().await;
             });
-            let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(resp.as_bytes()).await;
-            let _ = sock.shutdown().await;
         }
     });
     (format!("http://{addr}/v1"), handle)

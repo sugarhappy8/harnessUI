@@ -787,8 +787,8 @@
       "purpose": "Local inference process supervision (llama-server, sd-cli), GPU/hardware probing, macOS Seatbelt spawn confinement, and audio/ASR runtime.",
       "internalDeps": [],
       "fileCount": 38,
-      "prodLines": 14836,
-      "testLines": 15798,
+      "prodLines": 14837,
+      "testLines": 15800,
       "topModules": [
         {
           "path": "crates/runtime/src/lib.rs",
@@ -818,7 +818,7 @@
         {
           "path": "crates/runtime/src/spawn_confine.rs",
           "prodLines": 451,
-          "testLines": 703
+          "testLines": 704
         }
       ],
       "integrationTests": [
@@ -1244,7 +1244,7 @@
       ],
       "fileCount": 259,
       "prodLines": 124509,
-      "testLines": 111475,
+      "testLines": 111522,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",

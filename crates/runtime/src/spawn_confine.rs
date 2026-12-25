@@ -733,7 +733,8 @@ mod tests {
 
     #[test]
     fn the_mac_profile_denies_reading_secret_dirs_when_network_on() {
-        let home = Path::new("/Users/alice");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let home = dir.path();
         assert!(macos::secret_read_paths(home, Network::Off).is_empty());
         let paths = macos::secret_read_paths(home, Network::On);
         for rel in [

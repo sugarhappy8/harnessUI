@@ -483,7 +483,8 @@ fn same_model_file(reported: &str, requested: &Path) -> bool {
     if reported == requested {
         return true;
     }
-    if reported.is_absolute() && requested.is_absolute() {
+    let reported_has_dir = reported.parent().is_some_and(|p| !p.as_os_str().is_empty());
+    if reported_has_dir {
         return match (
             std::fs::canonicalize(reported),
             std::fs::canonicalize(requested),
