@@ -270,8 +270,8 @@
       "purpose": "My computers: SPAKE2 pairing, encrypted QUIC/TLS 1.3 tunnels (iroh), blinded mDNS, and opt-in relay transport.",
       "internalDeps": [],
       "fileCount": 18,
-      "prodLines": 7682,
-      "testLines": 3117,
+      "prodLines": 7694,
+      "testLines": 3152,
       "topModules": [
         {
           "path": "crates/connect/src/code.rs",
@@ -305,7 +305,7 @@
         },
         {
           "path": "crates/connect/src/link.rs",
-          "prodLines": 806,
+          "prodLines": 808,
           "testLines": 352
         },
         {
@@ -330,8 +330,8 @@
         },
         {
           "path": "crates/connect/src/protocol.rs",
-          "prodLines": 283,
-          "testLines": 59
+          "prodLines": 293,
+          "testLines": 93
         },
         {
           "path": "crates/connect/src/qr.rs",
@@ -346,7 +346,7 @@
         {
           "path": "crates/connect/src/relay_tests.rs",
           "prodLines": 0,
-          "testLines": 785
+          "testLines": 786
         },
         {
           "path": "crates/connect/src/route.rs",
@@ -1238,8 +1238,8 @@
         "voice"
       ],
       "fileCount": 251,
-      "prodLines": 120014,
-      "testLines": 109574,
+      "prodLines": 120061,
+      "testLines": 109630,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -5814,7 +5814,7 @@
       {
         "path": "src/components/BrowserSettings.tsx",
         "domain": "components",
-        "lines": 415,
+        "lines": 416,
         "components": [
           "BrowserSettings"
         ]
@@ -5869,7 +5869,7 @@
       {
         "path": "src/components/ComputerSettings.tsx",
         "domain": "components",
-        "lines": 347,
+        "lines": 353,
         "components": [
           "ComputerSettings"
         ]
@@ -5971,7 +5971,7 @@
       {
         "path": "src/components/GitSettings.tsx",
         "domain": "components",
-        "lines": 137,
+        "lines": 156,
         "components": [
           "GitSettings"
         ]
@@ -6006,7 +6006,7 @@
       {
         "path": "src/components/McpSettings.tsx",
         "domain": "components",
-        "lines": 511,
+        "lines": 521,
         "components": [
           "McpSettings"
         ]
@@ -6063,7 +6063,7 @@
       {
         "path": "src/components/ModelPicker.tsx",
         "domain": "components",
-        "lines": 713,
+        "lines": 718,
         "components": [
           "ModelPicker"
         ]
@@ -6098,7 +6098,7 @@
       {
         "path": "src/components/NetworkContacts.tsx",
         "domain": "components",
-        "lines": 135,
+        "lines": 140,
         "components": [
           "NetworkContacts"
         ]
@@ -6114,7 +6114,7 @@
       {
         "path": "src/components/PermissionsSettings.tsx",
         "domain": "components",
-        "lines": 510,
+        "lines": 516,
         "components": [
           "AuditLogView",
           "FULL_ACCESS_NOTE",
@@ -6186,7 +6186,7 @@
       {
         "path": "src/components/SearchSettings.tsx",
         "domain": "components",
-        "lines": 269,
+        "lines": 274,
         "components": [
           "SearchSettings"
         ]
@@ -6194,7 +6194,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 1111,
+        "lines": 1119,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -6213,7 +6213,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 723,
+        "lines": 729,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -6222,7 +6222,7 @@
       {
         "path": "src/components/SkillsSettings.tsx",
         "domain": "components",
-        "lines": 262,
+        "lines": 269,
         "components": [
           "SkillsSettings"
         ]
@@ -6386,7 +6386,7 @@
       {
         "path": "src/components/connect/PairDialog.tsx",
         "domain": "connect",
-        "lines": 725,
+        "lines": 729,
         "components": [
           "HostPairRequestDialog",
           "PairDialog"
@@ -6411,8 +6411,9 @@
       {
         "path": "src/components/connect/SplitLoadControl.tsx",
         "domain": "connect",
-        "lines": 279,
+        "lines": 364,
         "components": [
+          "SplitAllocationBar",
           "SplitLoadPickerBar",
           "SplitLoadSettingsCard"
         ]
@@ -6577,7 +6578,7 @@
       {
         "path": "src/components/settings/DiskSettings.tsx",
         "domain": "settings",
-        "lines": 274,
+        "lines": 279,
         "components": [
           "DiskSettings"
         ]
@@ -6585,7 +6586,7 @@
       {
         "path": "src/components/settings/Endpoints.tsx",
         "domain": "settings",
-        "lines": 440,
+        "lines": 462,
         "components": [
           "Endpoints"
         ]
@@ -6593,7 +6594,7 @@
       {
         "path": "src/components/settings/LibrarySettings.tsx",
         "domain": "settings",
-        "lines": 600,
+        "lines": 606,
         "components": [
           "LibraryFolderList",
           "LibrarySettings"
@@ -6602,7 +6603,7 @@
       {
         "path": "src/components/settings/LocalModels.tsx",
         "domain": "settings",
-        "lines": 556,
+        "lines": 562,
         "components": [
           "LocalModels"
         ]
@@ -6610,7 +6611,7 @@
       {
         "path": "src/components/settings/MyComputers.tsx",
         "domain": "settings",
-        "lines": 927,
+        "lines": 952,
         "components": [
           "MyComputers"
         ]
@@ -6637,7 +6638,7 @@
       {
         "path": "src/components/settings/QuickAskSettings.tsx",
         "domain": "settings",
-        "lines": 150,
+        "lines": 151,
         "components": [
           "QuickAskSettings"
         ]
@@ -6674,7 +6675,7 @@
       {
         "path": "src/components/settings/SavedPrompts.tsx",
         "domain": "settings",
-        "lines": 172,
+        "lines": 176,
         "components": [
           "SavedPrompts"
         ]
@@ -6682,7 +6683,7 @@
       {
         "path": "src/components/settings/ScheduleSettings.tsx",
         "domain": "settings",
-        "lines": 315,
+        "lines": 318,
         "components": [
           "ScheduleSettings"
         ]
@@ -6690,7 +6691,7 @@
       {
         "path": "src/components/settings/SettingsPage.tsx",
         "domain": "settings",
-        "lines": 82,
+        "lines": 89,
         "components": [
           "AdvancedFold",
           "SettingsCard",
@@ -6700,7 +6701,7 @@
       {
         "path": "src/components/settings/StudioSettings.tsx",
         "domain": "settings",
-        "lines": 472,
+        "lines": 463,
         "components": [
           "StudioSettings"
         ]
@@ -6708,7 +6709,7 @@
       {
         "path": "src/components/settings/VoiceSettings.tsx",
         "domain": "settings",
-        "lines": 530,
+        "lines": 512,
         "components": [
           "VoiceSettings"
         ]
@@ -7730,7 +7731,7 @@
       },
       {
         "path": "src/lib/types/connect.ts",
-        "lines": 187
+        "lines": 189
       },
       {
         "path": "src/lib/types/library.ts",
@@ -7992,7 +7993,7 @@
     {
       "path": "src-tauri/src/connect/mod.rs",
       "language": "rust",
-      "prodLines": 2144,
+      "prodLines": 2160,
       "testLines": 458,
       "tier": "over_2000"
     },
@@ -8375,6 +8376,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/SettingsDialog.tsx",
+      "language": "typescript",
+      "prodLines": 1119,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/connect/src/pairing.rs",
       "language": "rust",
       "prodLines": 1112,
@@ -8386,13 +8394,6 @@
       "language": "rust",
       "prodLines": 1111,
       "testLines": 373,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/SettingsDialog.tsx",
-      "language": "typescript",
-      "prodLines": 1111,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {

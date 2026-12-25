@@ -379,6 +379,11 @@ export function ModelPicker() {
                   </button>
                 )}
               </div>
+              {query && totalVisible > 0 && (
+                <p className="mt-1 px-0.5 text-xs text-fg-muted tabular-nums">
+                  {totalVisible === 1 ? "1 matching model" : `${totalVisible} matching models`}
+                </p>
+              )}
             </div>
           )}
           {modelOptions.length === 0 && (
