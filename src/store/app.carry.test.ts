@@ -17,13 +17,17 @@ const made: Chat = { ...old, id: 2, title: "Report (continued)" };
 const detailOf = (chat: Chat): ChatDetail => ({ chat, messages: [] });
 
 const continueInNewChat = vi.fn(async () => made);
+const forkChat = vi.fn(async () => ({ ...old, id: 3, title: "Report (branch)" }));
 const listChats = vi.fn(async () => []);
 const countChats = vi.fn(async () => 0);
 vi.mock("../lib/ipc", () => ({
-  getChat: vi.fn(async (id: number) => detailOf(id === 2 ? made : old)),
+  getChat: vi.fn(async (id: number) =>
+    detailOf(id === 2 ? made : id === 3 ? { ...old, id: 3, title: "Report (branch)" } : old),
+  ),
   listChats,
   countChats,
   continueInNewChat,
+  forkChat,
 }));
 
 const { useApp } = await import("./app");
@@ -90,5 +94,48 @@ describe("continueInNewChat", () => {
     await useApp.getState().continueInNewChat(1);
     expect(continueInNewChat).not.toHaveBeenCalled();
     expect(useApp.getState().carrying).toBe(3);
+  });
+});
+
+describe("forkChat", () => {
+  beforeEach(() => {
+    forkChat.mockClear();
+    listChats.mockClear();
+    useApp.setState({
+      activeChatId: 1,
+      detail: detailOf(old),
+      generation: null,
+      runningTurn: null,
+      carrying: null,
+      error: null,
+    });
+  });
+
+  it("branches to a new chat, refreshes the list, and opens the branched chat", async () => {
+    await useApp.getState().forkChat(1, 42);
+    expect(forkChat).toHaveBeenCalledWith(1, 42);
+    expect(listChats).toHaveBeenCalled();
+    expect(useApp.getState().activeChatId).toBe(3);
+    expect(useApp.getState().detail?.chat.id).toBe(3);
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  it("does nothing while a reply is running or carrying over, and reports failures", async () => {
+    useApp.setState({ runningTurn: 1 });
+    await useApp.getState().forkChat(1, 42);
+    useApp.setState({ runningTurn: null, carrying: 1 });
+    await useApp.getState().forkChat(1, 42);
+    expect(forkChat).not.toHaveBeenCalled();
+
+    useApp.setState({ carrying: null });
+    forkChat.mockRejectedValueOnce({
+      code: "bad_request",
+      message: "Wait for this reply to finish before branching it.",
+      nextStep: "",
+      details: "",
+    });
+    await useApp.getState().forkChat(1, 42);
+    expect(useApp.getState().error?.code).toBe("bad_request");
+    expect(useApp.getState().activeChatId).toBe(1);
   });
 });

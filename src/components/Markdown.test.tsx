@@ -1,6 +1,6 @@
 import { describe, expect, it, afterEach, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Markdown } from "./Markdown";
+import { Markdown, serializeTableCsv, serializeTableTsv } from "./Markdown";
 
 afterEach(() => {
   cleanup();
@@ -56,5 +56,42 @@ describe("Markdown (0.5.0 B12)", () => {
     });
     expect(writeText).toHaveBeenCalledWith("console.log(42);\n");
     expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it("serializes tables as TSV and RFC-4180 CSV and copies via header buttons", async () => {
+    expect(
+      serializeTableTsv([
+        ["Name", "Note"],
+        ["A", "line1\nline2\tmore"],
+      ]),
+    ).toBe("Name\tNote\nA\tline1 line2 more");
+    expect(
+      serializeTableCsv([
+        ["Name", "Note"],
+        ['Bob "B"', "x, y"],
+      ]),
+    ).toBe('Name,Note\n"Bob ""B""","x, y"');
+
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <Markdown
+        text={"| Name | Score |\n| --- | --- |\n| Ada | 10 |\n| Grace, H | 20 |"}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy table" }));
+    });
+    expect(writeText).toHaveBeenLastCalledWith("Name\tScore\nAda\t10\nGrace, H\t20");
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy CSV" }));
+    });
+    expect(writeText).toHaveBeenLastCalledWith('Name,Score\nAda,10\n"Grace, H",20');
+    expect(screen.getByRole("button", { name: "Copied CSV" })).toBeTruthy();
   });
 });

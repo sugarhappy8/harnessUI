@@ -99,6 +99,7 @@ describe("ShortcutsDialog", () => {
     expect(rowsOf("Chat")).toEqual([
       "Ctrl+NNew chat",
       "Ctrl+KSearch chats",
+      "Ctrl+FFind in this chat",
       "Ctrl+LFocus the message box",
       "Ctrl+BShow or hide the chat list",
       "EnterSend (Shift+Enter: new line)",

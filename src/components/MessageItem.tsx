@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, Pencil, RotateCcw, Scale, Check, Sparkles, X } from "lucide-react";
+import { AtSign, ChevronLeft, ChevronRight, Copy, FileText, Gauge, GitBranch, Pencil, RotateCcw, Scale, Check, Sparkles, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
 import { CHAT_WORDS, COMPARE_ANSWERS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD, VOICE_POLISH } from "../lib/words";
@@ -121,6 +121,8 @@ interface Props {
   onContinue?: () => void;
   /** [0.7.0 C10] Open the side-by-side Compare answers sheet for a user message. */
   onCompare?: (message: MessageDto) => void;
+  /** Branch this chat into a new independent chat up to this assistant reply. */
+  onFork?: (messageId: number) => void;
   /** [0.7.0 C10] Hide edit/branch/regenerate actions when rendering a read-only copy. */
   readOnly?: boolean;
   /** [0.5.0 B3] The buttons that go with a memory error (MemoryErrorActions), drawn inside its
@@ -535,7 +537,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
             </span>
           </Tip>
         )}
-        {(m.text || canRegenerate) && (
+        {(m.text || canRegenerate || (!props.readOnly && !props.busy && m.status !== "streaming" && props.onFork)) && (
           // The newest reply's buttons stay in sight: it is the one a person copies or asks for
           // again, and after a reply that failed, Regenerate is the way to try again. [0.3.0 W4]
           // So do the buttons of a reply being read aloud (its Stop reading), or that could not be.
@@ -551,6 +553,18 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </button>
             )}
             {canRead && <ReadAloudButton messageId={m.id} text={m.text} className={ACTION} />}
+            {!props.readOnly && !props.busy && m.status !== "streaming" && props.onFork && (
+              <Tip content={CHAT_WORDS.forkTip}>
+                <button
+                  type="button"
+                  aria-label={CHAT_WORDS.fork}
+                  onClick={() => props.onFork?.(m.id)}
+                  className={ACTION}
+                >
+                  <GitBranch size={14} aria-hidden />
+                </button>
+              </Tip>
+            )}
             {canRegenerate && !offersContinue && (
               <button
                 type="button"

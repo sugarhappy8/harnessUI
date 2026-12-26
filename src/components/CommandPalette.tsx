@@ -230,6 +230,21 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
       },
     ];
 
+    if (activeChatId !== null && (detail?.messages.length ?? 0) > 0) {
+      actions.push({
+        id: "action:find-in-chat",
+        group: "actions",
+        label: "Find in this chat",
+        detail: "Search messages in the open conversation",
+        keywords: "find search in chat messages ctrl f",
+        icon: <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />,
+        onSelect: run(() => {
+          showChat();
+          window.dispatchEvent(new Event("app:find-in-chat"));
+        }),
+      });
+    }
+
     if (activeChatId !== null) {
       actions.push({
         id: "action:toggle-workbench",

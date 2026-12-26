@@ -213,3 +213,41 @@ export function saveHandsFreeMicId(deviceId: string | null): void {
     // Ignore event dispatch failures in non-browser environments.
   }
 }
+
+export const VOICE_MIC_STORAGE_KEY = "harnessui.voice.micDeviceId";
+export const VOICE_MIC_EVENT = "voice-mic-changed";
+
+export function loadVoiceMicId(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(VOICE_MIC_STORAGE_KEY);
+    const trimmed = raw?.trim();
+    return trimmed ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveVoiceMicId(deviceId: string | null): void {
+  const normalized = deviceId?.trim() || null;
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (normalized) {
+        localStorage.setItem(VOICE_MIC_STORAGE_KEY, normalized);
+      } else {
+        localStorage.removeItem(VOICE_MIC_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts / jsdom.
+  }
+  try {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent<string | null>(VOICE_MIC_EVENT, { detail: normalized }),
+      );
+    }
+  } catch {
+    // Ignore event dispatch failures in non-browser environments.
+  }
+}

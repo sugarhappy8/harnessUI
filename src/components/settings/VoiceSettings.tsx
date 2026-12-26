@@ -2,6 +2,15 @@ import { useEffect, useId, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Cpu, Plus } from "lucide-react";
 import * as ipc from "../../lib/ipc";
+import {
+  VOICE_MIC_EVENT,
+  VOICE_MIC_STORAGE_KEY,
+  listMicrophones,
+  loadVoiceMicId,
+  saveVoiceMicId,
+  sortMicrophones,
+  type MicrophoneDevice,
+} from "../../lib/dictate/devices";
 import type { DeviceDto, ErrorInfo } from "../../lib/types";
 import { DISK_WORDS, VOICE_SETTINGS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -202,6 +211,7 @@ export function VoiceSettings() {
               error={refusal("talkPause")}
               onChange={(talkPause) => void change("talkPause", { talkPause })}
             />
+            <MicrophoneField />
           </SettingsCard>
           <SettingsCard headingId="voice-engine" title={VOICE_SETTINGS.engine}>
             <div>
@@ -451,6 +461,74 @@ function TalkPauseField(props: { value: TalkPausePref; error: ErrorInfo | null; 
         {VOICE_SETTINGS.talkPauseHint}
       </p>
       <Refusal error={props.error} />
+    </div>
+  );
+}
+
+const AUTO_MIC_VALUE = "__auto__";
+
+/** Microphone selector shared by Talk and Dictate, persisted locally without calling voice_set_prefs. */
+function MicrophoneField() {
+  const [microphones, setMicrophones] = useState<MicrophoneDevice[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string | null>(() => loadVoiceMicId());
+
+  useEffect(() => {
+    let alive = true;
+    const refreshMics = () => {
+      void listMicrophones().then((list) => {
+        if (alive) setMicrophones(list);
+      });
+    };
+    refreshMics();
+    const onMicChanged = (e: Event) => {
+      const detail = (e as CustomEvent<string | null>).detail;
+      setSelectedMicId(detail ?? loadVoiceMicId());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === VOICE_MIC_STORAGE_KEY || e.key === null) {
+        setSelectedMicId(loadVoiceMicId());
+      }
+    };
+    window.addEventListener(VOICE_MIC_EVENT, onMicChanged);
+    window.addEventListener("storage", onStorage);
+    const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+    media?.addEventListener?.("devicechange", refreshMics);
+    return () => {
+      alive = false;
+      window.removeEventListener(VOICE_MIC_EVENT, onMicChanged);
+      window.removeEventListener("storage", onStorage);
+      media?.removeEventListener?.("devicechange", refreshMics);
+    };
+  }, []);
+
+  const sorted = sortMicrophones(microphones);
+  const options = [
+    { value: AUTO_MIC_VALUE, label: VOICE_SETTINGS.microphoneAuto },
+    ...sorted.map((mic) => ({
+      value: mic.deviceId,
+      label: mic.isLoopback ? `${mic.label} (${VOICE_SETTINGS.microphoneSystemAudio})` : mic.label,
+    })),
+  ];
+  if (selectedMicId && !options.some((o) => o.value === selectedMicId)) {
+    options.push({
+      value: selectedMicId,
+      label: `${selectedMicId.slice(0, 12)}… (${VOICE_SETTINGS.microphoneDisconnected})`,
+    });
+  }
+
+  return (
+    <div className="max-w-sm">
+      <SelectField
+        label={VOICE_SETTINGS.microphone}
+        value={selectedMicId ?? AUTO_MIC_VALUE}
+        options={options}
+        onChange={(value) => {
+          const next = value === AUTO_MIC_VALUE ? null : value;
+          setSelectedMicId(next);
+          saveVoiceMicId(next);
+        }}
+      />
+      <p className={`mt-1 ${HELP}`}>{VOICE_SETTINGS.microphoneHelp}</p>
     </div>
   );
 }

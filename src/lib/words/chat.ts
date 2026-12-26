@@ -190,6 +190,8 @@ export const CHAT_WORDS = {
    *  chat's search (`carry_over.rs`, tested word for word). */
   carriedNote: (title: string) =>
     `This chat carries on from “${title}”. The earlier messages were summarised.`,
+  fork: "Branch to new chat",
+  forkTip: "Start a new chat branched from this reply",
 } as const;
 
 /** [0.5.0 A7] The line above the message box while a model's server has turned down the tools of

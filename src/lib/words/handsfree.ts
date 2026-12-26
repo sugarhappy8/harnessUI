@@ -62,6 +62,8 @@ export const HANDS_FREE = {
   micLabel: "Microphone",
   micAuto: "Auto (physical mic)",
   micSystemAudio: "System audio",
+  recentLabel: "Recent",
+  recentClear: "Clear",
   engineReady: "Ready",
   engineLoading: "Loading…",
   engineDownloading: "Downloading…",

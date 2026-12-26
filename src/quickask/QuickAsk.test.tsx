@@ -213,4 +213,36 @@ describe("QuickAsk", () => {
     expect(screen.getByText(/fresh clip/)).toBeTruthy();
     expect(screen.queryByText(/stale clip/)).toBeNull();
   });
+
+  it("stops generation on Escape while running instead of hiding the window", async () => {
+    let resolveAsk!: (v: { chatId: number }) => void;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "quickask_ask") {
+        return new Promise<{ chatId: number }>((res) => {
+          resolveAsk = res;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    render(<QuickAsk />);
+    const box = screen.getByPlaceholderText(QUICK_ASK.placeholder);
+    fireEvent.change(box, { target: { value: "Explain Rust lifetimes" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("quickask_ask", expect.anything()));
+
+    mockInvoke.mockClear();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("quickask_stop"));
+    expect(mockInvoke).not.toHaveBeenCalledWith("quickask_hide", expect.anything());
+
+    act(() => {
+      resolveAsk({ chatId: 42 });
+    });
+    await waitFor(() => expect(screen.getByText(QUICK_ASK.continueInChat)).toBeTruthy());
+
+    mockInvoke.mockClear();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("quickask_hide", { openMain: false }));
+  });
 });

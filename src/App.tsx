@@ -477,6 +477,9 @@ export default function App() {
       } else if (mod && event.key.toLowerCase() === "k") {
         event.preventDefault();
         showList();
+      } else if (mod && event.key.toLowerCase() === "f" && useStudio.getState().view === "chat") {
+        event.preventDefault();
+        window.dispatchEvent(new Event("app:find-in-chat"));
       } else if (mod && event.key.toLowerCase() === "l") {
         event.preventDefault();
         useStudio.getState().showChat();

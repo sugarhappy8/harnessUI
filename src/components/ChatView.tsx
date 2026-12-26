@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, PanelLeft } from "lucide-react";
+import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, PanelLeft, Search } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import {
@@ -71,6 +71,8 @@ import {
   replyModelName,
   summaryDividerAfter,
 } from "./chat/ChatParts";
+import { ChatFindBar } from "./chat/ChatFindBar";
+import { findMatchingMessageIds, nextMatchIndex } from "./chat/chatFind";
 
 export { ContextMeter, SummaryDivider, contextMeterTitle, replyModelName, summaryDividerAfter };
 
@@ -148,6 +150,7 @@ export function ChatView(
     continueTurn,
     dismissStoppedTurn,
     pickModel,
+    forkChat,
   } = useApp();
   // A change of what is loaded that waits, and the model a switch loads while its call runs.
   const waiting = useWaiting((s) => s.change);
@@ -199,8 +202,65 @@ export function ChatView(
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const chatKey = detail?.chat.id ?? null;
   const extra = earlier.chatId === chatKey ? earlier.count : 0;
-  const hidden = Math.max(0, messages.length - RECENT_MESSAGES - extra);
+  // In-chat Find (Ctrl+F / Cmd+F) state, cleared whenever switching conversations.
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const [findChatKey, setFindChatKey] = useState<number | null>(chatKey);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  if (findChatKey !== chatKey) {
+    setFindChatKey(chatKey);
+    if (findOpen) setFindOpen(false);
+    if (findQuery) setFindQuery("");
+    if (findIndex !== 0) setFindIndex(0);
+  }
+  const hasFindableMessages = detail !== null && messages.length > 0;
+  useEffect(() => {
+    const onFind = () => {
+      if (!hasFindableMessages) return;
+      setFindOpen(true);
+      requestAnimationFrame(() => {
+        findInputRef.current?.focus();
+        findInputRef.current?.select();
+      });
+    };
+    window.addEventListener("app:find-in-chat", onFind);
+    return () => window.removeEventListener("app:find-in-chat", onFind);
+  }, [hasFindableMessages]);
+  const matchIds = useMemo(
+    () => (findOpen ? findMatchingMessageIds(messages, findQuery) : []),
+    [findOpen, messages, findQuery],
+  );
+  const matchSet = useMemo(() => new Set(matchIds), [matchIds]);
+  const activeFindIndex = matchIds.length > 0 ? Math.min(findIndex, matchIds.length - 1) : 0;
+  const activeMatchId = matchIds.length > 0 ? matchIds[activeFindIndex]! : null;
+  const activeMatchPos = activeMatchId !== null ? messages.findIndex((m) => m.id === activeMatchId) : -1;
+  const findExtra =
+    findOpen && activeMatchPos >= 0
+      ? Math.max(0, messages.length - RECENT_MESSAGES - activeMatchPos)
+      : 0;
+  const hidden = Math.max(0, messages.length - RECENT_MESSAGES - Math.max(extra, findExtra));
   const shown = messages.slice(hidden);
+  const openFind = useCallback(() => {
+    if (!hasFindableMessages) return;
+    setFindOpen(true);
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  }, [hasFindableMessages]);
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setFindQuery("");
+    setFindIndex(0);
+  }, []);
+  const stepFind = useCallback(
+    (delta: 1 | -1) => {
+      if (matchIds.length === 0) return;
+      setFindIndex((cur) => nextMatchIndex(cur, matchIds.length, delta));
+    },
+    [matchIds.length],
+  );
   const live = generation && detail && generation.chatId === detail.chat.id ? generation : null;
   // [0.3.0 C2] The reply being written goes on from its steps already stored (the chat's last
   // message is the model's): it follows them under the reply's one line. [WW2, R1-4] Only steps
@@ -263,6 +323,14 @@ export function ChatView(
     pinnedRef.current = pin;
     setPinned(pin);
   }, []);
+  useEffect(() => {
+    if (!findOpen || activeMatchId === null) return;
+    const el = columnRef.current?.querySelector<HTMLElement>(`[data-message-row="${activeMatchId}"]`);
+    if (el) {
+      follow(false);
+      el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }
+  }, [findOpen, activeMatchId, follow]);
   const onScroll = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
@@ -551,6 +619,13 @@ export function ChatView(
     },
     [chatKey, chatModelRef],
   );
+  const onFork = useCallback(
+    (id: number) => {
+      if (chatKey === null) return;
+      void forkChat(chatKey, id);
+    },
+    [chatKey, forkChat],
+  );
 
   const headerRef = useRef<HTMLElement>(null);
   // [0.5.0 B1.1] Wide at 56rem (896 px) and wider, or while unmeasured (jsdom); compact below.
@@ -712,6 +787,12 @@ export function ChatView(
                     panelOpen={workbench.open}
                     onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
                   >
+                    {hasFindableMessages && (
+                      <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={openFind}>
+                        <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />
+                        <span className="min-w-0 truncate">Find in this chat</span>
+                      </DropdownMenu.Item>
+                    )}
                     <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => setExportOpen(true)}>
                       <Download size={14} aria-hidden className="shrink-0 text-fg-muted" />
                       <span className="min-w-0 truncate">{EXPORT_WORDS.menuItem}</span>
@@ -894,6 +975,12 @@ export function ChatView(
               panelOpen={workbench.open}
               onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
             >
+              {hasFindableMessages && (
+                <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={openFind}>
+                  <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />
+                  <span className="min-w-0 truncate">Find in this chat</span>
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => setExportOpen(true)}>
                 <Download size={14} aria-hidden className="shrink-0 text-fg-muted" />
                 <span className="min-w-0 truncate">{EXPORT_WORDS.menuItem}</span>
@@ -909,6 +996,19 @@ export function ChatView(
       )}
 
       <div className="relative min-h-0 flex-1">
+      <ChatFindBar
+        open={findOpen}
+        query={findQuery}
+        matchCount={matchIds.length}
+        activeIndex={activeFindIndex}
+        inputRef={findInputRef}
+        onQueryChange={(q) => {
+          setFindQuery(q);
+          setFindIndex(0);
+        }}
+        onStep={stepFind}
+        onClose={closeFind}
+      />
       <div
         ref={scrollerRef}
         onScroll={onScroll}
@@ -962,10 +1062,24 @@ export function ChatView(
               </button>
             </div>
           )}
-          {shown.map((m, i) => (
+          {shown.map((m, i) => {
+            const isActiveMatch = activeMatchId === m.id;
+            const isMatch = matchSet.has(m.id);
+            const highlightClass = isActiveMatch
+              ? " rounded-2xl bg-accent/8 p-2 -mx-2 ring-2 ring-accent/45 transition-colors"
+              : isMatch
+                ? " rounded-2xl bg-accent/4 px-2 py-1 -mx-2 transition-colors"
+                : "";
+            return (
             // [0.3.0 C2] Who wrote a reply is said once, above its first step (also when that one
             // is only a tool call); the steps after it follow closely.
-            <div key={m.id} className={"message-row space-y-2" + (continuesReply(shown, i) ? CONTINUES : "")}>
+            <div
+              key={m.id}
+              data-message-row={m.id}
+              data-find-match={isMatch ? "" : undefined}
+              data-find-active={isActiveMatch ? "" : undefined}
+              className={"message-row space-y-2" + (continuesReply(shown, i) ? CONTINUES : "") + highlightClass}
+            >
               {m.role === "assistant" && !continuesReply(shown, i) && <ReplyAuthor modelRef={m.modelRef} />}
               {m.carriedFrom != null && (
                 // [0.4.0 A3] Where a continued chat comes from: a note of the app, not the person's words.
@@ -983,6 +1097,7 @@ export function ChatView(
                   onSwitchBranch={onSwitchBranch}
                   onContinue={continueHere}
                   onCompare={detail ? onCompare : undefined}
+                  onFork={detail ? onFork : undefined}
                   // [0.5.0 B3] A chat that no longer fits the model's memory: its choices are in
                   // the notice under the reply, the newest reply's with Summarise as the main step.
                   errorActions={
@@ -1036,7 +1151,8 @@ export function ChatView(
               )}
               {summary && dividerAfter === m.id && <SummaryDivider text={summary.text} />}
             </div>
-          ))}
+            );
+          })}
           {live && (
             // As tall as a stored message's row (its 3 px above and below), so nothing moves
             // when the reply is stored.

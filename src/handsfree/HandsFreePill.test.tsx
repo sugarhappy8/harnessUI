@@ -358,4 +358,70 @@ describe("HandsFreePill", () => {
     );
     expect(screen.getByRole("button", { name: "Shure SM7B Microphone" })).toBeTruthy();
   });
+
+  it("handles instant voice stop/pause commands locally while steering longer instructions", async () => {
+    let emitVad: ((e: VadEvent) => void) | null = null;
+    setListenerFactory(async (cb) => {
+      emitVad = cb;
+      return {
+        close: vi.fn(),
+        setStrict: vi.fn(),
+        pauseHearing: vi.fn(),
+      };
+    });
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue({ ...readyStatus, phase: "idle" });
+    vi.mocked(ipc.handsfreeSteer).mockResolvedValue({ ...readyStatus, phase: "acting", goal: "Open Finder" });
+    vi.mocked(ipc.handsfreeVoiceStart).mockResolvedValue(undefined);
+    vi.mocked(ipc.handsfreeVoiceCommit).mockResolvedValue("stop clicking that icon and open settings");
+
+    render(
+      <HandsFreePill
+        initialStatus={{ ...readyStatus, phase: "acting", goal: "Open Finder", caption: "Working" }}
+        embedded
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    await waitFor(() => expect(emitVad).not.toBeNull());
+
+    // Long steering instruction must still call handsfreeSteer while active.
+    emitVad!({ type: "start" });
+    emitVad!({ type: "end", audio: new Int16Array(16_000) });
+    await waitFor(() =>
+      expect(ipc.handsfreeSteer).toHaveBeenCalledWith("stop clicking that icon and open settings"),
+    );
+    expect(ipc.handsfreeStop).not.toHaveBeenCalled();
+
+    // Exact short "stop" command executes locally without calling handsfreeSteer again.
+    vi.mocked(ipc.handsfreeSteer).mockClear();
+    vi.mocked(ipc.handsfreeVoiceCommit).mockResolvedValue("stop");
+    emitVad!({ type: "start" });
+    emitVad!({ type: "end", audio: new Int16Array(16_000) });
+    await waitFor(() => expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1));
+    expect(ipc.handsfreeSteer).not.toHaveBeenCalled();
+  });
+
+  it("records submitted goals and re-runs them from Recent chips in the tray", async () => {
+    const { clearRecentGoals } = await import("./recentGoals");
+    clearRecentGoals();
+    vi.mocked(ipc.handsfreeStartTask).mockResolvedValue({
+      ...readyStatus,
+      phase: "idle",
+    });
+
+    render(<HandsFreePill initialStatus={readyStatus} previewTrayOpen embedded />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Open System Settings" } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() =>
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open System Settings", "act", "balanced"),
+    );
+
+    vi.mocked(ipc.handsfreeStartTask).mockClear();
+    const chip = await screen.findByRole("button", { name: "Open System Settings" });
+    fireEvent.click(chip);
+    await waitFor(() =>
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open System Settings", "act", "balanced"),
+    );
+    clearRecentGoals();
+  });
 });
