@@ -1243,8 +1243,8 @@
         "voice"
       ],
       "fileCount": 260,
-      "prodLines": 124869,
-      "testLines": 112114,
+      "prodLines": 124870,
+      "testLines": 112116,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1293,8 +1293,8 @@
         },
         {
           "path": "src-tauri/src/chat_fork.rs",
-          "prodLines": 236,
-          "testLines": 388
+          "prodLines": 237,
+          "testLines": 390
         },
         {
           "path": "src-tauri/src/chat_memory.rs",
@@ -2338,7 +2338,7 @@
     {
       "name": "fork_chat",
       "file": "src-tauri/src/chat_fork.rs",
-      "line": 226,
+      "line": 227,
       "subsystem": "chat_fork",
       "registered": true
     },
