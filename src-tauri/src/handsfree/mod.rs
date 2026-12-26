@@ -57,39 +57,49 @@ pub enum HandsFreeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum HandsFreeSpeed {
-    /// 960px max edge, fast resize, 1 frame in context, snappy token budget.
-    #[default]
+    /// 1152px max edge, bicubic resize, 1 frame in context, snappy settle timing.
     Turbo,
-    /// 1280px max edge, bicubic resize, 2 frames in context.
+    /// 1408px max edge, bicubic resize, 2 frames in context — balanced accuracy and speed.
+    #[default]
     Balanced,
-    /// 1600px max edge, bicubic resize, 2 frames in context — best for dense small UI text.
+    /// 1664px max edge, bicubic resize, 2 frames in context — best for dense small UI text.
     Sharp,
 }
 
 impl HandsFreeSpeed {
     pub fn max_longest_edge(self) -> u32 {
         match self {
-            Self::Turbo => 960,
-            Self::Balanced => 1280,
-            Self::Sharp => 1600,
+            Self::Turbo => 1152,
+            Self::Balanced => 1408,
+            Self::Sharp => 1664,
         }
     }
 
     pub fn fast_resize(self) -> bool {
-        matches!(self, Self::Turbo)
+        // Always use Catmull-Rom bicubic to match llama.cpp's Qwen-family preprocessor and keep
+        // small UI buttons and text crisp across all speeds.
+        false
     }
 
     pub fn settle_ms(self) -> u64 {
         match self {
-            Self::Turbo => 110,
-            Self::Balanced => 180,
-            Self::Sharp => 220,
+            Self::Turbo => 260,
+            Self::Balanced => 420,
+            Self::Sharp => 550,
+        }
+    }
+
+    pub fn inter_action_ms(self) -> u64 {
+        match self {
+            Self::Turbo => 140,
+            Self::Balanced => 200,
+            Self::Sharp => 250,
         }
     }
 
     pub fn max_tokens(self) -> u32 {
         match self {
-            Self::Turbo => 384,
+            Self::Turbo => 448,
             Self::Balanced => 512,
             Self::Sharp => 640,
         }
@@ -164,7 +174,7 @@ impl Default for HandsFreeSettingsDto {
         Self {
             shortcut: None,
             default_mode: HandsFreeMode::Act,
-            speed: HandsFreeSpeed::Turbo,
+            speed: HandsFreeSpeed::Balanced,
             pause_on_mouse_move: true,
             confirm_sensitive: false,
             speak_status: true,
@@ -232,7 +242,7 @@ impl Default for HandsFreeStatusDto {
         Self {
             phase: HandsFreePhase::Idle,
             mode: HandsFreeMode::Act,
-            speed: HandsFreeSpeed::Turbo,
+            speed: HandsFreeSpeed::Balanced,
             goal: String::new(),
             step_index: 0,
             max_steps: DEFAULT_MAX_STEPS,

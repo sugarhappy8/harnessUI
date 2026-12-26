@@ -2,6 +2,15 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.8.8 (2026-12-26)
+
+Fixes three Hands Free bugs reported on real hardware (`Ornith 9B Q8`) in `v0.8.7`: system-audio microphone pickup, rushed/inaccurate clicking, and spoken replies getting cut off.
+
+### Fixed
+- **Microphone isolation and TTS echo guard (`src/lib/dictate/devices.ts`, `recorder.ts`, `listener.ts`, `useHandsFreeVoice.ts`).** Added audio-input enumeration and automatic avoidance of loopback/virtual system-audio devices (Stereo Mix, BlackHole, Soundflower, VB-Cable, VoiceMeeter, Wave Link System, Sonar Game/Media, Monitor of, etc.) before and after opening the mic stream. Disabled `autoGainControl` for Hands Free, tightened Hands Free VAD thresholds, paused VAD hearing while local TTS speaks with a 400ms echo-tail cooldown, and added microphone selectors in both the Hands Free tray (`HandsFreeModelsTray`) and `Settings → Hands free` (`HandsFreeSettings`).
+- **Accuracy, pacing, and `Ornith` model profile (`crates/computer/src/profile.rs`, `src-tauri/src/handsfree/`).** Added an explicit `Ornith` family mapping (`Grid1000`, Qwen3 align 32) matching Ornith 1.0/1.5's Qwen3.5 base. Switched the default speed from `Turbo` to **`Balanced`**, upgraded resolutions (`Turbo` 1152px, `Balanced` 1408px, `Sharp` 1664px) with crisp Catmull-Rom bicubic resizing across all speeds, increased settle (`260/420/550ms`) and inter-action (`140/200/250ms`) delays, stopped blind multi-click batches (breaking before a second pointer action until a fresh screenshot is captured), added fractional `0..1` coordinate scaling, added cursor-position and unchanged-screen feedback notes to the prompt, and added a compact `"target"` grounding anchor.
+- **Non-preempting TTS speech queue (`src/handsfree/useHandsFreeSpeech.ts`, `parser.rs`, `loop_runner.rs`).** Reworked Hands Free speech playback into a non-preempting latest-wins queue reusing a single `<audio>` element so routine status updates never interrupt actively playing speech mid-sentence. Important milestones (`guiding`, `done`, `paused`) wait for active audio to finish (only cancelling unplayed `normal` synthesis) and cannot be overwritten by `normal` captions. Replaced hard mid-word truncation with sentence/word-boundary clipping (`clipForSpeech`, `truncate_words`) and emitted `Acting` status once per batched step.
+
 ## 0.8.7 (2026-12-25)
 
 Comprehensive security hardening, reliability, data-integrity, and frontend polish release following a full-codebase audit.

@@ -43,7 +43,7 @@ vi.mock("../lib/ipc", async () => {
 const readyStatus: HandsFreeStatus = {
   phase: "idle",
   mode: "act",
-  speed: "turbo",
+  speed: "balanced",
   goal: "",
   stepIndex: 0,
   maxSteps: 24,
@@ -78,7 +78,7 @@ describe("HandsFreePill", () => {
       ...readyStatus,
       phase: "guiding",
       mode: "guide",
-      speed: "turbo",
+      speed: "balanced",
       goal: "Show me settings",
       stepIndex: 1,
       caption: "Highlighting Settings",
@@ -91,7 +91,7 @@ describe("HandsFreePill", () => {
     fireEvent.submit(input.closest("form")!);
 
     await waitFor(() => {
-      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Show me settings", "guide", "turbo");
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Show me settings", "guide", "balanced");
     });
     expect(await screen.findByText("Highlighting Settings")).toBeTruthy();
   });
@@ -201,16 +201,19 @@ describe("HandsFreePill", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Models & speed" }));
+    expect(screen.getByText("Microphone")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Get voice" }));
     await waitFor(() => {
       expect(ipc.handsfreeInstallVoice).toHaveBeenCalledWith("voice");
     });
   });
 
-  it("auto-submits spoken transcript via VAD listener", async () => {
+  it("auto-submits spoken transcript via VAD listener with mic isolation enabled", async () => {
     let emitVad!: (e: VadEvent) => void;
-    setListenerFactory(async (onEvent) => {
+    let capturedOpts: Record<string, unknown> | undefined;
+    setListenerFactory(async (onEvent, opts) => {
       emitVad = onEvent;
+      capturedOpts = opts as Record<string, unknown>;
       return {
         setStrict: vi.fn(),
         pauseHearing: vi.fn(),
@@ -229,11 +232,14 @@ describe("HandsFreePill", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
     await waitFor(() => expect(emitVad).toBeDefined());
 
+    expect(capturedOpts?.autoGainControl).toBe(false);
+    expect(capturedOpts?.avoidLoopback).toBe(true);
+
     emitVad({ type: "start" });
     emitVad({ type: "end", audio: new Int16Array(16_000) });
 
     await waitFor(() => {
-      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open Safari", "act", "turbo");
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open Safari", "act", "balanced");
     });
   });
 

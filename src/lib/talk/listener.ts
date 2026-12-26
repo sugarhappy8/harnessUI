@@ -25,7 +25,7 @@
 // - `onLost`: the microphone went away mid-conversation (unplugged, taken, permission revoked,
 //   the computer asleep): everything is let go, then it is called once with `RecorderError("none")`.
 //   Never called after `close()`.
-import { openMicrophone, type RecorderError } from "../dictate/recorder";
+import { openMicrophone, type OpenMicrophoneOptions, type RecorderError } from "../dictate/recorder";
 import { createVad, type VadEvent, type VadOptions } from "./vad";
 
 export interface Listener {
@@ -46,6 +46,14 @@ export interface ListenerOptions {
   onLost?: (err: RecorderError) => void;
   /** [0.6.0 D7.3] Streams 16 kHz mono Int16 chunks while VAD detects speech (in memory only). */
   onSpeechChunk?: (pcm: Int16Array) => void;
+  /** Automatic gain control (defaults to `true` for Talk; Hands Free disables it). */
+  autoGainControl?: boolean;
+  /** Explicit audio input `deviceId` to open. */
+  deviceId?: string | null;
+  /** Avoid known loopback/system-audio capture devices when `deviceId` is unset. */
+  avoidLoopback?: boolean;
+  /** Called once the microphone stream opens with the resolved device metadata. */
+  onDeviceResolved?: OpenMicrophoneOptions["onDeviceResolved"];
 }
 
 /** Opens the microphone and hears it until `close`. Throws a `RecorderError` (the recorder's
@@ -62,6 +70,22 @@ export async function createListener(onEvent: (e: VadEvent) => void, opts: Liste
     else if (event.type !== "level") speaking = false;
     onEvent(event);
   };
+  const micOpts: OpenMicrophoneOptions = {
+    signal,
+    // The browser's automatic gain, for Talk by default: a quiet voice across the room still clears
+    // the detector's bar. Hands Free opts out so speaker/room bleed is not amplified.
+    autoGainControl: opts.autoGainControl ?? true,
+    onLost: (err) => {
+      if (closed) return;
+      closed = true;
+      signal?.removeEventListener("abort", close);
+      opts.onLost?.(err);
+    },
+  };
+  if (opts.deviceId !== undefined) micOpts.deviceId = opts.deviceId;
+  if (opts.avoidLoopback !== undefined) micOpts.avoidLoopback = opts.avoidLoopback;
+  if (opts.onDeviceResolved !== undefined) micOpts.onDeviceResolved = opts.onDeviceResolved;
+
   const mic = await openMicrophone(
     (pcm) => {
       if (closed) return;
@@ -79,18 +103,7 @@ export async function createListener(onEvent: (e: VadEvent) => void, opts: Liste
         opts.onSpeechChunk?.(pcm);
       }
     },
-    {
-      signal,
-      // The browser's automatic gain, for Talk only: a quiet voice across the room still clears
-      // the detector's bar. The mic button keeps 0.4.0's microphone.
-      autoGainControl: true,
-      onLost: (err) => {
-        if (closed) return;
-        closed = true;
-        signal?.removeEventListener("abort", close);
-        opts.onLost?.(err);
-      },
-    },
+    micOpts,
   );
   // Aborted as the microphone finished opening: no listener is handed back.
   if (signal?.aborted) {

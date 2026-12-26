@@ -19,7 +19,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use super::parser::{ParsedAction, parse_response};
+use super::parser::{ParsedAction, normalize_coord_for_convention, parse_response};
 use super::prompt::{FrameRecord, PromptInput, build_request};
 use super::{
     BeginRunParams, ConfirmDecision, HandsFreeConfirmDto, HandsFreeManager, HandsFreeMode,
@@ -72,14 +72,25 @@ fn is_fatal_action_error(err: &str) -> bool {
         || lower.contains("input is unavailable")
 }
 
+fn is_pointer_action(act: &ParsedAction) -> bool {
+    matches!(
+        act,
+        ParsedAction::Click { .. }
+            | ParsedAction::Move { .. }
+            | ParsedAction::Drag { .. }
+            | ParsedAction::Scroll { .. }
+    )
+}
+
 fn coord_to_norm(
     geo: &ScreenshotGeometry,
-    coord: &[f64],
+    raw_coord: &[f64],
 ) -> Option<(f64, f64, Option<f64>, Option<f64>)> {
     let b = geo.monitor.bounds;
     if b.width <= 0.0 || b.height <= 0.0 {
         return None;
     }
+    let coord = normalize_coord_for_convention(raw_coord, geo.convention);
     if coord.len() == 4 {
         let p1 = geo.to_global(&[coord[0], coord[1]]).ok()?;
         let p2 = geo.to_global(&[coord[2], coord[3]]).ok()?;
@@ -89,13 +100,16 @@ fn coord_to_norm(
         let y2 = ((p1.y.max(p2.y) - b.y) / b.height).clamp(0.0, 1.0);
         return Some((x1, y1, Some((x2 - x1).max(0.02)), Some((y2 - y1).max(0.02))));
     }
-    let p = geo.to_global(coord).ok()?;
+    let p = geo.to_global(&coord).ok()?;
     let nx = ((p.x - b.x) / b.width).clamp(0.0, 1.0);
     let ny = ((p.y - b.y) / b.height).clamp(0.0, 1.0);
     Some((nx, ny, None, None))
 }
 
-fn to_computer_action(act: &ParsedAction) -> Option<HandsFreeAction> {
+fn to_computer_action(
+    act: &ParsedAction,
+    convention: computer::Convention,
+) -> Option<HandsFreeAction> {
     match act {
         ParsedAction::Click {
             coord,
@@ -103,7 +117,7 @@ fn to_computer_action(act: &ParsedAction) -> Option<HandsFreeAction> {
             right,
             modifiers,
         } => Some(HandsFreeAction::Click {
-            coord: coord.clone(),
+            coord: normalize_coord_for_convention(coord, convention),
             button: if *right {
                 MouseButton::Right
             } else {
@@ -113,11 +127,11 @@ fn to_computer_action(act: &ParsedAction) -> Option<HandsFreeAction> {
             modifiers: modifiers.clone(),
         }),
         ParsedAction::Move { coord } => Some(HandsFreeAction::Move {
-            coord: coord.clone(),
+            coord: normalize_coord_for_convention(coord, convention),
         }),
         ParsedAction::Drag { from, to } => Some(HandsFreeAction::Drag {
-            from: from.clone(),
-            to: to.clone(),
+            from: normalize_coord_for_convention(from, convention),
+            to: normalize_coord_for_convention(to, convention),
             button: MouseButton::Left,
             duration_ms: 350,
         }),
@@ -133,7 +147,7 @@ fn to_computer_action(act: &ParsedAction) -> Option<HandsFreeAction> {
                 _ => (0, *amount),
             };
             Some(HandsFreeAction::Scroll {
-                coord: coord.clone(),
+                coord: normalize_coord_for_convention(coord, convention),
                 dx,
                 dy,
             })
@@ -394,7 +408,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                     overlay_guard.hide_now();
                     return;
                 }
-                _ = tokio::time::sleep(Duration::from_millis(120)) => {}
+                _ = tokio::time::sleep(Duration::from_millis(220)) => {}
             }
             if let Ok(retry) = computer
                 .capture_fast(deps.profile, speed.max_longest_edge(), speed.fast_resize())
@@ -403,7 +417,10 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                 shot = retry;
             }
         }
+        let screen_unchanged =
+            step > 1 && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act;
         last_fingerprint = Some(shot.fingerprint);
+        let cursor_model_coord = shot.cursor.and_then(|c| shot.geometry.global_to_model(c));
 
         frames.push(FrameRecord {
             png: shot.png,
@@ -426,6 +443,8 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             frames: &frames,
             custom_instructions: &deps.settings.custom_instructions,
             confirm_sensitive: deps.settings.confirm_sensitive,
+            cursor_model_coord,
+            screen_unchanged,
         });
 
         let (raw_reply, latency_ms) =
@@ -500,7 +519,9 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
         }
 
         // Handle Guide mode or terminal actions first.
-        for act in parsed.actions.iter() {
+        let mut did_pointer_action = false;
+        let mut emitted_acting_for_step = false;
+        for (act_idx, act) in parsed.actions.iter().enumerate() {
             match act {
                 ParsedAction::Done { message } => {
                     (deps.on_overlay)(OverlayStatePayload {
@@ -612,7 +633,13 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                         ));
                         continue;
                     }
-                    let Some(hf_action) = to_computer_action(act) else {
+                    if is_pointer_action(act) && did_pointer_action {
+                        history.push(format!(
+                            "step {step}: deferred extra pointer action until fresh screenshot"
+                        ));
+                        break;
+                    }
+                    let Some(hf_action) = to_computer_action(act, shot.geometry.convention) else {
                         continue;
                     };
                     let planned = match computer
@@ -716,14 +743,17 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                                 return;
                             }
                         }
-                    } else if let Some(st) = deps.manager.update(run_id, |s| {
-                        s.phase = HandsFreePhase::Acting;
-                        s.caption = parsed
-                            .caption
-                            .clone()
-                            .unwrap_or_else(|| planned.summary.clone());
-                    }) {
-                        (deps.on_state)(&st);
+                    } else if !emitted_acting_for_step {
+                        emitted_acting_for_step = true;
+                        if let Some(st) = deps.manager.update(run_id, |s| {
+                            s.phase = HandsFreePhase::Acting;
+                            s.caption = parsed
+                                .caption
+                                .clone()
+                                .unwrap_or_else(|| planned.summary.clone());
+                        }) {
+                            (deps.on_state)(&st);
+                        }
                     }
 
                     match computer
@@ -732,8 +762,32 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                     {
                         Ok(result_msg) => {
                             consecutive_action_errors = 0;
+                            if is_pointer_action(act) {
+                                did_pointer_action = true;
+                            }
                             last_injected_cursor = computer.cursor_position();
                             history.push(format!("step {step}: {result_msg}"));
+
+                            let next_will_run =
+                                parsed.actions.get(act_idx + 1).is_some_and(|next| {
+                                    !(is_pointer_action(next) && did_pointer_action)
+                                        && !matches!(
+                                            next,
+                                            ParsedAction::Done { .. }
+                                                | ParsedAction::AskUser { .. }
+                                                | ParsedAction::Annotate { .. }
+                                                | ParsedAction::Wait { .. }
+                                        )
+                                });
+                            if next_will_run {
+                                tokio::select! {
+                                    _ = cancel.cancelled() => {
+                                        overlay_guard.hide_now();
+                                        return;
+                                    }
+                                    _ = tokio::time::sleep(Duration::from_millis(speed.inter_action_ms())) => {}
+                                }
+                            }
                         }
                         Err(err) => {
                             if cancel.is_cancelled() {

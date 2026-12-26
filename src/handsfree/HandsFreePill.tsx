@@ -19,6 +19,12 @@ import {
   X,
 } from "lucide-react";
 import * as ipc from "../lib/ipc";
+import {
+  HANDSFREE_MIC_EVENT,
+  HANDSFREE_MIC_STORAGE_KEY,
+  loadHandsFreeMicId,
+  saveHandsFreeMicId,
+} from "../lib/dictate/devices";
 import type {
   HandsFreeConfirmDecision,
   HandsFreeMode,
@@ -75,7 +81,8 @@ export function HandsFreePill(props: {
     props.initialStatus ?? DEFAULT_HANDSFREE_STATUS,
   );
   const [mode, setMode] = useState<HandsFreeMode>(props.initialStatus?.mode ?? "act");
-  const [speed, setSpeed] = useState<HandsFreeSpeed>(props.initialStatus?.speed ?? "turbo");
+  const [speed, setSpeed] = useState<HandsFreeSpeed>(props.initialStatus?.speed ?? "balanced");
+  const [selectedMicId, setSelectedMicId] = useState<string | null>(() => loadHandsFreeMicId());
   const [input, setInput] = useState("");
   const [trayOpen, setTrayOpen] = useState(Boolean(props.previewTrayOpen));
   const [visionModels, setVisionModels] = useState<HandsFreeVisionModel[]>(
@@ -98,6 +105,24 @@ export function HandsFreePill(props: {
   const voiceWarming = Boolean(status.voiceLoading || status.speechLoading);
 
   const speech = useHandsFreeSpeech(status, Boolean(props.initialStatus));
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HANDSFREE_MIC_STORAGE_KEY || e.key === null) {
+        setSelectedMicId(loadHandsFreeMicId());
+      }
+    };
+    const onMicChanged = (e: Event) => {
+      const detail = (e as CustomEvent<string | null>).detail;
+      setSelectedMicId(detail ?? loadHandsFreeMicId());
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(HANDSFREE_MIC_EVENT, onMicChanged);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(HANDSFREE_MIC_EVENT, onMicChanged);
+    };
+  }, []);
 
   const submitText = useCallback(
     async (textOverride?: string) => {
@@ -126,17 +151,19 @@ export function HandsFreePill(props: {
   );
 
   const voice = useHandsFreeVoice({
+    deviceId: selectedMicId,
     embedded: props.embedded,
     onPartial: (partial) => setInput(partial),
     onTranscript: (text) => submitText(text),
     onError: (msg) => setLocalError(msg),
   });
 
-  // Raise VAD start bar while local TTS speaks so speaker output never interrupts itself.
-  const { setStrict } = voice;
+  // Pause VAD hearing (with a 400ms tail guard) while local TTS speaks so speaker output
+  // never feeds back into the microphone as a false user command.
+  const { setSpeaking } = voice;
   useEffect(() => {
-    setStrict(speech.speaking);
-  }, [speech.speaking, setStrict]);
+    setSpeaking(speech.speaking);
+  }, [speech.speaking, setSpeaking]);
 
   // Measure rendered capsule height (plus shadow padding) and grow upward cleanly.
   useLayoutEffect(() => {
@@ -625,6 +652,14 @@ export function HandsFreePill(props: {
           visionModels={visionModels}
           loadingModelPath={loadingModelPath}
           installingKind={installingKind}
+          microphones={voice.microphones}
+          selectedMicId={selectedMicId}
+          activeMicLabel={voice.activeMicLabel}
+          skippedLoopback={voice.skippedLoopback}
+          onSelectMic={(id) => {
+            setSelectedMicId(id);
+            saveHandsFreeMicId(id);
+          }}
           onModeChange={setMode}
           onSpeedChange={setSpeed}
           onLoadVision={(path) => void handleLoadVisionModel(path)}

@@ -9,6 +9,8 @@
 // Nothing is written anywhere: `stop` hands the samples to the caller, which sends them to the
 // app's own speech engine and drops them.
 
+import { isLoopbackAudioInput, listMicrophones, pickPhysicalMicrophone } from "./devices";
+
 /** The rate the speech engine is sent: 16-bit mono at 16 kHz. */
 export const PCM_RATE = 16_000;
 /** The longest recording, in seconds (`MAX_RECORD_SECONDS` in src-tauri/src/dictate/transcribe.rs). */
@@ -125,14 +127,49 @@ export interface OpenMicrophoneOptions {
    *  without it: gain raised in the pauses would change what the speech engine's silence check
    *  hears (final review M-3). */
   autoGainControl?: boolean;
+  /** Optional explicit audio input `deviceId` to open (`{ exact: deviceId }`). */
+  deviceId?: string | null;
+  /** When true and no explicit `deviceId` is given, avoid known system-audio/loopback inputs. */
+  avoidLoopback?: boolean;
+  /** Reports which microphone track was opened (and any skipped loopback input label). */
+  onDeviceResolved?: (info: {
+    deviceId: string;
+    label: string;
+    skippedLoopbackLabel?: string;
+  }) => void;
 }
 
 /** The browser's own echo and noise handling on, one channel: the same for dictation and for
  *  Talk (whose echo cancellation keeps the reply's sound from the speakers out). Talk adds the
  *  browser's automatic gain (`autoGainControl`). */
-function micConstraints(autoGainControl: boolean): MediaStreamConstraints {
-  const audio: MediaTrackConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
-  return { audio: autoGainControl ? { ...audio, autoGainControl: true } : audio };
+function micConstraints(
+  autoGainControl: boolean | undefined,
+  deviceId?: string | null,
+): MediaStreamConstraints {
+  const audio: MediaTrackConstraints = {
+    channelCount: 1,
+    echoCancellation: true,
+    noiseSuppression: true,
+  };
+  if (autoGainControl !== undefined) {
+    audio.autoGainControl = autoGainControl;
+  }
+  const id = deviceId?.trim();
+  if (id) {
+    audio.deviceId = { exact: id };
+  }
+  return { audio };
+}
+
+function isDeviceNotFoundError(err: unknown): boolean {
+  const name = typeof err === "object" && err !== null && "name" in err ? String(err.name) : "";
+  return name === "OverconstrainedError" || name === "NotFoundError";
+}
+
+function primaryAudioTrack(stream: MediaStream): MediaStreamTrack | undefined {
+  const audioTracks =
+    typeof stream.getAudioTracks === "function" ? stream.getAudioTracks() : stream.getTracks();
+  return audioTracks[0];
 }
 
 /** Opens the microphone and hands each block of its sound to `onChunk`, at `PCM_RATE` as 16-bit
@@ -142,18 +179,74 @@ export async function openMicrophone(
   onChunk: (pcm: Int16Array) => void,
   opts: OpenMicrophoneOptions = {},
 ): Promise<Microphone> {
-  const { signal, onLost, autoGainControl = false } = opts;
+  const { signal, onLost, autoGainControl, avoidLoopback = false, onDeviceResolved } = opts;
+  const explicitDeviceId = opts.deviceId?.trim() || null;
   const aborted = () => signal?.aborted === true;
   const abortReason = (): unknown => signal?.reason ?? new DOMException("The microphone was let go.", "AbortError");
   if (aborted()) throw abortReason();
   const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
   if (!media?.getUserMedia) throw new RecorderError("failed");
+
+  let requestedId: string | null = explicitDeviceId;
+  let skippedLoopbackLabel: string | undefined;
+
+  if (avoidLoopback && !requestedId) {
+    const devices = await listMicrophones();
+    const hasLabels = devices.some((d) => d.label.trim().length > 0);
+    if (hasLabels) {
+      const osDefault = devices.find((d) => d.isDefault);
+      if (osDefault?.isLoopback) {
+        const phys = pickPhysicalMicrophone(devices);
+        if (phys) {
+          requestedId = phys.deviceId;
+          skippedLoopbackLabel = osDefault.label;
+        }
+      }
+    }
+  }
+
   let stream: MediaStream;
   try {
-    stream = await media.getUserMedia(micConstraints(autoGainControl));
+    stream = await media.getUserMedia(micConstraints(autoGainControl, requestedId));
   } catch (err) {
-    throw aborted() ? abortReason() : mapError(err);
+    if (aborted()) throw abortReason();
+    if (requestedId && isDeviceNotFoundError(err)) {
+      try {
+        requestedId = null;
+        skippedLoopbackLabel = undefined;
+        stream = await media.getUserMedia(micConstraints(autoGainControl, null));
+      } catch (retryErr) {
+        throw aborted() ? abortReason() : mapError(retryErr);
+      }
+    } else {
+      throw mapError(err);
+    }
   }
+
+  // Post-open loopback guard: when labels were hidden before permission was granted,
+  // re-enumerate now and switch away from a loopback/system-audio default input.
+  const firstTrack = primaryAudioTrack(stream);
+  const openedLabel = firstTrack?.label ?? "";
+  if (avoidLoopback && !explicitDeviceId && openedLabel && isLoopbackAudioInput(openedLabel)) {
+    const devices = await listMicrophones();
+    const phys = pickPhysicalMicrophone(devices);
+    const openedId = firstTrack?.getSettings?.().deviceId;
+    if (phys && !phys.isLoopback && phys.deviceId !== openedId) {
+      for (const track of stream.getTracks()) track.stop();
+      skippedLoopbackLabel = openedLabel;
+      try {
+        stream = await media.getUserMedia(micConstraints(autoGainControl, phys.deviceId));
+      } catch (err) {
+        throw aborted() ? abortReason() : mapError(err);
+      }
+    }
+  }
+
+  const resolvedTrack = primaryAudioTrack(stream);
+  const resolvedDeviceId =
+    resolvedTrack?.getSettings?.().deviceId ?? requestedId ?? "";
+  const resolvedLabel = resolvedTrack?.label ?? "";
+
   const tracks = stream.getTracks();
   let ctx: AudioContext | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
@@ -212,6 +305,11 @@ export async function openMicrophone(
     throw stopped() ?? mapError(err);
   }
   opened = true;
+  onDeviceResolved?.({
+    deviceId: resolvedDeviceId,
+    label: resolvedLabel,
+    ...(skippedLoopbackLabel ? { skippedLoopbackLabel } : {}),
+  });
   return { close };
 }
 

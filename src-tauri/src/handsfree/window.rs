@@ -16,7 +16,7 @@ use crate::state::AppState;
 pub const PILL_WIDTH: f64 = 620.0;
 pub const PILL_COMPACT_HEIGHT: f64 = 96.0;
 pub const PILL_EXPANDED_HEIGHT: f64 = 260.0;
-pub const PILL_MAX_HEIGHT: f64 = 360.0;
+pub const PILL_MAX_HEIGHT: f64 = 420.0;
 const BOTTOM_MARGIN: f64 = 64.0;
 
 #[derive(Debug, Clone, Serialize)]
@@ -278,6 +278,6 @@ mod tests {
         assert_eq!(pill_size_px(120.0, 2.5, (1280, 720)), Some((1280, 300)));
         // Height clamps to [PILL_COMPACT_HEIGHT, PILL_MAX_HEIGHT].
         assert_eq!(pill_size_px(10.0, 1.0, (1920, 1080)), Some((620, 96)));
-        assert_eq!(pill_size_px(999.0, 1.0, (1920, 1080)), Some((620, 360)));
+        assert_eq!(pill_size_px(999.0, 1.0, (1920, 1080)), Some((620, 420)));
     }
 }

@@ -2,6 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Eye, Hand, ShieldCheck, Zap } from "lucide-react";
 import * as ipc from "../../lib/ipc";
+import {
+  HANDSFREE_MIC_EVENT,
+  listMicrophones,
+  loadHandsFreeMicId,
+  saveHandsFreeMicId,
+  type MicrophoneDevice,
+} from "../../lib/dictate/devices";
 import type {
   ErrorInfo,
   HandsFreeMode,
@@ -12,12 +19,14 @@ import { HANDS_FREE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useHandsFree } from "../../store/handsfree";
 import { ErrorBanner } from "../ErrorBanner";
+import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
 import { SettingsCard } from "./SettingsPage";
 
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
+const AUTO_MIC_VALUE = "__auto__";
 
 function keyEventToAccelerator(e: KeyboardEvent): string | null {
   if (MODIFIER_KEYS.has(e.key)) return null;
@@ -35,7 +44,7 @@ function keyEventToAccelerator(e: KeyboardEvent): string | null {
 const DEFAULT_SETTINGS: HandsFreeSettingsDto = {
   shortcut: null,
   defaultMode: "act",
-  speed: "turbo",
+  speed: "balanced",
   pauseOnMouseMove: true,
   confirmSensitive: false,
   speakStatus: true,
@@ -49,6 +58,8 @@ export function HandsFreeSettings(props: {
   onOpenPermissions?: () => void;
 }) {
   const [settings, setSettings] = useState<HandsFreeSettingsDto>(DEFAULT_SETTINGS);
+  const [microphones, setMicrophones] = useState<MicrophoneDevice[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string | null>(() => loadHandsFreeMicId());
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -60,6 +71,28 @@ export function HandsFreeSettings(props: {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    let alive = true;
+    const refreshMics = () => {
+      void listMicrophones().then((list) => {
+        if (alive) setMicrophones(list);
+      });
+    };
+    refreshMics();
+    const onMicChanged = (e: Event) => {
+      const detail = (e as CustomEvent<string | null>).detail;
+      setSelectedMicId(detail ?? loadHandsFreeMicId());
+    };
+    window.addEventListener(HANDSFREE_MIC_EVENT, onMicChanged);
+    const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+    media?.addEventListener?.("devicechange", refreshMics);
+    return () => {
+      alive = false;
+      window.removeEventListener(HANDSFREE_MIC_EVENT, onMicChanged);
+      media?.removeEventListener?.("devicechange", refreshMics);
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -265,6 +298,25 @@ export function HandsFreeSettings(props: {
               ))}
             </div>
           </div>
+
+          <SelectField
+            id="handsfree-microphone"
+            label={HANDS_FREE.micLabel}
+            value={selectedMicId ?? AUTO_MIC_VALUE}
+            options={[
+              { value: AUTO_MIC_VALUE, label: HANDS_FREE.micAuto },
+              ...microphones.map((mic) => ({
+                value: mic.deviceId,
+                label: mic.label,
+                ...(mic.isLoopback ? { hint: HANDS_FREE.micSystemAudio } : {}),
+              })),
+            ]}
+            onChange={(val) => {
+              const next = val === AUTO_MIC_VALUE ? null : val;
+              setSelectedMicId(next);
+              saveHandsFreeMicId(next);
+            }}
+          />
 
           <SwitchField
             checked={settings.speakStatus}

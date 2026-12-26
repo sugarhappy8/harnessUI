@@ -401,6 +401,39 @@ fn parse_one_action(val: &Value) -> Option<ParsedAction> {
     }
 }
 
+/// Truncates `s` cleanly at a whitespace boundary so spoken captions never end mid-word.
+pub fn truncate_words(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let prefix: String = trimmed.chars().take(max_chars).collect();
+    if let Some(pos) = prefix.rfind(char::is_whitespace)
+        && pos > 0
+    {
+        return prefix[..pos].trim_end().to_string();
+    }
+    prefix
+}
+
+/// Scales fractional `[0.0..=1.0]` normalized coordinates up to `0..=1000` for grid/box
+/// conventions when at least one value is strictly inside `(0.0, 1.0)`.
+pub fn normalize_coord_for_convention(coord: &[f64], convention: computer::Convention) -> Vec<f64> {
+    if matches!(
+        convention,
+        computer::Convention::Grid1000
+            | computer::Convention::Box1000
+            | computer::Convention::Box1000Yx
+    ) && !coord.is_empty()
+        && coord.iter().all(|v| (0.0..=1.0).contains(v))
+        && coord.iter().any(|v| *v > 0.0 && *v < 1.0)
+    {
+        coord.iter().map(|v| v * 1000.0).collect()
+    } else {
+        coord.to_vec()
+    }
+}
+
 fn parse_candidate(json_text: &str) -> Result<ParsedStep, String> {
     let val: Value = serde_json::from_str(json_text)
         .map_err(|e| format!("Could not parse model action JSON: {e}"))?;
@@ -408,11 +441,10 @@ fn parse_candidate(json_text: &str) -> Result<ParsedStep, String> {
         .as_object()
         .ok_or_else(|| "Model action JSON must be an object.".to_string())?;
 
-    let caption =
-        read_str(obj, &["caption", "status", "note"]).map(|s| s.chars().take(120).collect());
+    let caption = read_str(obj, &["caption", "status", "note"]).map(|s| truncate_words(s, 160));
     let confirm = obj.get("confirm").and_then(Value::as_bool).unwrap_or(false);
     let confirm_reason = read_str(obj, &["confirmReason", "confirm_reason", "riskReason"])
-        .map(|s| s.chars().take(160).collect());
+        .map(|s| truncate_words(s, 180));
 
     let mut actions = Vec::new();
     if let Some(arr) = obj.get("actions").and_then(Value::as_array) {
@@ -549,5 +581,35 @@ Here is the note {not json}.
         assert!(
             matches!(&step.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![120.0, 480.0])
         );
+    }
+
+    #[test]
+    fn normalizes_fractional_zero_to_one_coords_for_grid_conventions() {
+        assert_eq!(
+            normalize_coord_for_convention(&[0.5, 0.25], computer::Convention::Grid1000),
+            vec![500.0, 250.0]
+        );
+        assert_eq!(
+            normalize_coord_for_convention(&[0.1, 0.2, 0.4, 0.6], computer::Convention::Box1000Yx),
+            vec![100.0, 200.0, 400.0, 600.0]
+        );
+        // Integer pixel/grid coordinates stay untouched.
+        assert_eq!(
+            normalize_coord_for_convention(&[500.0, 250.0], computer::Convention::Grid1000),
+            vec![500.0, 250.0]
+        );
+        // Pixels convention never rescales fractional coords.
+        assert_eq!(
+            normalize_coord_for_convention(&[0.5, 0.25], computer::Convention::Pixels),
+            vec![0.5, 0.25]
+        );
+    }
+
+    #[test]
+    fn truncate_words_breaks_cleanly_at_whitespace() {
+        assert_eq!(truncate_words("Short caption", 160), "Short caption");
+        let clipped = truncate_words("Opening the settings panel carefully right now", 24);
+        assert_eq!(clipped, "Opening the settings");
+        assert!(!clipped.ends_with(' '));
     }
 }

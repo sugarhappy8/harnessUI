@@ -18,7 +18,7 @@ vi.mock("../../lib/ipc", async () => {
       Promise.resolve({
         phase: "idle",
         mode: "act",
-        speed: "turbo",
+        speed: "balanced",
         goal: "",
         stepIndex: 0,
         maxSteps: 24,
@@ -50,7 +50,7 @@ describe("HandsFreeSettings", () => {
     vi.mocked(ipc.handsfreeSettings).mockResolvedValue({
       shortcut: null,
       defaultMode: "act",
-      speed: "turbo",
+      speed: "balanced",
       pauseOnMouseMove: true,
       confirmSensitive: false,
       speakStatus: true,
@@ -60,7 +60,7 @@ describe("HandsFreeSettings", () => {
     vi.mocked(ipc.handsfreeSetHotkey).mockImplementation(async (combo) => ({
       shortcut: combo,
       defaultMode: "act",
-      speed: "turbo",
+      speed: "balanced",
       pauseOnMouseMove: true,
       confirmSensitive: false,
       speakStatus: true,
@@ -73,6 +73,7 @@ describe("HandsFreeSettings", () => {
     await waitFor(() => {
       expect(ipc.handsfreeSettings).toHaveBeenCalled();
     });
+    expect(screen.getByLabelText("Microphone")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Alt+Space" }));
     await waitFor(() => {
       expect(ipc.handsfreeSetHotkey).toHaveBeenCalledWith("Alt+Space");
@@ -117,7 +118,7 @@ describe("HandsFreeSettings", () => {
     const base = {
       shortcut: null,
       defaultMode: "act" as const,
-      speed: "turbo" as const,
+      speed: "balanced" as const,
       pauseOnMouseMove: true,
       confirmSensitive: false,
       speakStatus: true,
@@ -154,7 +155,7 @@ describe("HandsFreeSettings", () => {
     const missing = {
       phase: "idle" as const,
       mode: "act" as const,
-      speed: "turbo" as const,
+      speed: "balanced" as const,
       goal: "",
       stepIndex: 0,
       maxSteps: 24,

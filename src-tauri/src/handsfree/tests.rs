@@ -1005,3 +1005,135 @@ async fn fatal_ready_check_error_fails_fast_on_step_one() {
     assert_eq!(st.error_code.as_deref(), Some("action_unavailable"));
     assert_eq!(st.step_index, 1);
 }
+
+#[tokio::test]
+async fn multi_click_batch_breaks_after_first_pointer_action() {
+    let (url, server_task) = spawn_mock_vision(vec![
+        r#"{"caption":"Opening menu","actions":[{"type":"click","coord":[400,300]},{"type":"click","coord":[600,500]}]}"#.into(),
+        r#"{"type":"done","message":"Finished safely."}"#.into(),
+    ])
+    .await;
+    let client = crate::runtime_manager::local_client(url, "test-key".into()).unwrap();
+    let (computer, desktop) = fake_computer();
+    let manager = HandsFreeManager::default();
+
+    let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
+        goal: "Open menu".into(),
+        mode: HandsFreeMode::Act,
+        speed: HandsFreeSpeed::Balanced,
+        model_name: Some("Ornith-1.5-9B".into()),
+        supports_vision: true,
+        computer_available: true,
+        speak_status: false,
+    });
+
+    run_loop(
+        LoopDeps {
+            client,
+            model_id: "ornith-1.5-9b".into(),
+            profile: computer::auto_profile_with("Ornith-1.5-9B-Q8_0.gguf", None).profile,
+            computer: Some(computer),
+            manager: manager.clone(),
+            settings: HandsFreeSettingsDto::default(),
+            on_state: Arc::new(|_| {}),
+            on_overlay: Arc::new(|_| {}),
+            on_hide_overlay: Arc::new(|| {}),
+            on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
+        },
+        RunSpec {
+            run_id,
+            goal: "Open menu".into(),
+            mode: HandsFreeMode::Act,
+            speed: HandsFreeSpeed::Balanced,
+            cancel,
+            resume_notify,
+            guide_next_notify,
+        },
+    )
+    .await;
+
+    server_task.abort();
+    let button_downs = desktop
+        .events()
+        .iter()
+        .filter(|e| matches!(e, computer::platform::InputEvent::Button { down: true, .. }))
+        .count();
+    assert_eq!(
+        button_downs, 1,
+        "must execute only the first pointer action before taking a fresh screenshot"
+    );
+    assert_eq!(manager.snapshot().phase, HandsFreePhase::Done);
+}
+
+#[tokio::test]
+async fn click_then_type_batch_executes_both_and_emits_acting_once() {
+    let (url, server_task) = spawn_mock_vision(vec![
+        r#"{"caption":"Typing search query","actions":[{"type":"click","coord":[500,500]},{"type":"type","text":"hello"}]}"#.into(),
+        r#"{"type":"done","message":"Typed hello."}"#.into(),
+    ])
+    .await;
+    let client = crate::runtime_manager::local_client(url, "test-key".into()).unwrap();
+    let (computer, desktop) = fake_computer();
+    let manager = HandsFreeManager::default();
+    let acting_emissions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let acting_clone = acting_emissions.clone();
+
+    let (run_id, cancel, resume_notify, guide_next_notify) = manager.begin_run(BeginRunParams {
+        goal: "Type hello".into(),
+        mode: HandsFreeMode::Act,
+        speed: HandsFreeSpeed::Turbo,
+        model_name: Some("Ornith-1.5-9B".into()),
+        supports_vision: true,
+        computer_available: true,
+        speak_status: true,
+    });
+
+    run_loop(
+        LoopDeps {
+            client,
+            model_id: "ornith-1.5-9b".into(),
+            profile: computer::auto_profile_with("Ornith-1.5-9B-Q8_0.gguf", None).profile,
+            computer: Some(computer),
+            manager: manager.clone(),
+            settings: HandsFreeSettingsDto::default(),
+            on_state: Arc::new(move |st| {
+                if st.phase == HandsFreePhase::Acting {
+                    acting_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }),
+            on_overlay: Arc::new(|_| {}),
+            on_hide_overlay: Arc::new(|| {}),
+            on_show_overlay: Arc::new(|_, _| {}),
+            on_request_permission: None,
+        },
+        RunSpec {
+            run_id,
+            goal: "Type hello".into(),
+            mode: HandsFreeMode::Act,
+            speed: HandsFreeSpeed::Turbo,
+            cancel,
+            resume_notify,
+            guide_next_notify,
+        },
+    )
+    .await;
+
+    server_task.abort();
+    let events = desktop.events();
+    let button_downs = events
+        .iter()
+        .filter(|e| matches!(e, computer::platform::InputEvent::Button { down: true, .. }))
+        .count();
+    assert_eq!(button_downs, 1, "click must execute");
+    assert!(
+        events.len() > 3,
+        "click and typed text events must both execute: {events:?}"
+    );
+    assert_eq!(
+        acting_emissions.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "batched step must emit Acting status once so TTS is not spammed"
+    );
+    assert_eq!(manager.snapshot().phase, HandsFreePhase::Done);
+}
