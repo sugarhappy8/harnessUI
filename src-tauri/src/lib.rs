@@ -12,6 +12,7 @@ mod browser_cmd;
 mod carry_over;
 mod chat;
 mod chat_export;
+mod chat_fork;
 // 0.7.0 D3.3-D3.5: saved chat KV cache snapshots on disk.
 mod chat_memory;
 mod checkpoints;
@@ -293,6 +294,7 @@ pub fn run() {
             chat::running_turn,
             kill::kill_command,
             carry_over::continue_in_new_chat,
+            chat_fork::fork_chat,
             attachments::get_attachment,
             mentions::search_mentions,
             mentions::resolve_mentions,

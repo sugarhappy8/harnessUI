@@ -115,6 +115,9 @@ export const setChatModel = (chatId: number, modelRef: string | null) =>
 /** [0.4.0 A3] Summarises the chat with its own model and starts a new chat from the summary. */
 export const continueInNewChat = (chatId: number) =>
   invoke<{ chat: Chat }>("continue_in_new_chat", { chatId }).then((r) => r.chat);
+/** Branches a conversation up to `upToMessageId` into a new independent chat. */
+export const forkChat = (chatId: number, upToMessageId: number) =>
+  invoke<Chat>("fork_chat", { chatId, upToMessageId });
 export const setSystemPrompt = (chatId: number, systemPrompt: string | null) =>
   invoke<void>("set_system_prompt", { chatId, systemPrompt });
 /** Picks one of the chat's approved folders as its working folder; null goes back to the first one. */

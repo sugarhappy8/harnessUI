@@ -37,6 +37,7 @@ const GROUPS: readonly Group[] = [
     rows: [
       ["Mod+N", "New chat"],
       ["Mod+K", "Search chats"],
+      ["Mod+F", "Find in this chat"],
       ["Mod+L", "Focus the message box"],
       ["Mod+B", "Show or hide the chat list"],
       ["Enter", "Send (Shift+Enter: new line)"],

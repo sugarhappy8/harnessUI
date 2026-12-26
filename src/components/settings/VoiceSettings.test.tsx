@@ -386,4 +386,33 @@ describe("Settings → Voice", () => {
     await choose("Read aloud on", "This computer");
     expect(api.voiceSetPrefs).toHaveBeenLastCalledWith({ readOn: null });
   });
+
+  it("Microphone picker orders physical mics first, tags loopback sources, and saves locally without voiceSetPrefs", async () => {
+    const { VOICE_MIC_STORAGE_KEY, saveVoiceMicId } = await import("../../lib/dictate/devices");
+    const enumerateDevices = vi.fn(async () => [
+      { kind: "audioinput", deviceId: "loop-1", groupId: "g-loop", label: "Stereo Mix" },
+      { kind: "audioinput", deviceId: "usb-1", groupId: "g-usb", label: "Blue Yeti Microphone" },
+    ]);
+    const originalMedia = navigator.mediaDevices;
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { enumerateDevices, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+      configurable: true,
+    });
+    saveVoiceMicId(null);
+    try {
+      await shown();
+      await flush();
+      expect(options("Microphone")).toEqual([
+        "Automatic (physical microphone)",
+        "Blue Yeti Microphone",
+        "Stereo Mix (System audio)",
+      ]);
+      await choose("Microphone", "Blue Yeti Microphone");
+      expect(localStorage.getItem(VOICE_MIC_STORAGE_KEY)).toBe("usb-1");
+      expect(api.voiceSetPrefs).not.toHaveBeenCalled();
+    } finally {
+      saveVoiceMicId(null);
+      Object.defineProperty(navigator, "mediaDevices", { value: originalMedia, configurable: true });
+    }
+  });
 });

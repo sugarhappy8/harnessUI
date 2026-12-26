@@ -9,7 +9,7 @@
 // Nothing is written anywhere: `stop` hands the samples to the caller, which sends them to the
 // app's own speech engine and drops them.
 
-import { isLoopbackAudioInput, listMicrophones, pickPhysicalMicrophone } from "./devices";
+import { isLoopbackAudioInput, listMicrophones, loadVoiceMicId, pickPhysicalMicrophone } from "./devices";
 
 /** The rate the speech engine is sent: 16-bit mono at 16 kHz. */
 export const PCM_RATE = 16_000;
@@ -359,16 +359,19 @@ export const createRecorder: RecorderFactory = async (onLimit) => {
   let samples = 0;
   let ended = false;
   let limited = false;
-  const mic = await openMicrophone((pcm) => {
-    if (ended || samples >= max) return;
-    const part = pcm.subarray(0, max - samples);
-    parts.push(part);
-    samples += part.length;
-    if (samples >= max && !limited) {
-      limited = true;
-      onLimit();
-    }
-  });
+  const mic = await openMicrophone(
+    (pcm) => {
+      if (ended || samples >= max) return;
+      const part = pcm.subarray(0, max - samples);
+      parts.push(part);
+      samples += part.length;
+      if (samples >= max && !limited) {
+        limited = true;
+        onLimit();
+      }
+    },
+    { avoidLoopback: true, deviceId: loadVoiceMicId() },
+  );
   const end = () => {
     ended = true;
     mic.close();

@@ -501,3 +501,29 @@ describe("openMicrophone loopback avoidance", () => {
     mic.close();
   });
 });
+
+describe("voice microphone preference helpers", () => {
+  it("persists, trims, clears, and broadcasts voice mic selection", async () => {
+    const {
+      VOICE_MIC_EVENT,
+      VOICE_MIC_STORAGE_KEY,
+      loadVoiceMicId,
+      saveVoiceMicId,
+    } = await import("./devices");
+    const events: (string | null)[] = [];
+    const listener = (e: Event) => events.push((e as CustomEvent<string | null>).detail);
+    window.addEventListener(VOICE_MIC_EVENT, listener);
+    try {
+      saveVoiceMicId("  usb-mic-1  ");
+      expect(localStorage.getItem(VOICE_MIC_STORAGE_KEY)).toBe("usb-mic-1");
+      expect(loadVoiceMicId()).toBe("usb-mic-1");
+      saveVoiceMicId("   ");
+      expect(localStorage.getItem(VOICE_MIC_STORAGE_KEY)).toBeNull();
+      expect(loadVoiceMicId()).toBeNull();
+      expect(events).toEqual(["usb-mic-1", null]);
+    } finally {
+      window.removeEventListener(VOICE_MIC_EVENT, listener);
+    }
+  });
+});
+

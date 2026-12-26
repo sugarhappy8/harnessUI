@@ -1285,3 +1285,56 @@ describe("how long it thought (0.6.0 C18.3)", () => {
   });
 });
 
+describe("branch to new chat button", () => {
+  afterEach(cleanup);
+
+  function renderAssistant(opts: {
+    status?: MessageDto["status"];
+    busy?: boolean;
+    readOnly?: boolean;
+    onFork?: (id: number) => void;
+  }) {
+    const m = user({
+      id: 99,
+      parentId: 98,
+      role: "assistant",
+      text: "Here is a plan.",
+      status: opts.status ?? "complete",
+      siblingIds: [99],
+      imageIds: [],
+      documents: [],
+      mentions: [],
+    });
+    return render(
+      <MessageItem
+        message={m}
+        isLastAssistant={true}
+        busy={opts.busy ?? false}
+        readOnly={opts.readOnly}
+        onRegenerate={() => undefined}
+        onEditResend={async () => true}
+        onSwitchBranch={() => undefined}
+        onFork={opts.onFork}
+      />,
+    );
+  }
+
+  it("renders on completed assistant replies and calls onFork with message id", () => {
+    const onFork = vi.fn();
+    renderAssistant({ onFork });
+    fireEvent.click(screen.getByRole("button", { name: CHAT_WORDS.fork }));
+    expect(onFork).toHaveBeenCalledWith(99);
+  });
+
+  it("stays hidden while streaming, busy, or readOnly", () => {
+    const onFork = vi.fn();
+    renderAssistant({ onFork, status: "streaming" });
+    expect(screen.queryByRole("button", { name: CHAT_WORDS.fork })).toBeNull();
+    cleanup();
+    renderAssistant({ onFork, busy: true });
+    expect(screen.queryByRole("button", { name: CHAT_WORDS.fork })).toBeNull();
+    cleanup();
+    renderAssistant({ onFork, readOnly: true });
+    expect(screen.queryByRole("button", { name: CHAT_WORDS.fork })).toBeNull();
+  });
+});

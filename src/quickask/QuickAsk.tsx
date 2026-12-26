@@ -112,7 +112,12 @@ export function QuickAsk() {
 
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
-        void invoke("quickask_hide", { openMain: false });
+        ev.preventDefault();
+        if (runningRef.current) {
+          void stop();
+        } else {
+          void invoke("quickask_hide", { openMain: false });
+        }
       }
     };
     const onBlur = () => {

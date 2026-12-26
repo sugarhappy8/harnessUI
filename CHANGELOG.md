@@ -2,6 +2,20 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.9.0 (2026-12-26)
+
+Everyday chat workflows, universal microphone isolation across Talk & Dictate, Markdown table export, faster Hands Free voice controls, and a Quick Ask `Escape` fix.
+
+### Added
+- **Branch conversation to new chat (`fork_chat`).** Completed assistant replies now offer a **Branch to new chat** action (`MessageItem.tsx`, `src-tauri/src/chat_fork.rs`) that clones the branch prefix up to that reply into a fresh independent chat—preserving model, system prompt, working folder, project, per-chat pins, token stats, `thinkingMs`, branch summaries, and safely shared attachment rows (remapping `attachment_id` references across images, documents, and mentions) while clearing `startedBy` and refusing streaming or foreign messages. In-memory approvals, approved folders, and file checkpoints are never copied.
+- **In-chat Find (`Ctrl+F` / `⌘F`).** Added an accessible overlay search bar (`src/components/chat/ChatFindBar.tsx`, `chatFind.ts`) matching user and assistant text and reasoning case-insensitively with live match counts, wrapping Next/Previous navigation (`Enter`/`Shift+Enter`), automatic expansion of hidden earlier messages, smooth scroll-into-view with highlight rings, Command Palette and `HeaderMoreMenu` entries, and a row in Keyboard shortcuts (`ShortcutsDialog.tsx`). Pressing `Escape` inside Find closes the bar without cancelling an active reply.
+- **Universal Microphone Isolation & Selector for Talk and Dictate.** Extended `src/lib/dictate/devices.ts` with `VOICE_MIC_STORAGE_KEY` / `VOICE_MIC_EVENT`, wired automatic loopback/system-audio avoidance and saved microphone selection into `createRecorder` (`src/lib/dictate/recorder.ts`) and Talk (`src/store/talk.ts`), and added a **Microphone** selector under **Settings → Voice → Talk** (`VoiceSettings.tsx`) persisted locally without changing backend voice preferences.
+- **Markdown Table Copy (TSV & CSV).** Framed Markdown tables in `TableBlock` (`src/components/Markdown.tsx`) with one-click **Copy CSV** (RFC-4180 escaping) and **Copy table** (TSV) header controls alongside the existing keyboard-scrollable region.
+- **Hands Free instant voice commands, recent goals, and mic shortcut.** Added exact short local voice commands (`src/handsfree/voiceCommands.ts`: `stop`/`stop now`/`cancel`/`abort`/`hands off`, `pause`/`wait`/`hold on`, `resume`/`continue`/`go on`, `next`/`next step`/`done`, and `skip` — never auto-approving `allow` by voice) that bypass the vision model while active, `Mod+Shift+M` microphone toggle, and localStorage-backed **Recent** goal quick-rerun chips in the Hands Free tray (`src/handsfree/recentGoals.ts`, `HandsFreeModelsTray.tsx`).
+
+### Fixed
+- **Quick Ask `Escape` while generating (`src/quickask/QuickAsk.tsx`).** Pressing `Escape` while Quick Ask is streaming now calls `quickask_stop` instead of hiding the floating window; pressing `Escape` when idle still hides it.
+
 ## 0.8.8 (2026-12-26)
 
 Fixes three Hands Free bugs reported on real hardware (`Ornith 9B Q8`) in `v0.8.7`: system-audio microphone pickup, rushed/inaccurate clicking, and spoken replies getting cut off.

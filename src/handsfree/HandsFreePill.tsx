@@ -38,6 +38,8 @@ import { DEFAULT_HANDSFREE_STATUS, isHandsFreeActive } from "../store/handsfree"
 import { FOCUS_RING } from "../components/ui/styles";
 import { HandsFreeOrb } from "./HandsFreeOrb";
 import { HandsFreeModelsTray } from "./HandsFreeModelsTray";
+import { clearRecentGoals, loadRecentGoals, pushRecentGoal } from "./recentGoals";
+import { matchVoiceControlCommand } from "./voiceCommands";
 import { useHandsFreeVoice } from "./useHandsFreeVoice";
 import { useHandsFreeSpeech } from "./useHandsFreeSpeech";
 
@@ -83,6 +85,7 @@ export function HandsFreePill(props: {
   const [mode, setMode] = useState<HandsFreeMode>(props.initialStatus?.mode ?? "act");
   const [speed, setSpeed] = useState<HandsFreeSpeed>(props.initialStatus?.speed ?? "balanced");
   const [selectedMicId, setSelectedMicId] = useState<string | null>(() => loadHandsFreeMicId());
+  const [recentGoals, setRecentGoals] = useState<string[]>(() => loadRecentGoals());
   const [input, setInput] = useState("");
   const [trayOpen, setTrayOpen] = useState(Boolean(props.previewTrayOpen));
   const [visionModels, setVisionModels] = useState<HandsFreeVisionModel[]>(
@@ -124,18 +127,30 @@ export function HandsFreePill(props: {
     };
   }, []);
 
+  const voiceActionRef = useRef<(action: "stop" | "pause" | "resume" | "next" | "skip") => Promise<void>>(
+    async () => undefined,
+  );
+
   const submitText = useCallback(
-    async (textOverride?: string) => {
+    async (textOverride?: string, fromVoice = false) => {
       const text = (textOverride ?? input).trim();
       if (!text) return;
       setLocalError(null);
       setInput("");
+      if (active && fromVoice) {
+        const cmd = matchVoiceControlCommand(text, status.phase);
+        if (cmd) {
+          await voiceActionRef.current(cmd);
+          return;
+        }
+      }
       speech.stopSpeaking();
       try {
         if (active) {
           const next = await ipc.handsfreeSteer(text);
           setStatus(next);
         } else {
+          setRecentGoals(pushRecentGoal(text));
           const next = await ipc.handsfreeStartTask(text, mode, speed);
           setStatus(next);
         }
@@ -147,14 +162,14 @@ export function HandsFreePill(props: {
         setLocalError(msg);
       }
     },
-    [active, input, mode, speech, speed],
+    [active, input, mode, speech, speed, status.phase],
   );
 
   const voice = useHandsFreeVoice({
     deviceId: selectedMicId,
     embedded: props.embedded,
     onPartial: (partial) => setInput(partial),
-    onTranscript: (text) => submitText(text),
+    onTranscript: (text) => submitText(text, true),
     onError: (msg) => setLocalError(msg),
   });
 
@@ -363,9 +378,36 @@ export function HandsFreePill(props: {
     void ipc.handsfreeClose().catch(() => undefined);
   }, [speech, voice]);
 
-  // Double-Esc emergency brake; single Esc when idle closes capsule cleanly.
+  useEffect(() => {
+    voiceActionRef.current = async (action) => {
+      switch (action) {
+        case "stop":
+          await handleStop();
+          break;
+        case "pause":
+          await ipc.handsfreePause().then(setStatus).catch(() => undefined);
+          break;
+        case "resume":
+          await ipc.handsfreeResume().then(setStatus).catch(() => undefined);
+          break;
+        case "next":
+          await ipc.handsfreeNextGuide().catch(() => undefined);
+          break;
+        case "skip":
+          await handleConfirm("skip");
+          break;
+      }
+    };
+  });
+
+  // Double-Esc emergency brake; single Esc when idle closes capsule cleanly; Mod+Shift+M toggles mic.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        voice.toggleListening();
+        return;
+      }
       if (e.key !== "Escape") return;
       const now = Date.now();
       if (now - lastEscRef.current < DOUBLE_ESC_MS) {
@@ -678,6 +720,12 @@ export function HandsFreePill(props: {
           selectedMicId={selectedMicId}
           activeMicLabel={voice.activeMicLabel}
           skippedLoopback={voice.skippedLoopback}
+          recentGoals={active ? [] : recentGoals}
+          onRunGoal={(goal) => void submitText(goal)}
+          onClearRecentGoals={() => {
+            clearRecentGoals();
+            setRecentGoals([]);
+          }}
           onSelectMic={(id) => {
             setSelectedMicId(id);
             saveHandsFreeMicId(id);

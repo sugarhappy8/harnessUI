@@ -97,6 +97,9 @@ export function HandsFreeModelsTray(props: {
   selectedMicId?: string | null;
   activeMicLabel?: string | null;
   skippedLoopback?: string | null;
+  recentGoals?: string[];
+  onRunGoal?: (goal: string) => void;
+  onClearRecentGoals?: () => void;
   onSelectMic?: (deviceId: string | null) => void;
   onModeChange: (mode: HandsFreeMode) => void;
   onSpeedChange: (speed: HandsFreeSpeed) => void;
@@ -116,6 +119,9 @@ export function HandsFreeModelsTray(props: {
     selectedMicId = null,
     activeMicLabel = null,
     skippedLoopback = null,
+    recentGoals = [],
+    onRunGoal,
+    onClearRecentGoals,
     onSelectMic,
     onModeChange,
     onSpeedChange,
@@ -326,6 +332,36 @@ export function HandsFreeModelsTray(props: {
           </div>
         );
       })()}
+
+      {/* Quick re-run chips for recent goals while idle */}
+      {recentGoals.length > 0 && onRunGoal && (
+        <div className="hf-chip space-y-1.5 rounded-xl px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-fg">{HANDS_FREE.recentLabel}</span>
+            {onClearRecentGoals && (
+              <button
+                type="button"
+                onClick={onClearRecentGoals}
+                className={`rounded px-1.5 py-0.5 text-xs text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+              >
+                {HANDS_FREE.recentClear}
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={HANDS_FREE.recentLabel}>
+            {recentGoals.map((goal) => (
+              <button
+                key={goal}
+                type="button"
+                onClick={() => onRunGoal(goal)}
+                className={`max-w-full truncate rounded-full border border-border/70 bg-bg-muted/70 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface ${FOCUS_RING}`}
+              >
+                {goal}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -275,3 +275,63 @@ describe("the worklet", () => {
     expect(made!.port.postMessage).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("createRecorder microphone isolation", () => {
+  it("skips loopback defaults and honors saved voice mic preference", async () => {
+    const { saveVoiceMicId } = await import("./devices");
+    const { createRecorder } = await import("./recorder");
+    const getUserMedia = vi.fn(async () => ({
+      getTracks: () => [{ stop: vi.fn(), label: "USB Mic", addEventListener: vi.fn(), removeEventListener: vi.fn(), getSettings: () => ({ deviceId: "usb-1" }) }],
+      getAudioTracks: () => [{ stop: vi.fn(), label: "USB Mic", addEventListener: vi.fn(), removeEventListener: vi.fn(), getSettings: () => ({ deviceId: "usb-1" }) }],
+    }));
+    const enumerateDevices = vi.fn(async () => [
+      { kind: "audioinput", deviceId: "default", groupId: "g-loop", label: "Default - Stereo Mix" },
+      { kind: "audioinput", deviceId: "loop-1", groupId: "g-loop", label: "Stereo Mix" },
+      { kind: "audioinput", deviceId: "usb-1", groupId: "g-usb", label: "USB Mic" },
+    ]);
+    class FakeContext {
+      sampleRate = 16_000;
+      state = "running";
+      audioWorklet = { addModule: vi.fn().mockResolvedValue(undefined) };
+      close = vi.fn().mockResolvedValue(undefined);
+      resume = vi.fn().mockResolvedValue(undefined);
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() };
+      }
+    }
+    class FakeNode {
+      port = { onmessage: null };
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia, enumerateDevices } });
+    vi.stubGlobal("AudioContext", FakeContext);
+    vi.stubGlobal("AudioWorkletNode", FakeNode);
+
+    saveVoiceMicId(null);
+    const recAuto = await createRecorder(() => undefined);
+    recAuto.cancel();
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        deviceId: { exact: "usb-1" },
+      },
+    });
+
+    saveVoiceMicId("usb-explicit");
+    const recExplicit = await createRecorder(() => undefined);
+    recExplicit.cancel();
+    expect(getUserMedia).toHaveBeenLastCalledWith({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        deviceId: { exact: "usb-explicit" },
+      },
+    });
+    saveVoiceMicId(null);
+    vi.unstubAllGlobals();
+  });
+});
+

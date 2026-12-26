@@ -153,6 +153,8 @@ interface AppState {
    *  instructions and the task. Stop stops it quietly (`cancelled`); any other failure goes to
    *  `error`. Ignored while a reply is written or another chat is being carried over. */
   continueInNewChat: (chatId: number) => Promise<void>;
+  /** Branches an existing chat up to `upToMessageId` into a new chat and opens it. */
+  forkChat: (chatId: number, upToMessageId: number) => Promise<void>;
   /** Stops the reply being written. [0.0.7 P6] With a chat, only that chat's reply. [0.3.0 F3]
    *  Never rejects: a Stop the app could not do shows its error (`error`). */
   stop: (chatId?: number | null) => Promise<void>;
@@ -973,6 +975,19 @@ export const useApp = create<AppState>((set, get) => {
         if (e.code !== "cancelled") set({ error: e });
       } finally {
         set({ carrying: null });
+      }
+    },
+
+    forkChat: async (chatId, upToMessageId) => {
+      if (get().carrying !== null || turnChatId(get()) !== null) return;
+      set({ error: null });
+      try {
+        const chat = await ipc.forkChat(chatId, upToMessageId);
+        await get().refreshChats();
+        await get().openChat(chat.id);
+        window.dispatchEvent(new Event("app:focus-input"));
+      } catch (err) {
+        set({ error: toErrorInfo(err) });
       }
     },
 

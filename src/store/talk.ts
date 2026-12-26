@@ -43,6 +43,7 @@
 // each utterance is dropped once it is turned into text, and the words go only into the chat.
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
+import { loadVoiceMicId } from "../lib/dictate/devices";
 import { RecorderError } from "../lib/dictate/recorder";
 import { makeListener, type Listener } from "../lib/talk/listener";
 import { talkPauseVad, type VadEvent } from "../lib/talk/vad";
@@ -711,6 +712,8 @@ export const useTalk = create<TalkState>()((set, get) => {
         // [0.5.0 A8.2] *How long a pause ends my turn*, as Settings → Voice has it now: read each
         // time Talk starts listening, so a change is used the next time and never mid-listening.
         vad: talkPauseVad(useVoice.getState().prefs?.talkPause ?? "normal"),
+        avoidLoopback: true,
+        deviceId: loadVoiceMicId(),
         signal: c.signal,
         onLost: (err) => {
           if (epoch === mine) pause(TALK.micFailed(micWords(err)), "failure", "retry");

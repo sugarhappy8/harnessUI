@@ -256,6 +256,88 @@ const HEADING = "first:mt-0";
 const ALIGN: Record<string, string> = { left: "text-left", center: "text-center", right: "text-right" };
 const sideOf = (style: React.CSSProperties | undefined) => ALIGN[String(style?.textAlign ?? "")];
 
+/** Serializes table rows as tab-separated values, collapsing embedded tabs/newlines to spaces. */
+export function serializeTableTsv(rows: readonly (readonly string[])[]): string {
+  return rows
+    .map((row) => row.map((cell) => cell.replace(/[\t\r\n]+/g, " ")).join("\t"))
+    .join("\n");
+}
+
+/** Serializes table rows as RFC-4180 CSV. */
+export function serializeTableCsv(rows: readonly (readonly string[])[]): string {
+  const escape = (cell: string) =>
+    /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+  return rows.map((row) => row.map(escape).join(",")).join("\n");
+}
+
+function extractTableRows(table: HTMLTableElement): string[][] {
+  return Array.from(table.querySelectorAll("tr")).map((tr) =>
+    Array.from(tr.querySelectorAll("th, td")).map((cell) => cell.textContent?.trim() ?? ""),
+  );
+}
+
+/** A Markdown table framed with Copy CSV / Copy table actions and keyboard-scrollable body. */
+function TableBlock(props: { children?: ReactNode }) {
+  const tableRef = useRef<HTMLTableElement>(null);
+  const [copiedKind, setCopiedKind] = useState<"tsv" | "csv" | null>(null);
+
+  async function copy(kind: "tsv" | "csv") {
+    const table = tableRef.current;
+    if (!table) return;
+    const rows = extractTableRows(table);
+    const text = kind === "csv" ? serializeTableCsv(rows) : serializeTableTsv(rows);
+    try {
+      if (isTauri()) await writeText(text);
+      else await navigator.clipboard.writeText(text);
+      setCopiedKind(kind);
+      setTimeout(() => setCopiedKind((cur) => (cur === kind ? null : cur)), 1500);
+    } catch {
+      setCopiedKind(null);
+    }
+  }
+
+  return (
+    <div className="my-3 w-fit max-w-full overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="flex min-h-8 items-center gap-1.5 border-b border-border bg-bg-subtle py-1 pr-1.5 pl-3 text-meta">
+        <span>{CHAT_WORDS.table}</span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void copy("csv")}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${
+              copiedKind === "csv" ? "text-success" : ""
+            } ${FOCUS_RING}`}
+          >
+            {copiedKind === "csv" ? <Check size={12} aria-hidden className="text-success" /> : <Copy size={12} aria-hidden />}
+            {copiedKind === "csv" ? "Copied CSV" : "Copy CSV"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void copy("tsv")}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${
+              copiedKind === "tsv" ? "text-success" : ""
+            } ${FOCUS_RING}`}
+          >
+            {copiedKind === "tsv" ? <Check size={12} aria-hidden className="text-success" /> : <Copy size={12} aria-hidden />}
+            {copiedKind === "tsv" ? "Copied" : "Copy table"}
+          </button>
+        </div>
+      </div>
+      {/* [WW2 R2-21] The keyboard can reach a wide table's frame and scroll it, as a code block's. */}
+      <div
+        role="region"
+        aria-label={CHAT_WORDS.table}
+        tabIndex={0}
+        className={`max-w-full overflow-x-auto focus-visible:ring-inset ${FOCUS_RING}`}
+      >
+        <table ref={tableRef} className="text-sm wrap-normal">
+          {props.children}
+        </table>
+      </div>
+    </div>
+  );
+}
+
 const components: Components = {
   a: ({ href, children }) => <SafeLink href={href}>{children}</SafeLink>,
   // Only the citation plugin makes this element (raw HTML in an answer stays text).
@@ -278,17 +360,7 @@ const components: Components = {
   // a letter each instead of letting it scroll). A heading stays on one line, and one cell is
   // never wider than 28rem: a word longer than that (an address, a hash) breaks inside it. A
   // column keeps the side the table set it to (numbers at the right).
-  table: ({ children }) => (
-    // [WW2 R2-21] The keyboard can reach a wide table's frame and scroll it, as a code block's.
-    <div
-      role="region"
-      aria-label={CHAT_WORDS.table}
-      tabIndex={0}
-      className={`my-3 w-fit max-w-full overflow-x-auto rounded-xl border border-border bg-surface ${FOCUS_RING}`}
-    >
-      <table className="text-sm wrap-normal">{children}</table>
-    </div>
-  ),
+  table: ({ children }) => <TableBlock>{children}</TableBlock>,
   thead: ({ children }) => <thead className="bg-bg-subtle">{children}</thead>,
   th: ({ children, style }) => (
     <th className={`border-b border-border px-3 py-2 font-semibold whitespace-nowrap ${sideOf(style) ?? "text-left"}`}>

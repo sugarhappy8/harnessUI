@@ -1477,4 +1477,16 @@ describe("D7.3 live words in Talk", () => {
     await flush();
     expect(send).toHaveBeenCalledWith("Recovered utterance");
   });
+
+  it("passes avoidLoopback and saved voice mic deviceId to makeListener", async () => {
+    const { saveVoiceMicId } = await import("../lib/dictate/devices");
+    saveVoiceMicId("usb-talk-mic");
+    try {
+      await talk();
+      expect(fake().opts.avoidLoopback).toBe(true);
+      expect(fake().opts.deviceId).toBe("usb-talk-mic");
+    } finally {
+      saveVoiceMicId(null);
+    }
+  });
 });

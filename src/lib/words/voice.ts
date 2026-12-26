@@ -576,6 +576,12 @@ export const VOICE_SETTINGS = {
   readOn: "Read aloud on",
   readOnHelp: "Speak chat replies on this computer, or on a paired computer that has a voice model.",
   thisComputer: "This computer",
+  microphone: "Microphone",
+  microphoneHelp:
+    "Used for Talk and Dictate. Automatic picks a real microphone and skips system-audio loopback sources.",
+  microphoneAuto: "Automatic (physical microphone)",
+  microphoneSystemAudio: "System audio",
+  microphoneDisconnected: "Disconnected",
 } as const;
 
 /** Speaking instead of typing (0.4.0, roadmap B2): the microphone button in the chat box and in
