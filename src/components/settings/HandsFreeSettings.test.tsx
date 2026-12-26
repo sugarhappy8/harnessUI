@@ -192,4 +192,49 @@ describe("HandsFreeSettings", () => {
       expect(ipc.handsfreeInstallVoice).toHaveBeenCalledWith("voice");
     });
   });
+
+  it("handles pre-permission empty deviceId entries without crashing SelectField", async () => {
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        enumerateDevices: vi.fn().mockResolvedValue([
+          { kind: "audioinput", deviceId: "", groupId: "", label: "" },
+          { kind: "audioinput", deviceId: "mic-1", groupId: "g1", label: "USB Microphone" },
+        ]),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
+    render(<HandsFreeSettings />);
+    await waitFor(() => expect(ipc.handsfreeSettings).toHaveBeenCalled());
+    expect(screen.getByLabelText("Microphone")).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows disconnected saved microphone option and syncs on storage event", async () => {
+    const { HANDSFREE_MIC_STORAGE_KEY } = await import("../../lib/dictate/devices");
+    localStorage.setItem(HANDSFREE_MIC_STORAGE_KEY, "missing-mic");
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        enumerateDevices: vi.fn().mockResolvedValue([
+          { kind: "audioinput", deviceId: "mic-1", groupId: "g1", label: "USB Microphone" },
+        ]),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
+
+    render(<HandsFreeSettings />);
+    await waitFor(() => {
+      expect(screen.getByLabelText("Microphone").getAttribute("data-value")).toBe("missing-mic");
+    });
+
+    localStorage.setItem(HANDSFREE_MIC_STORAGE_KEY, "mic-1");
+    window.dispatchEvent(new StorageEvent("storage", { key: HANDSFREE_MIC_STORAGE_KEY }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Microphone").getAttribute("data-value")).toBe("mic-1");
+    });
+
+    localStorage.removeItem(HANDSFREE_MIC_STORAGE_KEY);
+    vi.unstubAllGlobals();
+  });
 });

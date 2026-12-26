@@ -11,7 +11,7 @@ import {
   Volume2,
   Zap,
 } from "lucide-react";
-import type { MicrophoneDevice } from "../lib/dictate/devices";
+import { sortMicrophones, type MicrophoneDevice } from "../lib/dictate/devices";
 import type {
   HandsFreeMode,
   HandsFreeSpeed,
@@ -260,58 +260,72 @@ export function HandsFreeModelsTray(props: {
       )}
 
       {/* Compact microphone selector row */}
-      <div className="hf-chip space-y-1.5 rounded-xl px-2.5 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Mic size={12} className="shrink-0 text-fg-muted" aria-hidden />
-            <span className="font-medium text-fg">{HANDS_FREE.micLabel}</span>
-            <span className="truncate text-xs text-fg-muted">
-              {activeMicLabel ?? HANDS_FREE.micAuto}
-            </span>
-          </div>
-          {skippedLoopback && (
-            <span className="truncate text-xs text-warning">
-              Skipped {skippedLoopback}
-            </span>
-          )}
-        </div>
-        {microphones.length > 0 && onSelectMic && (
-          <div
-            className="flex flex-wrap gap-1"
-            role="group"
-            aria-label={HANDS_FREE.micLabel}
-          >
-            <button
-              type="button"
-              onClick={() => onSelectMic(null)}
-              aria-pressed={!selectedMicId}
-              className={`rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
-                !selectedMicId
-                  ? "bg-surface text-fg shadow-sm"
-                  : "bg-bg-muted/70 text-fg-muted hover:text-fg"
-              }`}
-            >
-              {HANDS_FREE.micAuto}
-            </button>
-            {microphones.slice(0, 4).map((mic) => (
-              <button
-                key={mic.deviceId}
-                type="button"
-                onClick={() => onSelectMic(mic.deviceId)}
-                aria-pressed={selectedMicId === mic.deviceId}
-                className={`max-w-[200px] truncate rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
-                  selectedMicId === mic.deviceId
-                    ? "bg-surface text-fg shadow-sm"
-                    : "bg-bg-muted/70 text-fg-muted hover:text-fg"
-                }`}
+      {(() => {
+        const sortedMics = sortMicrophones(microphones);
+        const selectedMic = selectedMicId
+          ? (sortedMics.find((m) => m.deviceId === selectedMicId) ?? null)
+          : null;
+        const physicalMics = sortedMics.filter((m) => !m.isLoopback);
+        const loopbackMics = sortedMics.filter((m) => m.isLoopback);
+        const shownLoopbacks = loopbackMics.filter(
+          (m, idx) => idx < 2 || m.deviceId === selectedMicId,
+        );
+        const visibleMics = [...physicalMics, ...shownLoopbacks];
+        return (
+          <div className="hf-chip space-y-1.5 rounded-xl px-2.5 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Mic size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                <span className="font-medium text-fg">{HANDS_FREE.micLabel}</span>
+                <span className="truncate text-xs text-fg-muted">
+                  {activeMicLabel ?? selectedMic?.label ?? HANDS_FREE.micAuto}
+                </span>
+              </div>
+              {skippedLoopback && (
+                <span className="truncate text-xs text-warning">
+                  Skipped {skippedLoopback}
+                </span>
+              )}
+            </div>
+            {visibleMics.length > 0 && onSelectMic && (
+              <div
+                className="flex max-h-24 flex-wrap gap-1 overflow-y-auto"
+                role="group"
+                aria-label={HANDS_FREE.micLabel}
               >
-                {mic.label}
-                {mic.isLoopback ? ` (${HANDS_FREE.micSystemAudio})` : ""}
-              </button>
-            ))}
+                <button
+                  type="button"
+                  onClick={() => onSelectMic(null)}
+                  aria-pressed={!selectedMicId}
+                  className={`rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
+                    !selectedMicId
+                      ? "bg-surface text-fg shadow-sm"
+                      : "bg-bg-muted/70 text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {HANDS_FREE.micAuto}
+                </button>
+                {visibleMics.map((mic) => (
+                  <button
+                    key={mic.deviceId}
+                    type="button"
+                    onClick={() => onSelectMic(mic.deviceId)}
+                    aria-pressed={selectedMicId === mic.deviceId}
+                    className={`max-w-[200px] truncate rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
+                      selectedMicId === mic.deviceId
+                        ? "bg-surface text-fg shadow-sm"
+                        : "bg-bg-muted/70 text-fg-muted hover:text-fg"
+                    }`}
+                  >
+                    {mic.label}
+                    {mic.isLoopback ? ` (${HANDS_FREE.micSystemAudio})` : ""}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        );
+      })()}
     </div>
   );
 }

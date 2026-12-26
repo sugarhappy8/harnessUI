@@ -69,7 +69,8 @@ pub struct PlannedHandsFreeAction {
 }
 
 /// Computes the target capture size respecting `profile.resize` while capping the longest edge
-/// to `max_longest_edge` (keeping patch alignment for `SmartResize` models).
+/// to `max_longest_edge` (keeping patch alignment for `SmartResize` models without double-rounding
+/// aspect skew).
 fn capped_target_size(
     rule: crate::profile::ResizeRule,
     captured: (u32, u32),
@@ -77,23 +78,31 @@ fn capped_target_size(
 ) -> (u32, u32) {
     let base = rule.target_size(captured.0, captured.1);
     let max_edge = max_longest_edge.max(64);
-    let longest = base.0.max(base.1);
-    if longest <= max_edge {
+    if base.0.max(base.1) <= max_edge {
         return (base.0.max(1), base.1.max(1));
     }
-    let scale = f64::from(max_edge) / f64::from(longest);
+    let cap_longest = captured.0.max(captured.1).max(1);
+    let scale = f64::from(max_edge) / f64::from(cap_longest);
     let align = match rule {
         crate::profile::ResizeRule::Smart(s) => s.align.max(1),
         _ => 2,
     };
+    let max_aligned = (max_edge / align).saturating_mul(align).max(align);
     let round_align = |v: f64| -> u32 {
         let rounded = ((v / f64::from(align)).round() as u32).saturating_mul(align);
-        rounded.max(align)
+        rounded.clamp(align, max_aligned)
     };
-    (
-        round_align(f64::from(base.0) * scale),
-        round_align(f64::from(base.1) * scale),
-    )
+    let (mut w, mut h) = (
+        round_align(f64::from(captured.0) * scale),
+        round_align(f64::from(captured.1) * scale),
+    );
+    if let crate::profile::ResizeRule::Smart(s) = rule
+        && s.max_pixels > 0
+        && u64::from(w) * u64::from(h) > u64::from(s.max_pixels)
+    {
+        (w, h) = s.target_size(w, h);
+    }
+    (w.max(1), h.max(1))
 }
 
 fn norm_on_monitor(point: GlobalPoint, monitor: &MonitorInfo) -> Option<(f64, f64)> {
@@ -659,6 +668,28 @@ mod tests {
         assert!(cap.width <= 960 && cap.height <= 960);
         assert_eq!(&cap.png[..8], b"\x89PNG\r\n\x1a\n");
         assert_ne!(cap.fingerprint, 0);
+    }
+
+    #[test]
+    fn capped_target_size_preserves_aspect_on_4k_and_retina() {
+        let rule = crate::profile::ResizeRule::Smart(SmartResize::qwen3_vl(8, 4096));
+        for (cw, ch) in [(3840_u32, 2160_u32), (2880_u32, 1800_u32)] {
+            let (w, h) = capped_target_size(rule, (cw, ch), 1408);
+            assert!(w <= 1408 && h <= 1408, "exceeded max edge: {w}x{h}");
+            assert_eq!(w % 32, 0, "width not aligned to 32: {w}");
+            assert_eq!(h % 32, 0, "height not aligned to 32: {h}");
+            let orig_aspect = f64::from(cw) / f64::from(ch);
+            let out_aspect = f64::from(w) / f64::from(h);
+            let rel_err = (out_aspect - orig_aspect).abs() / orig_aspect;
+            assert!(
+                rel_err < 0.02,
+                "aspect skew too large for {cw}x{ch} -> {w}x{h}: {rel_err}"
+            );
+        }
+        // Small SmartResize caps also stay respected.
+        let tiny = crate::profile::ResizeRule::Smart(SmartResize::qwen3_vl(8, 512));
+        let (w, h) = capped_target_size(tiny, (3840, 2160), 1408);
+        assert!(u64::from(w) * u64::from(h) <= 512_u64 * 32 * 32);
     }
 
     #[tokio::test]

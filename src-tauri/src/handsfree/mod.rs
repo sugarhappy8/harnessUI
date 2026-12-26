@@ -32,6 +32,9 @@ pub const HANDSFREE_STATE_EVENT: &str = "handsfree-state";
 /// Emitted to `handsfree` when the floating pill opens.
 pub const HANDSFREE_OPENED_EVENT: &str = "handsfree-opened";
 
+/// Emitted to `handsfree` when the floating pill hides so it releases the microphone.
+pub const HANDSFREE_CLOSED_EVENT: &str = "handsfree-closed";
+
 /// Emitted to `main` when the pill asks the main window to open Models, Voice, or Settings.
 pub const HANDSFREE_OPEN_MAIN_EVENT: &str = "handsfree-open-main";
 

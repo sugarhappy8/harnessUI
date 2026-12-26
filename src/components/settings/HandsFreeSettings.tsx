@@ -4,9 +4,11 @@ import { CheckCircle2, Eye, Hand, ShieldCheck, Zap } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import {
   HANDSFREE_MIC_EVENT,
+  HANDSFREE_MIC_STORAGE_KEY,
   listMicrophones,
   loadHandsFreeMicId,
   saveHandsFreeMicId,
+  sortMicrophones,
   type MicrophoneDevice,
 } from "../../lib/dictate/devices";
 import type {
@@ -84,12 +86,19 @@ export function HandsFreeSettings(props: {
       const detail = (e as CustomEvent<string | null>).detail;
       setSelectedMicId(detail ?? loadHandsFreeMicId());
     };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HANDSFREE_MIC_STORAGE_KEY || e.key === null) {
+        setSelectedMicId(loadHandsFreeMicId());
+      }
+    };
     window.addEventListener(HANDSFREE_MIC_EVENT, onMicChanged);
+    window.addEventListener("storage", onStorage);
     const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
     media?.addEventListener?.("devicechange", refreshMics);
     return () => {
       alive = false;
       window.removeEventListener(HANDSFREE_MIC_EVENT, onMicChanged);
+      window.removeEventListener("storage", onStorage);
       media?.removeEventListener?.("devicechange", refreshMics);
     };
   }, []);
@@ -299,24 +308,35 @@ export function HandsFreeSettings(props: {
             </div>
           </div>
 
-          <SelectField
-            id="handsfree-microphone"
-            label={HANDS_FREE.micLabel}
-            value={selectedMicId ?? AUTO_MIC_VALUE}
-            options={[
+          {(() => {
+            const sortedMics = sortMicrophones(microphones);
+            const hasSelected =
+              !selectedMicId || sortedMics.some((mic) => mic.deviceId === selectedMicId);
+            const micOptions = [
               { value: AUTO_MIC_VALUE, label: HANDS_FREE.micAuto },
-              ...microphones.map((mic) => ({
+              ...(!hasSelected && selectedMicId
+                ? [{ value: selectedMicId, label: "Saved microphone (disconnected)" }]
+                : []),
+              ...sortedMics.map((mic) => ({
                 value: mic.deviceId,
                 label: mic.label,
                 ...(mic.isLoopback ? { hint: HANDS_FREE.micSystemAudio } : {}),
               })),
-            ]}
-            onChange={(val) => {
-              const next = val === AUTO_MIC_VALUE ? null : val;
-              setSelectedMicId(next);
-              saveHandsFreeMicId(next);
-            }}
-          />
+            ];
+            return (
+              <SelectField
+                id="handsfree-microphone"
+                label={HANDS_FREE.micLabel}
+                value={selectedMicId ?? AUTO_MIC_VALUE}
+                options={micOptions}
+                onChange={(val) => {
+                  const next = val === AUTO_MIC_VALUE ? null : val;
+                  setSelectedMicId(next);
+                  saveHandsFreeMicId(next);
+                }}
+              />
+            );
+          })()}
 
           <SwitchField
             checked={settings.speakStatus}

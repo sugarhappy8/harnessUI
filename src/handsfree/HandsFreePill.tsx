@@ -189,6 +189,13 @@ export function HandsFreePill(props: {
   ]);
 
   // Sync live status, warm installed voice/speech models, and listen for backend updates.
+  const stopListeningRef = useRef(voice.stopListening);
+  const stopSpeakingRef = useRef(speech.stopSpeaking);
+  useEffect(() => {
+    stopListeningRef.current = voice.stopListening;
+    stopSpeakingRef.current = speech.stopSpeaking;
+  }, [voice.stopListening, speech.stopSpeaking]);
+
   useEffect(() => {
     if (props.initialStatus) return;
     let alive = true;
@@ -217,8 +224,10 @@ export function HandsFreePill(props: {
     const unsubState = ipc.onHandsFreeState((s) => {
       if (!alive) return;
       setStatus(s);
-      setMode(s.mode);
-      setSpeed(s.speed);
+      if (isHandsFreeActive(s)) {
+        setMode(s.mode);
+        setSpeed(s.speed);
+      }
       syncModels(s);
     });
 
@@ -233,10 +242,17 @@ export function HandsFreePill(props: {
       requestAnimationFrame(() => inputRef.current?.focus());
     });
 
+    const unsubClosed = listen("handsfree-closed", () => {
+      if (!alive) return;
+      stopListeningRef.current();
+      stopSpeakingRef.current();
+    });
+
     return () => {
       alive = false;
       void unsubState.then((u) => u());
       void unsubOpened.then((u) => u());
+      void unsubClosed.then((u) => u());
     };
   }, [props.initialStatus]);
 
@@ -341,6 +357,12 @@ export function HandsFreePill(props: {
     }
   }
 
+  const handleClose = useCallback(() => {
+    voice.stopListening();
+    speech.stopSpeaking();
+    void ipc.handsfreeClose().catch(() => undefined);
+  }, [speech, voice]);
+
   // Double-Esc emergency brake; single Esc when idle closes capsule cleanly.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -354,7 +376,7 @@ export function HandsFreePill(props: {
       }
       lastEscRef.current = now;
       if (!active && !voice.listening && !props.embedded) {
-        void ipc.handsfreeClose().catch(() => undefined);
+        handleClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -518,7 +540,7 @@ export function HandsFreePill(props: {
           {!props.embedded && (
             <button
               type="button"
-              onClick={() => void ipc.handsfreeClose().catch(() => undefined)}
+              onClick={handleClose}
               aria-label={HANDS_FREE.controls.close}
               className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-bg-muted/80 hover:text-fg ${FOCUS_RING}`}
             >

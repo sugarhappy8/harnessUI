@@ -221,6 +221,7 @@ pub async fn show(
 
 /// Hides the Hands Free floating pill.
 pub fn hide(app: &AppHandle) {
+    let _ = app.emit_to(HANDSFREE_WINDOW, super::HANDSFREE_CLOSED_EVENT, ());
     if let Some(win) = app.get_webview_window(HANDSFREE_WINDOW) {
         let _ = win.hide();
     }

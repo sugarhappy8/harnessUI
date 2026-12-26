@@ -166,6 +166,10 @@ function isDeviceNotFoundError(err: unknown): boolean {
   return name === "OverconstrainedError" || name === "NotFoundError";
 }
 
+function stopStream(stream: MediaStream): void {
+  for (const track of stream.getTracks()) track.stop();
+}
+
 function primaryAudioTrack(stream: MediaStream): MediaStreamTrack | undefined {
   const audioTracks =
     typeof stream.getAudioTracks === "function" ? stream.getAudioTracks() : stream.getTracks();
@@ -192,7 +196,8 @@ export async function openMicrophone(
 
   if (avoidLoopback && !requestedId) {
     const devices = await listMicrophones();
-    const hasLabels = devices.some((d) => d.label.trim().length > 0);
+    if (aborted()) throw abortReason();
+    const hasLabels = devices.some((d) => d.hasLabel);
     if (hasLabels) {
       const osDefault = devices.find((d) => d.isDefault);
       if (osDefault?.isLoopback) {
@@ -208,6 +213,10 @@ export async function openMicrophone(
   let stream: MediaStream;
   try {
     stream = await media.getUserMedia(micConstraints(autoGainControl, requestedId));
+    if (aborted()) {
+      stopStream(stream);
+      throw abortReason();
+    }
   } catch (err) {
     if (aborted()) throw abortReason();
     if (requestedId && isDeviceNotFoundError(err)) {
@@ -215,6 +224,10 @@ export async function openMicrophone(
         requestedId = null;
         skippedLoopbackLabel = undefined;
         stream = await media.getUserMedia(micConstraints(autoGainControl, null));
+        if (aborted()) {
+          stopStream(stream);
+          throw abortReason();
+        }
       } catch (retryErr) {
         throw aborted() ? abortReason() : mapError(retryErr);
       }
@@ -229,13 +242,24 @@ export async function openMicrophone(
   const openedLabel = firstTrack?.label ?? "";
   if (avoidLoopback && !explicitDeviceId && openedLabel && isLoopbackAudioInput(openedLabel)) {
     const devices = await listMicrophones();
-    const phys = pickPhysicalMicrophone(devices);
+    if (aborted()) {
+      stopStream(stream);
+      throw abortReason();
+    }
     const openedId = firstTrack?.getSettings?.().deviceId;
+    const phys = pickPhysicalMicrophone(devices, null, {
+      ignoreDefault: true,
+      excludeDeviceId: openedId ?? null,
+    });
     if (phys && !phys.isLoopback && phys.deviceId !== openedId) {
-      for (const track of stream.getTracks()) track.stop();
+      stopStream(stream);
       skippedLoopbackLabel = openedLabel;
       try {
         stream = await media.getUserMedia(micConstraints(autoGainControl, phys.deviceId));
+        if (aborted()) {
+          stopStream(stream);
+          throw abortReason();
+        }
       } catch (err) {
         throw aborted() ? abortReason() : mapError(err);
       }

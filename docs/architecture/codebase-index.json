@@ -203,8 +203,8 @@
         "policy"
       ],
       "fileCount": 17,
-      "prodLines": 8404,
-      "testLines": 6004,
+      "prodLines": 8413,
+      "testLines": 6026,
       "topModules": [
         {
           "path": "crates/computer/src/apps.rs",
@@ -253,8 +253,8 @@
         },
         {
           "path": "crates/computer/src/server_handsfree.rs",
-          "prodLines": 601,
-          "testLines": 337
+          "prodLines": 610,
+          "testLines": 359
         },
         {
           "path": "crates/computer/src/server_tests.rs",
@@ -1243,7 +1243,7 @@
         "voice"
       ],
       "fileCount": 259,
-      "prodLines": 124620,
+      "prodLines": 124631,
       "testLines": 111726,
       "topModules": [
         {
@@ -6834,7 +6834,7 @@
       {
         "path": "src/components/settings/HandsFreeSettings.tsx",
         "domain": "settings",
-        "lines": 478,
+        "lines": 498,
         "components": [
           "HandsFreeSettings"
         ]
@@ -7814,7 +7814,7 @@
       {
         "path": "src/handsfree/HandsFreeModelsTray.tsx",
         "domain": "handsfree",
-        "lines": 317,
+        "lines": 331,
         "components": [
           "HandsFreeModelsTray"
         ]
@@ -7830,7 +7830,7 @@
       {
         "path": "src/handsfree/HandsFreePill.tsx",
         "domain": "handsfree",
-        "lines": 716,
+        "lines": 738,
         "components": [
           "HandsFreePill"
         ]
@@ -7918,11 +7918,11 @@
       },
       {
         "path": "src/lib/dictate/devices.ts",
-        "lines": 151
+        "lines": 215
       },
       {
         "path": "src/lib/dictate/recorder.ts",
-        "lines": 363
+        "lines": 387
       },
       {
         "path": "src/lib/dictate/types.ts",
@@ -8721,6 +8721,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/handsfree/loop_runner.rs",
+      "language": "rust",
+      "prodLines": 1059,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/agent/src/cloud.rs",
       "language": "rust",
       "prodLines": 1054,
@@ -8731,13 +8738,6 @@
       "path": "src/store/voice.ts",
       "language": "typescript",
       "prodLines": 1053,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/handsfree/loop_runner.rs",
-      "language": "rust",
-      "prodLines": 1052,
       "testLines": 0,
       "tier": "over_1000"
     },

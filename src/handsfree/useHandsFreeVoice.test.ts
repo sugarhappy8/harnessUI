@@ -140,4 +140,77 @@ describe("useHandsFreeVoice", () => {
     });
     expect(pauseHearing).toHaveBeenLastCalledWith(false);
   });
+
+  it("reopens cleanly with the new deviceId when switching microphone while listening", async () => {
+    const seenDeviceIds: Array<string | null | undefined> = [];
+    const closes: Array<ReturnType<typeof vi.fn>> = [];
+    setListenerFactory(async (_onEvent, opts) => {
+      seenDeviceIds.push(opts?.deviceId);
+      const close = vi.fn();
+      closes.push(close);
+      return { setStrict: vi.fn(), pauseHearing: vi.fn(), close };
+    });
+
+    const { result, rerender } = renderHook(
+      ({ deviceId }: { deviceId: string | null }) =>
+        useHandsFreeVoice({ deviceId, embedded: true, onTranscript: vi.fn() }),
+      { initialProps: { deviceId: "mic-1" as string | null } },
+    );
+
+    await act(async () => {
+      await result.current.startListening();
+    });
+    expect(result.current.listening).toBe(true);
+    expect(seenDeviceIds).toEqual(["mic-1"]);
+
+    await act(async () => {
+      rerender({ deviceId: "mic-2" });
+    });
+
+    await waitFor(() => expect(seenDeviceIds).toEqual(["mic-1", "mic-2"]));
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    expect(result.current.listening).toBe(true);
+  });
+
+  it("does not leave hearing paused when stopped during echo tail and restarted", async () => {
+    const pauseHearing = vi.fn();
+    setListenerFactory(async () => ({
+      setStrict: vi.fn(),
+      pauseHearing,
+      close: vi.fn(),
+    }));
+
+    const { result } = renderHook(() =>
+      useHandsFreeVoice({ embedded: true, onTranscript: vi.fn() }),
+    );
+
+    await act(async () => {
+      await result.current.startListening();
+    });
+    vi.useFakeTimers();
+
+    act(() => {
+      result.current.setSpeaking(true);
+      result.current.setSpeaking(false);
+      result.current.stopListening();
+    });
+
+    pauseHearing.mockClear();
+    await act(async () => {
+      await result.current.startListening();
+    });
+    expect(pauseHearing).toHaveBeenLastCalledWith(false);
+  });
+
+  it("treats initial setSpeaking(false) as a no-op without starting an echo tail timer", () => {
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+    const { result } = renderHook(() =>
+      useHandsFreeVoice({ embedded: true, onTranscript: vi.fn() }),
+    );
+    act(() => {
+      result.current.setSpeaking(false);
+    });
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+  });
 });

@@ -224,4 +224,35 @@ describe("useHandsFreeSpeech", () => {
     );
     expect(ipc.handsfreeSpeak).not.toHaveBeenCalled();
   });
+
+  it("stops active playback immediately when speakStatus toggles to false", async () => {
+    vi.mocked(ipc.handsfreeSpeak).mockResolvedValue(wavBuffer());
+    const { result, rerender } = renderHook(
+      ({ status }: { status: HandsFreeStatus }) => useHandsFreeSpeech(status),
+      { initialProps: { status: { ...baseStatus, phase: "acting", caption: "Clicking Save" } as HandsFreeStatus } },
+    );
+
+    await waitFor(() => expect(result.current.speaking).toBe(true));
+
+    rerender({ status: { ...baseStatus, speakStatus: false, phase: "acting", caption: "Clicking Save" } });
+    expect(result.current.speaking).toBe(false);
+    expect(ipc.handsfreeSpeakCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("speaks All done again for a new task with a different goal", async () => {
+    vi.mocked(ipc.handsfreeSpeak).mockResolvedValue(wavBuffer());
+    const { rerender } = renderHook(
+      ({ status }: { status: HandsFreeStatus }) => useHandsFreeSpeech(status),
+      { initialProps: { status: { ...baseStatus, goal: "Task one", phase: "done", caption: "All done." } as HandsFreeStatus } },
+    );
+
+    await waitFor(() => expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      FakeAudio.instances[0]!.finish();
+    });
+
+    rerender({ status: { ...baseStatus, goal: "Task two", phase: "done", caption: "All done." } });
+    await waitFor(() => expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(2));
+  });
 });

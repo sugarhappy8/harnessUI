@@ -70,9 +70,11 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
   const strictRef = useRef(false);
   const transcribingPausedRef = useRef(false);
   const speakingPausedRef = useRef(false);
+  const isSpeakingRef = useRef(false);
   const echoTailTimerRef = useRef<number | null>(null);
   const utteranceStartStrictRef = useRef(false);
   const startingRef = useRef(false);
+  const sessionGenRef = useRef(0);
   const aliveRef = useRef(true);
   const optsRef = useRef(opts);
   const liveWordsRef = useRef("");
@@ -133,8 +135,12 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
   }, []);
 
   const stopListening = useCallback(() => {
+    sessionGenRef.current += 1;
+    listeningRef.current = false;
+    startingRef.current = false;
     clearEchoTailTimer();
     transcribingPausedRef.current = false;
+    speakingPausedRef.current = isSpeakingRef.current;
     abortRef.current?.abort();
     abortRef.current = null;
     listenerRef.current?.close();
@@ -157,6 +163,7 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
 
   const setSpeaking = useCallback(
     (isSpeaking: boolean) => {
+      isSpeakingRef.current = isSpeaking;
       clearEchoTailTimer();
       strictRef.current = isSpeaking;
       listenerRef.current?.setStrict(isSpeaking);
@@ -164,6 +171,7 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
         speakingPausedRef.current = true;
         syncHearingPause();
       } else {
+        if (!speakingPausedRef.current) return;
         echoTailTimerRef.current = window.setTimeout(() => {
           echoTailTimerRef.current = null;
           speakingPausedRef.current = false;
@@ -299,6 +307,7 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
 
   const startListening = useCallback(async () => {
     if (listeningRef.current || startingRef.current) return;
+    const gen = ++sessionGenRef.current;
     startingRef.current = true;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -315,7 +324,7 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
         avoidLoopback: true,
         deviceId: optsRef.current.deviceId ?? null,
         onDeviceResolved: (info) => {
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || sessionGenRef.current !== gen) return;
           setActiveMicLabel(info.label || null);
           setSkippedLoopback(info.skippedLoopbackLabel ?? null);
           void refreshMicrophones();
@@ -332,37 +341,41 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
           });
         },
         onLost: (err) => {
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || sessionGenRef.current !== gen) return;
           stopListening();
           optsRef.current.onError?.(errorMessage(err));
         },
       });
-      if (ctrl.signal.aborted || !aliveRef.current) {
+      if (ctrl.signal.aborted || !aliveRef.current || sessionGenRef.current !== gen) {
         listener.close();
         return;
       }
       listener.setStrict(strictRef.current);
       listener.pauseHearing(transcribingPausedRef.current || speakingPausedRef.current);
       listenerRef.current = listener;
+      listeningRef.current = true;
       setListening(true);
     } catch (err) {
-      if (ctrl.signal.aborted || !aliveRef.current) return;
+      if (ctrl.signal.aborted || !aliveRef.current || sessionGenRef.current !== gen) return;
       stopListening();
       optsRef.current.onError?.(errorMessage(err));
     } finally {
-      startingRef.current = false;
+      if (sessionGenRef.current === gen) {
+        startingRef.current = false;
+      }
     }
   }, [handleVadEvent, refreshMicrophones, stopListening]);
 
-  // Restart cleanly if the user switches microphone while actively listening.
+  // Restart cleanly if the user switches microphone while actively listening or starting.
   useEffect(() => {
     const prev = prevDeviceIdRef.current;
     prevDeviceIdRef.current = opts.deviceId;
-    if (prev !== opts.deviceId && listeningRef.current) {
+    if (prev !== opts.deviceId && (listeningRef.current || startingRef.current)) {
+      optsRef.current = opts;
       stopListening();
       void startListening();
     }
-  }, [opts.deviceId, startListening, stopListening]);
+  }, [opts, startListening, stopListening]);
 
   const toggleListening = useCallback(() => {
     if (listeningRef.current) {

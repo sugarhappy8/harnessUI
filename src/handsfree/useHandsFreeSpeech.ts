@@ -199,7 +199,7 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
 
   useEffect(() => {
     if (disabled) return;
-    if (muted) {
+    if (muted || !status.speakStatus) {
       stopSpeaking();
       return;
     }
@@ -211,7 +211,7 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
       }
       return;
     }
-    const key = `${status.phase}:${spec.text}`;
+    const key = `${status.goal}|${status.phase}|${spec.text}`;
     if (key === lastSpokenKeyRef.current) return;
     lastSpokenKeyRef.current = key;
     enqueue(spec);

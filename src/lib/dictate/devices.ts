@@ -4,17 +4,26 @@ export interface MicrophoneDevice {
   deviceId: string;
   groupId: string;
   label: string;
+  hasLabel: boolean;
   isDefault: boolean;
   isLoopback: boolean;
+}
+
+export interface PickMicrophoneOptions {
+  /** Skip the OS-default pass-through (used when the opened default was already detected as loopback). */
+  ignoreDefault?: boolean;
+  /** Exclude a specific deviceId (e.g., the loopback device that was just opened). */
+  excludeDeviceId?: string | null;
 }
 
 export const HANDSFREE_MIC_STORAGE_KEY = "harnessui.handsfree.micDeviceId";
 export const HANDSFREE_MIC_EVENT = "handsfree-mic-changed";
 
 const LOOPBACK_PATTERN =
-  /\b(?:stereo\s*mix|what\s*u\s*hear|wave\s*out|waveout|rec\.?\s*playback|loopback|blackhole|soundflower|vb-cable|cable\s*output|voicemeeter|virtual\s*audio|virtual\s*cable|monitor\s*of|desktop\s*audio|system\s*audio|background\s*music|wave\s*link\s*system|wave\s*link\s*stream|wave\s*link\s*monitor|sonar\s*-\s*(?:game|media|chat|aux)|screencapture|ndi\s*audio|obs\s*virtual|mix\s*minus|pc\s*audio)\b|elgato.*stream/i;
+  /\b(?:stereo\s*mix|what\s*u\s*hear|wave\s*out|waveout|rec\.?\s*playback|loop-?back|blackhole|soundflower|vb-audio|vb-cable|hi-fi\s*cable|cable(?:-[a-d])?\s*output|voicemeeter|virtual\s*audio|virtual\s*cable|monitor\s*of|desktop\s*audio|system\s*audio|background\s*music|broadcast\s*stream\s*mix|wave\s*link\s*(?:system|stream|monitor|browser|game|music|sfx|aux)|sonar\s*-\s*(?:game|gaming|media|chat|aux|stream)|screencapture|ndi\s*audio|obs\s*virtual|mix\s*minus|pc\s*audio|ishowu|soundiphon|rogue\s*amoeba|existential\s*audio|steam\s*streaming\s*(?:microphone|speakers)|virtual\s*desktop\s*audio)\b|elgato.*stream/i;
 
-const PHYSICAL_MIC_PREF_PATTERN = /\b(?:mic|microphone|headset|airpods|built-in|array)\b/i;
+const PHYSICAL_MIC_PREF_PATTERN =
+  /\b(?:mic|microphone|headset|airpods|built-in|array|yeti|shure|rode|blue|hyperx|fifine|at2020|scarlett|focusrite|macbook|webcam|usb)\b/i;
 
 /** Returns true when an audio input label matches a known virtual/system-audio loopback source. */
 export function isLoopbackAudioInput(label: string): boolean {
@@ -33,69 +42,119 @@ export async function listMicrophones(): Promise<MicrophoneDevice[]> {
   } catch {
     return [];
   }
-  const inputs = raw.filter((d) => d.kind === "audioinput");
+  const inputs = raw.filter(
+    (d) => d.kind === "audioinput" && d.deviceId.trim().length > 0,
+  );
   if (inputs.length === 0) return [];
 
   const syntheticDefault = inputs.find((d) => d.deviceId === "default");
-  const realInputs = inputs.filter(
-    (d) => d.deviceId !== "default" && d.deviceId !== "communications",
-  );
+  const seenIds = new Set<string>();
+  const realInputs: MediaDeviceInfo[] = [];
+  for (const d of inputs) {
+    if (d.deviceId === "default" || d.deviceId === "communications") continue;
+    if (seenIds.has(d.deviceId)) continue;
+    seenIds.add(d.deviceId);
+    realInputs.push(d);
+  }
 
   if (realInputs.length === 0) {
     const entry = syntheticDefault ?? inputs[0]!;
-    const label = entry.label.trim() || "Default microphone";
+    const rawLabel = entry.label.trim();
+    const label = rawLabel || "Default microphone";
     return [
       {
         deviceId: entry.deviceId,
         groupId: entry.groupId ?? "",
         label,
+        hasLabel: rawLabel.length > 0,
         isDefault: true,
-        isLoopback: isLoopbackAudioInput(label),
+        isLoopback: isLoopbackAudioInput(rawLabel),
       },
     ];
   }
 
-  const defaultGroupId = syntheticDefault?.groupId ?? "";
-  const defaultLabel = (syntheticDefault?.label ?? "")
-    .replace(/^\s*(?:default|communications)\s*[-–—:]\s*/i, "")
-    .trim()
-    .toLowerCase();
-
   let matchedDefaultIndex = -1;
-  if (syntheticDefault) {
-    if (defaultLabel) {
-      matchedDefaultIndex = realInputs.findIndex(
-        (d) => d.label.trim().toLowerCase() === defaultLabel,
-      );
+  if (!syntheticDefault) {
+    // macOS WKWebView/Safari omits a synthetic "default" entry; the first device is the OS default.
+    matchedDefaultIndex = 0;
+  } else {
+    const defaultGroupId = syntheticDefault.groupId ?? "";
+    const rawDef = (syntheticDefault.label ?? "").trim();
+    const strippedKnown = rawDef
+      .replace(/^\s*(?:default|communications)\s*[-–—:]\s*/i, "")
+      .trim()
+      .toLowerCase();
+    const sepMatch = rawDef.match(/\s*[-–—:]\s*(.+)$/);
+    const strippedGeneric = sepMatch ? sepMatch[1]!.trim().toLowerCase() : "";
+
+    const candidates = [strippedKnown, strippedGeneric].filter((s) => s.length > 0);
+    if (candidates.length > 0) {
+      matchedDefaultIndex = realInputs.findIndex((d) => {
+        const real = d.label.trim().toLowerCase();
+        return real.length > 0 && candidates.includes(real);
+      });
     }
     if (matchedDefaultIndex === -1 && defaultGroupId) {
-      matchedDefaultIndex = realInputs.findIndex(
-        (d) => d.groupId === defaultGroupId,
-      );
+      matchedDefaultIndex = realInputs.findIndex((d) => d.groupId === defaultGroupId);
+    }
+    if (matchedDefaultIndex === -1 && candidates.length > 0) {
+      matchedDefaultIndex = realInputs.findIndex((d) => {
+        const real = d.label.trim().toLowerCase();
+        return (
+          real.length > 0 &&
+          candidates.some((c) => real === c || real.endsWith(c))
+        );
+      });
     }
   }
 
   return realInputs.map((d, idx) => {
-    const label = d.label.trim() || `Microphone ${idx + 1}`;
+    const rawLabel = d.label.trim();
+    const label = rawLabel || `Microphone ${idx + 1}`;
     return {
       deviceId: d.deviceId,
       groupId: d.groupId ?? "",
       label,
+      hasLabel: rawLabel.length > 0,
       isDefault: idx === matchedDefaultIndex,
-      isLoopback: isLoopbackAudioInput(label),
+      isLoopback: isLoopbackAudioInput(rawLabel),
     };
   });
+}
+
+/** Orders physical microphones first (OS default, then named mics), with loopback sources last. */
+export function sortMicrophones(devices: readonly MicrophoneDevice[]): MicrophoneDevice[] {
+  return devices
+    .map((device, index) => ({ device, index }))
+    .sort((a, b) => {
+      if (a.device.isLoopback !== b.device.isLoopback) {
+        return a.device.isLoopback ? 1 : -1;
+      }
+      if (!a.device.isLoopback) {
+        if (a.device.isDefault !== b.device.isDefault) {
+          return a.device.isDefault ? -1 : 1;
+        }
+        const aPref = PHYSICAL_MIC_PREF_PATTERN.test(a.device.label);
+        const bPref = PHYSICAL_MIC_PREF_PATTERN.test(b.device.label);
+        if (aPref !== bPref) {
+          return aPref ? -1 : 1;
+        }
+      }
+      return a.index - b.index;
+    })
+    .map((item) => item.device);
 }
 
 /**
  * Selects the microphone to open:
  * - Honors `preferredDeviceId` if present in `devices`.
- * - Returns `null` when the OS default exists and is not a loopback/system-audio input.
- * - Otherwise picks the best physical non-loopback microphone (preferring mic/headset/airpods/built-in/array).
+ * - Returns `null` when the OS default exists and is not a loopback/system-audio input (unless `ignoreDefault`).
+ * - Otherwise picks the best physical non-loopback microphone (preferring mic/headset/airpods/built-in/array/etc.).
  */
 export function pickPhysicalMicrophone(
   devices: readonly MicrophoneDevice[],
   preferredDeviceId?: string | null,
+  opts?: PickMicrophoneOptions,
 ): MicrophoneDevice | null {
   const pref = preferredDeviceId?.trim();
   if (pref) {
@@ -103,12 +162,17 @@ export function pickPhysicalMicrophone(
     if (exact) return exact;
   }
 
-  const osDefault = devices.find((d) => d.isDefault);
-  if (osDefault && !osDefault.isLoopback) {
-    return null;
+  if (!opts?.ignoreDefault) {
+    const osDefault = devices.find((d) => d.isDefault);
+    if (osDefault && !osDefault.isLoopback) {
+      return null;
+    }
   }
 
-  const candidates = devices.filter((d) => !d.isLoopback);
+  const exclude = opts?.excludeDeviceId?.trim() || null;
+  const candidates = devices.filter(
+    (d) => !d.isLoopback && (!exclude || d.deviceId !== exclude),
+  );
   if (candidates.length === 0) return null;
 
   const preferred = candidates.find((d) => PHYSICAL_MIC_PREF_PATTERN.test(d.label));

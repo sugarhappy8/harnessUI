@@ -329,6 +329,13 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             }
         }
 
+        if step > 1 && mode == HandsFreeMode::Act {
+            (deps.on_overlay)(OverlayStatePayload {
+                mode: "handsfree-act".into(),
+                annotations: vec![],
+            });
+        }
+
         if let Some(st) = deps.manager.update(run_id, |s| {
             s.phase = HandsFreePhase::Thinking;
             s.step_index = step;
