@@ -1,6 +1,6 @@
 //! Floating top-center Hands Free pill window lifecycle.
 //!
-//! Lazily created through [`crate::windows::build_webview_window`] so it receives the exact
+//! Lazily created through [`crate::windows::build_lazy_window`] so it receives the exact
 //! same navigation confinement, pop-up denial, WebView2 arguments, and proxy routing as every
 //! other window in the app.
 
@@ -13,10 +13,11 @@ use super::{
 use crate::error::AppResult;
 use crate::state::AppState;
 
-pub const PILL_WIDTH: f64 = 660.0;
-pub const PILL_COMPACT_HEIGHT: f64 = 84.0;
-pub const PILL_EXPANDED_HEIGHT: f64 = 240.0;
-const TOP_MARGIN: f64 = 18.0;
+pub const PILL_WIDTH: f64 = 620.0;
+pub const PILL_COMPACT_HEIGHT: f64 = 96.0;
+pub const PILL_EXPANDED_HEIGHT: f64 = 260.0;
+pub const PILL_MAX_HEIGHT: f64 = 360.0;
+const BOTTOM_MARGIN: f64 = 64.0;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +47,22 @@ fn ensure_window(app: &AppHandle) -> AppResult<WebviewWindow> {
     Ok(win)
 }
 
-fn position_top_center(win: &WebviewWindow, height: f64) {
+/// Computes clamped physical `(width, height)` for the pill window, rejecting non-finite
+/// or non-positive height/scale values and clamping to monitor dimensions.
+pub fn pill_size_px(height: f64, scale: f64, monitor: (u32, u32)) -> Option<(u32, u32)> {
+    if !height.is_finite() || !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    if monitor.0 == 0 || monitor.1 == 0 {
+        return None;
+    }
+    let clamped_h = height.clamp(PILL_COMPACT_HEIGHT, PILL_MAX_HEIGHT);
+    let w = (PILL_WIDTH * scale).round().max(1.0) as u32;
+    let h = (clamped_h * scale).round().max(1.0) as u32;
+    Some((w.min(monitor.0), h.min(monitor.1)))
+}
+
+fn position_bottom_center(win: &WebviewWindow, height: f64) {
     let monitor = win
         .current_monitor()
         .ok()
@@ -56,21 +72,26 @@ fn position_top_center(win: &WebviewWindow, height: f64) {
         let scale = m.scale_factor();
         let pos = *m.position();
         let size = *m.size();
-        let w = (PILL_WIDTH * scale).round() as u32;
-        let h = (height * scale).round() as u32;
+        let Some((w, h)) = pill_size_px(height, scale, (size.width, size.height)) else {
+            return;
+        };
         let x = pos.x + (size.width.saturating_sub(w) / 2) as i32;
-        let y = pos.y + (TOP_MARGIN * scale).round() as i32;
+        let bottom_pad = (BOTTOM_MARGIN * scale).round() as u32;
+        let y = pos.y + size.height.saturating_sub(h + bottom_pad) as i32;
         let _ = win.set_size(PhysicalSize::new(w, h));
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
 }
 
-/// Resizes the pill window height smoothly without drifting away from top-center.
+/// Resizes the pill window height smoothly, growing upward from its bottom edge so it never
+/// jumps off screen or shifts under the user's cursor.
 pub fn resize_height(app: &AppHandle, height: f64) {
+    if !height.is_finite() {
+        return;
+    }
     let Some(win) = app.get_webview_window(HANDSFREE_WINDOW) else {
         return;
     };
-    let clamped = height.clamp(PILL_COMPACT_HEIGHT, 320.0);
     let monitor = win
         .current_monitor()
         .ok()
@@ -78,13 +99,25 @@ pub fn resize_height(app: &AppHandle, height: f64) {
         .or_else(|| win.primary_monitor().ok().flatten());
     if let Some(m) = monitor {
         let scale = m.scale_factor();
-        let w = (PILL_WIDTH * scale).round() as u32;
-        let h = (clamped * scale).round() as u32;
-        let _ = win.set_size(PhysicalSize::new(w, h));
+        let mpos = *m.position();
+        let msize = *m.size();
+        let Some((w, h)) = pill_size_px(height, scale, (msize.width, msize.height)) else {
+            return;
+        };
+        if let (Ok(cur_pos), Ok(cur_size)) = (win.outer_position(), win.outer_size()) {
+            let bottom_y = cur_pos.y + cur_size.height as i32;
+            let min_y = mpos.y + (12.0 * scale).round() as i32;
+            let next_y = (bottom_y - h as i32).max(min_y);
+            let _ = win.set_size(PhysicalSize::new(w, h));
+            let _ = win.set_position(PhysicalPosition::new(cur_pos.x, next_y));
+        } else {
+            let _ = win.set_size(PhysicalSize::new(w, h));
+        }
     }
 }
 
-/// Opens, positions at top-center, and focuses the Hands Free floating pill.
+/// Opens, positions at bottom-center, focuses the Hands Free floating capsule, and warms
+/// installed voice/speech models in the background.
 pub async fn show(
     app: &AppHandle,
     mode_override: Option<HandsFreeMode>,
@@ -106,11 +139,30 @@ pub async fn show(
         None
     };
 
+    let (screen_recording_granted, accessibility_granted) = super::current_macos_permissions();
+    let voice_snap = super::voice::snapshot(app).await;
+
     let status = if let Some(mgr) = app.try_state::<HandsFreeManager>() {
         let mut s = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.status.model_name = model_name;
         s.status.supports_vision = supports_vision;
         s.status.computer_available = computer_available;
+        s.status.screen_recording_granted = screen_recording_granted;
+        s.status.accessibility_granted = accessibility_granted;
+        s.status.speech_ready = voice_snap.speech_ready;
+        s.status.speech_model_name = voice_snap.speech_model_name;
+        s.status.speech_loaded = voice_snap.speech_loaded;
+        s.status.speech_loading = voice_snap.speech_loading;
+        s.status.speech_downloading = voice_snap.speech_downloading;
+        s.status.speech_offer_name = voice_snap.speech_offer_name;
+        s.status.speech_offer_bytes = voice_snap.speech_offer_bytes;
+        s.status.voice_ready = voice_snap.voice_ready;
+        s.status.voice_model_name = voice_snap.voice_model_name;
+        s.status.voice_loaded = voice_snap.voice_loaded;
+        s.status.voice_loading = voice_snap.voice_loading;
+        s.status.voice_downloading = voice_snap.voice_downloading;
+        s.status.voice_offer_name = voice_snap.voice_offer_name;
+        s.status.voice_offer_bytes = voice_snap.voice_offer_bytes;
         if let Some(m) = mode_override {
             s.status.mode = m;
         }
@@ -132,7 +184,11 @@ pub async fn show(
         }
         s.status.clone()
     } else {
-        HandsFreeStatusDto::default()
+        HandsFreeStatusDto {
+            screen_recording_granted,
+            accessibility_granted,
+            ..HandsFreeStatusDto::default()
+        }
     };
 
     let initial_h = if !status.supports_vision
@@ -141,9 +197,9 @@ pub async fn show(
     {
         PILL_EXPANDED_HEIGHT
     } else {
-        PILL_COMPACT_HEIGHT + 36.0
+        PILL_COMPACT_HEIGHT
     };
-    position_top_center(&win, initial_h);
+    position_bottom_center(&win, initial_h);
     let _ = win.show();
     let _ = win.set_focus();
 
@@ -155,6 +211,11 @@ pub async fn show(
         },
     );
     super::emit_state(app, &status);
+
+    // Preload installed voice (TTS) and speech (ASR) models automatically in the background.
+    let warm_app = app.clone();
+    tokio::spawn(super::voice::warm_models(warm_app));
+
     Ok(status)
 }
 
@@ -197,4 +258,26 @@ pub fn current_vision_readiness(app: &AppHandle) -> (Option<String>, bool) {
         })
     });
     (name, rt.vision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pill_size_px_rejects_non_finite_and_clamps_to_monitor() {
+        assert_eq!(pill_size_px(f64::NAN, 1.0, (1920, 1080)), None);
+        assert_eq!(pill_size_px(f64::INFINITY, 1.0, (1920, 1080)), None);
+        assert_eq!(pill_size_px(f64::NEG_INFINITY, 1.0, (1920, 1080)), None);
+        assert_eq!(pill_size_px(120.0, f64::NAN, (1920, 1080)), None);
+        assert_eq!(pill_size_px(120.0, 0.0, (1920, 1080)), None);
+        assert_eq!(pill_size_px(120.0, -2.0, (1920, 1080)), None);
+        assert_eq!(pill_size_px(120.0, 1.0, (0, 1080)), None);
+
+        // Narrow high-DPI monitor clamps width to monitor width.
+        assert_eq!(pill_size_px(120.0, 2.5, (1280, 720)), Some((1280, 300)));
+        // Height clamps to [PILL_COMPACT_HEIGHT, PILL_MAX_HEIGHT].
+        assert_eq!(pill_size_px(10.0, 1.0, (1920, 1080)), Some((620, 96)));
+        assert_eq!(pill_size_px(999.0, 1.0, (1920, 1080)), Some((620, 360)));
+    }
 }

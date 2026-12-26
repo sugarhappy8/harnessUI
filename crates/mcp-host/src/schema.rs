@@ -707,35 +707,49 @@ pub fn canonical_json(value: &Value) -> String {
     out
 }
 
-fn write_canonical(value: &Value, out: &mut String) {
-    match value {
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            out.push('{');
-            for (i, key) in keys.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
+fn write_canonical(root: &Value, out: &mut String) {
+    enum Step<'a> {
+        Val(&'a Value),
+        Text(&'static str),
+        Key(&'a str),
+    }
+    let mut stack: Vec<Step<'_>> = vec![Step::Val(root)];
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Text(s) => out.push_str(s),
+            Step::Key(k) => {
+                if let Ok(encoded) = serde_json::to_string(k) {
+                    out.push_str(&encoded);
                 }
-                out.push_str(&Value::String((*key).clone()).to_string());
                 out.push(':');
-                if let Some(v) = map.get(*key) {
-                    write_canonical(v, out);
+            }
+            Step::Val(Value::Object(map)) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                out.push('{');
+                stack.push(Step::Text("}"));
+                for (i, key) in keys.iter().enumerate().rev() {
+                    if let Some(v) = map.get(*key) {
+                        stack.push(Step::Val(v));
+                    }
+                    stack.push(Step::Key(key.as_str()));
+                    if i > 0 {
+                        stack.push(Step::Text(","));
+                    }
                 }
             }
-            out.push('}');
-        }
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
+            Step::Val(Value::Array(items)) => {
+                out.push('[');
+                stack.push(Step::Text("]"));
+                for (i, item) in items.iter().enumerate().rev() {
+                    stack.push(Step::Val(item));
+                    if i > 0 {
+                        stack.push(Step::Text(","));
+                    }
                 }
-                write_canonical(item, out);
             }
-            out.push(']');
+            Step::Val(scalar) => out.push_str(&scalar.to_string()),
         }
-        scalar => out.push_str(&scalar.to_string()),
     }
 }
 
@@ -1216,6 +1230,28 @@ mod tests {
             serde_json::to_string(&sorted(&value)).unwrap(),
             canonical_json(&value)
         );
+    }
+
+    #[test]
+    fn canonical_json_handles_deep_nesting_without_stack_overflow() {
+        let mut value = json!(1);
+        let depth = 500;
+        for _ in 0..depth {
+            let mut m = Map::new();
+            m.insert("a".into(), value);
+            value = Value::Object(m);
+        }
+        let out = canonical_json(&value);
+        assert!(out.starts_with(&"{\"a\":".repeat(depth)));
+        assert!(out.ends_with(&"}".repeat(depth)));
+        // Drop iteratively to avoid recursive Drop on deep trees.
+        let mut cur = value;
+        while let Value::Object(mut m) = cur {
+            match m.remove("a") {
+                Some(next) => cur = next,
+                None => break,
+            }
+        }
     }
 
     #[test]

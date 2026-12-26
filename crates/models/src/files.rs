@@ -264,7 +264,7 @@ pub fn classify(files: &[RepoFile]) -> RepoModels {
         variants.push(Variant {
             bits: bits_per_weight(&label),
             label,
-            total_size: files.iter().map(|f| f.size).sum(),
+            total_size: files.iter().map(|f| f.size).fold(0u64, u64::saturating_add),
             files,
         });
     }
@@ -451,5 +451,16 @@ mod tests {
             paths,
             vec!["MTP/mtp-Model-Q4_0.gguf", "MTP/mtp-Model-Q8_0.gguf"]
         );
+    }
+
+    #[test]
+    fn shard_total_size_saturates_instead_of_overflowing() {
+        let files = vec![
+            f("Model-Q4_K_M-00001-of-00002.gguf", u64::MAX),
+            f("Model-Q4_K_M-00002-of-00002.gguf", u64::MAX),
+        ];
+        let r = classify(&files);
+        assert_eq!(r.variants.len(), 1);
+        assert_eq!(r.variants[0].total_size, u64::MAX);
     }
 }

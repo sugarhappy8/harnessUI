@@ -363,6 +363,7 @@ pub fn run() {
             quickask_cmd::quickask_continue,
             quickask_cmd::quickask_hide,
             handsfree::commands::handsfree_status,
+            handsfree::commands::handsfree_request_permissions,
             handsfree::commands::handsfree_open,
             handsfree::commands::handsfree_close,
             handsfree::commands::handsfree_resize,
@@ -376,10 +377,15 @@ pub fn run() {
             handsfree::commands::handsfree_open_main,
             handsfree::commands::handsfree_list_vision_models,
             handsfree::commands::handsfree_load_vision_model,
+            handsfree::commands::handsfree_prepare_voice,
+            handsfree::commands::handsfree_install_voice,
             handsfree::commands::handsfree_voice_start,
             handsfree::commands::handsfree_voice_append,
             handsfree::commands::handsfree_voice_commit,
             handsfree::commands::handsfree_voice_cancel,
+            handsfree::commands::handsfree_voice_transcribe,
+            handsfree::commands::handsfree_speak,
+            handsfree::commands::handsfree_speak_cancel,
             handsfree::commands::handsfree_settings,
             handsfree::commands::handsfree_set_settings,
             handsfree::commands::handsfree_set_hotkey,
@@ -776,7 +782,20 @@ pub fn run() {
             // restore can clear planned keys and swap app.db before SQLite touches it.
             let secrets: Arc<dyn store::secrets::SecretStore> =
                 Arc::from(store::secrets::platform_default(&app.config().identifier));
-            let _ = backup::apply::apply_pending_restore(&data_dir, DATABASE_FILE, secrets.as_ref());
+            match backup::apply::apply_pending_restore(&data_dir, DATABASE_FILE, secrets.as_ref()) {
+                backup::apply::Applied::None => {}
+                backup::apply::Applied::Applied => {
+                    tracing::info!("pending backup restore applied at startup");
+                }
+                backup::apply::Applied::Dropped => {
+                    tracing::warn!("pending backup restore was dropped; current database kept");
+                }
+                backup::apply::Applied::Partial => {
+                    tracing::warn!(
+                        "pending backup restore completed partially; leftover files preserved"
+                    );
+                }
+            }
             // The reaper client needs a Tokio context.
             let children =
                 tauri::async_runtime::block_on(async { children::Children::init(&handle) });
@@ -1130,6 +1149,7 @@ pub fn run() {
             // and built-in `library` tool server.
             {
                 let state = handle.state::<state::AppState>();
+                // Infallible: manages LibraryEngines, Queue, and LibraryRuntime on `app`.
                 let _ = library::commands::init_library(&handle, &state);
             }
             // 0.0.5: the coding apps found when the user last turned that group on.
@@ -1277,6 +1297,8 @@ pub fn run() {
                 let connect = handle
                     .try_state::<Arc<connect::ConnectState>>()
                     .map(|c| c.inner().clone());
+                // Stop any active Hands Free vision loop, pending confirmation, and overlay.
+                handsfree::stop_now(handle);
                 if let Some(c) = handle.try_state::<computer_cmd::ComputerHandle>()
                     && let Some(server) = c.0.clone()
                 {
@@ -1344,8 +1366,8 @@ fn create_windows(
     let proxy_port = webview_net.port();
 
     // [0.6.5 E5.4] macOS 14+: set proxy on the default WKWebsiteDataStore before windows
-    // are created; WebRTC is disabled on the live main webview below and `mark_route_set`
-    // is called only if BOTH steps succeed.
+    // are created; WebRTC is disabled on every webview inside `windows::build_webview_window`
+    // and `mark_route_set` is called only if BOTH proxy setup and main WebRTC disable succeed.
     #[cfg(target_os = "macos")]
     let macos_proxy_ok =
         proxy_port.is_some_and(webview_net::macos::configure_default_data_store_proxy);
@@ -1368,8 +1390,8 @@ fn create_windows(
     });
 
     for config in &window_configs {
-        // 0.7.0 C15: Quick ask is built lazily on first open through the same
-        // `windows::build_webview_window` helper.
+        // 0.7.0 C15: Quick ask and Hands Free are built lazily on first open through
+        // `windows::build_lazy_window`.
         if config.label == quickask::QUICKASK_WINDOW || config.label == handsfree::HANDSFREE_WINDOW
         {
             continue;

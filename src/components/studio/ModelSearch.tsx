@@ -27,6 +27,7 @@ export function ModelSearch(props: {
   fitsOnly: boolean;
   onFitsOnly(on: boolean): void;
   onSearch(text: string): void;
+  initialQuery?: string;
 }) {
   const sendsId = useId();
   return (
@@ -36,6 +37,7 @@ export function ModelSearch(props: {
         placeholder={GET_MODELS.searchPlaceholder}
         button={GET_MODELS.search}
         describedBy={sendsId}
+        initialQuery={props.initialQuery}
         onSearch={props.onSearch}
       />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -62,9 +64,17 @@ export function SearchBox(props: {
   describedBy: string;
   /** The most characters the box takes, when the search sends no more. */
   maxLength?: number;
+  initialQuery?: string;
   onSearch(text: string): void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(props.initialQuery ?? "");
+  const [seenInitial, setSeenInitial] = useState(props.initialQuery);
+  if (props.initialQuery !== seenInitial) {
+    setSeenInitial(props.initialQuery);
+    if (props.initialQuery !== undefined) {
+      setText(props.initialQuery);
+    }
+  }
   const ask = () => {
     const words = text.trim();
     if (words !== "") props.onSearch(words);

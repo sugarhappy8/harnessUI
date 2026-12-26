@@ -1,11 +1,15 @@
 {
+  "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "handsfree",
   "description": "Hands Free floating pill: only its own scoped commands and event listeners",
+  "local": true,
   "windows": ["handsfree"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
     "allow-handsfree-status",
+    "allow-handsfree-request-permissions",
     "allow-handsfree-open",
     "allow-handsfree-close",
     "allow-handsfree-resize",
@@ -19,9 +23,14 @@
     "allow-handsfree-open-main",
     "allow-handsfree-list-vision-models",
     "allow-handsfree-load-vision-model",
+    "allow-handsfree-prepare-voice",
+    "allow-handsfree-install-voice",
     "allow-handsfree-voice-start",
     "allow-handsfree-voice-append",
     "allow-handsfree-voice-commit",
-    "allow-handsfree-voice-cancel"
+    "allow-handsfree-voice-cancel",
+    "allow-handsfree-voice-transcribe",
+    "allow-handsfree-speak",
+    "allow-handsfree-speak-cancel"
   ]
 }

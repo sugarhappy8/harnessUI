@@ -55,6 +55,8 @@ struct Inner {
     config: Mutex<Arc<BrowserConfig>>,
     approver: Arc<dyn NavigationApprover>,
     browser: tokio::sync::Mutex<Option<Arc<Browser>>>,
+    starting: tokio::sync::Mutex<()>,
+    stop_gen: AtomicU64,
     calls: tokio::sync::Mutex<()>,
     dns: Arc<DnsCache>,
     epoch: AtomicU64,
@@ -295,6 +297,8 @@ impl BrowserServer {
                 config: Mutex::new(Arc::new(config)),
                 approver,
                 browser: tokio::sync::Mutex::new(None),
+                starting: tokio::sync::Mutex::new(()),
+                stop_gen: AtomicU64::new(0),
                 calls: tokio::sync::Mutex::new(()),
                 dns: Arc::new(dns),
                 epoch: AtomicU64::new(0),
@@ -381,6 +385,7 @@ impl BrowserServer {
     /// Fails every held request, closes the browser and kills its process tree. Call it
     /// when the app quits; dropping the server kills the process tree as well.
     pub async fn shutdown(&self) {
+        self.inner.stop_gen.fetch_add(1, Ordering::SeqCst);
         let browser = self.inner.browser.lock().await.take();
         if let Some(b) = browser {
             b.close().await;
@@ -408,11 +413,16 @@ impl BrowserServer {
     }
 
     async fn ensure_browser(&self) -> Result<Arc<Browser>, String> {
-        let mut slot = self.inner.browser.lock().await;
-        if let Some(b) = slot.as_ref().filter(|b| b.alive()) {
-            return Ok(b.clone());
-        }
-        if let Some(old) = slot.take() {
+        let _start_guard = self.inner.starting.lock().await;
+        let stop_gen = self.inner.stop_gen.load(Ordering::SeqCst);
+        let old = {
+            let mut slot = self.inner.browser.lock().await;
+            if let Some(b) = slot.as_ref().filter(|b| b.alive()) {
+                return Ok(b.clone());
+            }
+            slot.take()
+        };
+        if let Some(old) = old {
             old.close().await;
         }
         let config = self.config();
@@ -436,6 +446,18 @@ impl BrowserServer {
         .map_err(|e| format!("The browser could not be started: {e}"))?;
         if let Ok(forgotten) = self.inner.forgotten.lock() {
             browser.lock().forgotten.extend(forgotten.iter().copied());
+        }
+        let mut slot = self.inner.browser.lock().await;
+        if self.inner.stop_gen.load(Ordering::SeqCst) != stop_gen {
+            drop(slot);
+            browser.close().await;
+            return Err("The browser was stopped while starting.".into());
+        }
+        if let Some(existing) = slot.as_ref().filter(|b| b.alive()) {
+            let existing = existing.clone();
+            drop(slot);
+            browser.close().await;
+            return Ok(existing);
         }
         *slot = Some(browser.clone());
         Ok(browser)

@@ -80,24 +80,46 @@ pub enum ParseError {
 
 /// Counts inflated bytes as they stream out of the zip entry and aborts if either the hard
 /// byte cap (`max_bytes`) or the compression-ratio cap (`ratio_cap`) is exceeded.
-struct CountingReader<R> {
+pub(crate) struct CountingReader<R> {
     inner: R,
     read: u64,
     limit: u64,
+    label: &'static str,
 }
 
 impl<R: Read> CountingReader<R> {
-    fn new(inner: R, compressed_size: u64) -> Self {
+    pub(crate) fn new(inner: R, compressed_size: u64) -> Self {
+        Self::new_with_limits(
+            inner,
+            compressed_size,
+            MAX_INFLATE_BYTES,
+            MAX_INFLATE_RATIO,
+            "docx inflate cap exceeded",
+        )
+    }
+
+    pub(crate) fn new_with_limits(
+        inner: R,
+        compressed_size: u64,
+        max_bytes: u64,
+        max_ratio: u64,
+        label: &'static str,
+    ) -> Self {
         let ratio_cap = compressed_size
             .max(1)
-            .saturating_mul(MAX_INFLATE_RATIO)
+            .saturating_mul(max_ratio)
             // Small files (a few hundred bytes) deflate well; allow at least 64 KiB floor.
             .max(64 * 1024);
         Self {
             inner,
             read: 0,
-            limit: MAX_INFLATE_BYTES.min(ratio_cap),
+            limit: max_bytes.min(ratio_cap),
+            label,
         }
+    }
+
+    pub(crate) fn limit_exceeded(&self) -> bool {
+        self.read > self.limit
     }
 }
 
@@ -106,10 +128,7 @@ impl<R: Read> Read for CountingReader<R> {
         let n = self.inner.read(buf)?;
         self.read = self.read.saturating_add(n as u64);
         if self.read > self.limit {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "docx inflate cap exceeded",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, self.label));
         }
         Ok(n)
     }
@@ -145,8 +164,11 @@ pub fn extract_from_bytes(bytes: &[u8]) -> Result<String, ParseError> {
             doc_index = Some(i);
         }
     }
-    if has_encrypted_pkg || doc_index.is_none() {
+    if has_encrypted_pkg {
         return Err(ParseError::Locked);
+    }
+    if doc_index.is_none() {
+        return Err(ParseError::Unreadable);
     }
 
     let entry = archive
@@ -399,6 +421,12 @@ mod tests {
         let mut ole = OLE2_MAGIC.to_vec();
         ole.extend_from_slice(&[0u8; 64]);
         assert_eq!(extract_from_bytes(&ole), Err(ParseError::Locked));
+
+        let non_docx_zip = make_zip(&[("xl/workbook.xml", b"<workbook/>")]);
+        assert_eq!(
+            extract_from_bytes(&non_docx_zip),
+            Err(ParseError::Unreadable)
+        );
     }
 
     #[test]

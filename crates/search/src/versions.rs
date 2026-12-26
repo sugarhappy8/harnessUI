@@ -619,15 +619,36 @@ pub fn from_manifests(read: &dyn Fn(&str) -> Option<String>) -> Vec<Library> {
     libraries
 }
 
-/// [`from_manifests`] over the files directly in `dir`.
+/// [`from_manifests`] over the regular files directly in `dir` (symlinks and special files
+/// are skipped).
 pub fn read_folder(dir: &Path) -> Vec<Library> {
     from_manifests(&|name| {
+        use std::io::Read as _;
         let path = dir.join(name);
-        let size = std::fs::metadata(&path).ok()?.len();
-        if size > MAX_MANIFEST_BYTES {
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if !meta.file_type().is_file() || meta.len() > MAX_MANIFEST_BYTES {
             return None;
         }
-        std::fs::read_to_string(path).ok()
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = opts.open(&path).ok()?;
+        let opened = file.metadata().ok()?;
+        if !opened.is_file() || opened.len() > MAX_MANIFEST_BYTES {
+            return None;
+        }
+        let mut buf = Vec::new();
+        file.take(MAX_MANIFEST_BYTES + 1)
+            .read_to_end(&mut buf)
+            .ok()?;
+        if buf.len() as u64 > MAX_MANIFEST_BYTES {
+            return None;
+        }
+        String::from_utf8(buf).ok()
     })
 }
 
@@ -1101,6 +1122,18 @@ black = "24.3.0"
         assert_eq!(get(&libs, "go").version, "1.22");
         assert_eq!(get(&libs, "flask").version, "3.0.2");
         assert!(read_folder(Path::new("/no/such/folder/anywhere")).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_folder_ignores_symlinks() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = base.path().join("outside.txt");
+        std::fs::write(&outside, "flask==3.0.2\n").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("requirements.txt")).unwrap();
+        assert!(read_folder(&dir).is_empty());
     }
 
     fn project() -> Vec<Library> {

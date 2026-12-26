@@ -56,6 +56,13 @@ pub(crate) fn map_call_result(result: CallToolResult) -> ToolOutput {
                             policy::sanitize::one_line(&image.mime_type, 40)
                         ),
                     );
+                } else if !budget.fits(image.data.len()) {
+                    budget.truncated = true;
+                    push_stub(
+                        &mut content,
+                        &mut budget,
+                        format!("[image ({mime}) left out: it exceeds the 1 MiB result limit]"),
+                    );
                 } else if !is_base64(&image.data) {
                     // A malformed image would make the next model request fail.
                     push_stub(
@@ -63,19 +70,12 @@ pub(crate) fn map_call_result(result: CallToolResult) -> ToolOutput {
                         &mut budget,
                         format!("[an image ({mime}) with invalid base64 data was left out]"),
                     );
-                } else if budget.fits(image.data.len()) {
+                } else {
                     budget.spend(image.data.len());
                     content.push(Content::Image {
                         mime,
                         data_base64: image.data,
                     });
-                } else {
-                    budget.truncated = true;
-                    push_stub(
-                        &mut content,
-                        &mut budget,
-                        format!("[image ({mime}) left out: it exceeds the 1 MiB result limit]"),
-                    );
                 }
             }
             ContentBlock::Audio(audio) => push_stub(
@@ -166,7 +166,10 @@ pub(crate) fn map_call_result(result: CallToolResult) -> ToolOutput {
 }
 
 fn push_stub(content: &mut Vec<Content>, budget: &mut Budget, text: String) {
-    // Stubs are tiny; they are always kept but still count against the budget.
+    if budget.left == 0 {
+        budget.truncated = true;
+        return;
+    }
     budget.spend(text.len());
     content.push(Content::Text { text });
 }
@@ -292,7 +295,7 @@ mod tests {
         assert!(text.chars().all(|c| c == 'é'));
         let joined = out.joined_text();
         assert!(!joined.contains("after"));
-        assert!(joined.contains("image (image/png) left out"));
+        assert!(!joined.contains("image (image/png) left out"));
         assert!(joined.ends_with(
             "[result cut: the server returned more than 1024 KiB; the rest was discarded]"
         ));
@@ -301,6 +304,32 @@ mod tests {
                 .iter()
                 .all(|c| !matches!(c, Content::Image { .. }))
         );
+    }
+
+    #[test]
+    fn oversized_image_checks_budget_before_base64_and_suppresses_stubs_at_zero() {
+        // Invalid base64 larger than the remaining budget reports the size limit without decoding.
+        let oversized_invalid = "!".repeat(MAX_RESULT_BYTES + 16);
+        let out = map_call_result(CallToolResult::success(vec![ContentBlock::image(
+            oversized_invalid,
+            "image/png",
+        )]));
+        let joined = out.joined_text();
+        assert!(
+            joined.contains("exceeds the 1 MiB result limit"),
+            "{joined}"
+        );
+        assert!(!joined.contains("invalid base64"), "{joined}");
+        assert!(joined.contains("result cut:"), "{joined}");
+
+        // Once the budget is exhausted, further stubs are suppressed and cut marker appears once.
+        let mut blocks = vec![ContentBlock::text("x".repeat(MAX_RESULT_BYTES))];
+        for i in 0..100 {
+            blocks.push(ContentBlock::audio("AAAA", format!("audio/wav-{i}")));
+        }
+        let out = map_call_result(CallToolResult::success(blocks));
+        assert_eq!(out.content.len(), 2);
+        assert_eq!(out.joined_text().matches("[result cut:").count(), 1);
     }
 
     #[test]

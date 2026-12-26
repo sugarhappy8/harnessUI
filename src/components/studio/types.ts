@@ -375,6 +375,8 @@ export interface Estimate {
   invalid: string[];
   eta: Eta | null;
   local: LocalEstimate | null;
+  /** Short-lived single-use confirmation token issued when confirmation is required. */
+  confirmToken?: string | null;
 }
 
 /** A press of Create. */

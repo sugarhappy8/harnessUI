@@ -2,6 +2,28 @@
 
 All notable changes, by milestone. Dates are UTC.
 
+## 0.8.7 (2026-12-25)
+
+Comprehensive security hardening, reliability, data-integrity, and frontend polish release following a full-codebase audit.
+
+### Security & Trust Boundaries
+- **Server-issued Studio confirmation tokens.** `StudioManager::start_with_token` now enforces single-use, TTL-bound confirmation tokens bound to the canonical request hash, spend amount, and required confirmation reasons, ignoring raw client-supplied `confirmed` flags. `studio/spend.rs` fails closed on non-finite or negative values, `studio_start` checks `only_main_window`, and `src/store/remix.ts` sends `confirmed: false`.
+- **Model & dictation isolation.** `models_cmd.rs` canonicalizes and verifies registered model paths against `store.list_models()`. `dictate/live.rs` isolates live dictation sessions by window via `SessionRegistry` to prevent cross-window overwrite, append, commit, or cancel.
+- **Hands Free, overlay, hotkey, and macOS WebRTC hardening.** Tightened Hands Free loop safety (`OverlayGuard`, pinned `Notified` futures, `AskUser` loop exit, ignoring `Annotate` in Act mode), click-through-before-show ordering in `overlay.rs` (fail closed), hotkey conflict/cleanup handling, and `disable_window_webrtc` sealing on every macOS window when the proxy is active.
+- **Hands Free rework (zero permission nags, real voice, reliability, glass capsule UI).** Removed upfront macOS permission blocks and drawers (requests OS permissions only on actual capture/input denial), changed defaults to `confirm_sensitive: false` and `speak_status: true` (fixing the `approved_always` check when confirmations are off), added real local Voice (TTS) + Speech (ASR) auto-warm-up on open and 1-click install via 5 new scoped IPC commands (`handsfree_prepare_voice`, `handsfree_install_voice`, `handsfree_voice_transcribe`, `handsfree_speak`, `handsfree_speak_cancel`), added AudioWorklet + VAD hands-free voice listening with batch fallback (`useHandsFreeVoice.ts`) and local TTS playback (`useHandsFreeSpeech.ts`), fixed focus yielding (`yield_self_focus`), `<think>` stripping and forgiving coordinate parsing, auto-loading installed vision models when stopped, fail-fast on repeated parse/action/fatal errors, and redesigned the bottom-center floating glass capsule (`HandsFreeOrb`, `HandsFreeModelsTray`) plus luminous `OverlayStage` screen aura.
+- **Policy, Seatbelt, and Mach port RAII.** Hardened `crates/policy` value-flag-aware package install checks, `find -fprint*`, `rg --pre`, and `sort --compress-program`; added macOS Seatbelt denies for credential and default app-data directories when `Network::On` (`crates/runtime/src/spawn_confine/macos.rs`); added RAII `HostPort` cleanup for Mach host ports in `crates/models/src/hardware.rs`.
+
+### Reliability & Data Integrity
+- **Connect, backup, restore, and Studio queue.** Removed double `epoch_for()` in mDNS discovery, added mutex poison recovery across `crates/connect/src/pairing.rs`, and scaled `stream_transfer_deadline` for large video transfers. Fixed UTF-8 percent-encoding, WAL compatibility, stale `-wal`/`-shm` cleanup, and batched FTS scanning in `crates/store/src/restore_check.rs`. Rejected path traversal/symlinks and added rename rollback in `src-tauri/src/backup/apply.rs`. Fixed upscale progress forwarding and `Card::JudgeAgain` refresh in `src-tauri/src/studio/manager/lane.rs`, and fixed `handsfree::stop_now` cleanup on Exit in `src-tauri/src/lib.rs`.
+- **28 library-crate hardening fixes.** Hardened `mcp-host`, `tools`, `agent`, `browser`, `search`, `voice`, `reverse`, and `runtime`, including `CountingReader` EPUB/ZIP ratio caps, `git` `include*` / `uploadpack` / `receivepack` rejection with concurrent stdout/stderr draining and post-approval sandbox rechecks, browser `stop_gen` / `capture_gen` TOCTOU guards, `O_NOFOLLOW | O_NONBLOCK`, `terminal` path-prefixed `.exe`/`.cmd`/`.bat` stripping, and atomic directory swaps.
+
+### Frontend & Secondary Windows
+- **Shared appearance sync and secondary-window polish.** Added `src/lib/useWindowAppearance.ts` to keep theme and text size synced across secondary windows, added mic/session teardown in `HandsFreePill`, added run/clipboard token guards plus a multiline `<textarea>` (`Mod+Enter`) and Copy button in `QuickAsk`, defaulted `OverlayStage` to `"idle"`, and added store race/error guards across `app`, `compareAnswers`, `transcribe`, `dictate`, `talk`, and `remix`.
+- **Expanded test coverage.** Added 8 new Vitest suites (`SplitLoadControl`, `ScheduleSettings`, `SuggestedModels`, `useWindowAppearance`, `QuickAsk`, `app.fixes`, `compareAnswers`, `transcribe`) and regression tests across Rust and frontend (`+390` assertions).
+
+### Known limits
+- **Linux VM verification.** Native macOS and Windows runtime paths (`WKWebView` WebRTC sealing, `sandbox-exec`, Mach host ports, Windows WebView2/PowerShell, and hardware-`#[ignore]` checks) cannot be executed on Linux; compile-time checks, clippy, and portable tests ran locally, with Windows and macOS CI/release runners verifying platform builds.
+
 ## 0.8.6 (2026-12-25)
 
 Hotfix for Windows WebView2 `HRESULT(0x8007139F)` (`ERROR_INVALID_STATE`) when opening **Hands Free** or **Quick Ask**.

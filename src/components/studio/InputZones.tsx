@@ -174,7 +174,7 @@ export function InputZone(props: {
   const maskStrokes = useStudio((s) => s.drafts[tab].maskStrokes ?? null);
   const setMaskStrokes = useStudio((s) => s.setMaskStrokes);
   const removeRef = useStudio((s) => s.removeRef);
-  const { add, error } = useAdding(tab);
+  const { add, addAsync, error } = useAdding(tab);
   const fileInput = useRef<HTMLInputElement>(null);
   const zone = useRef<HTMLButtonElement>(null);
   const labelId = useId();
@@ -303,9 +303,11 @@ export function InputZone(props: {
           multiple={props.sizeMultiple ?? 64}
           maxSide={props.maxSide ?? 2048}
           onApply={async (extendedSource, maskFile, maskBase, width, height) => {
-            add(fromFiles([extendedSource]), "source", true);
-            add(fromFiles([maskFile]), "mask", true);
-            // Save the border mask as base strokes so reopening Paint the mask refines it.
+            const srcErr = await addAsync(fromFiles([extendedSource]), "source", true);
+            if (srcErr) throw new Error(srcErr.message);
+            const maskErr = await addAsync(fromFiles([maskFile]), "mask", true);
+            if (maskErr) throw new Error(maskErr.message);
+            // Save the border mask as base strokes against the newly uploaded extended source.
             const latestSource = useStudio.getState().drafts[tab].refs.find((r) => r.role === "source");
             if (latestSource) {
               setMaskStrokes(tab, {

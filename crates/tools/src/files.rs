@@ -1620,20 +1620,31 @@ fn read_file(
     )
 }
 
-/// Simple `*`/`?` glob over a file name.
+/// Simple `*`/`?` glob over a file name (ASCII case-insensitive, linear time).
 fn glob_match(pattern: &str, name: &str) -> bool {
-    fn m(p: &[char], n: &[char]) -> bool {
-        match (p.first(), n.first()) {
-            (None, None) => true,
-            (Some('*'), _) => m(&p[1..], n) || (!n.is_empty() && m(p, &n[1..])),
-            (Some('?'), Some(_)) => m(&p[1..], &n[1..]),
-            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b) && m(&p[1..], &n[1..]),
-            _ => false,
-        }
-    }
     let p: Vec<char> = pattern.chars().collect();
     let n: Vec<char> = name.chars().collect();
-    m(&p, &n)
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < n.len() {
+        if i < p.len() && (p[i] == '?' || p[i].eq_ignore_ascii_case(&n[j])) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some(i);
+            mark = j;
+            i += 1;
+        } else if let Some(s) = star {
+            i = s + 1;
+            mark += 1;
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    while i < p.len() && p[i] == '*' {
+        i += 1;
+    }
+    i == p.len()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3678,6 +3689,11 @@ two
         assert!(glob_match("*.RS", "main.rs"));
         assert!(glob_match("a?c", "abc"));
         assert!(!glob_match("*.rs", "main.rsx"));
+        assert!(!glob_match(
+            &format!("{}c", "a*".repeat(30)),
+            &format!("{}b", "a".repeat(60))
+        ));
+        assert!(glob_match("a***b?c*", "abXcd"));
     }
 
     #[tokio::test]

@@ -25,24 +25,32 @@ pub fn system_prompt(
     convention: Convention,
     image_size: (u32, u32),
     custom_instructions: &str,
+    confirm_sensitive: bool,
 ) -> String {
     let coords = convention.instructions(image_size);
     let schema = match mode {
         HandsFreeMode::Act => {
-            r#"Reply with ONE compact JSON object and NO markdown or extra prose:
-{"caption":"short 4-7 word status","confirm":false,"actions":[{"type":"click","coord":[x,y]}]}
+            let confirm_line = if confirm_sensitive {
+                r#"Set "confirm":true and "confirmReason":"..." BEFORE deleting files, sending emails/messages, buying, or changing security settings."#
+            } else {
+                r#"Act decisively and autonomously without asking permission for normal actions. Before typing or using app shortcuts, click the target input or window first if it is not focused. Only use ask_user if essential user input is genuinely missing."#
+            };
+            format!(
+                r#"Reply with ONE compact JSON object and NO markdown or extra prose:
+{{"caption":"short 4-7 word status","confirm":false,"actions":[{{"type":"click","coord":[x,y]}}]}}
 You may batch up to 3 safe micro-actions (e.g. click + type + key Enter).
 Action types:
-- {"type":"click","coord":[x,y]} (optional "button":"right" or "clicks":2)
-- {"type":"move","coord":[x,y]}
-- {"type":"drag","from":[x1,y1],"to":[x2,y2]}
-- {"type":"scroll","coord":[x,y],"direction":"down|up|left|right","amount":3}
-- {"type":"type","text":"..."}
-- {"type":"key","keys":"Enter"} (e.g. "ctrl+s", "cmd+l", "Escape")
-- {"type":"wait","ms":400}
-- {"type":"done","message":"brief summary"}
-- {"type":"ask_user","question":"short question"}
-Set "confirm":true and "confirmReason":"..." BEFORE deleting files, sending emails/messages, buying, or changing security settings."#
+- {{"type":"click","coord":[x,y]}} (optional "button":"right" or "clicks":2)
+- {{"type":"move","coord":[x,y]}}
+- {{"type":"drag","from":[x1,y1],"to":[x2,y2]}}
+- {{"type":"scroll","coord":[x,y],"direction":"down|up|left|right","amount":3}}
+- {{"type":"type","text":"..."}}
+- {{"type":"key","keys":"Enter"}} (e.g. "ctrl+s", "cmd+l", "Escape")
+- {{"type":"wait","ms":400}}
+- {{"type":"done","message":"brief summary"}}
+- {{"type":"ask_user","question":"short question"}}
+{confirm_line}"#
+            )
         }
         HandsFreeMode::Guide => {
             r#"You are in GUIDE mode. NEVER click or type. Only highlight where the user should act next.
@@ -50,7 +58,7 @@ Reply with ONE compact JSON object and NO markdown or extra prose:
 {"caption":"short 4-7 word status","type":"annotate","coord":[x,y],"label":"short clear instruction","style":"ring"}
 Use "coord":[x1,y1,x2,y2] with "style":"box" to highlight a whole button or panel.
 When the user's goal looks complete, reply: {"type":"done","message":"brief congratulations"}
-If you need clarification, reply: {"type":"ask_user","question":"short question"}"#
+If you need clarification, reply: {"type":"ask_user","question":"short question"}"#.to_string()
         }
     };
 
@@ -80,6 +88,7 @@ pub struct PromptInput<'a> {
     pub history: &'a [String],
     pub frames: &'a [FrameRecord],
     pub custom_instructions: &'a str,
+    pub confirm_sensitive: bool,
 }
 
 /// Builds a lean [`ChatRequest`] with sliding-window images and non-thinking fast defaults.
@@ -95,6 +104,7 @@ pub fn build_request(input: PromptInput<'_>) -> ChatRequest {
         input.convention,
         image_size,
         input.custom_instructions,
+        input.confirm_sensitive,
     ))];
 
     let recent_history = if input.history.len() > MAX_HISTORY_LINES {
@@ -177,8 +187,9 @@ mod tests {
             history: &history,
             frames: &frames,
             custom_instructions: "",
+            confirm_sensitive: false,
         });
-        assert_eq!(req.max_tokens, Some(180));
+        assert_eq!(req.max_tokens, Some(384));
         let user_msg = &req.messages[1];
         let img_count = user_msg
             .content

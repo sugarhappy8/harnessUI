@@ -55,8 +55,25 @@ export async function captureLastFrameFromOutput(clip: RemixClip): Promise<RefIt
         ? Math.max(0, clip.trimEndMs / 1000 - 0.05)
         : Math.max(0, (video.duration || 0) - 0.08);
     if (Number.isFinite(endSec) && endSec > 0) {
-      await new Promise<void>((resolve) => {
-        video.onseeked = () => resolve();
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          video.onseeked = null;
+          video.onerror = null;
+          reject(new Error("Timed out seeking clip video."));
+        }, 10_000);
+        const done = () => {
+          window.clearTimeout(timer);
+          video.onseeked = null;
+          video.onerror = null;
+        };
+        video.onseeked = () => {
+          done();
+          resolve();
+        };
+        video.onerror = () => {
+          done();
+          reject(new Error("Could not seek clip video."));
+        };
         video.currentTime = endSec;
       });
     }
@@ -80,34 +97,42 @@ export function ScenePlayer(props: {
   const setStartFrame = useRemix((s) => s.setStartFrame);
   const setMode = useRemix((s) => s.setMode);
 
-  const clip = props.clips[activeIndex] ?? props.clips[0] ?? null;
+  const safeIndex = props.clips.length === 0 ? 0 : Math.min(Math.max(0, activeIndex), props.clips.length - 1);
+  const clip = props.clips[safeIndex] ?? null;
+  const clipId = clip?.id ?? null;
+  const clipTrimStartMs = clip?.trimStartMs ?? 0;
   const { url } = useOutputUrl(clip?.outputId ?? "", false, "video/webm");
   const { url: posterUrl } = useOutputUrl(clip?.outputId ?? "", true, "image/jpeg");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
+  const playingRef = useRef(false);
   const [globalMuted, setGlobalMuted] = useState(false);
   const [progress, setProgress] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const advancePending = useRef(false);
 
-  // Seek to clip's trimStartMs whenever the active clip changes.
+  useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
+
+  // Seek to clip's trimStartMs whenever the active clip or its trim start changes (not on Pause/Play).
   useEffect(() => {
     const v = videoRef.current;
-    if (!v || !clip || !url) return;
+    if (!v || clipId === null || !url) return;
     advancePending.current = false;
-    const startSec = Math.max(0, clip.trimStartMs / 1000);
+    const startSec = Math.max(0, clipTrimStartMs / 1000);
     const applyStart = () => {
       if (v.currentTime < startSec || Math.abs(v.currentTime - startSec) > 0.25) {
         v.currentTime = startSec;
       }
-      if (playing) {
+      if (playingRef.current) {
         void v.play().catch(() => setPlaying(false));
       }
     };
     if (v.readyState >= 1) applyStart();
     else v.addEventListener("loadedmetadata", applyStart, { once: true });
     return () => v.removeEventListener("loadedmetadata", applyStart);
-  }, [clip, url, playing]);
+  }, [clipId, clipTrimStartMs, url]);
 
   function togglePlay() {
     const v = videoRef.current;
@@ -128,8 +153,8 @@ export function ScenePlayer(props: {
   function advanceToNext() {
     if (advancePending.current) return;
     advancePending.current = true;
-    if (activeIndex + 1 < props.clips.length) {
-      setActiveIndex(activeIndex + 1);
+    if (safeIndex + 1 < props.clips.length) {
+      setActiveIndex(safeIndex + 1);
       setProgress(0);
     } else {
       setPlaying(false);
@@ -160,7 +185,7 @@ export function ScenePlayer(props: {
         await addIngredient({
           kind: "image",
           role: "location",
-          name: `${clip.label || `Shot ${activeIndex + 1}`} frame`.slice(0, 48),
+          name: `${clip.label || `Shot ${safeIndex + 1}`} frame`.slice(0, 48),
           refSha256: stored.sha256,
           mime: stored.mime,
         });
@@ -230,7 +255,7 @@ export function ScenePlayer(props: {
         )}
         <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
           <span className="rounded-full bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg shadow-soft backdrop-blur-xs">
-            {STUDIO_REMIX.player.shotCounter(activeIndex + 1, props.clips.length)}
+            {STUDIO_REMIX.player.shotCounter(safeIndex + 1, props.clips.length)}
             {clip.label ? ` · ${clip.label}` : ""}
           </span>
           {clip.muted && (
@@ -244,7 +269,7 @@ export function ScenePlayer(props: {
       {/* Continuous sequence bar with shot dividers */}
       <div className="flex items-center gap-1 bg-bg px-3 pt-2">
         {props.clips.map((c, idx) => {
-          const fill = idx < activeIndex ? 100 : idx === activeIndex ? Math.round(progress * 100) : 0;
+          const fill = idx < safeIndex ? 100 : idx === safeIndex ? Math.round(progress * 100) : 0;
           return (
             <button
               key={c.id}
@@ -272,8 +297,8 @@ export function ScenePlayer(props: {
             <button
               type="button"
               aria-label={STUDIO_REMIX.player.prevShot}
-              disabled={activeIndex === 0}
-              onClick={() => setActiveIndex(Math.max(0, activeIndex - 1))}
+              disabled={safeIndex === 0}
+              onClick={() => setActiveIndex(Math.max(0, safeIndex - 1))}
               className={`${CARD_BUTTON} p-1.5`}
             >
               <SkipBack size={14} aria-hidden />
@@ -292,8 +317,8 @@ export function ScenePlayer(props: {
             <button
               type="button"
               aria-label={STUDIO_REMIX.player.nextShot}
-              disabled={activeIndex + 1 >= props.clips.length}
-              onClick={() => setActiveIndex(Math.min(props.clips.length - 1, activeIndex + 1))}
+              disabled={safeIndex + 1 >= props.clips.length}
+              onClick={() => setActiveIndex(Math.min(props.clips.length - 1, safeIndex + 1))}
               className={`${CARD_BUTTON} p-1.5`}
             >
               <SkipForward size={14} aria-hidden />

@@ -411,10 +411,14 @@ impl Entry {
     }
 
     pub fn weights_bytes(&self) -> u64 {
-        self.files.iter().map(|f| f.size).sum()
+        self.files
+            .iter()
+            .map(|f| f.size)
+            .fold(0u64, u64::saturating_add)
     }
     pub fn total_bytes(&self) -> u64 {
-        self.weights_bytes() + self.mmproj.as_ref().map_or(0, |m| m.size)
+        self.weights_bytes()
+            .saturating_add(self.mmproj.as_ref().map_or(0, |m| m.size))
     }
     /// Memory needed at the recommended context: measured, or files + allowance.
     pub fn memory_needed(&self) -> u64 {

@@ -488,10 +488,19 @@ pub fn spawn_blinded_mdns_browser(
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
-                let _ = lookup.ingest_blinded_record(instance, addrs, epoch_for(now_unix));
+                let _ = ingest_resolved_blinded_record(&lookup, instance, addrs, now_unix);
             }
         }
     });
+}
+
+fn ingest_resolved_blinded_record(
+    lookup: &BlindedLookup,
+    instance: &str,
+    addrs: Vec<SocketAddr>,
+    now_unix: u64,
+) -> Option<DeviceId> {
+    lookup.ingest_blinded_record(instance, addrs, now_unix)
 }
 
 /// Browses `_harnessui._udp.local.` for `timeout` and returns all nearby computers with an open
@@ -589,6 +598,28 @@ mod tests {
             lookup.ingest_blinded_record(&host_name_0, vec![sock], t0 + 2 * MDNS_EPOCH_SECS),
             None
         );
+    }
+
+    #[test]
+    fn browser_event_handler_does_not_double_divide_epoch() {
+        let key = PairKey::from_bytes([0x44u8; 32]);
+        let host_id = DeviceKey::generate().device_id();
+        let now_unix = 1_800_000_123u64;
+        let rec = AnnouncementRecord::blinded(
+            &key,
+            epoch_for(now_unix),
+            51234,
+            &["192.168.1.40:51234".parse().unwrap()],
+            false,
+        );
+        let lookup = BlindedLookup::new();
+        lookup.upsert_peer(host_id, key);
+        let addrs = AnnouncementRecord::parse_txt_addrs(&rec.txt);
+        assert_eq!(
+            ingest_resolved_blinded_record(&lookup, &rec.instance_name, addrs.clone(), now_unix),
+            Some(host_id)
+        );
+        assert_eq!(lookup.resolved_addrs(&host_id), addrs);
     }
 
     #[test]

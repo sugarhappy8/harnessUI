@@ -55,10 +55,122 @@ pub async fn handsfree_status(
     let computer_available = app
         .try_state::<crate::computer_cmd::ComputerHandle>()
         .is_some_and(|c| c.0.is_some());
-    let mut status = mgr.snapshot();
+    let (screen_recording_granted, accessibility_granted) = super::current_macos_permissions();
+    let voice_snap = super::voice::snapshot(&app).await;
+    let mut status = mgr.apply_voice_snapshot(&voice_snap);
     status.model_name = model_name;
     status.supports_vision = supports_vision;
     status.computer_available = computer_available;
+    status.screen_recording_granted = screen_recording_granted;
+    status.accessibility_granted = accessibility_granted;
+    Ok(status)
+}
+
+/// Maps a requested permission kind strictly to an allowlisted macOS System Settings
+/// Privacy URL (never accepts arbitrary URLs).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn resolve_permission_settings_url(
+    kind: Option<&str>,
+    screen_recording: bool,
+    accessibility: bool,
+) -> Option<&'static str> {
+    match kind {
+        Some("screen") => Some(computer::MACOS_SCREEN_RECORDING_URL),
+        Some("accessibility") => Some(computer::MACOS_ACCESSIBILITY_URL),
+        Some("all") | None => {
+            if !screen_recording {
+                Some(computer::MACOS_SCREEN_RECORDING_URL)
+            } else if !accessibility {
+                Some(computer::MACOS_ACCESSIBILITY_URL)
+            } else {
+                None
+            }
+        }
+        Some(_) => None,
+    }
+}
+
+/// Explicitly requests missing macOS Screen Recording and/or Accessibility permissions on
+/// the main thread (so macOS shows its system prompt and registers `harnessUI` in System
+/// Settings), optionally opening the matching Privacy pane. No-op returning `(true, true)`
+/// on non-macOS platforms.
+pub(crate) async fn request_macos_permissions(
+    app: &AppHandle,
+    kind: Option<&str>,
+    open_settings: bool,
+) -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let ask_screen = matches!(kind, Some("screen") | Some("all") | None);
+        let ask_ax = matches!(kind, Some("accessibility") | Some("all") | None);
+        let (mut sr_ok, mut ax_ok) = super::current_macos_permissions();
+        let need_sr = ask_screen && !sr_ok;
+        let need_ax = ask_ax && !ax_ok;
+        if need_sr || need_ax {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if app
+                .run_on_main_thread(move || {
+                    let sr = if need_sr {
+                        computer::request_screen_recording()
+                    } else {
+                        sr_ok
+                    };
+                    let ax = if need_ax {
+                        computer::request_accessibility()
+                    } else {
+                        ax_ok
+                    };
+                    let _ = tx.send((sr, ax));
+                })
+                .is_ok()
+                && let Ok(Ok(res)) =
+                    tokio::time::timeout(std::time::Duration::from_secs(3), rx).await
+            {
+                (sr_ok, ax_ok) = res;
+            } else {
+                (sr_ok, ax_ok) = super::current_macos_permissions();
+            }
+        }
+        if open_settings && let Some(url) = resolve_permission_settings_url(kind, sr_ok, ax_ok) {
+            use tauri_plugin_opener::OpenerExt;
+            if let Err(err) = app.opener().open_url(url, None::<&str>) {
+                tracing::warn!(url, %err, "could not open macOS System Settings pane");
+            }
+        }
+        (sr_ok, ax_ok)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, kind, open_settings);
+        (true, true)
+    }
+}
+
+#[tauri::command]
+pub async fn handsfree_request_permissions(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    mgr: State<'_, HandsFreeManager>,
+    kind: Option<String>,
+    open_settings: Option<bool>,
+) -> AppResult<HandsFreeStatusDto> {
+    check_pill_or_main(window.label())?;
+    let (screen_recording_granted, accessibility_granted) =
+        request_macos_permissions(&app, kind.as_deref(), open_settings.unwrap_or(false)).await;
+    let (model_name, supports_vision) = hf_window::current_vision_readiness(&app);
+    let computer_available = app
+        .try_state::<crate::computer_cmd::ComputerHandle>()
+        .is_some_and(|c| c.0.is_some());
+    let status = {
+        let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.status.model_name = model_name;
+        g.status.supports_vision = supports_vision;
+        g.status.computer_available = computer_available;
+        g.status.screen_recording_granted = screen_recording_granted;
+        g.status.accessibility_granted = accessibility_granted;
+        g.status.clone()
+    };
+    emit_state(&app, &status);
     Ok(status)
 }
 
@@ -278,6 +390,44 @@ pub async fn handsfree_load_vision_model(
     Ok(status)
 }
 
+fn voice_owner(label: &str) -> &'static str {
+    if label == HANDSFREE_WINDOW {
+        HANDSFREE_WINDOW
+    } else {
+        crate::MAIN_WINDOW
+    }
+}
+
+#[tauri::command]
+pub async fn handsfree_prepare_voice(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    mgr: State<'_, HandsFreeManager>,
+) -> AppResult<HandsFreeStatusDto> {
+    check_pill_or_main(window.label())?;
+    let warm_app = app.clone();
+    tokio::spawn(super::voice::warm_models(warm_app));
+    let snap = super::voice::snapshot(&app).await;
+    let status = mgr.apply_voice_snapshot(&snap);
+    emit_state(&app, &status);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn handsfree_install_voice(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    mgr: State<'_, HandsFreeManager>,
+    kind: String,
+) -> AppResult<HandsFreeStatusDto> {
+    check_pill_or_main(window.label())?;
+    let _group = super::voice::install_model(&app, kind.trim()).await?;
+    let snap = super::voice::snapshot(&app).await;
+    let status = mgr.apply_voice_snapshot(&snap);
+    emit_state(&app, &status);
+    Ok(status)
+}
+
 #[tauri::command]
 pub async fn handsfree_voice_start(
     window: tauri::WebviewWindow,
@@ -291,17 +441,15 @@ pub async fn handsfree_voice_start(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    let model = match crate::dictate::models::installed(&state.store).await? {
-        Some(m) => m,
-        None => return Err(crate::dictate::errors::no_model()),
-    };
-    let target = if window.label() == HANDSFREE_WINDOW {
-        HANDSFREE_WINDOW
-    } else {
-        crate::MAIN_WINDOW
-    };
-    live.start_for_window(&app, target, &engine, &model.files(), id)
-        .await
+    let model = super::voice::resolve_speech_model(&app, &state).await?;
+    live.start_for_window(
+        &app,
+        voice_owner(window.label()),
+        &engine,
+        &model.files(),
+        id,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -315,7 +463,7 @@ pub async fn handsfree_voice_append(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    live.append(&id, &pcm)
+    live.append_for_window(voice_owner(window.label()), &id, &pcm)
 }
 
 #[tauri::command]
@@ -328,7 +476,8 @@ pub async fn handsfree_voice_commit(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    live.commit(&id).await
+    live.commit_for_window(voice_owner(window.label()), &id)
+        .await
 }
 
 #[tauri::command]
@@ -341,7 +490,56 @@ pub async fn handsfree_voice_cancel(
     if !crate::dictate::transcribe::valid_request_id(&id) {
         return Err(crate::dictate::transcribe::bad_header("request id"));
     }
-    live.cancel(&id);
+    live.cancel_for_window(voice_owner(window.label()), &id)
+}
+
+#[tauri::command]
+pub async fn handsfree_voice_transcribe(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<crate::dictate::engine::DictateEngine>>,
+    cancels: State<'_, crate::dictate::transcribe::Cancels>,
+    id: String,
+    pcm: Vec<u8>,
+) -> AppResult<String> {
+    check_pill_or_main(window.label())?;
+    if !crate::dictate::transcribe::valid_request_id(&id) {
+        return Err(crate::dictate::transcribe::bad_header("request id"));
+    }
+    crate::dictate::transcribe::check_size(crate::dictate::transcribe::Kind::Pcm16k, pcm.len())?;
+    let guard = cancels.register(&id);
+    let model = super::voice::resolve_speech_model(&app, &state).await?;
+    crate::dictate::transcribe::run(
+        &engine,
+        &model.files(),
+        crate::dictate::transcribe::Kind::Pcm16k,
+        pcm,
+        &guard.token,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn handsfree_speak(
+    window: tauri::WebviewWindow,
+    reading: State<'_, Arc<crate::voice::speak::Reading>>,
+    request_id: String,
+    text: String,
+) -> AppResult<tauri::ipc::Response> {
+    check_pill_or_main(window.label())?;
+    let bytes = reading.speak(&request_id, &text, None, None).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn handsfree_speak_cancel(
+    window: tauri::WebviewWindow,
+    reading: State<'_, Arc<crate::voice::speak::Reading>>,
+    request_id: Option<String>,
+) -> AppResult<()> {
+    check_pill_or_main(window.label())?;
+    reading.cancel(request_id.as_deref());
     Ok(())
 }
 

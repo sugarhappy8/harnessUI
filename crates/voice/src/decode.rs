@@ -285,7 +285,15 @@ fn open_file_source(
     std::fs::metadata(path)
         .map_err(|e| open_problem(&e))
         .and_then(|about| is_file(about).ok_or(DecodeError::Unreadable))?;
-    let file = File::open(path).map_err(|e| open_problem(&e))?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK: if the path became a FIFO since metadata(), opening must not block.
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).map_err(|e| open_problem(&e))?;
     // Asked again of what was opened, which is the file that is read.
     let length = file
         .metadata()

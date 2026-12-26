@@ -641,9 +641,15 @@ fn reaches_app_folder(
         .map(str::to_string)
         .collect();
     let destroys = destroys
-        || words
-            .iter()
-            .any(|w| MOVES_OR_LOCKS.contains(&w.to_lowercase().as_str()));
+        || words.iter().any(|w| {
+            let base = w.rsplit(['/', '\\']).next().unwrap_or(w).to_lowercase();
+            let base = base
+                .strip_suffix(".exe")
+                .or_else(|| base.strip_suffix(".cmd"))
+                .or_else(|| base.strip_suffix(".bat"))
+                .unwrap_or(&base);
+            MOVES_OR_LOCKS.contains(&base)
+        });
     for word in &words {
         if word.starts_with('-') && !word.contains(['/', '\\']) {
             continue;
@@ -2659,6 +2665,52 @@ mod confinement_tests {
             .await;
         assert!(out.is_error, "{out:?}");
         assert!(!skill_file.exists());
+    }
+
+    #[test]
+    fn reaches_app_folder_catches_path_prefixed_move_and_chmod() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let app = root.join("app-data");
+        std::fs::create_dir_all(&app).unwrap();
+        let forbidden = vec![app.display().to_string()];
+        let cwd = root.display().to_string();
+        assert!(
+            reaches_app_folder(
+                &format!("/bin/mv {} /tmp/x", root.display()),
+                &cwd,
+                false,
+                &forbidden
+            )
+            .is_some()
+        );
+        assert!(
+            reaches_app_folder(
+                &format!("/usr/bin/chmod 000 {}", root.display()),
+                &cwd,
+                false,
+                &forbidden
+            )
+            .is_some()
+        );
+        assert!(
+            reaches_app_folder(
+                &format!("C:\\Windows\\System32\\icacls.exe {}", root.display()),
+                &cwd,
+                false,
+                &forbidden
+            )
+            .is_some()
+        );
+        assert!(
+            reaches_app_folder(
+                &format!("C:\\tools\\move.bat {} C:\\tmp\\x", root.display()),
+                &cwd,
+                false,
+                &forbidden
+            )
+            .is_some()
+        );
     }
 }
 

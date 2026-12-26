@@ -359,6 +359,7 @@ fn missing_gallery_path(output_id: &str, places: &RestorePlaces) -> String {
 }
 
 fn sqlite_ro_uri(path: &Path) -> Result<String, RebuildError> {
+    use std::fmt::Write as _;
     let s = path.to_str().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not valid UTF-8")
     })?;
@@ -366,17 +367,17 @@ fn sqlite_ro_uri(path: &Path) -> Result<String, RebuildError> {
     if !norm.starts_with('/') {
         norm.insert(0, '/');
     }
-    let mut encoded = String::with_capacity(norm.len() + 16);
+    let mut encoded = String::with_capacity(norm.len() + 32);
     encoded.push_str("file:");
     for b in norm.bytes() {
         match b {
-            b'?' => encoded.push_str("%3F"),
-            b'#' => encoded.push_str("%23"),
-            b'%' => encoded.push_str("%25"),
-            b' ' => encoded.push_str("%20"),
+            b'?' | b'#' | b'%' | b' ' | 0x80..=0xFF => {
+                let _ = write!(encoded, "%{b:02X}");
+            }
             _ => encoded.push(b as char),
         }
     }
+    // Keep WAL-mode backup compatibility by omitting `immutable=1`.
     encoded.push_str("?mode=ro");
     Ok(encoded)
 }
@@ -414,35 +415,14 @@ pub fn rebuild_from_backup(
 
     let regular_tables = verify_schema_matches(&bak, &reference)?;
 
-    // Read FTS-triggered tables from the hardened read-only backup connection before closing it.
-    let mut deferred_rows: Vec<(String, Vec<String>, Vec<Vec<Value>>)> = Vec::new();
-    for (table, cols) in &regular_tables {
-        if !has_fts_insert_trigger(table) {
-            continue;
-        }
-        let col_list = cols
-            .iter()
-            .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "SELECT {col_list} FROM \"{}\" ORDER BY rowid",
-            table.replace('"', "\"\"")
-        );
-        let mut stmt = bak.prepare(&sql)?;
-        let width = cols.len();
-        let rows = stmt
-            .query_map([], |r| {
-                let mut vals = Vec::with_capacity(width);
-                for i in 0..width {
-                    vals.push(r.get::<_, Value>(i)?);
-                }
-                Ok(vals)
-            })?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(map_sqlite_corrupt)?;
-        deferred_rows.push((table.clone(), cols.clone(), rows));
-    }
+    // Defer FTS-triggered tables (`messages`, `library_chunks`) until `bak` is detached so we
+    // can stream them in bounded batches from the hardened read-only `bak` handle without
+    // loading entire tables into RAM (SEC-14).
+    let deferred_tables: Vec<(String, Vec<String>)> = regular_tables
+        .iter()
+        .filter(|(table, _)| has_fts_insert_trigger(table))
+        .cloned()
+        .collect();
 
     // Read sqlite_sequence from the hardened read-only handle (if present).
     let has_seq: bool = bak
@@ -461,10 +441,14 @@ pub fn rebuild_from_backup(
             .map_err(map_sqlite_corrupt)?;
         bak_sequences = rows;
     }
-    drop(bak);
 
-    if dest.exists() {
-        std::fs::remove_file(dest)?;
+    // Remove any stale dest file and companion WAL/SHM sidecars before opening fresh DB (LOW-19).
+    for suffix in ["", "-wal", "-shm"] {
+        let p = crate::copy::with_suffix(dest, suffix);
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
     }
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
@@ -510,12 +494,11 @@ pub fn rebuild_from_backup(
     copy_res?;
 
     // Now that `bak` is detached, re-enable trusted_schema ONLY for our own clean DB so FTS5
-    // insert triggers (`messages_ai`, `library_chunks_ai`) refill the clean FTS indexes.
+    // insert triggers (`messages_ai`, `library_chunks_ai`) refill the clean FTS indexes while
+    // streaming rows in bounded batches from the hardened read-only `bak` connection.
+    const DEFERRED_BATCH_SIZE: usize = 500;
     conn.pragma_update(None, "trusted_schema", "ON")?;
-    for (table, cols, rows) in deferred_rows {
-        if rows.is_empty() {
-            continue;
-        }
+    for (table, cols) in deferred_tables {
         let col_list = cols
             .iter()
             .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
@@ -523,17 +506,43 @@ pub fn rebuild_from_backup(
             .join(", ");
         let placeholders = vec!["?"; cols.len()].join(", ");
         let qt = format!("\"{}\"", table.replace('"', "\"\""));
-        let sql = format!("INSERT INTO main.{qt} ({col_list}) VALUES ({placeholders})");
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(&sql)?;
-            for vals in rows {
-                stmt.execute(rusqlite::params_from_iter(vals.iter()))
-                    .map_err(map_sqlite_corrupt)?;
+        let select_sql = format!("SELECT {col_list} FROM {qt} ORDER BY rowid");
+        let insert_sql = format!("INSERT INTO main.{qt} ({col_list}) VALUES ({placeholders})");
+        let width = cols.len();
+        let mut read_stmt = bak.prepare(&select_sql)?;
+        let mut rows = read_stmt.query([]).map_err(map_sqlite_corrupt)?;
+        let mut batch: Vec<Vec<Value>> = Vec::with_capacity(DEFERRED_BATCH_SIZE);
+        while let Some(row) = rows.next().map_err(map_sqlite_corrupt)? {
+            let mut vals = Vec::with_capacity(width);
+            for i in 0..width {
+                vals.push(row.get::<_, Value>(i).map_err(map_sqlite_corrupt)?);
+            }
+            batch.push(vals);
+            if batch.len() >= DEFERRED_BATCH_SIZE {
+                let tx = conn.transaction()?;
+                {
+                    let mut ins = tx.prepare(&insert_sql)?;
+                    for vals in batch.drain(..) {
+                        ins.execute(rusqlite::params_from_iter(vals.iter()))
+                            .map_err(map_sqlite_corrupt)?;
+                    }
+                }
+                tx.commit()?;
             }
         }
-        tx.commit()?;
+        if !batch.is_empty() {
+            let tx = conn.transaction()?;
+            {
+                let mut ins = tx.prepare(&insert_sql)?;
+                for vals in batch.drain(..) {
+                    ins.execute(rusqlite::params_from_iter(vals.iter()))
+                        .map_err(map_sqlite_corrupt)?;
+                }
+            }
+            tx.commit()?;
+        }
     }
+    drop(bak);
 
     // Advance sqlite_sequence to at least the backup's values.
     let dest_has_seq: bool = conn
@@ -1062,5 +1071,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, RebuildError::Broken(_)), "{err:?}");
+    }
+
+    #[test]
+    fn sqlite_ro_uri_percent_encodes_utf8_bytes_without_mojibake() {
+        let uri = sqlite_ro_uri(Path::new("/Users/José/bak #1?.db")).unwrap();
+        assert_eq!(uri, "file:/Users/Jos%C3%A9/bak%20%231%3F.db?mode=ro");
+        assert!(!uri.contains('Ã'));
+    }
+
+    #[test]
+    fn rebuild_works_with_non_ascii_path_and_clears_stale_sidecars() {
+        let dir = TempDir::new().unwrap();
+        let sub = dir.path().join("José café");
+        std::fs::create_dir_all(&sub).unwrap();
+        let bak = sub.join("bak.db");
+        seed_at_latest(&bak);
+        let dest = dir.path().join("dest.db");
+        std::fs::write(&dest, b"stale").unwrap();
+        std::fs::write(crate::copy::with_suffix(&dest, "-wal"), b"stale-wal").unwrap();
+        std::fs::write(crate::copy::with_suffix(&dest, "-shm"), b"stale-shm").unwrap();
+        let rep = rebuild_from_backup(
+            &bak,
+            &dest,
+            MIGRATIONS.len() as u32,
+            &sample_places(dir.path()),
+        )
+        .unwrap();
+        assert_eq!(rep.schema_from, MIGRATIONS.len() as u32);
+        assert!(!crate::copy::with_suffix(&dest, "-wal").exists());
+        assert!(!crate::copy::with_suffix(&dest, "-shm").exists());
     }
 }

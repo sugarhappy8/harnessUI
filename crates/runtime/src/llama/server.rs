@@ -462,14 +462,9 @@ fn validate(launch: &LaunchConfig) -> Result<(), StartError> {
             "the port must be chosen by the app, not 0".into(),
         ));
     }
-    if launch.api_key.is_empty()
-        || launch
-            .api_key
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace())
-    {
+    if launch.api_key.is_empty() || !launch.api_key.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
         return Err(StartError::InvalidConfig(
-            "the API key must be non-empty printable text".into(),
+            "the API key must be non-empty printable ASCII text".into(),
         ));
     }
     if launch.ctx == 0 {
@@ -480,12 +475,25 @@ fn validate(launch: &LaunchConfig) -> Result<(), StartError> {
     Ok(())
 }
 
-/// Compares the model the server reports with the one requested, by file name, so a
-/// different spelling of the same path still matches.
+/// Compares the model the server reports with the one requested. When both paths are
+/// absolute, compare them in full (canonicalized when possible) so a different model
+/// sharing the same file name is not treated as a match.
 fn same_model_file(reported: &str, requested: &Path) -> bool {
     let reported = Path::new(reported);
-    reported == requested
-        || (reported.file_name().is_some() && reported.file_name() == requested.file_name())
+    if reported == requested {
+        return true;
+    }
+    let reported_has_dir = reported.parent().is_some_and(|p| !p.as_os_str().is_empty());
+    if reported_has_dir {
+        return match (
+            std::fs::canonicalize(reported),
+            std::fs::canonicalize(requested),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        };
+    }
+    reported.file_name().is_some() && reported.file_name() == requested.file_name()
 }
 
 async fn wait_healthy(client: &net::NetClient, base_url: &str) {
@@ -732,26 +740,29 @@ impl RunningServer {
     pub async fn stop(mut self) {
         let _ = self.events.send(ServerEvent::State(ServerState::Stopping));
         if self.exit.is_none() {
-            #[cfg(unix)]
-            {
-                let terminated = self.child.signal(libc::SIGTERM).is_ok()
-                    && tokio::time::timeout(GRACEFUL_STOP, self.child.wait())
-                        .await
-                        .is_ok();
-                if !terminated {
-                    let _ = self.child.kill().await;
+            let status = {
+                #[cfg(unix)]
+                {
+                    if self.child.signal(libc::SIGTERM).is_ok() {
+                        match tokio::time::timeout(GRACEFUL_STOP, self.child.wait()).await {
+                            Ok(Ok(status)) => Ok(status),
+                            Ok(Err(_)) | Err(_) => {
+                                let _ = self.child.kill().await;
+                                self.child.wait().await
+                            }
+                        }
+                    } else {
+                        let _ = self.child.kill().await;
+                        self.child.wait().await
+                    }
                 }
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = self.child.kill().await;
-            }
-            let code = self
-                .child
-                .wait()
-                .await
-                .ok()
-                .and_then(|status| status.code());
+                #[cfg(not(unix))]
+                {
+                    let _ = self.child.kill().await;
+                    self.child.wait().await
+                }
+            };
+            let code = status.ok().and_then(|s| s.code());
             self.finish_after_exit(code).await;
         }
         let _ = self.events.send(ServerEvent::State(ServerState::Stopped));
@@ -897,6 +908,13 @@ mod tests {
             }),
             Err(StartError::InvalidConfig(_))
         ));
+        assert!(matches!(
+            validate(&LaunchConfig {
+                api_key: "k\u{00e9}y".into(),
+                ..launch()
+            }),
+            Err(StartError::InvalidConfig(_))
+        ));
     }
 
     /// 0.5.0 D1: the speed-up file's path (`-md`) is converted lossily like the model's and
@@ -948,6 +966,10 @@ mod tests {
         assert!(same_model_file("model.gguf", Path::new("/m/model.gguf")));
         assert!(!same_model_file(
             "/other/x.gguf",
+            Path::new("/m/model.gguf")
+        ));
+        assert!(!same_model_file(
+            "/other/model.gguf",
             Path::new("/m/model.gguf")
         ));
         assert!(!same_model_file("", Path::new("/m/model.gguf")));

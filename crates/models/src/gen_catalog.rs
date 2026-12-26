@@ -640,7 +640,10 @@ pub struct GenEntry {
 impl GenEntry {
     /// Every part's size added up: what a download from nothing takes.
     pub fn total_bytes(&self) -> u64 {
-        self.parts.iter().map(|p| p.size).sum()
+        self.parts
+            .iter()
+            .map(|p| p.size)
+            .fold(0u64, u64::saturating_add)
     }
 
     /// The part holding the model (`diffusion` or `model`).
@@ -2566,5 +2569,19 @@ mod tests {
             reason(&g, "family:flux2-klein-4b").as_deref(),
             Some("needs a newer Studio engine")
         );
+    }
+
+    #[test]
+    fn total_bytes_saturates_instead_of_overflowing() {
+        let g = gen_catalog(&Catalog::parse(GEN).unwrap(), 1105);
+        let mut entry = g.entries.values().next().unwrap().clone();
+        assert!(!entry.parts.is_empty());
+        let second = entry.parts[0].clone();
+        entry.parts[0].size = u64::MAX;
+        entry.parts.push(GenPart {
+            size: u64::MAX,
+            ..second
+        });
+        assert_eq!(entry.total_bytes(), u64::MAX);
     }
 }

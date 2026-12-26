@@ -527,7 +527,7 @@ impl BuiltinServer for MediaServer {
                 }
                 // Always generate a fresh press token per call so repeated tool-call IDs never alias.
                 req.client_token = uuid::Uuid::new_v4().to_string();
-                match studio.start(req, true).await {
+                match studio.start(req, false).await {
                     Ok(run) => {
                         self.record_started_run(run.id.clone());
                         let what = if kind == MediaKind::Video {

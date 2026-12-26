@@ -91,7 +91,7 @@ export function fromDrop(count: number): Source[] {
  * picture of a full role takes the place of the one there. Stops at the first picture not
  * added and returns why, else `null`.
  */
-async function addPictures(tab: StudioTab, sources: Source[], role: RefRole | null, replace: boolean): Promise<Refusal | null> {
+export async function addPictures(tab: StudioTab, sources: Source[], role: RefRole | null, replace: boolean): Promise<Refusal | null> {
   /** The draft's pictures that count against the limit: with `replace`, not those of `role`. */
   const counted = (refs: RefItem[]) => (replace ? refs.filter((r) => (r.role ?? "reference") !== role) : refs);
   for (const source of sources) {
@@ -118,15 +118,23 @@ async function addPictures(tab: StudioTab, sources: Source[], role: RefRole | nu
 /** Adding pictures to `tab`'s draft: `add`, and why the last attempt stopped, if it did. */
 export function useAdding(tab: StudioTab) {
   const [error, setError] = useState<Refusal | null>(null);
-  const add = useCallback(
-    (sources: Source[], role: RefRole | null, replace = false) => {
-      if (sources.length === 0) return;
+  const addAsync = useCallback(
+    async (sources: Source[], role: RefRole | null, replace = false): Promise<Refusal | null> => {
+      if (sources.length === 0) return null;
       setError(null);
-      void addPictures(tab, sources, role, replace).then(setError);
+      const refusal = await addPictures(tab, sources, role, replace);
+      setError(refusal);
+      return refusal;
     },
     [tab],
   );
-  return { add, error, setError };
+  const add = useCallback(
+    (sources: Source[], role: RefRole | null, replace = false) => {
+      void addAsync(sources, role, replace);
+    },
+    [addAsync],
+  );
+  return { add, addAsync, error, setError };
 }
 
 /** When the webview's own drop last carried files (ms since the epoch): on macOS and Linux

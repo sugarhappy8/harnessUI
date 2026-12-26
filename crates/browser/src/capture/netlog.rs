@@ -57,6 +57,8 @@ impl NetEntry {
 /// The capture's record. Lives in the browser state while a capture runs.
 #[derive(Debug, Default)]
 pub struct CaptureLog {
+    /// Monotonic identifier distinguishing this capture from earlier/later ones.
+    pub id: u64,
     /// The session of the capture's tab.
     pub session: String,
     /// The capture's tab (its page target id).
@@ -101,7 +103,9 @@ pub struct CaptureLog {
 
 impl CaptureLog {
     pub fn new(session: &str, tab: &str) -> Self {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
             session: session.to_string(),
             tab: tab.to_string(),
             ..Default::default()

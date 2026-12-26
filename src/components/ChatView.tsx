@@ -473,6 +473,15 @@ export function ChatView(
   const [again, setAgain] = useState<
     (Replaced & { kind: "regenerate" | "edit"; answer: (proceed: boolean) => void }) | null
   >(null);
+  const againRef = useRef(again);
+  useEffect(() => {
+    againRef.current = again;
+  }, [again]);
+  useEffect(() => {
+    if (againRef.current) {
+      againRef.current.answer(false);
+    }
+  }, [chatKey]);
   const askAgain = useCallback(
     (kind: "regenerate" | "edit", fromIndex: number): Promise<boolean> => {
       const replaced = changesToReplace(messages, fromIndex, kind);
@@ -521,7 +530,10 @@ export function ChatView(
     },
     [regenerate, askAgain, messages],
   );
-  const onSwitchBranch = useCallback((id: number) => void switchBranch(id), [switchBranch]);
+  const onSwitchBranch = useCallback(
+    (id: number) => void switchBranch(id).catch((e: unknown) => showError(toErrorInfo(e))),
+    [switchBranch, showError],
+  );
   // [0.5.0 A3.2] Continue under the newest reply cut off part-way asks this chat for the rest. A
   // stable callback, as the ones above: MessageItem is memoised and must not redraw per render.
   // Continue goes away while the reply is written, so the message box takes the keyboard's
@@ -1263,7 +1275,7 @@ export function ChatView(
         open={promptOpen}
         initial={detail?.chat.systemPrompt ?? ""}
         onOpenChange={setPromptOpen}
-        onSave={(t) => void setSystemPrompt(t)}
+        onSave={(t) => void setSystemPrompt(t).catch((e: unknown) => showError(toErrorInfo(e)))}
       />
       {detail && (
         <ExportChatDialog

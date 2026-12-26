@@ -366,6 +366,9 @@ impl<W: std::io::Write + std::io::Seek> WavWriter<W> {
                     let leftover = slice[usable..].to_vec();
                     carry = leftover;
                 }
+                if matches!(remaining, Some(r) if r > 0) {
+                    return Err(WavError::Truncated.into());
+                }
                 return Ok(written_samples);
             } else {
                 let skip = i64::from(len) + i64::from(len % 2);
@@ -1042,5 +1045,18 @@ mod tests {
         let expected = join(&[(a, true), (b, false)]).unwrap();
         assert_eq!(parsed, expected);
         assert_eq!(data_bytes, (expected.samples.len() * 2) as u64);
+    }
+
+    #[test]
+    fn append_wav_file_rejects_truncated_data_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad_path = dir.path().join("trunc.wav");
+        let out_path = dir.path().join("out.wav");
+        let valid = write(&pcm(24_000, &[1, 2, 3, 4, 5, 6, 7, 8]));
+        // Drop trailing bytes so declared data chunk size exceeds actual bytes.
+        std::fs::write(&bad_path, &valid[..valid.len() - 6]).unwrap();
+        let mut writer = WavWriter::new(std::fs::File::create(&out_path).unwrap(), 24_000).unwrap();
+        let err = writer.append_wav_file(&bad_path).unwrap_err();
+        assert!(matches!(err, StreamWavError::Wav(WavError::Truncated)));
     }
 }

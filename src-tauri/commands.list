@@ -432,6 +432,7 @@ studio_remix_reorder_clips
 studio_remix_remove_clip
 studio_remix_export_scene
 handsfree_status
+handsfree_request_permissions
 handsfree_open
 handsfree_close
 handsfree_resize
@@ -445,10 +446,15 @@ handsfree_confirm_action
 handsfree_open_main
 handsfree_list_vision_models
 handsfree_load_vision_model
+handsfree_prepare_voice
+handsfree_install_voice
 handsfree_voice_start
 handsfree_voice_append
 handsfree_voice_commit
 handsfree_voice_cancel
+handsfree_voice_transcribe
+handsfree_speak
+handsfree_speak_cancel
 handsfree_settings
 handsfree_set_settings
 handsfree_set_hotkey

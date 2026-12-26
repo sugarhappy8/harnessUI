@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { OverlayAnnotation, OverlayStatePayload } from "../lib/types";
+import { useWindowAppearance } from "../lib/useWindowAppearance";
 
 export const OVERLAY_ANNOTATIONS_EVENT = "overlay-annotations";
 
@@ -120,8 +121,9 @@ function AnnotationItem({ item, guide }: { item: OverlayAnnotation; guide: boole
  * - `idle`: renders nothing.
  */
 export function OverlayStage(props: { state?: OverlayStatePayload }) {
+  useWindowAppearance();
   const [liveState, setLiveState] = useState<OverlayStatePayload>({
-    mode: "computer",
+    mode: "idle",
     annotations: [],
   });
 
@@ -155,12 +157,12 @@ export function OverlayStage(props: { state?: OverlayStatePayload }) {
   const isGuide = state.mode === "handsfree-guide";
   return (
     <div
-      className={
-        "pointer-events-none fixed inset-0 " +
-        (isGuide
-          ? "border-2 border-accent/70 shadow-[inset_0_0_28px_rgba(37,99,235,0.18)]"
-          : "border-2 border-warning/70 shadow-[inset_0_0_24px_rgba(245,158,11,0.16)]")
-      }
+      className="pointer-events-none fixed inset-0"
+      style={{
+        boxShadow: isGuide
+          ? "inset 0 0 0 2px rgba(59,130,246,0.45), inset 0 0 48px rgba(59,130,246,0.2)"
+          : "inset 0 0 0 2px rgba(245,158,11,0.45), inset 0 0 44px rgba(245,158,11,0.18)",
+      }}
       aria-hidden
       data-overlay-mode={state.mode}
     >

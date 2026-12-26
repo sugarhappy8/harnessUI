@@ -57,10 +57,40 @@ pub struct ParsedStep {
     pub actions: Vec<ParsedAction>,
 }
 
-/// Extracts the first balanced JSON object `{ ... }` from model output, stripping markdown
-/// code fences and ignoring surrounding prose or trailing commas.
-pub fn extract_json_object(raw: &str) -> Option<String> {
-    let stripped = strip_fences(raw);
+/// Strips `<think>...</think>`, `<thought>...</thought>`, and `<|thought|>...<|/thought|>`
+/// reasoning blocks (including unclosed trailing tags) so braces inside reasoning never break
+/// JSON extraction.
+fn strip_thinking(raw: &str) -> String {
+    let mut s = raw.to_string();
+    for (open, close) in [
+        ("<think>", "</think>"),
+        ("<thought>", "</thought>"),
+        ("<|thought|>", "<|/thought|>"),
+    ] {
+        loop {
+            let lower = s.to_ascii_lowercase();
+            let Some(start) = lower.find(open) else {
+                break;
+            };
+            let after_open = start + open.len();
+            if let Some(rel_end) = lower[after_open..].find(close) {
+                let end = after_open + rel_end + close.len();
+                s.replace_range(start..end, " ");
+            } else {
+                s.truncate(start);
+                break;
+            }
+        }
+    }
+    s
+}
+
+/// Extracts all balanced top-level JSON objects `{ ... }` from model output, stripping thinking
+/// tags, markdown code fences, and trailing commas.
+pub fn extract_json_objects(raw: &str) -> Vec<String> {
+    let no_think = strip_thinking(raw);
+    let stripped = strip_fences(&no_think);
+    let mut objects = Vec::new();
     let mut start = None;
     let mut depth = 0usize;
     let mut in_str = false;
@@ -90,15 +120,15 @@ pub fn extract_json_object(raw: &str) -> Option<String> {
             '}' => {
                 depth = depth.saturating_sub(1);
                 if depth == 0
-                    && let Some(s) = start
+                    && let Some(s) = start.take()
                 {
-                    return Some(remove_trailing_commas(&stripped[s..=idx]));
+                    objects.push(remove_trailing_commas(&stripped[s..=idx]));
                 }
             }
             _ => {}
         }
     }
-    None
+    objects
 }
 
 fn strip_fences(raw: &str) -> &str {
@@ -158,25 +188,59 @@ fn remove_trailing_commas(input: &str) -> String {
     out
 }
 
+fn parse_num(v: &Value) -> Option<f64> {
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        .filter(|n| n.is_finite())
+}
+
 fn read_coord(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<Vec<f64>> {
     for k in keys {
         if let Some(v) = obj.get(*k) {
             if let Some(arr) = v.as_array() {
-                let nums: Option<Vec<f64>> = arr.iter().map(Value::as_f64).collect();
+                let nums: Option<Vec<f64>> = arr.iter().map(parse_num).collect();
                 if let Some(nums) = nums
                     && (nums.len() == 2 || nums.len() == 4)
                 {
                     return Some(nums);
                 }
-            } else if let Some(inner) = v.as_object()
-                && let (Some(x), Some(y)) = (
-                    inner.get("x").and_then(Value::as_f64),
-                    inner.get("y").and_then(Value::as_f64),
-                )
-            {
-                return Some(vec![x, y]);
+            } else if let Some(inner) = v.as_object() {
+                if let (Some(x), Some(y)) = (
+                    inner.get("x").and_then(parse_num),
+                    inner.get("y").and_then(parse_num),
+                ) {
+                    return Some(vec![x, y]);
+                }
+            } else if let Some(s) = v.as_str() {
+                let nums: Option<Vec<f64>> = s
+                    .trim()
+                    .trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')')
+                    .split([',', ' '])
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| p.parse::<f64>().ok().filter(|n| n.is_finite()))
+                    .collect();
+                if let Some(nums) = nums
+                    && (nums.len() == 2 || nums.len() == 4)
+                {
+                    return Some(nums);
+                }
             }
         }
+    }
+    if let (Some(x1), Some(y1), Some(x2), Some(y2)) = (
+        obj.get("x1").and_then(parse_num),
+        obj.get("y1").and_then(parse_num),
+        obj.get("x2").and_then(parse_num),
+        obj.get("y2").and_then(parse_num),
+    ) {
+        return Some(vec![x1, y1, x2, y2]);
+    }
+    if let (Some(x), Some(y)) = (
+        obj.get("x").and_then(parse_num),
+        obj.get("y").and_then(parse_num),
+    ) {
+        return Some(vec![x, y]);
     }
     None
 }
@@ -337,11 +401,8 @@ fn parse_one_action(val: &Value) -> Option<ParsedAction> {
     }
 }
 
-/// Parses a model completion into a [`ParsedStep`].
-pub fn parse_response(raw: &str) -> Result<ParsedStep, String> {
-    let json_text = extract_json_object(raw)
-        .ok_or_else(|| "The model didn't return an action JSON object.".to_string())?;
-    let val: Value = serde_json::from_str(&json_text)
+fn parse_candidate(json_text: &str) -> Result<ParsedStep, String> {
+    let val: Value = serde_json::from_str(json_text)
         .map_err(|e| format!("Could not parse model action JSON: {e}"))?;
     let obj = val
         .as_object()
@@ -355,10 +416,10 @@ pub fn parse_response(raw: &str) -> Result<ParsedStep, String> {
 
     let mut actions = Vec::new();
     if let Some(arr) = obj.get("actions").and_then(Value::as_array) {
-        for item in arr.iter().take(MAX_BATCH_ACTIONS) {
-            if let Some(act) = parse_one_action(item) {
-                actions.push(act);
-            }
+        for (idx, item) in arr.iter().take(MAX_BATCH_ACTIONS).enumerate() {
+            let act = parse_one_action(item)
+                .ok_or_else(|| format!("Invalid action at index {idx} in batched response."))?;
+            actions.push(act);
         }
     } else if let Some(single) = obj.get("action").filter(|v| v.is_object()) {
         if let Some(act) = parse_one_action(single) {
@@ -378,6 +439,23 @@ pub fn parse_response(raw: &str) -> Result<ParsedStep, String> {
         confirm_reason,
         actions,
     })
+}
+
+/// Parses a model completion into a [`ParsedStep`], checking extracted JSON candidates from last
+/// to first so prose or reasoning braces earlier in the completion never shadow the real action.
+pub fn parse_response(raw: &str) -> Result<ParsedStep, String> {
+    let candidates = extract_json_objects(raw);
+    if candidates.is_empty() {
+        return Err("The model didn't return an action JSON object.".to_string());
+    }
+    let mut last_err = "No valid action found in the model's response.".to_string();
+    for candidate in candidates.into_iter().rev() {
+        match parse_candidate(&candidate) {
+            Ok(step) => return Ok(step),
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
 }
 
 #[cfg(test)]
@@ -432,5 +510,44 @@ mod tests {
     #[test]
     fn errors_cleanly_on_non_json() {
         assert!(parse_response("I am not sure what to do.").is_err());
+    }
+
+    #[test]
+    fn rejects_entire_batch_when_any_action_is_invalid() {
+        let bad_first = r#"{"actions":[{"type":"click","coord":[999]},{"type":"type","text":"hello"},{"type":"key","keys":"Enter"}]}"#;
+        let err = parse_response(bad_first).unwrap_err();
+        assert!(err.contains("index 0"), "unexpected error: {err}");
+
+        let bad_second =
+            r#"{"actions":[{"type":"click","coord":[100,200]},{"type":"unknown_tool"}]}"#;
+        let err = parse_response(bad_second).unwrap_err();
+        assert!(err.contains("index 1"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn strips_thinking_tags_and_prefers_valid_last_json() {
+        let raw = r#"<think>Maybe {"foo": "bar"} or {"type":"click","coord":[10,20]}</think>
+Here is the note {not json}.
+{"caption":"Real click","type":"click","coord":["450","300"]}"#;
+        let step = parse_response(raw).unwrap();
+        assert_eq!(step.caption.as_deref(), Some("Real click"));
+        assert!(
+            matches!(&step.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![450.0, 300.0])
+        );
+    }
+
+    #[test]
+    fn parses_top_level_xy_and_comma_coord_strings() {
+        let xy = r#"{"type":"click","x":320,"y":240}"#;
+        let step = parse_response(xy).unwrap();
+        assert!(
+            matches!(&step.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![320.0, 240.0])
+        );
+
+        let csv = r#"{"type":"click","coord":"120, 480"}"#;
+        let step = parse_response(csv).unwrap();
+        assert!(
+            matches!(&step.actions[0], ParsedAction::Click { coord, .. } if coord == &vec![120.0, 480.0])
+        );
     }
 }

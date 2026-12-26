@@ -8,11 +8,13 @@ fn is_invisible_or_control(c: char) -> bool {
     let u = c as u32;
     (c.is_control() && c != '\n' && c != '\t')
         || matches!(u,
-            0x061C            // Arabic letter mark
+            0x00AD            // soft hyphen
+            | 0x061C          // Arabic letter mark
             | 0x115F | 0x1160 // Hangul fillers
             | 0x17B4 | 0x17B5
             | 0x180B..=0x180F // Mongolian variation selectors and vowel separator
             | 0x200B..=0x200F // zero-width space/joiners, LRM, RLM
+            | 0x2028 | 0x2029 // line and paragraph separators
             | 0x202A..=0x202E // bidi embeddings and overrides
             | 0x2060..=0x206F // word joiner, invisible operators, bidi isolates
             | 0x3164          // Hangul filler
@@ -88,6 +90,8 @@ mod tests {
         assert_eq!(visible("esc\u{1b}[31m"), "esc\\u{001B}[31m");
         assert_eq!(visible("tag\u{E0041}"), "tag\\u{E0041}");
         assert_eq!(visible("iso\u{2066}x\u{2069}"), "iso\\u{2066}x\\u{2069}");
+        assert_eq!(visible("soft\u{00AD}hyphen"), "soft\\u{00AD}hyphen");
+        assert_eq!(visible("a\u{2028}b\u{2029}c"), "a\\u{2028}b\\u{2029}c");
         assert_eq!(visible("line1\nline2\tx"), "line1\nline2\tx");
         assert_eq!(visible("日本語 ok"), "日本語 ok");
     }

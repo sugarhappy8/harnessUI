@@ -172,6 +172,7 @@ type Popular = { hits: LocalSearchHit[] } | { error: ErrorInfo };
 
 /** `popular` without `filter`'s entry: its list is asked for again once it is shown. */
 function forget(popular: Partial<Record<SearchFilter, Popular>>, filter: SearchFilter) {
+  if (!(filter in popular)) return popular;
   const next = { ...popular };
   delete next[filter];
   return next;
@@ -215,6 +216,13 @@ export function GetModelsView() {
   const titleId = useId();
   // The words asked for ("" without a query) and what asking them gave.
   const [query, setQuery] = useState(() => pendingSearch ?? "");
+  const [seenPendingSearch, setSeenPendingSearch] = useState<string | null>(pendingSearch);
+  if (pendingSearch !== seenPendingSearch) {
+    setSeenPendingSearch(pendingSearch);
+    if (pendingSearch !== null) {
+      setQuery(pendingSearch);
+    }
+  }
   const [queryError, setQueryError] = useState<ErrorInfo | null>(null);
   // 0.8.0: Organize Recommended models by Power needed, Quality, or flat All + capability filter.
   const [groupBy, setGroupBy] = useState<CatalogGroupBy>("power");
@@ -227,15 +235,17 @@ export function GetModelsView() {
   // The Popular list of each filter, as asked while the view is open, and the filters whose
   // request is on its way (so one is never asked twice at once).
   const [popular, setPopular] = useState<Partial<Record<SearchFilter, Popular>>>({});
+  const [popularRetry, setPopularRetry] = useState(0);
   const [allPopular, setAllPopular] = useState(false);
   const asking = useRef(new Set<SearchFilter>());
+  const retriedPopular = useRef(new Set<SearchFilter>());
   const [error, setError] = useState<ErrorInfo | null>(null);
   const fail = (e: unknown) => setError(toErrorInfo(e));
   const kind = KIND_OF[filter];
   const gated = local !== null && [...local.recommended, ...local.notHere].some((e) => e.gate.mode !== "none" && !e.installed);
   const tokenSaved = useTokenSaved(gated);
 
-  // Run any prefilled search (e.g. *Find an upscaler* -> "esrgan") once on mount.
+  // Run any prefilled search (e.g. *Find an upscaler* -> "esrgan") on mount or when arriving while mounted.
   useEffect(() => {
     if (!pendingSearch) return;
     const initial = pendingSearch;
@@ -250,10 +260,9 @@ export function GetModelsView() {
   }, [pendingCapability, clearPendingCapability]);
 
   // The Popular list of the filter, once per filter while the view is open (each opening mounts
-  // it). Each filter keeps its own list or failure. An answer the store dropped (a search was
-  // asked after it), a failure dismissed and *Try again* forget the entry, which asks again as
-  // soon as the list is shown: it always ends in its list, its failure with *Try again*, or a
-  // request on its way.
+  // it). Each filter keeps its own list or failure. If a concurrent search dropped the answer,
+  // allow one bounded automatic retry (so emptying the box after a search still populates Popular)
+  // rather than looping infinitely; Try again resets the retry budget.
   useEffect(() => {
     if (query !== "" || popular[filter] !== undefined || asking.current.has(filter)) return;
     const f = filter;
@@ -262,15 +271,22 @@ export function GetModelsView() {
       () => {
         asking.current.delete(f);
         const now = useStudio.getState().localSearch;
-        if (now !== null && now.text === "" && now.filter === f) setPopular((p) => ({ ...p, [f]: { hits: now.hits } }));
-        else setPopular((p) => forget(p, f));
+        if (now !== null && now.text === "" && now.filter === f) {
+          retriedPopular.current.delete(f);
+          setPopular((p) => ({ ...p, [f]: { hits: now.hits } }));
+        } else if (!retriedPopular.current.has(f)) {
+          retriedPopular.current.add(f);
+          setPopular((p) => forget(p, f));
+          setPopularRetry((n) => n + 1);
+        }
       },
       (e: unknown) => {
         asking.current.delete(f);
+        retriedPopular.current.delete(f);
         setPopular((p) => ({ ...p, [f]: { error: toErrorInfo(e) } }));
       },
     );
-  }, [filter, query, popular, search]);
+  }, [filter, query, popular, popularRetry, search]);
 
   function ask(text: string, f: SearchFilter) {
     setQueryError(null);
@@ -292,7 +308,9 @@ export function GetModelsView() {
 
   /** *Try again*, or the failure dismissed: the list is asked for again. */
   function retryPopular() {
+    retriedPopular.current.delete(filter);
     setPopular((p) => forget(p, filter));
+    setPopularRetry((n) => n + 1);
   }
 
   /** Opens result `repo` in the detail panel: what was read of it this session shows at once,
@@ -322,7 +340,14 @@ export function GetModelsView() {
     >
       <GetModelsHeader titleId={titleId} local={local} />
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      <ModelSearch filter={filter} onFilter={onFilter} fitsOnly={fitsOnly} onFitsOnly={setFitsOnly} onSearch={onSearch} />
+      <ModelSearch
+        filter={filter}
+        onFilter={onFilter}
+        fitsOnly={fitsOnly}
+        onFitsOnly={setFitsOnly}
+        onSearch={onSearch}
+        initialQuery={query}
+      />
       {query !== "" ? (
         <Section title={GET_MODELS.results} icon={TrendingUp}>
           {queryError && <ErrorBanner error={queryError} onDismiss={() => setQueryError(null)} />}

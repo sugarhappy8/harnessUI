@@ -295,6 +295,9 @@ pub struct EstimateDto {
     pub eta: Option<EtaDto>,
     /// Whether a local run fits this computer; `None` for a cloud run.
     pub local: Option<LocalEstimateDto>,
+    /// Short-lived single-use confirmation token issued when a cloud run requires confirmation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_token: Option<String>,
 }
 
 /// Whether a local run fits this computer.

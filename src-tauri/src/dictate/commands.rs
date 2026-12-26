@@ -185,7 +185,7 @@ pub async fn dictate_live_append(
     if !transcribe::valid_request_id(&id) {
         return Err(transcribe::bad_header("request id"));
     }
-    live.append(&id, &pcm)
+    live.append_for_window(crate::MAIN_WINDOW, &id, &pcm)
 }
 
 /// [0.6.0 D7.2] Commits live session `id` and returns the cleaned final transcript.
@@ -199,7 +199,7 @@ pub async fn dictate_live_commit(
     if !transcribe::valid_request_id(&id) {
         return Err(transcribe::bad_header("request id"));
     }
-    let text = live.commit(&id).await?;
+    let text = live.commit_for_window(crate::MAIN_WINDOW, &id).await?;
     Ok(DictateText { text })
 }
 
@@ -214,8 +214,7 @@ pub async fn dictate_live_cancel(
     if !transcribe::valid_request_id(&id) {
         return Err(transcribe::bad_header("request id"));
     }
-    live.cancel(&id);
-    Ok(())
+    live.cancel_for_window(crate::MAIN_WINDOW, &id)
 }
 
 /// [0.7.0 C12] Streams an audio file on disk (up to 3 h / 2 GiB) through the local speech engine,

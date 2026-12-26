@@ -221,8 +221,24 @@ impl Cdp {
         if let Ok(mut p) = self.pending.lock() {
             p.insert(id, (method.to_string(), session.map(str::to_string), tx));
         }
+        struct PendingGuard<'a> {
+            cdp: &'a Cdp,
+            id: u64,
+            armed: bool,
+        }
+        impl Drop for PendingGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.cdp.forget(self.id);
+                }
+            }
+        }
+        let mut guard = PendingGuard {
+            cdp: self,
+            id,
+            armed: true,
+        };
         if self.out.send(message.to_string()).is_err() {
-            self.forget(id);
             return Err(CdpError::Closed);
         }
         let result = tokio::select! {
@@ -231,8 +247,8 @@ impl Cdp {
             _ = cancel.cancelled() => Err(CdpError::Cancelled),
             _ = self.closed.cancelled() => Err(CdpError::Closed),
         };
-        if result.is_err() {
-            self.forget(id);
+        if result.is_ok() {
+            guard.armed = false;
         }
         result
     }
@@ -453,5 +469,33 @@ mod tests {
                 .await,
             Err(CdpError::Closed)
         );
+    }
+
+    #[tokio::test]
+    async fn dropped_call_removes_pending_entry() {
+        let (out_tx, mut sent) = mpsc::unbounded_channel();
+        let (_in_tx, in_rx) = mpsc::unbounded_channel();
+        let (cdp, _events) = Cdp::start(Transport {
+            outgoing: out_tx,
+            incoming: in_rx,
+        });
+        let token = CancellationToken::new();
+        {
+            let fut = cdp.call_cancellable(
+                "Page.enable",
+                json!({}),
+                None,
+                Duration::from_secs(30),
+                &token,
+            );
+            tokio::pin!(fut);
+            tokio::select! {
+                _ = &mut fut => panic!("should stay pending"),
+                _ = sent.recv() => {}
+            }
+            assert_eq!(cdp.pending.lock().unwrap().len(), 1);
+            // fut is dropped here before any response or cancel signal.
+        }
+        assert_eq!(cdp.pending.lock().unwrap().len(), 0);
     }
 }

@@ -1092,9 +1092,11 @@ export function SettingsDialog(props: {
     const close = () => onOpenChange(false);
     window.addEventListener("app:open-studio", close);
     window.addEventListener("app:open-models", close);
+    window.addEventListener("app:open-chat", close);
     return () => {
       window.removeEventListener("app:open-studio", close);
       window.removeEventListener("app:open-models", close);
+      window.removeEventListener("app:open-chat", close);
     };
   }, [open, onOpenChange]);
   return (

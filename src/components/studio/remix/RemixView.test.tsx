@@ -294,4 +294,242 @@ describe("RemixView workbench", () => {
     );
     expect(useRemix.getState().projects[0]?.clips.map((c) => c.id)).toEqual(["clip-new"]);
   });
+
+  it("reverts added: false when auto-attach fails in syncCompletedRuns so completed clip is not silently abandoned (FE-H08)", async () => {
+    const proj = makeProject({ clips: [] });
+    useRemix.setState({
+      projects: [proj],
+      activeProjectId: proj.project.id,
+      loaded: true,
+      trackedRuns: {
+        "run-err": {
+          projectId: proj.project.id,
+          addAs: "clip",
+          label: "Retry shot",
+          added: false,
+        },
+      },
+    });
+    vi.mocked(api.studioRemixAddClip).mockRejectedValueOnce(new Error("DB busy"));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const finishedRun: Run = {
+      id: "run-err",
+      seq: 3,
+      kind: "video",
+      runsOn: "local",
+      providerId: null,
+      providerName: "This computer",
+      providerHost: "",
+      upstream: null,
+      model: "minimax-h3-ref2va-q4",
+      modelLabel: "MiniMax H3 Omni",
+      prompt: "Retry prompt",
+      params: {},
+      extra: {},
+      routing: null,
+      refs: [],
+      status: "done",
+      watching: false,
+      stale: false,
+      remoteId: null,
+      progress: 1,
+      estimateUsd: null,
+      costUsd: null,
+      error: null,
+      createdAt: 2500,
+      startedAt: 2600,
+      finishedAt: 3000,
+      outputs: [
+        {
+          id: "out-err",
+          runId: "run-err",
+          idx: 0,
+          mime: "video/webm",
+          sizeBytes: 100,
+          width: 1280,
+          height: 720,
+          durationMs: 3000,
+          seed: 1,
+          starred: false,
+          hasThumb: false,
+          path: "/tmp/err.webm",
+        },
+      ],
+      queuePosition: null,
+      eta: null,
+      local: null,
+    };
+
+    try {
+      await act(async () => {
+        await useRemix.getState().syncCompletedRuns({ "run-err": finishedRun });
+      });
+      expect(useRemix.getState().trackedRuns["run-err"]?.added).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("does not treat blocked or interrupted runs as generating in RemixView (TAIL-07)", async () => {
+    const proj = makeProject();
+    vi.mocked(api.studioRemixListProjects).mockResolvedValue([proj]);
+    const mkRun = (id: string, status: "blocked" | "interrupted"): Run => ({
+      id,
+      seq: 1,
+      kind: "video",
+      runsOn: "local",
+      providerId: null,
+      providerName: "This computer",
+      providerHost: "",
+      upstream: null,
+      model: "m",
+      modelLabel: "M",
+      prompt: "p",
+      params: {},
+      extra: {},
+      routing: null,
+      refs: [],
+      status,
+      watching: false,
+      stale: false,
+      remoteId: null,
+      progress: 0,
+      estimateUsd: null,
+      costUsd: null,
+      error: null,
+      createdAt: 1,
+      startedAt: null,
+      finishedAt: 2,
+      outputs: [],
+      queuePosition: null,
+      eta: null,
+      local: null,
+    });
+    useStudio.setState({
+      live: {
+        "r-blk": mkRun("r-blk", "blocked"),
+        "r-int": mkRun("r-int", "interrupted"),
+      },
+    });
+    useRemix.setState({
+      projects: [proj],
+      activeProjectId: proj.project.id,
+      loaded: true,
+      trackedRuns: {
+        "r-blk": { projectId: proj.project.id, addAs: "clip", label: "B", added: false },
+        "r-int": { projectId: proj.project.id, addAs: "clip", label: "I", added: false },
+      },
+    });
+    render(
+      <Tooltip.Provider>
+        <RemixView />
+      </Tooltip.Provider>,
+    );
+    await waitFor(() => expect(screen.getByText("@Maya")).toBeTruthy());
+    expect(screen.queryByText(/Generating \d+ shot/)).toBeNull();
+  });
+
+  it("OutputPreview does not fetch full video bytes when thumbnail succeeds, and falls back on thumb error (TAIL-01)", async () => {
+    const { OutputPreview } = await import("./GalleryPickerDialog");
+    vi.mocked(api.studioOutputBytes).mockResolvedValue(new ArrayBuffer(8));
+    render(<OutputPreview outputId="vid-1" hasThumb mime="video/webm" alt="Clip" />);
+    await waitFor(() => expect(api.studioOutputBytes).toHaveBeenCalledWith("vid-1", true));
+    expect(api.studioOutputBytes).not.toHaveBeenCalledWith("vid-1", false);
+
+    cleanup();
+    vi.mocked(api.studioOutputBytes).mockClear();
+    vi.mocked(api.studioOutputBytes)
+      .mockRejectedValueOnce(new Error("no thumb"))
+      .mockResolvedValueOnce(new ArrayBuffer(16));
+    render(<OutputPreview outputId="vid-2" hasThumb mime="video/webm" alt="Clip 2" />);
+    await waitFor(() => expect(api.studioOutputBytes).toHaveBeenCalledWith("vid-2", true));
+    await waitFor(() => expect(api.studioOutputBytes).toHaveBeenCalledWith("vid-2", false));
+  });
+
+  it("ScenePlayer clamps out-of-bounds activeClipIndex and preserves currentTime on Pause (TAIL-03, TAIL-06)", async () => {
+    const { ScenePlayer } = await import("./ScenePlayer");
+    const origPlay = HTMLMediaElement.prototype.play;
+    const origPause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLMediaElement.prototype.pause = vi.fn();
+
+    try {
+      const clip = makeProject().clips[0]!;
+      useRemix.setState({ activeClipIndex: 5 });
+      const { container } = render(
+        <Tooltip.Provider>
+          <ScenePlayer clips={[clip]} onAddFromGallery={vi.fn()} onNotice={vi.fn()} onError={vi.fn()} />
+        </Tooltip.Provider>,
+      );
+      expect(screen.getByText(/Shot 1 of 1/)).toBeTruthy();
+
+      const video = await waitFor(() => {
+        const el = container.querySelector("video");
+        if (!el) throw new Error("video not mounted yet");
+        return el;
+      });
+      Object.defineProperty(video, "readyState", { value: 2, configurable: true });
+      video.currentTime = 2.5;
+      fireEvent.click(screen.getByRole("button", { name: "Play scene" }));
+      fireEvent.click(screen.getByRole("button", { name: "Pause scene" }));
+      expect(video.currentTime).toBe(2.5);
+    } finally {
+      HTMLMediaElement.prototype.play = origPlay;
+      HTMLMediaElement.prototype.pause = origPause;
+    }
+  });
+
+  it("captureLastFrameFromOutput rejects and revokes object URL when seek errors (FE-H11)", async () => {
+    const { captureLastFrameFromOutput } = await import("./ScenePlayer");
+    const origCreate = document.createElement.bind(document);
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const createObjSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fake-video");
+
+    const mockVideo: {
+      muted: boolean;
+      playsInline: boolean;
+      preload: string;
+      duration: number;
+      onloadedmetadata: (() => void) | null;
+      onseeked: (() => void) | null;
+      onerror: (() => void) | null;
+    } = {
+      muted: true,
+      playsInline: true,
+      preload: "auto",
+      duration: 5,
+      onloadedmetadata: null,
+      onseeked: null,
+      onerror: null,
+    };
+    Object.defineProperty(mockVideo, "src", {
+      set() {
+        queueMicrotask(() => mockVideo.onloadedmetadata?.());
+      },
+    });
+    Object.defineProperty(mockVideo, "currentTime", {
+      set() {
+        queueMicrotask(() => mockVideo.onerror?.());
+      },
+      get() {
+        return 0;
+      },
+    });
+
+    const createSpy = vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      if (tag === "video") return mockVideo as HTMLVideoElement;
+      return origCreate(tag);
+    });
+
+    try {
+      const clip = makeProject().clips[0]!;
+      await expect(captureLastFrameFromOutput(clip)).rejects.toThrow("Could not seek clip video.");
+      expect(revokeSpy).toHaveBeenCalledWith("blob:fake-video");
+    } finally {
+      createSpy.mockRestore();
+      revokeSpy.mockRestore();
+      createObjSpy.mockRestore();
+    }
+  });
 });

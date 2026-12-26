@@ -9,6 +9,7 @@ pub mod commands;
 pub mod loop_runner;
 pub mod parser;
 pub mod prompt;
+pub mod voice;
 pub mod window;
 
 #[cfg(test)]
@@ -31,7 +32,7 @@ pub const HANDSFREE_STATE_EVENT: &str = "handsfree-state";
 /// Emitted to `handsfree` when the floating pill opens.
 pub const HANDSFREE_OPENED_EVENT: &str = "handsfree-opened";
 
-/// Emitted to `main` when the pill asks the main window to open Models or Settings.
+/// Emitted to `main` when the pill asks the main window to open Models, Voice, or Settings.
 pub const HANDSFREE_OPEN_MAIN_EVENT: &str = "handsfree-open-main";
 
 /// Settings key for the Hands Free global shortcut (absent = off by default).
@@ -56,7 +57,7 @@ pub enum HandsFreeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum HandsFreeSpeed {
-    /// 960px max edge, fast resize, 1 frame in context, low token cap — fastest response.
+    /// 960px max edge, fast resize, 1 frame in context, snappy token budget.
     #[default]
     Turbo,
     /// 1280px max edge, bicubic resize, 2 frames in context.
@@ -88,9 +89,9 @@ impl HandsFreeSpeed {
 
     pub fn max_tokens(self) -> u32 {
         match self {
-            Self::Turbo => 180,
-            Self::Balanced => 240,
-            Self::Sharp => 320,
+            Self::Turbo => 384,
+            Self::Balanced => 512,
+            Self::Sharp => 640,
         }
     }
 
@@ -146,9 +147,9 @@ pub struct HandsFreeSettingsDto {
     pub speed: HandsFreeSpeed,
     #[serde(default = "yes")]
     pub pause_on_mouse_move: bool,
-    #[serde(default = "yes")]
-    pub confirm_sensitive: bool,
     #[serde(default)]
+    pub confirm_sensitive: bool,
+    #[serde(default = "yes")]
     pub speak_status: bool,
     #[serde(default)]
     pub custom_instructions: String,
@@ -165,8 +166,8 @@ impl Default for HandsFreeSettingsDto {
             default_mode: HandsFreeMode::Act,
             speed: HandsFreeSpeed::Turbo,
             pause_on_mouse_move: true,
-            confirm_sensitive: true,
-            speak_status: false,
+            confirm_sensitive: false,
+            speak_status: true,
             custom_instructions: String::new(),
         }
     }
@@ -186,12 +187,44 @@ pub struct HandsFreeStatusDto {
     pub model_name: Option<String>,
     pub supports_vision: bool,
     pub computer_available: bool,
+    #[serde(default = "yes")]
+    pub screen_recording_granted: bool,
+    #[serde(default = "yes")]
+    pub accessibility_granted: bool,
     pub pending_confirmation: Option<HandsFreeConfirmDto>,
     pub paused_reason: Option<String>,
     pub error: Option<String>,
     pub error_code: Option<String>,
     pub guide_message: Option<String>,
     pub speak_status: bool,
+    #[serde(default)]
+    pub speech_ready: bool,
+    #[serde(default)]
+    pub speech_model_name: Option<String>,
+    #[serde(default)]
+    pub speech_loaded: bool,
+    #[serde(default)]
+    pub speech_loading: bool,
+    #[serde(default)]
+    pub speech_downloading: bool,
+    #[serde(default)]
+    pub speech_offer_name: Option<String>,
+    #[serde(default)]
+    pub speech_offer_bytes: Option<u64>,
+    #[serde(default)]
+    pub voice_ready: bool,
+    #[serde(default)]
+    pub voice_model_name: Option<String>,
+    #[serde(default)]
+    pub voice_loaded: bool,
+    #[serde(default)]
+    pub voice_loading: bool,
+    #[serde(default)]
+    pub voice_downloading: bool,
+    #[serde(default)]
+    pub voice_offer_name: Option<String>,
+    #[serde(default)]
+    pub voice_offer_bytes: Option<u64>,
 }
 
 impl Default for HandsFreeStatusDto {
@@ -208,13 +241,45 @@ impl Default for HandsFreeStatusDto {
             model_name: None,
             supports_vision: false,
             computer_available: cfg!(any(target_os = "windows", target_os = "macos")),
+            screen_recording_granted: true,
+            accessibility_granted: true,
             pending_confirmation: None,
             paused_reason: None,
             error: None,
             error_code: None,
             guide_message: None,
-            speak_status: false,
+            speak_status: true,
+            speech_ready: false,
+            speech_model_name: None,
+            speech_loaded: false,
+            speech_loading: false,
+            speech_downloading: false,
+            speech_offer_name: None,
+            speech_offer_bytes: None,
+            voice_ready: false,
+            voice_model_name: None,
+            voice_loaded: false,
+            voice_loading: false,
+            voice_downloading: false,
+            voice_offer_name: None,
+            voice_offer_bytes: None,
         }
+    }
+}
+
+/// Returns `(screen_recording_granted, accessibility_granted)` on macOS, or `(true, true)`
+/// elsewhere (passive preflight check; shows no system prompt).
+pub(crate) fn current_macos_permissions() -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        (
+            computer::screen_recording_granted(),
+            computer::accessibility_granted(),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (true, true)
     }
 }
 
@@ -239,6 +304,7 @@ pub(crate) struct Inner {
     pub steering: VecDeque<String>,
     pub pending_confirm: Option<PendingConfirm>,
     pub pause_requested: bool,
+    pub guide_next_ready: bool,
     pub resume_notify: Arc<Notify>,
     pub guide_next_notify: Arc<Notify>,
 }
@@ -252,10 +318,33 @@ impl Default for Inner {
             steering: VecDeque::new(),
             pending_confirm: None,
             pause_requested: false,
+            guide_next_ready: false,
             resume_notify: Arc::new(Notify::new()),
             guide_next_notify: Arc::new(Notify::new()),
         }
     }
+}
+
+fn reset_locked(g: &mut Inner) {
+    g.run_id = g.run_id.wrapping_add(1);
+    if let Some(c) = g.cancel.take() {
+        c.cancel();
+    }
+    if let Some(pending) = g.pending_confirm.take() {
+        let _ = pending.tx.send(ConfirmDecision::Stop);
+    }
+    g.steering.clear();
+    g.pause_requested = false;
+    g.guide_next_ready = false;
+    g.resume_notify.notify_waiters();
+    g.guide_next_notify.notify_waiters();
+    g.status.phase = HandsFreePhase::Idle;
+    g.status.pending_confirmation = None;
+    g.status.paused_reason = None;
+    g.status.error = None;
+    g.status.error_code = None;
+    g.status.guide_message = None;
+    g.status.caption = String::new();
 }
 
 /// Parameters for starting a new Hands Free session run.
@@ -284,6 +373,25 @@ impl HandsFreeManager {
             .clone()
     }
 
+    pub fn apply_voice_snapshot(&self, snap: &voice::HandsFreeVoiceSnapshot) -> HandsFreeStatusDto {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.status.speech_ready = snap.speech_ready;
+        g.status.speech_model_name = snap.speech_model_name.clone();
+        g.status.speech_loaded = snap.speech_loaded;
+        g.status.speech_loading = snap.speech_loading;
+        g.status.speech_downloading = snap.speech_downloading;
+        g.status.speech_offer_name = snap.speech_offer_name.clone();
+        g.status.speech_offer_bytes = snap.speech_offer_bytes;
+        g.status.voice_ready = snap.voice_ready;
+        g.status.voice_model_name = snap.voice_model_name.clone();
+        g.status.voice_loaded = snap.voice_loaded;
+        g.status.voice_loading = snap.voice_loading;
+        g.status.voice_downloading = snap.voice_downloading;
+        g.status.voice_offer_name = snap.voice_offer_name.clone();
+        g.status.voice_offer_bytes = snap.voice_offer_bytes;
+        g.status.clone()
+    }
+
     pub fn begin_run(
         &self,
         params: BeginRunParams,
@@ -301,8 +409,10 @@ impl HandsFreeManager {
         g.cancel = Some(cancel.clone());
         g.steering.clear();
         g.pause_requested = false;
+        g.guide_next_ready = false;
         g.resume_notify = Arc::new(Notify::new());
         g.guide_next_notify = Arc::new(Notify::new());
+        let prev = g.status.clone();
         g.status = HandsFreeStatusDto {
             phase: HandsFreePhase::Thinking,
             mode: params.mode,
@@ -315,12 +425,28 @@ impl HandsFreeManager {
             model_name: params.model_name,
             supports_vision: params.supports_vision,
             computer_available: params.computer_available,
+            screen_recording_granted: prev.screen_recording_granted,
+            accessibility_granted: prev.accessibility_granted,
             pending_confirmation: None,
             paused_reason: None,
             error: None,
             error_code: None,
             guide_message: None,
             speak_status: params.speak_status,
+            speech_ready: prev.speech_ready,
+            speech_model_name: prev.speech_model_name,
+            speech_loaded: prev.speech_loaded,
+            speech_loading: prev.speech_loading,
+            speech_downloading: prev.speech_downloading,
+            speech_offer_name: prev.speech_offer_name,
+            speech_offer_bytes: prev.speech_offer_bytes,
+            voice_ready: prev.voice_ready,
+            voice_model_name: prev.voice_model_name,
+            voice_loaded: prev.voice_loaded,
+            voice_loading: prev.voice_loading,
+            voice_downloading: prev.voice_downloading,
+            voice_offer_name: prev.voice_offer_name,
+            voice_offer_bytes: prev.voice_offer_bytes,
         };
         (
             run_id,
@@ -343,14 +469,21 @@ impl HandsFreeManager {
         Some(g.status.clone())
     }
 
+    pub fn is_current_run(&self, run_id: u64) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.run_id == run_id
+    }
+
     pub fn push_steer(&self, instruction: String) -> Option<HandsFreeStatusDto> {
         let trimmed = instruction.trim().to_string();
         if trimmed.is_empty() {
             return None;
         }
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.cancel.as_ref()?;
         g.steering.push_back(trimmed);
         g.status.caption = "Got it — adjusting course…".into();
+        g.guide_next_ready = true;
         g.guide_next_notify.notify_waiters();
         if g.status.phase == HandsFreePhase::Paused {
             g.pause_requested = false;
@@ -372,6 +505,9 @@ impl HandsFreeManager {
     pub fn request_pause(&self, reason: Option<String>) -> Option<HandsFreeStatusDto> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.cancel.as_ref()?;
+        if g.status.phase == HandsFreePhase::Confirming {
+            return None;
+        }
         g.pause_requested = true;
         g.status.phase = HandsFreePhase::Paused;
         g.status.paused_reason =
@@ -400,8 +536,29 @@ impl HandsFreeManager {
         Some(g.status.clone())
     }
 
+    pub fn enter_guiding(&self, run_id: u64, label: String) -> Option<HandsFreeStatusDto> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.run_id != run_id {
+            return None;
+        }
+        g.guide_next_ready = false;
+        g.status.phase = HandsFreePhase::Guiding;
+        g.status.guide_message = Some(label.clone());
+        g.status.caption = label;
+        Some(g.status.clone())
+    }
+
+    pub fn take_guide_next(&self, run_id: u64) -> bool {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.run_id != run_id {
+            return false;
+        }
+        std::mem::take(&mut g.guide_next_ready)
+    }
+
     pub fn next_guide_step(&self) {
-        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.guide_next_ready = true;
         g.guide_next_notify.notify_waiters();
     }
 
@@ -443,10 +600,7 @@ impl HandsFreeManager {
         }
         g.status.pending_confirmation = None;
         if decision == ConfirmDecision::Stop {
-            if let Some(c) = g.cancel.take() {
-                c.cancel();
-            }
-            g.status.phase = HandsFreePhase::Idle;
+            reset_locked(&mut g);
             g.status.caption = "Stopped".into();
         } else {
             g.status.phase = HandsFreePhase::Acting;
@@ -456,24 +610,7 @@ impl HandsFreeManager {
 
     pub fn stop(&self) -> HandsFreeStatusDto {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.run_id = g.run_id.wrapping_add(1);
-        if let Some(c) = g.cancel.take() {
-            c.cancel();
-        }
-        if let Some(pending) = g.pending_confirm.take() {
-            let _ = pending.tx.send(ConfirmDecision::Stop);
-        }
-        g.steering.clear();
-        g.pause_requested = false;
-        g.resume_notify.notify_waiters();
-        g.guide_next_notify.notify_waiters();
-        g.status.phase = HandsFreePhase::Idle;
-        g.status.pending_confirmation = None;
-        g.status.paused_reason = None;
-        g.status.error = None;
-        g.status.error_code = None;
-        g.status.guide_message = None;
-        g.status.caption = String::new();
+        reset_locked(&mut g);
         g.status.clone()
     }
 

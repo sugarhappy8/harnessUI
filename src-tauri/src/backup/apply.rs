@@ -147,12 +147,29 @@ fn target_under_roots(target: &Path, roots: &[PathBuf]) -> bool {
     false
 }
 
-fn pending_file_path(pending: &Path, rel: &str) -> PathBuf {
+fn pending_file_path(pending: &Path, rel: &str) -> Option<PathBuf> {
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.starts_with('\\')
+        || rel.contains('\\')
+        || rel.contains(':')
+        || rel.contains('\0')
+    {
+        return None;
+    }
     let mut p = pending.to_path_buf();
     for seg in rel.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return None;
+        }
         p.push(seg);
+        if let Ok(meta) = std::fs::symlink_metadata(&p)
+            && meta.file_type().is_symlink()
+        {
+            return None;
+        }
     }
-    p
+    Some(p)
 }
 
 fn partial_copy_path(target: &Path, stamp: &str) -> PathBuf {
@@ -240,7 +257,9 @@ fn place_one_file(
     let partial = partial_copy_path(&pf.target, stamp);
     let _ = std::fs::remove_file(&partial);
 
-    let src = pending_file_path(pending, &pf.name);
+    let Some(src) = pending_file_path(pending, &pf.name) else {
+        return PlaceOutcome::NotPlaced;
+    };
     match std::fs::symlink_metadata(&pf.target) {
         Ok(m) if m.file_type().is_file() => match sha256_file(&pf.target) {
             Ok(h) if h == pf.sha256 => {
@@ -411,7 +430,9 @@ fn apply_pending_restore_inner(
             return Applied::Dropped;
         };
         let all_present = plan.files.iter().all(|pf| {
-            let src = pending_file_path(&pending, &pf.name);
+            let Some(src) = pending_file_path(&pending, &pf.name) else {
+                return false;
+            };
             std::fs::symlink_metadata(&src)
                 .is_ok_and(|m| m.file_type().is_file() && m.len() == pf.size)
         });
@@ -510,36 +531,48 @@ fn apply_pending_restore_inner(
     }
 
     // Step 5: Move old DB aside (when had_db) and move restored DB into place.
+    // Check `pending_db.exists()` FIRST so a lost `save_journal` write after swap can never
+    // move the newly restored `app.db` aside on relaunch (F-03).
     if !journal.is_done("db") {
-        if journal.had_db {
+        if pending_db.exists() {
             let before_name = format!("{db_name}.before-restore-{}", journal.stamp);
-            if let Err(e) = store::copy::move_db_aside(&db_path, &before_name) {
-                tracing::error!(error = %e, "could not move old database aside during restore");
-                drop_pending(data_dir, &pending, &journal.stamp);
+            let mut moved_aside = false;
+            if journal.had_db {
+                if let Err(e) = store::copy::move_db_aside(&db_path, &before_name) {
+                    tracing::error!(error = %e, "could not move old database aside during restore");
+                    drop_pending(data_dir, &pending, &journal.stamp);
+                    let _ = add_notice(
+                        data_dir,
+                        StartNotice::RestoreFailed {
+                            why: RestoreFailedWhy::Unreadable,
+                        },
+                    );
+                    return Applied::Dropped;
+                }
+                moved_aside = true;
+            }
+            if let Err(e) = std::fs::rename(&pending_db, &db_path) {
+                tracing::error!(error = %e, "could not move restored database into place");
+                if moved_aside {
+                    let before_path = db_path.with_file_name(&before_name);
+                    if let Err(rb) = store::copy::move_db_aside(&before_path, db_name) {
+                        tracing::error!(error = %rb, "could not roll back previous database after failed swap");
+                    }
+                }
+                move_to_leftover(data_dir, &pending, &journal.stamp);
                 let _ = add_notice(
                     data_dir,
                     StartNotice::RestoreFailed {
-                        why: RestoreFailedWhy::Unreadable,
+                        why: RestoreFailedWhy::Partial,
                     },
                 );
-                return Applied::Dropped;
+                return Applied::Partial;
             }
         }
-        if pending_db.exists()
-            && let Err(e) = std::fs::rename(&pending_db, &db_path)
-        {
-            tracing::error!(error = %e, "could not move restored database into place");
-            move_to_leftover(data_dir, &pending, &journal.stamp);
-            let _ = add_notice(
-                data_dir,
-                StartNotice::RestoreFailed {
-                    why: RestoreFailedWhy::Partial,
-                },
-            );
-            return Applied::Partial;
-        }
         journal.mark_done("db");
-        let _ = save_journal(&pending, &journal);
+        if let Err(e) = save_journal(&pending, &journal) {
+            tracing::error!(error = %e, "could not save restore journal after database swap");
+        }
         if stop_after == Some("db") {
             return Applied::None;
         }
@@ -933,5 +966,83 @@ mod tests {
                 why: RestoreFailedWhy::Partial
             }]
         );
+    }
+
+    #[test]
+    fn traversal_pf_name_in_plan_is_rejected() {
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        let outside = dir.path().join("secret.txt");
+        std::fs::write(&outside, b"keep-me").unwrap();
+        let mut plan = seed_pending(dir.path(), true);
+        plan.files.push(PlannedFile {
+            name: "../../secret.txt".into(),
+            target: data.join("attachments/stolen.txt"),
+            size: 7,
+            sha256: sha(b"keep-me"),
+        });
+        let pending = data.join(PENDING_DIR);
+        std::fs::write(pending.join(PLAN_FILE), serde_json::to_vec(&plan).unwrap()).unwrap();
+        assert_eq!(
+            apply_pending_restore(&data, "app.db", &MemorySecretStore::new()),
+            Applied::Dropped
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep-me");
+        assert!(pending_file_path(&pending, "../escape").is_none());
+        assert!(pending_file_path(&pending, "/abs/path").is_none());
+        assert!(pending_file_path(&pending, "a\\b").is_none());
+        assert!(pending_file_path(&pending, "C:file").is_none());
+        assert!(pending_file_path(&pending, "a/./b").is_none());
+        assert!(pending_file_path(&pending, "a//b").is_none());
+    }
+
+    #[test]
+    fn lost_journal_after_db_swap_does_not_move_restored_db_aside() {
+        let dir = TempDir::new().unwrap();
+        seed_pending(dir.path(), false);
+        let data = dir.path().join("data");
+        let pending = data.join(PENDING_DIR);
+        // Simulate state right after rename(pending_db, db_path) succeeded while save_journal failed.
+        std::fs::rename(pending.join(DB_ENTRY_NAME), data.join("app.db")).unwrap();
+        let journal = ApplyJournal {
+            stamp: "20261216T000000Z".into(),
+            had_db: true,
+            done: vec!["keys".into(), "marker".into()],
+        };
+        save_journal(&pending, &journal).unwrap();
+        assert_eq!(
+            apply_pending_restore(&data, "app.db", &MemorySecretStore::new()),
+            Applied::Applied
+        );
+        assert_eq!(std::fs::read(data.join("app.db")).unwrap(), b"new-db");
+        let before: Vec<_> = std::fs::read_dir(&data)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("app.db.before-restore-")
+            })
+            .collect();
+        assert!(before.is_empty(), "must not move newly restored db aside");
+    }
+
+    #[test]
+    fn failed_db_rename_rolls_back_previous_db() {
+        let dir = TempDir::new().unwrap();
+        seed_pending(dir.path(), true);
+        let data = dir.path().join("data");
+        let db_path = data.join("app.db");
+        let before_name = "app.db.before-restore-test";
+        let before_path = db_path.with_file_name(before_name);
+        store::copy::move_db_aside(&db_path, before_name).unwrap();
+        assert!(!db_path.exists());
+        assert!(before_path.exists());
+        // Same rollback call Step 5 performs when rename(&pending_db, &db_path) fails.
+        store::copy::move_db_aside(&before_path, "app.db").unwrap();
+        assert_eq!(std::fs::read(&db_path).unwrap(), b"old-db");
+        assert_eq!(std::fs::read(data.join("app.db-wal")).unwrap(), b"old-wal");
+        assert_eq!(std::fs::read(data.join("app.db-shm")).unwrap(), b"old-shm");
+        assert!(!before_path.exists());
     }
 }

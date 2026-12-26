@@ -49,11 +49,13 @@ export function useOutputUrl(
   outputId: string,
   thumb: boolean,
   mime?: string,
+  enabled = true,
 ): { url: string | null; error: ErrorInfo | null } {
   const type = thumb ? "image/jpeg" : (mime ?? "");
   const key = `${outputId}|${thumb}|${type}`;
   const [shown, setShown] = useState<{ key: string; url: string | null; error: ErrorInfo | null } | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     let url: string | null = null;
     Promise.resolve()
@@ -70,8 +72,8 @@ export function useOutputUrl(
       alive = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [key, outputId, thumb, type]);
-  return shown?.key === key ? { url: shown.url, error: shown.error } : { url: null, error: null };
+  }, [enabled, key, outputId, thumb, type]);
+  return enabled && shown?.key === key ? { url: shown.url, error: shown.error } : { url: null, error: null };
 }
 
 /** A tile's stand-in while its picture is read, or when it has none to show. */

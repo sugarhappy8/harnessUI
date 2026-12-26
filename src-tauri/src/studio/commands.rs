@@ -215,17 +215,20 @@ pub async fn studio_get_prefs(
     Ok(studio.prefs())
 }
 
-/// Records a run of `req` and queues it once it passes every check; `confirmed` says the
-/// user confirmed it.
+/// Records a run of `req` and queues it once it passes every check; when confirmation rules
+/// apply, `confirm_token` must match a recent token issued by `studio_estimate`.
 #[tauri::command]
 pub async fn studio_start(
     window: tauri::WebviewWindow,
     studio: State<'_, Arc<StudioManager>>,
     req: StartRequest,
     confirmed: bool,
+    confirm_token: Option<String>,
 ) -> AppResult<RunDto> {
     only_main_window(window.label())?;
-    studio.start(req, confirmed).await
+    studio
+        .start_with_token(req, confirmed, confirm_token.as_deref())
+        .await
 }
 
 /// Cancel, Stop watching: stops run `run_id`.

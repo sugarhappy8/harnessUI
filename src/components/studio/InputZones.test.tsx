@@ -120,4 +120,52 @@ describe("InputZones (C8.2 / C8.4)", () => {
     expect(screen.queryByRole("button", { name: MASK_PAINTER.open })).toBeNull();
     expect(screen.queryByRole("button", { name: MASK_PAINTER.extend })).toBeNull();
   });
+
+  it("addPictures awaits deferred source upload so new sha256 is stored before follow-up mask strokes (TAIL-02)", async () => {
+    const { addPictures } = await import("./RefTray");
+    const oldSha = "a".repeat(64);
+    const newSha = "c".repeat(64);
+    useStudio.setState((s) => ({
+      drafts: {
+        ...s.drafts,
+        image: {
+          ...s.drafts.image,
+          target: "thisComputer",
+          model: INPAINT_MODEL.id,
+          refs: [{ sha256: oldSha, mime: "image/png", sizeBytes: 512, role: "source" }],
+        },
+      },
+      local: {
+        installed: [
+          {
+            id: INPAINT_MODEL.id,
+            name: INPAINT_MODEL.displayName,
+            kind: "image",
+            needsSetup: false,
+            model: INPAINT_MODEL,
+          },
+        ],
+        recommended: [],
+        notHere: [],
+        loras: [],
+      } as never,
+    }));
+
+    let resolveUpload!: (item: { sha256: string; mime: string; sizeBytes: number; role: "source" }) => void;
+    const deferredSource = () =>
+      new Promise<{ sha256: string; mime: string; sizeBytes: number; role: "source" }>((res) => {
+        resolveUpload = res;
+      });
+
+    let settled = false;
+    const uploadPromise = addPictures("image", [deferredSource], "source", true).then((r) => {
+      settled = true;
+      return r;
+    });
+    expect(settled).toBe(false);
+    resolveUpload({ sha256: newSha, mime: "image/png", sizeBytes: 1024, role: "source" });
+    const refusal = await uploadPromise;
+    expect(refusal).toBeNull();
+    expect(useStudio.getState().drafts.image.refs.find((r) => r.role === "source")?.sha256).toBe(newSha);
+  });
 });

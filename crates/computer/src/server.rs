@@ -122,6 +122,10 @@ pub struct ComputerConfig {
     /// Used for chats without their own profile ([`ComputerServer::set_profile`]).
     pub default_profile: ModelProfile,
     pub ready_check: Option<ReadyCheck>,
+    /// Optional ready check used exclusively by Hands Free (`run_handsfree_action`). When
+    /// `None`, Hands Free falls back to [`Self::ready_check`] so callers cannot bypass the
+    /// stop-hotkey / overlay safety check.
+    pub handsfree_ready_check: Option<ReadyCheck>,
     /// With it, an input action is planned for what is behind this app's own window (a
     /// point the window covers goes to the window beneath it; while the window has the
     /// keyboard, typing goes to the frontmost window of another application), and the app
@@ -135,6 +139,10 @@ impl std::fmt::Debug for ComputerConfig {
         f.debug_struct("ComputerConfig")
             .field("default_profile", &self.default_profile)
             .field("ready_check", &self.ready_check.is_some())
+            .field(
+                "handsfree_ready_check",
+                &self.handsfree_ready_check.is_some(),
+            )
             .field("step_aside", &self.step_aside)
             .finish()
     }
@@ -1659,7 +1667,9 @@ impl BuiltinServer for ComputerServer {
 
 #[path = "server_handsfree.rs"]
 mod server_handsfree;
-pub use server_handsfree::{FastCapture, HandsFreeAction, PlannedHandsFreeAction};
+pub use server_handsfree::{
+    FastCapture, HANDSFREE_ASIDE_CHAT_ID, HandsFreeAction, PlannedHandsFreeAction,
+};
 
 #[cfg(test)]
 #[path = "server_tests.rs"]

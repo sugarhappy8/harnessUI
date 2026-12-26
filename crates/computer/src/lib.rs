@@ -46,10 +46,10 @@ pub use profile::{
     AutoProfile, Convention, ModelProfile, ResizeRule, SmartResize, auto_profile, auto_profile_with,
 };
 pub use server::{
-    ApprovedOnCardFn, ComputerConfig, ComputerServer, FastCapture, HandsFreeAction,
-    IDLE_BEFORE_STEPPING_ASIDE, MAX_HOLD_MS, MAX_TYPE_CHARS, MinimiseFn, PlannedHandsFreeAction,
-    ReadyCheck, SERVER_NAME, StepAside, TOOL_CLICK, TOOL_DRAG, TOOL_KEY, TOOL_MOVE,
-    TOOL_SCREENSHOT, TOOL_SCROLL, TOOL_TYPE,
+    ApprovedOnCardFn, ComputerConfig, ComputerServer, FastCapture, HANDSFREE_ASIDE_CHAT_ID,
+    HandsFreeAction, IDLE_BEFORE_STEPPING_ASIDE, MAX_HOLD_MS, MAX_TYPE_CHARS, MinimiseFn,
+    PlannedHandsFreeAction, ReadyCheck, SERVER_NAME, StepAside, TOOL_CLICK, TOOL_DRAG, TOOL_KEY,
+    TOOL_MOVE, TOOL_SCREENSHOT, TOOL_SCROLL, TOOL_TYPE,
 };
 pub use window_aside::{
     Aside, AsideEvent, Comeback, MainWindow, WindowAside, WindowNow, WindowStep,
@@ -61,8 +61,8 @@ pub use platform::windows::restore_window_without_activating;
 #[cfg(target_os = "macos")]
 pub use platform::macos::{
     ACCESSIBILITY_SETTINGS_URL, SCREEN_RECORDING_SETTINGS_URL, accessibility_granted,
-    order_window_front, screen_recording_granted, set_overlay_window_behavior,
-    window_is_on_active_space,
+    order_window_front, request_accessibility, request_screen_recording, screen_recording_granted,
+    set_overlay_window_behavior, window_is_on_active_space,
 };
 
 /// System Settings → Privacy & Security → Screen Recording (undocumented by Apple; the

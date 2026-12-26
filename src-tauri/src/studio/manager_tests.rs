@@ -852,6 +852,23 @@ impl H {
         manager
     }
 
+    async fn start_confirmed(&self, req: StartRequest) -> AppResult<RunDto> {
+        self.start_confirmed_on(&self.manager, req).await
+    }
+
+    async fn start_confirmed_on(
+        &self,
+        manager: &StudioManager,
+        req: StartRequest,
+    ) -> AppResult<RunDto> {
+        let tok = manager
+            .estimate(&req)
+            .await
+            .ok()
+            .and_then(|e| e.confirm_token);
+        manager.start_with_token(req, true, tok.as_deref()).await
+    }
+
     /// The app as it starts again after a restart that finds no endpoint: no job can be
     /// checked.
     fn manager_without_endpoints(&self) -> StudioManager {
@@ -1341,7 +1358,7 @@ async fn a_video_model_sent_as_a_picture_is_refused() {
 #[tokio::test]
 async fn a_started_video_waits_with_its_remote_id() {
     let h = harness().await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let waiting = h.wait_status(&run.id, "waiting").await;
     assert_eq!(waiting.remote_id.as_deref(), Some("vid_1"));
     assert_eq!(waiting.estimate_usd, Some(1.6));
@@ -1359,8 +1376,7 @@ async fn a_run_over_the_daily_limit_is_refused_whatever_the_webview_says() {
     h.spending_guards_on().await;
     h.seed_done_run_costing(9.50).await;
     let err = h
-        .manager
-        .start(h.video_req_estimated(0.96), true)
+        .start_confirmed(h.video_req_estimated(0.96))
         .await
         .unwrap_err();
     assert_eq!(err.code, "studio_daily_limit");
@@ -1385,7 +1401,7 @@ async fn an_unknown_price_refused_for_the_reserve_says_why() {
         Some(LimitRefusalDto::UnknownNeedsReserve)
     );
     assert_eq!(estimate.limit.reserve_usd, UNKNOWN_PRICE_RESERVE_USD);
-    let err = h.manager.start(h.openai_req(), true).await.unwrap_err();
+    let err = h.start_confirmed(h.openai_req()).await.unwrap_err();
     assert_eq!(err.code, "studio_daily_limit");
     assert_eq!(
         err.message,
@@ -1408,15 +1424,13 @@ async fn queued_and_running_estimates_count_against_the_limit() {
     h.spending_guards_on().await;
     h.provider.hold();
     for token in ["t1", "t2"] {
-        h.manager
-            .start(h.req_estimated(4.50, token), true)
+        h.start_confirmed(h.req_estimated(4.50, token))
             .await
             .unwrap();
     }
     wait_until("both pictures are sent", || h.provider.starts() == 2).await;
     let err = h
-        .manager
-        .start(h.req_estimated(1.50, "t3"), true)
+        .start_confirmed(h.req_estimated(1.50, "t3"))
         .await
         .unwrap_err();
     assert_eq!(err.code, "studio_daily_limit");
@@ -1432,8 +1446,8 @@ async fn two_starts_at_once_cannot_both_pass_the_limit() {
     // Held, so the run that passes still counts its estimate when the other is checked.
     h.provider.hold();
     let (a, b) = tokio::join!(
-        h.manager.start(h.req_estimated(1.00, "t1"), true),
-        h.manager.start(h.req_estimated(1.00, "t2"), true)
+        h.start_confirmed(h.req_estimated(1.00, "t1")),
+        h.start_confirmed(h.req_estimated(1.00, "t2"))
     );
     assert_eq!([a.is_ok(), b.is_ok()].iter().filter(|ok| **ok).count(), 1);
     let refused = a.err().or(b.err()).unwrap();
@@ -1471,8 +1485,8 @@ async fn a_refused_unconfirmed_press_then_the_confirmed_one_makes_one_run() {
         h.manager.start(req(), false).await.unwrap_err().code,
         "studio_needs_confirmation"
     );
-    let a = h.manager.start(req(), true).await.unwrap();
-    let b = h.manager.start(req(), true).await.unwrap();
+    let a = h.start_confirmed(req()).await.unwrap();
+    let b = h.start_confirmed(req()).await.unwrap();
     assert_eq!(a.id, b.id);
     assert_eq!(h.store_runs().await.len(), 1);
 }
@@ -1489,20 +1503,11 @@ async fn three_openai_runs_in_a_row_stay_within_the_limit() {
                 reported: false,
             }),
         });
-        let r = h
-            .manager
-            .start(h.openai_req_token(token), true)
-            .await
-            .unwrap();
+        let r = h.start_confirmed(h.openai_req_token(token)).await.unwrap();
         h.wait_status(&r.id, "done").await;
     }
     h.provider.hold();
-    assert!(
-        h.manager
-            .start(h.openai_req_token("o4"), true)
-            .await
-            .is_ok()
-    );
+    assert!(h.start_confirmed(h.openai_req_token("o4")).await.is_ok());
     wait_until("the fourth run is sent", || h.provider.starts() == 4).await;
     let u = h.manager.usage().await.unwrap();
     assert!(
@@ -1761,8 +1766,7 @@ async fn a_model_the_saved_lists_do_not_have_is_refused() {
         .unwrap_err();
     assert_eq!(err.code, "studio_no_endpoint");
     let err = h
-        .manager
-        .start(h.req(9_999, MediaKind::Image, FLUX, "x"), true)
+        .start_confirmed(h.req(9_999, MediaKind::Image, FLUX, "x"))
         .await
         .unwrap_err();
     assert_eq!(err.code, "studio_no_endpoint");
@@ -1912,7 +1916,7 @@ async fn the_runs_behind_one_that_leaves_the_queue_are_told_their_new_places() {
 async fn a_cancel_that_comes_before_the_request_goes_out_sends_nothing() {
     let h = harness().await;
     let pause = h.sink.pause_at_sending();
-    let run = h.manager.start(h.openai_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.openai_req()).await.unwrap();
     wait_until("the run is recorded as sending", || {
         pause.reached.load(Ordering::SeqCst)
     })
@@ -1942,7 +1946,7 @@ async fn a_cancel_that_comes_before_the_request_goes_out_sends_nothing() {
 async fn a_video_stopped_while_sending_has_no_job_to_get_later() {
     let h = harness().await;
     h.provider.hold();
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     wait_until("the request is out", || h.provider.starts() == 1).await;
     let r = h.manager.cancel(&run.id).await.unwrap();
     assert_eq!(r.status, "cancelled");
@@ -2005,7 +2009,7 @@ async fn a_run_whose_task_breaks_off_is_recorded_as_interrupted_and_frees_its_pl
 async fn a_started_video_whose_task_breaks_off_can_still_be_got() {
     let h = harness().await;
     h.provider.panic_at_next_check();
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     assert_eq!(failed.remote_id.as_deref(), Some("vid_1"));
     let error = failed.error.unwrap();
@@ -2034,7 +2038,7 @@ async fn a_started_video_whose_task_breaks_off_can_still_be_got() {
 async fn an_openai_picture_cancelled_while_sending_may_be_charged_and_counts() {
     let h = harness().await;
     h.provider.hold();
-    let run = h.manager.start(h.openai_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.openai_req()).await.unwrap();
     h.wait_status(&run.id, "sending").await;
     wait_until("the request is out", || h.provider.starts() == 1).await;
     let r = h.manager.cancel(&run.id).await.unwrap();
@@ -2162,7 +2166,7 @@ async fn a_charged_result_the_company_misnamed_is_kept_as_its_bytes_are() {
     h.provider.answer_download(Download::Elsewhere(
         Url::parse("https://files.example.com/v/1").unwrap(),
     ));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let done = h.wait_status(&run.id, "done").await;
     assert_eq!(done.outputs[0].mime, "video/mp4");
 }
@@ -2178,7 +2182,7 @@ async fn a_file_host_result_with_no_type_is_kept_only_when_its_bytes_are_media()
     let link = Url::parse("https://files.example.com/v/1").unwrap();
     h.provider
         .answer_download(Download::Elsewhere(link.clone()));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let done = h.wait_status(&run.id, "done").await;
     assert_eq!(done.outputs[0].mime, "video/mp4");
 
@@ -2187,7 +2191,7 @@ async fn a_file_host_result_with_no_type_is_kept_only_when_its_bytes_are_media()
         "application/octet-stream".into(),
     ));
     h.provider.answer_download(Download::Elsewhere(link));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_not_media");
@@ -2200,7 +2204,7 @@ async fn a_full_disk_while_the_answer_is_written_is_said_plainly() {
     let h = harness().await;
     h.provider
         .answer(Answer::Fail(MediaError::Local(LocalIo::DiskFull)));
-    let run = h.manager.start(h.openai_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.openai_req()).await.unwrap();
     let error = h.wait_status(&run.id, "failed").await.error.unwrap();
     assert_eq!(error.code, "studio_disk_full");
     assert_eq!(error.charged, None);
@@ -2237,7 +2241,7 @@ async fn a_timeout_fails_the_run_and_it_is_never_sent_again() {
     let h = harness().await;
     h.provider
         .answer(Answer::Fail(MediaError::Unknown(network("timed out"))));
-    let run = h.manager.start(h.openai_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.openai_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_not_answered");
@@ -2272,7 +2276,7 @@ async fn a_blocked_run_is_never_sent_again() {
             message: "Your request was rejected by the safety system.".into(),
             retry_after: None,
         })));
-    let run = h.manager.start(h.openai_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.openai_req()).await.unwrap();
     let blocked = h.wait_status(&run.id, "blocked").await;
     let error = blocked.error.unwrap();
     assert_eq!(error.message, "OpenAI's safety filter refused the prompt.");
@@ -2348,14 +2352,15 @@ async fn extra_field_values_are_not_audited() {
     let row = h.audit_rows().await.pop().unwrap();
     assert_eq!(row.arguments["extra_fields"], json!(["moderation"]));
     assert!(!row.arguments.to_string().contains("low"));
-    assert_eq!(row.arguments["confirmed"], true);
+    // Without a confirmation rule or server-issued token, audit never trusts raw caller `confirmed: true`.
+    assert_eq!(row.arguments["confirmed"], false);
     assert_eq!(row.arguments["estimate_usd"], Value::Null);
 }
 
 #[tokio::test]
 async fn a_video_audit_row_says_it_started_a_video() {
     let h = harness().await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "waiting").await;
     let row = h.audit_rows().await.pop().unwrap();
     assert_eq!(
@@ -2672,7 +2677,7 @@ fn checks_come_every_5_then_10_then_20_seconds() {
 async fn the_remote_id_is_saved_before_the_first_check() {
     let h = harness().await;
     h.provider.answer_check(Ok(done_job()));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "done").await;
     let checked = h.provider.checked.lock().unwrap().clone();
     assert_eq!(checked[0].remote_id, "vid_1");
@@ -2687,7 +2692,7 @@ async fn a_finished_video_is_downloaded_into_the_gallery() {
     let h = harness().await;
     h.provider.answer_check(Ok(JobState::Pending));
     h.provider.answer_check(Ok(done_job()));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let done = h.wait_status(&run.id, "done").await;
     assert_eq!(done.outputs.len(), 1);
     let output = &done.outputs[0];
@@ -2721,7 +2726,7 @@ async fn a_network_error_while_checking_keeps_waiting() {
     h.provider
         .answer_check(Err(MediaError::Unknown(network("connection reset"))));
     h.provider.answer_check(Ok(done_job()));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let done = h.wait_status(&run.id, "done").await;
     assert_eq!(done.outputs.len(), 1);
     assert_eq!(h.provider.checks(), 3);
@@ -2736,7 +2741,7 @@ async fn a_network_error_while_checking_keeps_waiting() {
 async fn resume_after_restart_finishes_the_video_without_a_second_create() {
     let h = harness().await;
     let first = &h.manager;
-    let run = first.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "waiting").await;
     first.shutdown().await; // its tasks are gone, not merely dropped
     assert_eq!(
@@ -2935,7 +2940,7 @@ async fn a_result_kept_before_a_restart_is_not_downloaded_again() {
 #[tokio::test]
 async fn stop_watching_keeps_the_remote_id_and_get_it_anyway_downloads() {
     let h = harness().await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "waiting").await;
     let stopped = h.manager.cancel(&run.id).await.unwrap();
     assert_eq!(stopped.status, "cancelled");
@@ -2962,7 +2967,7 @@ async fn stop_watching_keeps_the_remote_id_and_get_it_anyway_downloads() {
 #[tokio::test]
 async fn stop_watching_then_get_it_anyway_records_done_with_the_cost() {
     let h = harness().await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "waiting").await;
     h.manager.cancel(&run.id).await.unwrap();
     h.provider.check_from_now(Ok(done_job()));
@@ -2992,7 +2997,7 @@ async fn a_finished_job_that_a_later_check_calls_failed_stays_charged() {
     h.provider.answer_check(Ok(done_job()));
     h.provider
         .answer_download(Download::Fail(MediaError::Local(LocalIo::DiskFull)));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     assert_eq!(failed.error.unwrap().charged, Some(true));
     assert_eq!(failed.cost_usd, Some(0.36));
@@ -3023,7 +3028,7 @@ async fn a_finished_job_that_a_later_check_calls_failed_stays_charged() {
 #[tokio::test]
 async fn a_second_get_it_anyway_copies_the_first_rows_arguments() {
     let h = harness().await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "waiting").await;
     h.manager.cancel(&run.id).await.unwrap();
     h.manager.fetch_anyway(&run.id).await.unwrap();
@@ -3047,7 +3052,7 @@ async fn after_30_minutes_it_says_still_not_ready() {
         ..fast_poll()
     })
     .await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     wait_until("a still-not-ready event", || {
         h.events_for(&run.id)
             .last()
@@ -3084,7 +3089,7 @@ async fn a_video_still_not_ready_can_be_stopped() {
         ..fast_poll()
     })
     .await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_for(&run.id, "still not ready", |r| r.stale).await;
     let stopped = h.manager.cancel(&run.id).await.unwrap();
     assert_eq!(stopped.status, "cancelled");
@@ -3099,7 +3104,7 @@ async fn a_video_still_not_ready_can_be_stopped() {
 async fn a_job_the_company_no_longer_has_says_so() {
     let h = harness().await;
     h.provider.answer_check(Ok(JobState::Gone));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_job_lost");
@@ -3122,7 +3127,7 @@ async fn a_job_that_failed_at_the_company_says_why() {
         message: "The output was flagged".into(),
         retry_after: None,
     })));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let blocked = h.wait_status(&run.id, "blocked").await;
     let error = blocked.error.unwrap();
     assert_eq!(error.code, "studio_blocked");
@@ -3138,7 +3143,7 @@ async fn an_expired_result_says_so_and_keeps_the_remote_id() {
     h.provider.answer_check(Ok(done_job()));
     h.provider
         .answer_download(Download::Fail(answered(FailureKind::Expired)));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_result_expired");
@@ -3157,7 +3162,7 @@ async fn a_full_disk_keeps_the_remote_id_for_get_it_anyway() {
     h.provider.check_from_now(Ok(done_job()));
     h.provider
         .answer_download(Download::Fail(MediaError::Local(LocalIo::DiskFull)));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_disk_full");
@@ -3184,7 +3189,7 @@ async fn a_video_over_its_cap_is_refused() {
     h.provider.answer_check(Ok(done_job()));
     h.provider
         .answer_download(Download::Fail(MediaError::Local(LocalIo::TooLarge(1024))));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_too_large");
@@ -3205,7 +3210,7 @@ async fn a_download_that_stops_can_be_fetched_again() {
         .answer_download(Download::Fail(MediaError::Unknown(network(
             "connection reset",
         ))));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_download_failed");
@@ -3224,7 +3229,7 @@ async fn a_foreign_result_link_goes_through_the_guarded_fetcher() {
     h.provider.answer_check(Ok(done_job()));
     h.provider
         .answer_download(Download::Elsewhere(link.clone()));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let done = h.wait_status(&run.id, "done").await;
     let seen = h.fetch.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
@@ -3249,7 +3254,7 @@ async fn a_refused_result_link_is_said_in_studios_words() {
     h.provider.answer_download(Download::Elsewhere(
         Url::parse("https://files.example.com/v/1.mp4").unwrap(),
     ));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     let error = failed.error.unwrap();
     assert_eq!(error.code, "studio_download_failed");
@@ -3266,7 +3271,7 @@ async fn a_refused_result_link_is_said_in_studios_words() {
 async fn a_newer_state_of_a_run_always_carries_a_higher_number() {
     let h = harness().await;
     let pause = h.sink.pause_at_sending();
-    let run = h.manager.start(h.openai_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.openai_req()).await.unwrap();
     wait_until("the run is recorded as sending", || {
         pause.reached.load(Ordering::SeqCst)
     })
@@ -3311,7 +3316,7 @@ async fn progress_is_sent_at_most_four_times_a_second() {
         }));
     }
     h.provider.answer_check(Ok(done_job()));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "done").await;
     let times: Vec<Instant> = h
         .provider
@@ -3345,7 +3350,7 @@ async fn progress_is_sent_at_most_four_times_a_second() {
 #[tokio::test]
 async fn the_audit_row_is_completed_after_a_restart() {
     let h = harness().await;
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&run.id, "waiting").await;
     h.manager.shutdown().await;
     assert_eq!(h.audit_rows_for(&run.id).await[0].result_status, None);
@@ -3368,7 +3373,7 @@ async fn the_third_video_waits_for_a_slot() {
     .await;
     let mut ids = Vec::new();
     for _ in 0..3 {
-        ids.push(h.manager.start(h.video_req(), true).await.unwrap().id);
+        ids.push(h.start_confirmed(h.video_req()).await.unwrap().id);
     }
     for id in &ids[..2] {
         h.wait_status(id, "waiting").await;
@@ -3523,7 +3528,7 @@ async fn a_resumed_download_stopped_in_its_queue_says_it_was_charged() {
     let h = harness().await;
     // Two videos fill the endpoint's places.
     for _ in 0..VIDEOS_AT_ONCE {
-        let run = h.manager.start(h.video_req(), true).await.unwrap();
+        let run = h.start_confirmed(h.video_req()).await.unwrap();
         h.wait_status(&run.id, "waiting").await;
     }
     let id = h
@@ -3579,7 +3584,7 @@ async fn get_it_anyway_after_a_full_disk(h: &H) -> String {
     h.provider.answer_check(Ok(done_job()));
     h.provider
         .answer_download(Download::Fail(MediaError::Local(LocalIo::DiskFull)));
-    let run = h.manager.start(h.video_req(), true).await.unwrap();
+    let run = h.start_confirmed(h.video_req()).await.unwrap();
     let failed = h.wait_status(&run.id, "failed").await;
     assert_eq!(failed.error.unwrap().charged, Some(true));
     let back = h.manager.fetch_anyway(&run.id).await.unwrap();
@@ -3629,7 +3634,7 @@ async fn a_restart_during_get_it_anyway_keeps_it_charged() {
 #[tokio::test]
 async fn shutdown_writes_nothing_and_leaves_waiting_runs_queued() {
     let h = harness().await;
-    let video = h.manager.start(h.video_req(), true).await.unwrap();
+    let video = h.start_confirmed(h.video_req()).await.unwrap();
     h.wait_status(&video.id, "waiting").await;
     h.provider.hold();
     let sending = h.manager.start(h.picture_req("x"), false).await.unwrap();
@@ -3691,8 +3696,7 @@ async fn deleting_todays_results_does_not_lower_spent_today() {
     assert!(h.store.get_creation_run(&run.id).await.unwrap().is_none());
     assert_eq!(h.stub_ids().await, std::slice::from_ref(&run.id));
     let err = h
-        .manager
-        .start(h.req_estimated(0.96, "after-delete"), true)
+        .start_confirmed(h.req_estimated(0.96, "after-delete"))
         .await
         .unwrap_err();
     assert_eq!(err.message, "Daily limit reached: $9.50 of $10 spent today");
@@ -3823,7 +3827,7 @@ async fn a_picture_still_in_the_prompt_tray_survives_deleting_its_only_run() {
         }],
         ..h.openai_req()
     };
-    let first = h.manager.start(with_picture(), true).await.unwrap();
+    let first = h.start_confirmed(with_picture()).await.unwrap();
     let done = h.wait_status(&first.id, "done").await;
     h.manager
         .delete_outputs(output_ids_of(&done))
@@ -3836,7 +3840,7 @@ async fn a_picture_still_in_the_prompt_tray_survives_deleting_its_only_run() {
         .join(format!("{}.png", added.sha256));
     assert!(kept.exists(), "the tray's picture is still there");
     // Create again with the same tray.
-    let again = h.manager.start(with_picture(), true).await.unwrap();
+    let again = h.start_confirmed(with_picture()).await.unwrap();
     h.wait_status(&again.id, "done").await;
 }
 
@@ -3861,7 +3865,7 @@ async fn an_added_picture_in_an_earlier_gallery_folder_is_still_found_then_swept
         }],
         ..h.openai_req()
     };
-    let first = h.manager.start(with_picture(), true).await.unwrap();
+    let first = h.start_confirmed(with_picture()).await.unwrap();
     let first = h.wait_status(&first.id, "done").await;
     let kept = h
         .gallery_root
@@ -3877,7 +3881,7 @@ async fn an_added_picture_in_an_earlier_gallery_folder_is_still_found_then_swept
         .await
         .unwrap();
     assert_eq!(shown, std::fs::read(&kept).unwrap());
-    let again = h.manager.start(with_picture(), true).await.unwrap();
+    let again = h.start_confirmed(with_picture()).await.unwrap();
     let again = h.wait_status(&again.id, "done").await;
     assert!(
         again.outputs[0]
@@ -6528,4 +6532,150 @@ async fn a_run_whose_unload_never_happened_is_not_started() {
     assert!(h.lease.drops().is_empty());
     assert_eq!(h.store_run(&run.id).await.started_at, None);
     assert!(!h.manager.local_running());
+}
+
+#[tokio::test]
+async fn confirmed_true_without_server_token_is_rejected() {
+    let h = harness().await;
+    h.spending_guards_on().await;
+    let err = h.manager.start(h.video_req(), true).await.unwrap_err();
+    assert_eq!(err.code, "studio_needs_confirmation");
+    assert_eq!(h.provider.starts(), 0);
+    assert!(h.store_runs().await.is_empty());
+}
+
+#[tokio::test]
+async fn confirm_token_is_single_use_and_bound_to_request() {
+    let h = harness().await;
+    h.spending_guards_on().await;
+    let req1 = h.video_req();
+    let est = h.manager.estimate(&req1).await.unwrap();
+    let tok = est
+        .confirm_token
+        .expect("estimate must issue confirm_token when confirmation is required");
+
+    // Tampered prompt with same token is rejected.
+    let mut tampered = req1.clone();
+    tampered.client_token = "tampered-press".into();
+    tampered.prompt = "something far more expensive".into();
+    assert_eq!(
+        h.manager
+            .start_with_token(tampered, true, Some(&tok))
+            .await
+            .unwrap_err()
+            .code,
+        "studio_needs_confirmation"
+    );
+    assert_eq!(h.provider.starts(), 0);
+
+    // Matching request succeeds (with a different client_token than estimate used).
+    let mut real = req1.clone();
+    real.client_token = "real-press-1".into();
+    let run = h
+        .manager
+        .start_with_token(real, true, Some(&tok))
+        .await
+        .unwrap();
+    h.wait_status(&run.id, "waiting").await;
+
+    // Reusing the same token with a new client_token is rejected.
+    let mut replay = req1;
+    replay.client_token = "real-press-2".into();
+    assert_eq!(
+        h.manager
+            .start_with_token(replay, true, Some(&tok))
+            .await
+            .unwrap_err()
+            .code,
+        "studio_needs_confirmation"
+    );
+    assert_eq!(h.provider.starts(), 1);
+}
+
+#[tokio::test]
+async fn expired_confirm_token_is_rejected() {
+    let h = harness().await;
+    h.spending_guards_on().await;
+    let req = h.video_req();
+    let est = h.manager.estimate(&req).await.unwrap();
+    let tok = est.confirm_token.expect("confirm_token issued");
+    h.manager.expire_confirm_tokens_for_test(h.now - 1);
+    let err = h
+        .manager
+        .start_with_token(req, true, Some(&tok))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "studio_needs_confirmation");
+    assert_eq!(h.provider.starts(), 0);
+}
+
+#[tokio::test]
+async fn confirm_token_allows_relaxed_confirm_every_video_and_stays_single_use() {
+    let h = harness().await;
+    h.spending_guards_on().await;
+    let req = h.video_req();
+    let est = h.manager.estimate(&req).await.unwrap();
+    assert_eq!(est.reasons, [ConfirmReason::Video, ConfirmReason::AtLeast]);
+    let tok = est.confirm_token.expect("confirm_token issued");
+
+    // Mirrors ConfirmRun checking "Don't ask again for videos" before calling studioStart.
+    h.set_prefs(json!({ "confirmEveryVideo": false })).await;
+    let mut real = req.clone();
+    real.client_token = "relaxed-video-press".into();
+    let run = h
+        .manager
+        .start_with_token(real, true, Some(&tok))
+        .await
+        .unwrap();
+    h.wait_status(&run.id, "waiting").await;
+    assert_eq!(h.provider.starts(), 1);
+
+    // Single-use is still enforced after relaxation.
+    let mut replay = req;
+    replay.client_token = "relaxed-video-replay".into();
+    assert_eq!(
+        h.manager
+            .start_with_token(replay, true, Some(&tok))
+            .await
+            .unwrap_err()
+            .code,
+        "studio_needs_confirmation"
+    );
+    assert_eq!(h.provider.starts(), 1);
+}
+
+#[tokio::test]
+async fn confirm_token_rejects_newly_added_confirm_reason() {
+    // [AtLeast] -> [Video, AtLeast] must fail closed.
+    let h = harness().await;
+    h.spending_guards_on().await;
+    h.set_prefs(json!({ "confirmEveryVideo": false })).await;
+    let req = h.video_req();
+    let est = h.manager.estimate(&req).await.unwrap();
+    assert_eq!(est.reasons, [ConfirmReason::AtLeast]);
+    let tok = est.confirm_token.expect("confirm_token issued");
+
+    h.set_prefs(json!({ "confirmEveryVideo": true })).await;
+    let err = h
+        .manager
+        .start_with_token(req, true, Some(&tok))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "studio_needs_confirmation");
+    assert_eq!(h.provider.starts(), 0);
+
+    // [Video] -> [Video, AtLeast] must also fail closed.
+    let cheaper = h.video_req_estimated(0.96);
+    let est2 = h.manager.estimate(&cheaper).await.unwrap();
+    assert_eq!(est2.reasons, [ConfirmReason::Video]);
+    let tok2 = est2.confirm_token.expect("confirm_token issued");
+
+    h.set_prefs(json!({ "confirmAtUsd": 0.5 })).await;
+    let err2 = h
+        .manager
+        .start_with_token(cheaper, true, Some(&tok2))
+        .await
+        .unwrap_err();
+    assert_eq!(err2.code, "studio_needs_confirmation");
+    assert_eq!(h.provider.starts(), 0);
 }

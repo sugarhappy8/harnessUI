@@ -103,7 +103,15 @@ export function RemixView() {
   const inFlightRuns = Object.entries(trackedRuns)
     .filter(([, info]) => !info.added)
     .map(([runId]) => live[runId])
-    .filter((r): r is Run => r !== undefined && r.status !== "done" && r.status !== "failed" && r.status !== "cancelled");
+    .filter(
+      (r): r is Run =>
+        r !== undefined &&
+        r.status !== "done" &&
+        r.status !== "failed" &&
+        r.status !== "cancelled" &&
+        r.status !== "blocked" &&
+        r.status !== "interrupted",
+    );
 
   async function handleCreateProject() {
     const trimmed = newName.trim();

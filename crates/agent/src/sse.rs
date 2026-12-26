@@ -36,6 +36,7 @@ impl SseEvent {
 }
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
+const MAX_ID_BYTES: usize = 4 * 1024;
 
 /// Incremental SSE decoder. See the module documentation for the rules it follows.
 #[derive(Debug)]
@@ -199,8 +200,9 @@ impl SseDecoder {
                 self.data.push('\n');
             }
             b"event" => self.event = Some(String::from_utf8_lossy(value).into_owned()),
-            // An id containing NUL is ignored, as the SSE rules require.
-            b"id" if !value.contains(&0) => {
+            // An id containing NUL or exceeding MAX_ID_BYTES is ignored to prevent
+            // clone amplification on every subsequent event.
+            b"id" if !value.contains(&0) && value.len() <= MAX_ID_BYTES => {
                 self.last_id = Some(String::from_utf8_lossy(value).into_owned());
             }
             // `retry` and unknown fields are ignored, as the SSE rules require.
@@ -352,5 +354,18 @@ mod tests {
         let events = decoder.push(b"data: 12345\ndata: 67890\n\ndata: ok\n\n");
         assert_eq!(data(&events), vec!["ok"]);
         assert!(decoder.overflowed());
+    }
+
+    #[test]
+    fn oversized_id_is_ignored() {
+        let mut decoder = SseDecoder::new();
+        let big_id = format!("id: {}\n", "x".repeat(MAX_ID_BYTES + 1));
+        let mut input = Vec::new();
+        input.extend_from_slice(big_id.as_bytes());
+        input.extend_from_slice(b"data: one\n\nid: ok\ndata: two\n\n");
+        let events = decoder.push(&input);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].id, None);
+        assert_eq!(events[1].id.as_deref(), Some("ok"));
     }
 }

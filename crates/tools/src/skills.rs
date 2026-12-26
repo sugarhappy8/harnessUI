@@ -292,7 +292,7 @@ pub fn import_zip(zip_path: &Path, dest_root: &Path) -> Result<PathBuf, SkillErr
     let mut entries = Vec::new();
     let mut total = 0u64;
     for i in 0..zip.len() {
-        let e = zip.by_index(i).map_err(|e| bad(e.to_string()))?;
+        let e = zip.by_index_raw(i).map_err(|e| bad(e.to_string()))?;
         if e.is_symlink() {
             return Err(bad("the zip contains a symbolic link".into()));
         }
@@ -320,9 +320,16 @@ pub fn import_zip(zip_path: &Path, dest_root: &Path) -> Result<PathBuf, SkillErr
             .find(|(_, r, _)| r == md_rel)
             .map(|(i, _, _)| *i)
             .unwrap_or(0);
-        let mut e = zip.by_index(idx).map_err(|e| bad(e.to_string()))?;
-        e.by_ref()
-            .take(1024 * 1024)
+        let e = zip.by_index(idx).map_err(|e| bad(e.to_string()))?;
+        let compressed = e.compressed_size();
+        let mut reader = crate::docx::CountingReader::new_with_limits(
+            e,
+            compressed,
+            1024 * 1024,
+            crate::docx::MAX_INFLATE_RATIO,
+            "skill zip inflate cap exceeded",
+        );
+        reader
             .read_to_string(&mut md_text)
             .map_err(|e| bad(e.to_string()))?;
     }
@@ -341,6 +348,7 @@ pub fn import_zip(zip_path: &Path, dest_root: &Path) -> Result<PathBuf, SkillErr
     let staging = dest_root.join(format!(".import-{folder}"));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
+    let mut remaining = MAX_IMPORT_BYTES;
     for (i, rel, is_dir) in &entries {
         let Ok(inner) = rel.strip_prefix(&prefix) else {
             continue;
@@ -356,9 +364,27 @@ pub fn import_zip(zip_path: &Path, dest_root: &Path) -> Result<PathBuf, SkillErr
         if let Some(p) = target.parent() {
             std::fs::create_dir_all(p)?;
         }
-        let mut e = zip.by_index(*i).map_err(|e| bad(e.to_string()))?;
+        let e = zip.by_index(*i).map_err(|e| bad(e.to_string()))?;
+        let compressed = e.compressed_size();
+        let mut reader = crate::docx::CountingReader::new_with_limits(
+            e,
+            compressed,
+            remaining,
+            crate::docx::MAX_INFLATE_RATIO,
+            "skill zip inflate cap exceeded",
+        );
         let mut out = std::fs::File::create(&target)?;
-        std::io::copy(&mut e.by_ref().take(MAX_IMPORT_BYTES), &mut out)?;
+        let copied = std::io::copy(&mut reader, &mut out).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::InvalidData {
+                bad(
+                    "the zip unpacks to more than 16 MiB or has an excessive compression ratio"
+                        .into(),
+                )
+            } else {
+                err.into()
+            }
+        })?;
+        remaining = remaining.saturating_sub(copied);
     }
     std::fs::rename(&staging, &dest)?;
     Ok(dest)
@@ -738,15 +764,32 @@ impl BuiltinServer for SkillsServer {
                         "The skill {name} is already loaded; its instructions are in the system message."
                     ));
                 }
-                let md = match std::fs::read_to_string(skill.dir.join("SKILL.md")) {
-                    Ok(t) => t,
+                let dir_str = skill.dir.display().to_string();
+                let (sb, _) = PathSandbox::new(
+                    Flavor::native(),
+                    std::slice::from_ref(&dir_str),
+                    &[],
+                    &RealFs,
+                    &|p| volume_case(p),
+                );
+                let md_path = match sb.check("SKILL.md", Some(&dir_str), &RealFs) {
+                    Ok(c) => c.canonical,
                     Err(e) => {
                         return ToolOutput::error(format!(
-                            "could not read SKILL.md of the skill {name} in {}: {e}. The skill's folder may have been moved or deleted; the user can check the skill in Settings → Skills.",
+                            "could not read SKILL.md of the skill {name} in {}: {e}",
                             skill.dir.display()
                         ));
                     }
                 };
+                let mut md = String::new();
+                let read_res = std::fs::File::open(&md_path)
+                    .and_then(|f| f.take(1024 * 1024).read_to_string(&mut md));
+                if let Err(e) = read_res {
+                    return ToolOutput::error(format!(
+                        "could not read SKILL.md of the skill {name} in {}: {e}. The skill's folder may have been moved or deleted; the user can check the skill in Settings → Skills.",
+                        skill.dir.display()
+                    ));
+                }
                 // All loaded skill text together may use about 30% of the context.
                 let budget_chars = self.context_tokens.load(Ordering::Relaxed) * 3 * 3 / 10;
                 let used: usize = self.loaded_in(chat).iter().map(|s| s.body.len()).sum();
@@ -797,24 +840,58 @@ impl BuiltinServer for SkillsServer {
                     return ToolOutput::error("internal error: no file in the approved action");
                 };
                 let path = args.get("path").and_then(Value::as_str).unwrap_or("");
-                if Path::new(file).is_dir() {
+                let dir_str = skill.dir.display().to_string();
+                let (sb, _) = PathSandbox::new(
+                    Flavor::native(),
+                    std::slice::from_ref(&dir_str),
+                    &[],
+                    &RealFs,
+                    &|p| volume_case(p),
+                );
+                let checked = match sb.check(path, Some(&dir_str), &RealFs) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return ToolOutput::error(format!(
+                            "{e}; read_skill_file only reads inside the skill's folder ({}).",
+                            policy::sanitize::one_line(&dir_str, 300)
+                        ));
+                    }
+                };
+                if checked.canonical != file {
+                    return ToolOutput::error(format!(
+                        "{} changed after approval; nothing was read",
+                        policy::sanitize::one_line(path, 300)
+                    ));
+                }
+                if Path::new(&checked.canonical).is_dir() {
                     return ToolOutput::error(format!(
                         "{} is a folder in the skill {name}; read_skill_file reads one file. load_skill lists the skill's files.",
                         policy::sanitize::one_line(path, 300)
                     ));
                 }
-                let text = match std::fs::read(file) {
-                    Ok(b) if b.iter().take(8192).any(|&c| c == 0) => {
+                let text = match std::fs::File::open(&checked.canonical).and_then(|f| {
+                    let meta_len = f.metadata().ok().map(|m| m.len());
+                    let mut buf = Vec::new();
+                    f.take(1024 * 1024).read_to_end(&mut buf)?;
+                    Ok((buf, meta_len))
+                }) {
+                    Ok((b, meta_len)) if b.iter().take(8192).any(|&c| c == 0) => {
                         return ToolOutput::text(format!(
-                            "{file} is a binary file ({} bytes); read_skill_file only shows text.",
-                            b.len()
+                            "{} is a binary file ({} bytes); read_skill_file only shows text.",
+                            checked.canonical,
+                            meta_len.unwrap_or(b.len() as u64)
                         ));
                     }
-                    Ok(b) => String::from_utf8_lossy(&b[..b.len().min(1024 * 1024)]).into_owned(),
+                    Ok((b, _)) => String::from_utf8_lossy(&b).into_owned(),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         return ToolOutput::error(missing_skill_file(&skill, path));
                     }
-                    Err(e) => return ToolOutput::error(format!("could not read {file}: {e}")),
+                    Err(e) => {
+                        return ToolOutput::error(format!(
+                            "could not read {}: {e}",
+                            checked.canonical
+                        ));
+                    }
                 };
                 let lines: Vec<&str> = text.lines().collect();
                 let offset = args
@@ -1164,5 +1241,65 @@ mod tests {
                 && text.ends_with(". The skill's folder may have been moved or deleted; the user can check the skill in Settings → Skills."),
             "{text}"
         );
+    }
+
+    #[test]
+    fn import_zip_rejects_zip_bomb_and_excessive_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let bomb_path = dir.path().join("bomb.zip");
+        let f = std::fs::File::create(&bomb_path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zw.start_file("SKILL.md", opts).unwrap();
+        zw.write_all(GOOD.as_bytes()).unwrap();
+        // ~2 MiB of 'A' compresses tightly (> 100x ratio)
+        zw.start_file("huge.txt", opts).unwrap();
+        zw.write_all(&vec![b'A'; 2 * 1024 * 1024]).unwrap();
+        zw.finish().unwrap();
+        assert!(import_zip(&bomb_path, &dest).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_skill_file_rechecks_sandbox_on_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let sdir = dunce::canonicalize(dir.path()).unwrap().join("skill");
+        let outside = dir.path().join("outside.txt");
+        std::fs::create_dir_all(&sdir).unwrap();
+        std::fs::write(sdir.join("SKILL.md"), GOOD).unwrap();
+        std::fs::write(sdir.join("note.txt"), "safe").unwrap();
+        std::fs::write(&outside, "secret").unwrap();
+        let server = SkillsServer::new();
+        server.set_enabled(vec![parse(GOOD, &sdir).unwrap()]);
+        let chat = ChatContext::default();
+        let args = |v: Value| v.as_object().cloned().unwrap();
+        let a = args(json!({"name": "pdf-tools", "path": "note.txt"}));
+        let Described::Action(action) = server.describe("read_skill_file", &a, &chat).await else {
+            panic!("expected action")
+        };
+        // Swap note.txt to a symlink pointing outside the skill folder after describe().
+        std::fs::remove_file(sdir.join("note.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside, sdir.join("note.txt")).unwrap();
+        let out = server
+            .call(
+                "read_skill_file",
+                &a,
+                &action,
+                CallContext {
+                    chat,
+                    cancel: CancellationToken::new(),
+                    progress: None,
+                },
+            )
+            .await;
+        assert!(
+            out.is_error,
+            "expected symlink escape to be blocked: {}",
+            out.joined_text()
+        );
+        assert!(!out.joined_text().contains("secret"));
     }
 }

@@ -7,6 +7,10 @@
 
 use super::*;
 
+/// Sentinel chat id passed to [`StepAside::minimise`] during Hands Free runs so it never
+/// collides with real SQLite chat ids (`> 0`).
+pub const HANDSFREE_ASIDE_CHAT_ID: i64 = -1;
+
 /// Result of a fast lossless screenshot capture for Hands Free.
 #[derive(Debug, Clone)]
 pub struct FastCapture {
@@ -106,6 +110,32 @@ impl ComputerServer {
     /// Returns the current global cursor position (used by Hands Free for mouse-takeover pause).
     pub fn cursor_position(&self) -> Option<GlobalPoint> {
         self.capture.cursor_position()
+    }
+
+    /// Hands OS keyboard focus back to the frontmost non-self window when this app holds focus
+    /// (for example right after the user submits a task in the Hands Free pill).
+    pub async fn yield_self_focus(&self) -> bool {
+        let me = self.guard.self_process().clone();
+        let Ok(current) = self.keyboard_target().await else {
+            return false;
+        };
+        if !me.owns_any(&current.pids) {
+            return false;
+        }
+        let Ok(Some(behind)) = self.keyboard_target_behind().await else {
+            return false;
+        };
+        if me.owns_any(&behind.pids) {
+            return false;
+        }
+        let Some(focus) = WindowRef::of(&behind) else {
+            return false;
+        };
+        let inj = self.guard.injector().clone();
+        let gate = self.guard.gate();
+        Self::blocking(move || inj.bring_to_front(&focus, &me, &gate).unwrap_or(false))
+            .await
+            .unwrap_or(false)
     }
 
     /// Captures the foreground (or primary) monitor using fast resize and fast lossless PNG
@@ -472,8 +502,10 @@ impl ComputerServer {
         }
     }
 
-    /// Runs a planned Hands Free action through [`InputGuard`] under `op_lock`, respecting
-    /// cancellation and whether the user approved an always-ask target.
+    /// Runs a planned Hands Free action through [`InputGuard`] under `op_lock`, enforcing
+    /// the ready check (Stop hotkey / macOS active Space), stepping aside if this app's
+    /// window or keyboard focus is in the way, respecting cancellation, and checking whether
+    /// the user approved an always-ask target.
     pub async fn run_handsfree_action(
         &self,
         planned: &PlannedHandsFreeAction,
@@ -489,9 +521,58 @@ impl ComputerServer {
                 .clone()
                 .unwrap_or_else(|| "This action requires your approval.".into()));
         }
+        if let Some(check) = self
+            .config
+            .handsfree_ready_check
+            .as_ref()
+            .or(self.config.ready_check.as_ref())
+            .cloned()
+        {
+            let r = tokio::select! {
+                r = Self::blocking(move || check()) => r,
+                _ = cancel.cancelled() => return Err("Stopped by the user.".into()),
+            };
+            match r {
+                Ok(Ok(())) => {}
+                Ok(Err(why)) | Err(why) => {
+                    return Err(format!("Hands Free cannot act right now: {why}"));
+                }
+            }
+        }
         let lock = tokio::select! {
             l = self.op_lock.clone().lock_owned() => l,
             _ = cancel.cancelled() => return Err("Stopped by the user.".into()),
+        };
+        let lock = match self.config.step_aside.clone() {
+            Some(aside) => {
+                let guard = self.guard.clone();
+                let gate = self.guard.gate();
+                let plan = planned.plan.clone();
+                let cancel_aside = cancel.clone();
+                let step = Self::blocking(move || {
+                    let r = step_aside(
+                        &guard,
+                        &aside,
+                        HANDSFREE_ASIDE_CHAT_ID,
+                        &plan,
+                        true,
+                        &gate,
+                        &cancel_aside,
+                    );
+                    (lock, r)
+                });
+                tokio::select! {
+                    r = step => match r {
+                        Ok((lock, Ok(()))) => lock,
+                        Ok((_, Err(refusal))) => {
+                            return Err(OpError::Refused(refusal).to_string());
+                        }
+                        Err(e) => return Err(e),
+                    },
+                    _ = cancel.cancelled() => return Err("Stopped by the user.".into()),
+                }
+            }
+            None => lock,
         };
         let guard = self.guard.clone();
         let plan = planned.plan.clone();
@@ -673,5 +754,185 @@ mod tests {
             .unwrap();
         assert!(out.contains("Typed 11"));
         assert!(!desktop.events().is_empty());
+    }
+
+    #[tokio::test]
+    async fn run_handsfree_action_enforces_ready_check() {
+        let monitor = MonitorInfo {
+            id: 1,
+            name: "Main".into(),
+            primary: true,
+            bounds: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            pixels_per_unit: 1.0,
+            ui_scale: 1.0,
+        };
+        let desktop = FakeDesktop::new(vec![monitor]);
+        desktop.push_front(FakeWindow::new(
+            1,
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            100,
+            crate::apps::AppInfo::from_windows_path(r"C:\Apps\Notes.exe"),
+        ));
+        let server = ComputerServer::new(
+            desktop.capture(),
+            desktop.injector(),
+            SelfProcess::new(999, Vec::new),
+            ComputerConfig {
+                ready_check: Some(Arc::new(|| Err("stop_hotkey_unavailable".into()))),
+                ..Default::default()
+            },
+        );
+        let profile = ModelProfile {
+            convention: crate::profile::Convention::Grid1000,
+            resize: crate::profile::ResizeRule::Original,
+        };
+        let cap = server.capture_fast(profile, 1280, true).await.unwrap();
+        let click = server
+            .plan_handsfree_action(
+                &cap.geometry,
+                &HandsFreeAction::Click {
+                    coord: vec![200.0, 250.0],
+                    button: MouseButton::Left,
+                    clicks: 1,
+                    modifiers: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        desktop.clear_events();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let err = server
+            .run_handsfree_action(&click, false, &cancel)
+            .await
+            .unwrap_err();
+        assert!(err.contains("stop_hotkey_unavailable"), "got: {err}");
+        assert!(desktop.events().is_empty());
+
+        // Dedicated handsfree_ready_check takes precedence over classic ready_check.
+        let hf_server = ComputerServer::new(
+            desktop.capture(),
+            desktop.injector(),
+            SelfProcess::new(999, Vec::new),
+            ComputerConfig {
+                ready_check: Some(Arc::new(|| Err("classic_indicator_check".into()))),
+                handsfree_ready_check: Some(Arc::new(|| Ok(()))),
+                ..Default::default()
+            },
+        );
+        let out = hf_server
+            .run_handsfree_action(&click, false, &cancel)
+            .await
+            .unwrap();
+        assert!(out.contains("Clicked"));
+    }
+
+    #[tokio::test]
+    async fn run_handsfree_action_steps_aside_when_configured() {
+        let monitor = MonitorInfo {
+            id: 1,
+            name: "Main".into(),
+            primary: true,
+            bounds: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            pixels_per_unit: 1.0,
+            ui_scale: 1.0,
+        };
+        let desktop = FakeDesktop::new(vec![monitor]);
+        let notes = FakeWindow::new(
+            1,
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            100,
+            crate::apps::AppInfo::from_windows_path(r"C:\Apps\Notes.exe"),
+        );
+        let mine = FakeWindow::new(
+            2,
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            999,
+            crate::apps::AppInfo::from_windows_path(r"C:\Apps\harnessUI.exe"),
+        );
+        // Notes behind harnessUI, which also holds keyboard focus.
+        desktop.push_front(notes);
+        desktop.push_front(mine);
+        let seen_chat = Arc::new(Mutex::new(Vec::<i64>::new()));
+        let seen_clone = seen_chat.clone();
+        let desk_min = desktop.clone();
+        let server = ComputerServer::new(
+            desktop.capture(),
+            desktop.injector(),
+            SelfProcess::new(999, Vec::new),
+            ComputerConfig {
+                step_aside: Some(StepAside {
+                    app_name: "harnessUI".into(),
+                    minimise: Arc::new(move |chat, _| {
+                        seen_clone.lock().unwrap().push(chat);
+                        desk_min.minimise(2);
+                    }),
+                    approved_on_card: Arc::new(|_| false),
+                }),
+                ..Default::default()
+            },
+        );
+        let profile = ModelProfile {
+            convention: crate::profile::Convention::Grid1000,
+            resize: crate::profile::ResizeRule::Original,
+        };
+        let cap = server.capture_fast(profile, 1280, true).await.unwrap();
+        let click = server
+            .plan_handsfree_action(
+                &cap.geometry,
+                &HandsFreeAction::Click {
+                    coord: vec![200.0, 250.0],
+                    button: MouseButton::Left,
+                    clicks: 1,
+                    modifiers: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(click.target_app, "notes");
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let out = server
+            .run_handsfree_action(&click, false, &cancel)
+            .await
+            .unwrap();
+        assert!(out.contains("Clicked"), "got: {out}");
+        assert_eq!(*seen_chat.lock().unwrap(), vec![HANDSFREE_ASIDE_CHAT_ID]);
+    }
+
+    #[tokio::test]
+    async fn yield_self_focus_transfers_focus_to_window_behind() {
+        let monitor = MonitorInfo {
+            id: 1,
+            name: "Main".into(),
+            primary: true,
+            bounds: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            pixels_per_unit: 1.0,
+            ui_scale: 1.0,
+        };
+        let desktop = FakeDesktop::new(vec![monitor]);
+        let notes = FakeWindow::new(
+            1,
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            100,
+            crate::apps::AppInfo::from_windows_path(r"C:\Apps\Notes.exe"),
+        );
+        let mine = FakeWindow::new(
+            2,
+            Rect::new(0.0, 0.0, 400.0, 100.0),
+            999,
+            crate::apps::AppInfo::from_windows_path(r"C:\Apps\harnessUI.exe"),
+        );
+        desktop.push_front(notes);
+        desktop.push_front(mine);
+        let server = ComputerServer::new(
+            desktop.capture(),
+            desktop.injector(),
+            SelfProcess::new(999, Vec::new),
+            ComputerConfig::default(),
+        );
+        assert_eq!(desktop.state().foreground, Some(2));
+        assert!(server.yield_self_focus().await);
+        assert_eq!(desktop.state().foreground, Some(1));
+        // Second call when another app already has focus is a no-op returning false.
+        assert!(!server.yield_self_focus().await);
     }
 }

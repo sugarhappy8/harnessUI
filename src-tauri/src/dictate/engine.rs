@@ -290,6 +290,13 @@ impl DictateEngine {
         })
     }
 
+    /// Warms and loads `model` into the managed dictation server so voice input starts instantly.
+    pub async fn warm(&self, model: &ModelFiles) -> AppResult<()> {
+        let _busy = Busy::new(&self.shared);
+        let _ = self.ensure(model).await?;
+        Ok(())
+    }
+
     /// Whether a server runs (or starts), and on the card: for the tests and the log.
     #[cfg(test)]
     pub(crate) fn running_on_card(&self) -> Option<bool> {

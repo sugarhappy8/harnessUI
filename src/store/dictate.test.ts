@@ -618,4 +618,28 @@ describe("a mic press while the speech model's download is not done", () => {
     await vi.waitFor(() => expect(useDictate.getState().notice).toMatchObject({ kind: "info", text: DICTATE.ready }));
     expect(api.download).not.toHaveBeenCalled();
   });
+
+  it("does not transcribe cancelled audio when cancel() runs while rec.stop() is pending (FE-H07)", async () => {
+    let resolveStop!: (audio: Uint8Array) => void;
+    api.status.mockResolvedValue(READY);
+    const fakeRec = {
+      stop: vi.fn(
+        () =>
+          new Promise<Uint8Array>((res) => {
+            resolveStop = res;
+          }),
+      ),
+      cancel: vi.fn(),
+      seconds: vi.fn(() => 1),
+    };
+    setRecorderFactory(vi.fn(() => Promise.resolve(fakeRec)) as never);
+    await useDictate.getState().start("chat", vi.fn());
+    expect(useDictate.getState().phase).toBe("recording");
+    const finishPromise = useDictate.getState().finish();
+    useDictate.getState().cancel();
+    expect(useDictate.getState().phase).toBe("idle");
+    resolveStop(new Uint8Array([1, 2, 3, 4]));
+    await finishPromise;
+    expect(api.transcribe).not.toHaveBeenCalled();
+  });
 });

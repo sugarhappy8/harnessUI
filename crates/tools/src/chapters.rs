@@ -231,7 +231,9 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
     }
     let mut total_unpacked = 0u64;
     for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|_| ChapterError::Unreadable)?;
+        let entry = archive
+            .by_index_raw(i)
+            .map_err(|_| ChapterError::Unreadable)?;
         let entry_name = entry.name().map_err(|_| ChapterError::Unreadable)?;
         if !safe_zip_path(&entry_name) {
             return Err(ChapterError::Unreadable);
@@ -250,12 +252,14 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
         }
     }
 
-    let container_xml = read_zip_string(&mut archive, "META-INF/container.xml")?;
+    let mut remaining_total = MAX_ZIP_TOTAL_BYTES;
+    let container_xml =
+        read_zip_string(&mut archive, "META-INF/container.xml", &mut remaining_total)?;
     let opf_path = parse_container_opf_path(&container_xml).ok_or(ChapterError::Unreadable)?;
     if !safe_zip_path(&opf_path) {
         return Err(ChapterError::Unreadable);
     }
-    let opf_xml = read_zip_string(&mut archive, &opf_path)?;
+    let opf_xml = read_zip_string(&mut archive, &opf_path, &mut remaining_total)?;
     let opf_dir = opf_path
         .rsplit_once('/')
         .map_or(String::new(), |(dir, _)| format!("{dir}/"));
@@ -264,11 +268,14 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
     if spine.is_empty() {
         return Err(ChapterError::Unreadable);
     }
-    let ncx_titles = ncx_href
-        .and_then(|href| resolve_zip_rel(&opf_dir, &href))
-        .and_then(|full| read_zip_string(&mut archive, &full).ok())
-        .map(|xml| parse_ncx_titles(&xml, &opf_dir))
-        .unwrap_or_default();
+    let ncx_titles = match ncx_href.and_then(|href| resolve_zip_rel(&opf_dir, &href)) {
+        Some(full) => match read_zip_string(&mut archive, &full, &mut remaining_total) {
+            Ok(xml) => parse_ncx_titles(&xml, &opf_dir),
+            Err(ChapterError::TooLarge) => return Err(ChapterError::TooLarge),
+            Err(_) => HashMap::new(),
+        },
+        None => HashMap::new(),
+    };
 
     let mut chapters = Vec::new();
     for item_id in spine {
@@ -278,8 +285,10 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
         let Some(entry_path) = resolve_zip_rel(&opf_dir, href) else {
             continue;
         };
-        let Ok(xhtml) = read_zip_string(&mut archive, &entry_path) else {
-            continue;
+        let xhtml = match read_zip_string(&mut archive, &entry_path, &mut remaining_total) {
+            Ok(x) => x,
+            Err(ChapterError::TooLarge) => return Err(ChapterError::TooLarge),
+            Err(_) => continue,
         };
         let (heading, body) = extract_xhtml_text(&xhtml);
         let body = collapse_whitespace(&body);
@@ -525,6 +534,7 @@ fn resolve_zip_rel(base_dir: &str, rel: &str) -> Option<String> {
 fn read_zip_string(
     archive: &mut zip::ZipArchive<std::fs::File>,
     name: &str,
+    remaining_total: &mut u64,
 ) -> Result<String, ChapterError> {
     if !safe_zip_path(name) {
         return Err(ChapterError::Unreadable);
@@ -532,14 +542,28 @@ fn read_zip_string(
     let entry = archive
         .by_name(name)
         .map_err(|_| ChapterError::Unreadable)?;
+    let compressed = entry.compressed_size();
+    let entry_cap = MAX_ZIP_ENTRY_BYTES.min(*remaining_total);
+    let mut reader = crate::docx::CountingReader::new_with_limits(
+        entry,
+        compressed,
+        entry_cap,
+        MAX_ZIP_RATIO,
+        "epub inflate cap exceeded",
+    );
     let mut buf = Vec::new();
-    entry
-        .take(MAX_ZIP_ENTRY_BYTES + 1)
-        .read_to_end(&mut buf)
-        .map_err(|_| ChapterError::Unreadable)?;
-    if buf.len() as u64 > MAX_ZIP_ENTRY_BYTES {
-        return Err(ChapterError::TooLarge);
-    }
+    reader.read_to_end(&mut buf).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData
+            && (reader.limit_exceeded()
+                || e.to_string()
+                    .contains("larger than its declared uncompressed size"))
+        {
+            ChapterError::TooLarge
+        } else {
+            ChapterError::Unreadable
+        }
+    })?;
+    *remaining_total = remaining_total.saturating_sub(buf.len() as u64);
     String::from_utf8(buf).map_err(|_| ChapterError::Unreadable)
 }
 
@@ -873,6 +897,232 @@ mod tests {
         let evil = dir.path().join("evil.epub");
         write_epub(&evil, &[("../escape.txt", "boom")]);
         assert_eq!(read_epub(&evil), Err(ChapterError::Unreadable));
+
+        // High-compression zip bomb chapter with honest headers is rejected by the pre-scan ratio check.
+        let bomb_body = format!(
+            "<html><body><p>{}</p></body></html>",
+            "A".repeat(2 * 1024 * 1024)
+        );
+        let bomb = dir.path().join("bomb.epub");
+        write_epub(
+            &bomb,
+            &[
+                (
+                    "META-INF/container.xml",
+                    r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+                ),
+                (
+                    "OEBPS/content.opf",
+                    r#"<package><manifest><item id="c1" href="ch1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+                ),
+                ("OEBPS/ch1.xhtml", &bomb_body),
+            ],
+        );
+        assert_eq!(read_epub(&bomb), Err(ChapterError::Unreadable));
+    }
+
+    fn forge_uncompressed_size(zip_path: &Path, entry_name: &str, fake_size: u32) {
+        let mut data = std::fs::read(zip_path).unwrap();
+        let name = entry_name.as_bytes();
+        let fake_le = fake_size.to_le_bytes();
+        let mut patched_local = 0usize;
+        let mut patched_central = 0usize;
+        for i in 0..data.len() {
+            // Local file header: PK\x03\x04, uncompressed size @ +22, name_len @ +26, name @ +30.
+            if data[i..].starts_with(b"PK\x03\x04") && i + 30 + name.len() <= data.len() {
+                let name_len = u16::from_le_bytes([data[i + 26], data[i + 27]]) as usize;
+                if name_len == name.len() && &data[i + 30..i + 30 + name_len] == name {
+                    data[i + 22..i + 26].copy_from_slice(&fake_le);
+                    patched_local += 1;
+                }
+            }
+            // Central directory header: PK\x01\x02, uncompressed size @ +24, name_len @ +28, name @ +46.
+            if data[i..].starts_with(b"PK\x01\x02") && i + 46 + name.len() <= data.len() {
+                let name_len = u16::from_le_bytes([data[i + 28], data[i + 29]]) as usize;
+                if name_len == name.len() && &data[i + 46..i + 46 + name_len] == name {
+                    data[i + 24..i + 28].copy_from_slice(&fake_le);
+                    patched_central += 1;
+                }
+            }
+        }
+        assert_eq!(patched_local, 1, "expected 1 local header for {entry_name}");
+        assert_eq!(
+            patched_central, 1,
+            "expected 1 central directory header for {entry_name}"
+        );
+        std::fs::write(zip_path, data).unwrap();
+    }
+
+    #[test]
+    fn forged_epub_ratio_cap_hits_counting_reader_and_aborts() {
+        let dir = tempfile::tempdir().unwrap();
+        // 2 MiB of 'A' deflates to ~2 KiB -> ratio ~1000x (> MAX_ZIP_RATIO = 100 and > 64 KiB floor,
+        // yet far below MAX_ZIP_ENTRY_BYTES = 16 MiB).
+        let bomb_body = format!(
+            "<html><body><p>{}</p></body></html>",
+            "A".repeat(2 * 1024 * 1024)
+        );
+
+        // Case 1: valid chapter followed by forged-header bomb spine entry must abort with TooLarge,
+        // not silently skip the bomb entry and return [ch1].
+        let forged_spine = dir.path().join("forged_spine.epub");
+        write_epub(
+            &forged_spine,
+            &[
+                (
+                    "META-INF/container.xml",
+                    r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+                ),
+                (
+                    "OEBPS/content.opf",
+                    r#"<package><manifest><item id="c1" href="ch1.xhtml"/><item id="c2" href="bomb.xhtml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#,
+                ),
+                (
+                    "OEBPS/ch1.xhtml",
+                    r#"<html><body><h1>One</h1><p>Valid chapter.</p></body></html>"#,
+                ),
+                ("OEBPS/bomb.xhtml", &bomb_body),
+            ],
+        );
+        forge_uncompressed_size(&forged_spine, "OEBPS/bomb.xhtml", 100);
+
+        // Verify read_zip_string propagates zip's declared-size abort as TooLarge without
+        // consuming remaining_total (zip 9.5.0's Crc32Reader stops at the forged size).
+        {
+            let file = std::fs::File::open(&forged_spine).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            let mut remaining = MAX_ZIP_TOTAL_BYTES;
+            assert_eq!(
+                read_zip_string(&mut archive, "OEBPS/bomb.xhtml", &mut remaining),
+                Err(ChapterError::TooLarge)
+            );
+            assert_eq!(remaining, MAX_ZIP_TOTAL_BYTES);
+        }
+        assert_eq!(read_epub(&forged_spine), Err(ChapterError::TooLarge));
+
+        // Case 2: forged-header bomb in NCX table of contents must not be swallowed by ncx_titles.
+        let forged_ncx = dir.path().join("forged_ncx.epub");
+        write_epub(
+            &forged_ncx,
+            &[
+                (
+                    "META-INF/container.xml",
+                    r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+                ),
+                (
+                    "OEBPS/content.opf",
+                    r#"<package><manifest><item id="ncx" href="toc.ncx"/><item id="c1" href="ch1.xhtml"/></manifest><spine toc="ncx"><itemref idref="c1"/></spine></package>"#,
+                ),
+                ("OEBPS/toc.ncx", &bomb_body),
+                (
+                    "OEBPS/ch1.xhtml",
+                    r#"<html><body><h1>One</h1><p>Valid chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+        forge_uncompressed_size(&forged_ncx, "OEBPS/toc.ncx", 100);
+        assert_eq!(read_epub(&forged_ncx), Err(ChapterError::TooLarge));
+    }
+
+    /// Generates an honest deflated payload where `unpacked / compressed == MAX_ZIP_RATIO`
+    /// and `unpacked > compressed * MAX_ZIP_RATIO` (and `unpacked > 64 KiB`), so both the
+    /// integer-division pre-scan and zip's declared-size check pass while `CountingReader`
+    /// itself aborts the stream.
+    fn make_ratio_edge_payload(dir: &Path) -> String {
+        let mut state: u64 = 0x5EED_CAFE_BABE_1234;
+        let mut prefix = String::with_capacity(1024);
+        for _ in 0..1024 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let idx = (state >> 33) as usize % 62;
+            let ch = match idx {
+                0..=25 => b'a' + idx as u8,
+                26..=51 => b'A' + (idx as u8 - 26),
+                _ => b'0' + (idx as u8 - 52),
+            };
+            prefix.push(ch as char);
+        }
+        let probe = dir.join("probe.epub");
+        let mut pad = 120_000usize;
+        for _ in 0..12 {
+            let body = format!("<p>{prefix}{}</p>", "A".repeat(pad));
+            write_epub(&probe, &[("probe.xhtml", &body)]);
+            let file = std::fs::File::open(&probe).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            let entry = archive.by_index_raw(0).unwrap();
+            let unpacked = entry.size();
+            let compressed = entry.compressed_size().max(1);
+            let ratio_cap = compressed.saturating_mul(MAX_ZIP_RATIO).max(64 * 1024);
+            if unpacked > ratio_cap && unpacked / compressed == MAX_ZIP_RATIO {
+                return body;
+            }
+            // Aim squarely at the middle of (MAX_ZIP_RATIO * compressed, (MAX_ZIP_RATIO + 1) * compressed).
+            let target = compressed * MAX_ZIP_RATIO + compressed / 2;
+            let overhead = body.len() - pad;
+            pad = (target as usize).saturating_sub(overhead);
+        }
+        panic!("could not construct ratio-edge payload");
+    }
+
+    #[test]
+    fn counting_reader_ratio_cap_aborts_spine_and_ncx() {
+        let dir = tempfile::tempdir().unwrap();
+        let edge_body = make_ratio_edge_payload(dir.path());
+
+        let spine_epub = dir.path().join("edge_spine.epub");
+        write_epub(
+            &spine_epub,
+            &[
+                (
+                    "META-INF/container.xml",
+                    r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+                ),
+                (
+                    "OEBPS/content.opf",
+                    r#"<package><manifest><item id="c1" href="ch1.xhtml"/><item id="c2" href="edge.xhtml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#,
+                ),
+                (
+                    "OEBPS/ch1.xhtml",
+                    r#"<html><body><h1>One</h1><p>Valid chapter.</p></body></html>"#,
+                ),
+                ("OEBPS/edge.xhtml", &edge_body),
+            ],
+        );
+
+        // Directly verify CountingReader fires inside read_zip_string with full budget.
+        {
+            let file = std::fs::File::open(&spine_epub).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            let mut remaining = MAX_ZIP_TOTAL_BYTES;
+            assert_eq!(
+                read_zip_string(&mut archive, "OEBPS/edge.xhtml", &mut remaining),
+                Err(ChapterError::TooLarge)
+            );
+            assert_eq!(remaining, MAX_ZIP_TOTAL_BYTES);
+        }
+        // Spine loop must propagate TooLarge instead of silently skipping edge.xhtml.
+        assert_eq!(read_epub(&spine_epub), Err(ChapterError::TooLarge));
+
+        // NCX lookup must propagate TooLarge instead of swallowing it via .ok().
+        let ncx_epub = dir.path().join("edge_ncx.epub");
+        write_epub(
+            &ncx_epub,
+            &[
+                (
+                    "META-INF/container.xml",
+                    r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+                ),
+                (
+                    "OEBPS/content.opf",
+                    r#"<package><manifest><item id="ncx" href="toc.ncx"/><item id="c1" href="ch1.xhtml"/></manifest><spine toc="ncx"><itemref idref="c1"/></spine></package>"#,
+                ),
+                ("OEBPS/toc.ncx", &edge_body),
+                (
+                    "OEBPS/ch1.xhtml",
+                    r#"<html><body><h1>One</h1><p>Valid chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+        assert_eq!(read_epub(&ncx_epub), Err(ChapterError::TooLarge));
     }
 
     #[test]

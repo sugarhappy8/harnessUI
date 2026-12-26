@@ -1451,4 +1451,30 @@ describe("D7.3 live words in Talk", () => {
     vi.advanceTimersByTime(120_000);
     expect(ipcMock.keepChatModelAwake).toHaveBeenCalledTimes(2);
   });
+
+  it("FE-H09: falls back to one-shot transcribe when liveCommit returns empty/whitespace text", async () => {
+    const liveStart = vi.fn().mockResolvedValue(undefined);
+    const liveAppend = vi.fn().mockResolvedValue(undefined);
+    const liveCommit = vi.fn().mockResolvedValue({ text: "   ", seconds: 2 });
+    const liveCancel = vi.fn().mockResolvedValue(undefined);
+    setDictateApi({
+      ...dictate,
+      liveStart,
+      liveAppend,
+      liveCommit,
+      liveCancel,
+      onLiveDelta: async () => () => undefined,
+    });
+    await talk();
+    fake().emit({ type: "start" });
+    await flush();
+    fake().opts.onSpeechChunk?.(audio(0.2));
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    expect(liveCommit).toHaveBeenCalledTimes(1);
+    expect(dictate.transcribe).toHaveBeenCalledTimes(1);
+    asked[0]!.answer("Recovered utterance");
+    await flush();
+    expect(send).toHaveBeenCalledWith("Recovered utterance");
+  });
 });

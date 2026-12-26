@@ -57,6 +57,36 @@ mod imp {
         (rc == 0 && size == std::mem::size_of::<u64>()).then_some(value)
     }
 
+    unsafe extern "C" {
+        /// libSystem; not in the libc crate.
+        fn mach_port_deallocate(
+            task: libc::mach_port_t,
+            name: libc::mach_port_t,
+        ) -> libc::kern_return_t;
+    }
+
+    /// The host port, deallocated once (every `mach_host_self` call adds a reference).
+    struct HostPort(libc::mach_port_t);
+
+    impl HostPort {
+        #[allow(deprecated)] // libc points to the mach2 crate; the call is libSystem's.
+        fn new() -> Option<Self> {
+            // SAFETY: mach_host_self has no preconditions; it returns a send right that
+            // Drop deallocates.
+            let port = unsafe { libc::mach_host_self() };
+            (port != 0).then_some(HostPort(port))
+        }
+    }
+
+    impl Drop for HostPort {
+        #[allow(deprecated)] // as above, for mach_task_self
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is the send right `mach_host_self` gave this wrapper;
+            // deallocating it once in this task returns that reference.
+            unsafe { mach_port_deallocate(libc::mach_task_self(), self.0) };
+        }
+    }
+
     pub fn system_memory() -> Option<SystemMemory> {
         let total = sysctl_u64(c"hw.memsize")?;
         // SAFETY: sysconf has no preconditions.
@@ -69,16 +99,20 @@ mod imp {
             std::mem::zeroed()
         };
         let mut count = libc::HOST_VM_INFO64_COUNT;
-        // SAFETY: `stats` and `count` describe a buffer of HOST_VM_INFO64_COUNT
-        // integers, as host_statistics64 requires for HOST_VM_INFO64.
-        #[allow(deprecated)]
-        let rc = unsafe {
-            libc::host_statistics64(
-                libc::mach_host_self(),
-                libc::HOST_VM_INFO64,
-                (&mut stats as *mut libc::vm_statistics64).cast(),
-                &mut count,
-            )
+        let rc = if let Some(host) = HostPort::new() {
+            // SAFETY: `stats` and `count` describe a buffer of HOST_VM_INFO64_COUNT
+            // integers, as host_statistics64 requires for HOST_VM_INFO64; `host.0`
+            // is a valid host port send right owned for the duration of this call.
+            unsafe {
+                libc::host_statistics64(
+                    host.0,
+                    libc::HOST_VM_INFO64,
+                    (&mut stats as *mut libc::vm_statistics64).cast(),
+                    &mut count,
+                )
+            }
+        } else {
+            -1
         };
         let available = if rc == 0 {
             let pages = u64::from(stats.free_count)

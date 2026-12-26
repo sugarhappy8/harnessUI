@@ -210,8 +210,21 @@ impl RpcDoor {
         self.host.read().ok().and_then(|g| g.clone())
     }
 
+    const REFUSAL_CLOSE_GRACE: Duration = Duration::from_secs(2);
+
     async fn answer(send: &mut SendStream, answer: &RpcAnswer) {
         let _ = write_frame(send, answer).await;
+    }
+
+    async fn refuse_and_close(conn: &Connection, send: &mut SendStream, code: &str) {
+        Self::answer(send, &RpcAnswer::Refused { code: code.into() }).await;
+        let _ = send.finish();
+        if tokio::time::timeout(Self::REFUSAL_CLOSE_GRACE, conn.closed())
+            .await
+            .is_err()
+        {
+            conn.close(VarInt::from_u32(CLOSE_CODE_OK), b"refused");
+        }
     }
 
     async fn serve(&self, conn: Connection) {
@@ -231,19 +244,17 @@ impl RpcDoor {
                         code: codes::BAD_HELLO.into(),
                     };
                     Self::answer(&mut ctrl_send, &refused).await;
+                    let _ = ctrl_send.finish();
                     conn.close(VarInt::from_u32(CLOSE_CODE_PROTOCOL_ERROR), b"bad hello");
                     return;
                 }
             };
-        let refuse = |code: &str| RpcAnswer::Refused { code: code.into() };
         if !route_allows_rpc(route) {
-            Self::answer(&mut ctrl_send, &refuse(codes::NOT_ON_HOME_NETWORK)).await;
-            conn.closed().await;
+            Self::refuse_and_close(&conn, &mut ctrl_send, codes::NOT_ON_HOME_NETWORK).await;
             return;
         }
         let Some(host) = self.current_host() else {
-            Self::answer(&mut ctrl_send, &refuse(codes::NOT_ALLOWED)).await;
-            conn.closed().await;
+            Self::refuse_and_close(&conn, &mut ctrl_send, codes::NOT_ALLOWED).await;
             return;
         };
         // Fail closed: the RPC wire protocol is specific to one llama.cpp build.
@@ -251,15 +262,13 @@ impl RpcDoor {
             || !valid_engine_tag(&hello.engine)
             || hello.engine != host.engine()
         {
-            Self::answer(&mut ctrl_send, &refuse(codes::ENGINE_MISMATCH)).await;
-            conn.closed().await;
+            Self::refuse_and_close(&conn, &mut ctrl_send, codes::ENGINE_MISMATCH).await;
             return;
         }
         let grant = match host.admit(peer).await {
             Ok(grant) => grant,
             Err(code) => {
-                Self::answer(&mut ctrl_send, &refuse(&code)).await;
-                conn.closed().await;
+                Self::refuse_and_close(&conn, &mut ctrl_send, &code).await;
                 return;
             }
         };
@@ -543,5 +552,85 @@ mod tests {
             RpcError::from_link(&LinkError::NotAllowed).code(),
             Some(codes::NOT_ALLOWED)
         );
+    }
+
+    #[tokio::test]
+    async fn refused_connection_closes_within_grace_timeout() {
+        use crate::endpoint::{BindMode, Gatekeeper, build_endpoint};
+        use crate::identity::DeviceKey;
+        use crate::limits::{ALPN_RPC, LinkTimes};
+        use iroh::address_lookup::memory::MemoryLookup;
+        use iroh::{EndpointAddr, TransportAddr};
+
+        let host_key = DeviceKey::generate();
+        let guest_key = DeviceKey::generate();
+        let guest_id = guest_key.device_id();
+        let host_gk = Gatekeeper::new();
+        host_gk.allow_peer(guest_id);
+        let door = RpcDoor::new(Duration::from_secs(2));
+        let host_ep = build_endpoint(
+            &host_key,
+            BindMode::Loopback(0),
+            MemoryLookup::new(),
+            crate::discovery::BlindedLookup::new(),
+            host_gk,
+            LinkTimes::default(),
+        )
+        .await
+        .unwrap();
+        let guest_ep = build_endpoint(
+            &guest_key,
+            BindMode::Loopback(0),
+            MemoryLookup::new(),
+            crate::discovery::BlindedLookup::new(),
+            Gatekeeper::new(),
+            LinkTimes::default(),
+        )
+        .await
+        .unwrap();
+        let host_addr = host_ep
+            .bound_sockets()
+            .into_iter()
+            .find(|a| a.is_ipv4())
+            .unwrap();
+        let door_task = {
+            let host_ep = host_ep.clone();
+            tokio::spawn(async move {
+                let conn = host_ep.accept().await.unwrap().await.unwrap();
+                door.serve(conn).await;
+            })
+        };
+        let addr = EndpointAddr {
+            id: host_key.device_id().to_endpoint_id(),
+            addrs: [TransportAddr::Ip(host_addr)].into_iter().collect(),
+        };
+        let conn = guest_ep.connect(addr, ALPN_RPC).await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        write_frame(
+            &mut send,
+            &RpcHello {
+                v: RPC_VERSION,
+                engine: "b12977".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let reply: RpcAnswer = read_frame(&mut recv).await.unwrap();
+        assert_eq!(
+            reply,
+            RpcAnswer::Refused {
+                code: codes::NOT_ALLOWED.into()
+            }
+        );
+        // Guest intentionally keeps the connection open; RpcDoor::serve must close it.
+        tokio::time::timeout(Duration::from_secs(5), door_task)
+            .await
+            .expect("RpcDoor::serve did not return after refusing")
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), conn.closed())
+            .await
+            .expect("guest connection was not closed after refusal");
+        guest_ep.close().await;
+        host_ep.close().await;
     }
 }

@@ -60,9 +60,6 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
 
   start: async (path: string) => {
     const prev = get().requestId;
-    if (prev !== null) {
-      await dictateApi.dictateCancel(prev).catch(() => undefined);
-    }
     const requestId = `file-${Date.now()}-${++reqSeq}`;
     set({
       filePath: path,
@@ -77,11 +74,15 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
       notice: null,
     });
     syncQuitHold(false);
+    if (prev !== null) {
+      await dictateApi.dictateCancel(prev).catch(() => undefined);
+      if (get().requestId !== requestId) return;
+    }
     let unlisten: (() => void) | null = null;
     try {
       if (ipc.isTauri()) {
         unlisten = await dictateApi.onDictateFileProgress((p) => {
-          if (p.requestId !== requestId) return;
+          if (p.requestId !== requestId || get().requestId !== requestId) return;
           set((s) => {
             const segments = [...s.segments, p.segment];
             const text = segments.map((seg) => seg.text).join("\n\n");
@@ -94,6 +95,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
           });
           syncQuitHold(true);
         });
+        if (get().requestId !== requestId) return;
       }
       const res = await dictateApi.dictateTranscribeFile(requestId, path);
       if (get().requestId !== requestId) return;
@@ -131,12 +133,15 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
   },
 
   save: async (format, path) => {
-    const { segments } = get();
+    const savedSegments = get().segments;
+    const savedPath = get().filePath;
     set({ error: null, notice: null });
     try {
-      await dictateApi.dictateSaveTranscript(segments, format, path);
-      set({ unsaved: false, notice: "saved" });
-      syncQuitHold(false);
+      await dictateApi.dictateSaveTranscript(savedSegments, format, path);
+      if (get().segments === savedSegments && get().filePath === savedPath) {
+        set({ unsaved: false, notice: "saved" });
+        syncQuitHold(false);
+      }
     } catch (e) {
       set({ error: toErrorInfo(e) });
     }

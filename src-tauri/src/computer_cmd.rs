@@ -22,8 +22,8 @@ use crate::state::AppState;
 
 mod aside;
 pub use aside::{
-    approval_needed, card_approved, minimise_on_request, stop_requested, stopped, turn_ended,
-    turn_started,
+    approval_needed, card_approved, handsfree_ended, handsfree_started, minimise_on_request,
+    stop_requested, stopped, turn_ended, turn_started,
 };
 
 /// The computer server, when this OS has one.
@@ -301,9 +301,11 @@ pub fn build(app: &AppHandle) -> Option<Arc<computer::ComputerServer>> {
             me = me.with_click_through_windows(move || overlay_window_numbers(&overlay_app));
         }
         let ready_app = app.clone();
+        let hf_ready_app = app.clone();
         let config = computer::ComputerConfig {
             default_profile: unprepared_profile(),
             ready_check: Some(Arc::new(move || ready(&ready_app))),
+            handsfree_ready_check: Some(Arc::new(move || handsfree_ready(&hf_ready_app))),
             step_aside: Some(step_aside(app)),
         };
         match computer::ComputerServer::native(Arc::new(TauriMainThread(app.clone())), me, config) {
@@ -353,6 +355,39 @@ fn ready(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if overlay_on_active_space(app) == Some(false) {
         return Err("the \"AI is controlling this computer\" indicator is not visible on the current Space, so computer use is off".into());
+    }
+    Ok(())
+}
+
+/// Before every Hands Free input action: verify a Stop path is available (global Stop hotkey
+/// or visible Hands Free pill with Stop button + Double-Esc) and (on macOS) the overlay is
+/// visible on the active Space, without showing the classic `indicator` window.
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+fn handsfree_ready(app: &AppHandle) -> Result<(), String> {
+    let hotkey_ok = app.state::<crate::hotkey::Hotkey>().accelerator().is_some();
+    let pill_visible = app
+        .get_webview_window(crate::handsfree::HANDSFREE_WINDOW)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    if !hotkey_ok && !pill_visible {
+        return Err("stop_hotkey_unavailable: the stop hotkey is not registered and the Hands Free pill is not visible; choose a hotkey in Settings → Permissions or open Hands Free".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let visible = app
+            .get_webview_window(crate::OVERLAY_WINDOW)
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        if !visible {
+            let _ = crate::overlay::show_handsfree(app, None, crate::handsfree::HandsFreeMode::Act);
+        }
+        let visible_now = app
+            .get_webview_window(crate::OVERLAY_WINDOW)
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        if !visible_now || overlay_on_active_space(app) == Some(false) {
+            return Err("the Hands Free overlay is not visible on the current Space, so Hands Free cannot act".into());
+        }
     }
     Ok(())
 }

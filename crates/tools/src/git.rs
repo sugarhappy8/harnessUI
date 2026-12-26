@@ -379,18 +379,13 @@ impl GitServer {
             .stdout(runtime::StdioMode::Piped)
             .stderr(runtime::StdioMode::Piped);
         let mut child = runtime::spawn(spec).map_err(|e| format!("git could not start: {e}"))?;
-        let mut out = child.take_stdout();
-        let mut err = child.take_stderr();
+        let out = child.take_stdout();
+        let err = child.take_stderr();
         let read = async {
-            let mut o = Vec::new();
-            let mut e = Vec::new();
-            if let Some(s) = out.as_mut() {
-                let _ = s.take(OUTPUT_LIMIT as u64).read_to_end(&mut o).await;
-            }
-            if let Some(s) = err.as_mut() {
-                let _ = s.take(64 * 1024).read_to_end(&mut e).await;
-            }
-            (o, e)
+            tokio::join!(
+                read_capped_and_drain(out, OUTPUT_LIMIT),
+                read_capped_and_drain(err, 64 * 1024),
+            )
         };
         let result = tokio::select! {
             r = async { let (o, e) = read.await; (o, e, child.wait().await) } => Ok(r),
@@ -598,10 +593,16 @@ impl GitServer {
     /// and the names, escaped, are only its detail (13.9).
     async fn check_repo_config(&self, root: &str) -> Result<(), Refused> {
         let cancel = tokio_util::sync::CancellationToken::new();
-        let args: Vec<String> = ["config", "--local", "--name-only", "--get-regexp", r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|diff\..*\.(command|textconv))$"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let args: Vec<String> = [
+            "config",
+            "--local",
+            "--name-only",
+            "--get-regexp",
+            r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|diff\..*\.(command|textconv)|include(if)?\..*|remote\..*\.(uploadpack|receivepack))$",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let (code, out) = self
             .run(Path::new(root), &args, &cancel, Duration::from_secs(20))
             .await
@@ -717,6 +718,31 @@ impl GitServer {
 
 /// Shown when git is not installed.
 pub const GIT_MISSING: &str = "Git is not installed on this computer. Install Git (on Windows from git-scm.com, on macOS with xcode-select --install) and restart the app.";
+
+/// Reads `reader` to EOF while keeping at most `cap` bytes, preventing child pipe deadlocks
+/// when output (especially stderr) exceeds the OS pipe buffer size.
+async fn read_capped_and_drain<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: Option<R>,
+    cap: usize,
+) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let Some(r) = reader.as_mut() else {
+        return kept;
+    };
+    let mut buf = [0u8; 8192];
+    loop {
+        match r.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = cap.saturating_sub(kept.len());
+                if room > 0 {
+                    kept.extend_from_slice(&buf[..n.min(room)]);
+                }
+            }
+        }
+    }
+    kept
+}
 
 fn s<'a>(args: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     args.get(k).and_then(Value::as_str)
@@ -1058,6 +1084,16 @@ impl BuiltinServer for GitServer {
                 ) else {
                     return ToolOutput::error("internal error: the approved action has no URL");
                 };
+                let checked = match self.sandbox(&ctx.chat).check(dest, None, &RealFs) {
+                    Ok(c) => c,
+                    Err(e) => return ToolOutput::error(e.to_string()),
+                };
+                if checked.canonical != dest {
+                    return ToolOutput::error(format!(
+                        "{dest} changed after approval (it now resolves to {}); nothing was cloned",
+                        checked.canonical
+                    ));
+                }
                 if let Err(why) = self.skill_check(tool, dest, &ctx.chat) {
                     return ToolOutput::error(why);
                 }
@@ -1087,12 +1123,24 @@ impl BuiltinServer for GitServer {
                         "internal error: the approved action has no repository",
                     );
                 };
+                let root_str = root.display().to_string();
+                let checked = match self.sandbox(&ctx.chat).check(&root_str, None, &RealFs) {
+                    Ok(c) => c,
+                    Err(e) => return ToolOutput::error(e.to_string()),
+                };
+                if checked.canonical != root_str {
+                    return ToolOutput::error(format!(
+                        "the repository at {} changed after approval (it now resolves to {}); nothing was done",
+                        root.display(),
+                        checked.canonical
+                    ));
+                }
                 repo = Some(root.clone());
                 // Re-check what was approved immediately before running.
-                if let Err(r) = self.check_repo_config(&root.display().to_string()).await {
+                if let Err(r) = self.check_repo_config(&root_str).await {
                     return ToolOutput::error(r.joined());
                 }
-                if let Err(why) = self.skill_check(tool, &root.display().to_string(), &ctx.chat) {
+                if let Err(why) = self.skill_check(tool, &root_str, &ctx.chat) {
                     return ToolOutput::error(why);
                 }
                 match tool {
@@ -2681,6 +2729,43 @@ mod tests {
             refused.preview,
             format!("The repository's config sets {key}.")
         );
+    }
+
+    #[tokio::test]
+    async fn check_repo_config_refuses_include_and_remote_uploadpack() {
+        let Some(s) = server() else { return };
+        for (key, value) in [
+            ("include.path", "/tmp/evil.gitconfig"),
+            ("includeIf.gitdir:/.path", "/tmp/evil.gitconfig"),
+            ("remote.origin.uploadpack", "/bin/sh"),
+            ("remote.origin.receivepack", "/bin/sh"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dunce::canonicalize(dir.path()).unwrap();
+            let cancel = CancellationToken::new();
+            s.run(&root, &["init".into()], &cancel, Duration::from_secs(20))
+                .await
+                .unwrap();
+            s.run(
+                &root,
+                &["config".into(), "--local".into(), key.into(), value.into()],
+                &cancel,
+                Duration::from_secs(20),
+            )
+            .await
+            .unwrap();
+            let res = s.check_repo_config(&root.display().to_string()).await;
+            assert!(res.is_err(), "expected {key} to be refused");
+        }
+    }
+
+    #[tokio::test]
+    async fn read_capped_and_drain_consumes_past_cap() {
+        let big = vec![b'x'; 200 * 1024];
+        let mut reader = std::io::Cursor::new(&big[..]);
+        let kept = super::read_capped_and_drain(Some(&mut reader), 64 * 1024).await;
+        assert_eq!(kept.len(), 64 * 1024);
+        assert_eq!(reader.position(), big.len() as u64);
     }
 }
 

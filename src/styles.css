@@ -787,15 +787,15 @@ body.overlay-body {
   animation: glow-pulse 1s ease-in-out infinite;
 }
 
-/* [0.8.5] Hands Free click-through overlay animations & live pill waveform. */
+/* [0.8.7] Hands Free flagship floating capsule, living orb & click-through overlay animations. */
 @keyframes hf-ring {
-  0%, 100% { transform: scale(1); opacity: 0.95; }
-  50% { transform: scale(1.08); opacity: 0.78; }
+  0%, 100% { transform: scale(1); opacity: 0.96; }
+  50% { transform: scale(1.1); opacity: 0.8; }
 }
 
 @keyframes hf-ripple {
-  0% { transform: translate(-50%, -50%) scale(0.55); opacity: 0.9; }
-  100% { transform: translate(-50%, -50%) scale(1.65); opacity: 0; }
+  0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0.9; }
+  100% { transform: translate(-50%, -50%) scale(1.75); opacity: 0; }
 }
 
 @keyframes hf-guide-pulse {
@@ -803,9 +803,158 @@ body.overlay-body {
   50% { opacity: 0.82; }
 }
 
-@keyframes hf-wave {
-  0%, 100% { transform: scaleY(0.4); }
-  50% { transform: scaleY(1); }
+@keyframes hf-orb-halo {
+  0%, 100% { transform: scale(1); opacity: 0.6; }
+  50% { transform: scale(1.22); opacity: 0.2; }
+}
+
+@keyframes hf-eq {
+  0%, 100% { transform: scaleY(0.55); opacity: 0.85; }
+  50% { transform: scaleY(1.15); opacity: 1; }
+}
+
+@keyframes hf-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes hf-drawer-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.hf-capsule {
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, white 12%);
+  box-shadow:
+    0 20px 50px -18px rgba(0, 0, 0, 0.34),
+    0 6px 18px -6px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 color-mix(in srgb, white 22%, transparent);
+  transition: box-shadow 260ms ease, border-color 260ms ease, background-color 260ms ease;
+}
+
+.dark .hf-capsule,
+[data-theme="dark"] .hf-capsule {
+  background: rgba(20, 22, 28, 0.86);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 24px 60px -16px rgba(0, 0, 0, 0.65),
+    0 8px 22px -8px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.hf-capsule--listening {
+  border-color: color-mix(in srgb, #6366f1 55%, transparent);
+  box-shadow:
+    0 0 0 1px rgba(99, 102, 241, 0.35),
+    0 20px 56px -14px rgba(99, 102, 241, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.hf-capsule--thinking,
+.hf-capsule--guiding {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 20px 52px -14px color-mix(in srgb, var(--accent) 36%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.hf-capsule--acting {
+  border-color: rgba(245, 158, 11, 0.55);
+  box-shadow:
+    0 0 0 1px rgba(245, 158, 11, 0.32),
+    0 20px 52px -14px rgba(245, 158, 11, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.hf-capsule--speaking {
+  border-color: rgba(20, 184, 166, 0.55);
+  box-shadow:
+    0 0 0 1px rgba(20, 184, 166, 0.32),
+    0 20px 52px -14px rgba(20, 184, 166, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.hf-capsule--done {
+  border-color: rgba(16, 185, 129, 0.48);
+  box-shadow:
+    0 0 0 1px rgba(16, 185, 129, 0.26),
+    0 20px 48px -14px rgba(16, 185, 129, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.hf-capsule--error {
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+}
+
+.hf-drawer {
+  border-color: color-mix(in srgb, var(--border) 65%, transparent);
+  animation: hf-drawer-in 180ms ease-out;
+}
+
+.hf-chip {
+  background: color-mix(in srgb, var(--bg-muted) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.hf-orb {
+  box-shadow:
+    0 4px 14px -2px rgba(0, 0, 0, 0.28),
+    inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+
+.hf-orb-idle {
+  background: linear-gradient(135deg, #2563eb 0%, #6366f1 55%, #8b5cf6 100%);
+}
+
+.hf-orb-listen {
+  background: linear-gradient(135deg, #6366f1 0%, #a855f7 55%, #ec4899 100%);
+}
+
+.hf-orb-think {
+  background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 55%, #6366f1 100%);
+}
+
+.hf-orb-act {
+  background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%);
+}
+
+.hf-orb-speak {
+  background: linear-gradient(135deg, #14b8a6 0%, #0ea5e9 100%);
+}
+
+.hf-orb-done {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+}
+
+.hf-orb-error {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+}
+
+.hf-orb-halo {
+  background: inherit;
+  filter: blur(8px);
+  animation: hf-orb-halo 1.6s ease-in-out infinite;
+}
+
+.hf-eq-bar {
+  animation: hf-eq 0.9s ease-in-out infinite;
+}
+
+.hf-aurora-bar {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(99, 102, 241, 0.85) 28%,
+    rgba(56, 189, 248, 0.95) 50%,
+    rgba(245, 158, 11, 0.85) 72%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: hf-shimmer 2.1s linear infinite;
 }
 
 .hf-ring {
@@ -823,7 +972,11 @@ body.overlay-body {
 @media (prefers-reduced-motion: reduce) {
   .hf-ring,
   .hf-ripple,
-  .hf-guide-pulse {
+  .hf-guide-pulse,
+  .hf-orb-halo,
+  .hf-eq-bar,
+  .hf-aurora-bar,
+  .hf-drawer {
     animation: none;
   }
   .hf-ripple {

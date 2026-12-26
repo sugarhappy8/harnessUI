@@ -4,9 +4,7 @@
 
 use std::ffi::OsString;
 use std::io;
-#[cfg(target_os = "macos")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
@@ -70,6 +68,8 @@ pub(crate) struct Shape {
     pub never_write: usize,
     /// Folders above never-write paths: parameters `P0`, `P1`, ...
     pub parents: usize,
+    /// Never-read secret paths: parameters `R0`, `R1`, ...
+    pub never_read: usize,
     /// Whether the network rules are added.
     pub network: Network,
 }
@@ -102,7 +102,52 @@ pub(crate) fn profile(shape: &Shape) -> String {
     // unmounting one. Its times and mode stay writable: `touch`, `cp -a`, `tar -x` and
     // `rsync -a` set them on the folder they copy into, and they cannot move anything.
     push_rule(&mut text, PARENT_RULE, "literal", 'P', shape.parents);
+    // High-value credential and app-data directories denied for reading when network
+    // access is enabled, passed strictly as parameters so no path text can alter the
+    // profile text.
+    push_rule(
+        &mut text,
+        "deny file-read*",
+        "subpath",
+        'R',
+        shape.never_read,
+    );
     text
+}
+
+/// High-value credential and app-data directories inside `home` that a confined command
+/// with [`Network::On`] may not read (preventing network exfiltration).
+///
+/// `Confinement` does not yet carry arbitrary `never_read` / custom `app_data_dir`
+/// entries (keeping existing callers unchanged); this covers standard user credential
+/// directories and the default macOS app-data folder.
+pub(crate) fn secret_read_paths(home: &Path, network: Network) -> Vec<PathBuf> {
+    if network != Network::On || !home.is_absolute() {
+        return Vec::new();
+    }
+    const REL: &[&str] = &[
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".config/gcloud",
+        ".azure",
+        ".kube",
+        "Library/Application Support/io.github.sugarhappy8.harnessui",
+    ];
+    let mut out = Vec::new();
+    for rel in REL {
+        let path = home.join(rel);
+        if !out.contains(&path) {
+            out.push(path.clone());
+        }
+        if let Ok(real) = std::fs::canonicalize(&path) {
+            let real = super::sandbox_spelling(real);
+            if !out.contains(&real) {
+                out.push(real);
+            }
+        }
+    }
+    out
 }
 
 /// The rule on the folders above the never-write paths (see [`profile`]). Mounting and
@@ -138,10 +183,15 @@ pub(crate) fn rewrite(
 ) -> io::Result<SpawnSpec> {
     let program = absolute_program(spec)?;
     let folders = resolve(confinement)?;
+    let never_read = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| secret_read_paths(&home, confinement.network))
+        .unwrap_or_default();
     let shape = Shape {
         write: folders.write.len(),
         never_write: folders.never_write.len(),
         parents: folders.parents.len(),
+        never_read: never_read.len(),
         network: confinement.network,
     };
     let mut args: Vec<OsString> = vec!["-p".into(), profile(&shape).into()];
@@ -149,6 +199,7 @@ pub(crate) fn rewrite(
         ('W', &folders.write),
         ('N', &folders.never_write),
         ('P', &folders.parents),
+        ('R', &never_read),
     ] {
         for (index, path) in paths.iter().enumerate() {
             // sandbox-exec splits at the first `=`, so any later one stays in the path.
@@ -855,6 +906,7 @@ mod tests {
             write: 1,
             never_write: 1,
             parents: 1,
+            never_read: 0,
             network: Network::Off,
         };
         assert_ne!(
@@ -1500,6 +1552,7 @@ mod tests {
             write: 1,
             never_write: 0,
             parents: 0,
+            never_read: 0,
             network: Network::Off,
         };
         let garbage = |_: &Shape| String::from("(version 1) (allow");

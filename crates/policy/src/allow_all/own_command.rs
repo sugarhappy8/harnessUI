@@ -17,46 +17,129 @@ pub(super) fn runs_one(name: &str, args: &[String]) -> bool {
         "tar" | "gtar" | "bsdtar" => args.iter().any(|a| tar_runs(a)),
         "zip" => args
             .iter()
-            .any(|a| a == "-TT" || a.starts_with("--unzip-command")),
+            .any(|a| a.starts_with("-TT") || a.starts_with("--unzip-")),
         // Line editors take their commands from standard input.
         "ed" | "red" | "ex" => true,
         "vi" | "vim" | "nvim" | "gvim" | "view" | "vimdiff" => args.iter().any(|a| {
-            a.starts_with('+') || matches!(a.as_str(), "-c" | "--cmd" | "-S" | "-s" | "-e" | "-E")
+            a.starts_with('+')
+                || a.starts_with("-c")
+                || a.starts_with("--cmd")
+                || a.starts_with("-S")
+                || a.starts_with("-s")
+                || a.starts_with("-u")
+                || matches!(a.as_str(), "-e" | "-E")
         }),
         "emacs" | "emacsclient" => args.iter().filter(|a| a.starts_with('-')).any(|a| {
             let option = a.trim_start_matches('-');
-            option.starts_with("eval")
-                || matches!(
-                    option,
-                    "batch" | "script" | "l" | "load" | "f" | "funcall" | "e" | "x"
-                )
+            let opt_name = option.split_once('=').map_or(option, |(k, _)| k);
+            matches!(
+                opt_name,
+                "eval"
+                    | "batch"
+                    | "script"
+                    | "l"
+                    | "load"
+                    | "f"
+                    | "funcall"
+                    | "e"
+                    | "x"
+                    | "execute"
+            )
         }),
         _ => false,
     }
 }
 
 /// An awk program that runs a command: `system(...)`, output piped to a command
-/// (`print | "cmd"`, `|&`), or a command read with `"cmd" | getline`.
+/// (`print | "cmd"`, `print x | cmd`, `|&`), or a command read with `"cmd" | getline` /
+/// `cmd | getline`.
 fn awk_runs(text: &str) -> bool {
     let tight: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     tight.contains("system(")
         || tight.contains("|\"")
         || tight.contains("\"|")
         || tight.contains("|&")
+        || tight.contains("|getline")
+        || has_unquoted_pipe_after_print(text)
 }
 
-/// A `tar` option that names a program or a command to run.
+fn has_unquoted_pipe_after_print(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let mut in_quote = false;
+    let mut in_print = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_quote {
+            if ch == '\\' {
+                i += 2;
+                continue;
+            }
+            if ch == '"' {
+                in_quote = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_quote = true;
+            i += 1;
+            continue;
+        }
+        if in_print {
+            if matches!(ch, ';' | '}' | '\n') {
+                in_print = false;
+            } else if ch == '|' {
+                if chars.get(i + 1) == Some(&'|') {
+                    i += 2;
+                    continue;
+                }
+                return true;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == 'p' {
+            let prev_ident = i > 0 && (chars[i - 1].is_ascii_alphanumeric() || chars[i - 1] == '_');
+            if !prev_ident {
+                let tail: String = chars[i..].iter().take(7).collect();
+                for kw in ["printf", "print"] {
+                    if tail.starts_with(kw) {
+                        let after = chars.get(i + kw.len()).copied();
+                        let ok_after = after.is_none_or(|c| !(c.is_ascii_alphabetic() || c == '_'));
+                        if ok_after {
+                            in_print = true;
+                            i += kw.len();
+                            break;
+                        }
+                    }
+                }
+                if in_print {
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A `tar` option that names a program or a command to run, including GNU `tar`
+/// unambiguous abbreviated long options.
 fn tar_runs(arg: &str) -> bool {
-    const LONG: &[&str] = &[
-        "--checkpoint-action",
-        "--to-command",
-        "--use-compress-program",
-        "--rsh-command",
-        "--info-script",
-        "--new-volume-script",
+    const LONG: &[(&str, &str)] = &[
+        ("--checkpoint-action", "--checkpoint-"),
+        ("--to-command", "--to-"),
+        ("--use-compress-program", "--use-"),
+        ("--rsh-command", "--rsh-"),
+        ("--info-script", "--info-"),
+        ("--new-volume-script", "--new-"),
     ];
     if arg.starts_with("--") {
-        return LONG.iter().any(|option| arg.starts_with(option));
+        let opt = arg.split_once('=').map_or(arg, |(o, _)| o);
+        return LONG
+            .iter()
+            .any(|(full, min)| opt.starts_with(min) && full.starts_with(opt));
     }
     // `-I prog` is the compressor program, `-F script` the script run at each volume.
     arg.starts_with('-') && arg.contains(['I', 'F'])
@@ -312,6 +395,22 @@ mod tests {
             "ex notes.txt",
             "ed notes.txt",
             "emacs --batch --eval (shell-command\"id\")",
+            "awk BEGIN{c=\"id\";c|getline}",
+            "awk {print$1|c}",
+            "awk BEGIN{c=\"sh\";printf\"%s\",$1|c}",
+            "tar -xf x.tar --to-com=sh",
+            "tar --use-compress-p=prog -cf x.tar .",
+            "tar --checkpoint-a=exec=id -cf x.tar .",
+            "zip -r a.zip . -TTid",
+            "vim -c:!id notes.txt",
+            "vim -Sscript.vim notes.txt",
+            "vim -skeys notes.txt",
+            "vim -uevil.vimrc notes.txt",
+            "vim --cmd=!id notes.txt",
+            "emacs --load=evil.el",
+            "emacs --script=evil.el",
+            "emacs --eval=(id)",
+            "emacs --funcall=shell",
         ] {
             let (name, args) = words(line);
             assert!(runs_one(&name, &args), "{line}");
@@ -320,10 +419,15 @@ mod tests {
             "awk {print$1} notes.txt",
             "awk -F, {print$2} data.csv",
             "awk BEGIN{print1>\"out.txt\"}",
+            "awk /foo|bar/{print$1} data.txt",
+            "awk {print\"a|b\"} data.txt",
+            "awk {if(a||b)print(a||b)} data.txt",
             "tar -czf x.tar.gz src",
             "tar -xzf x.tar.gz",
             "tar tf x.tar",
             "tar --exclude=node_modules -cf x.tar .",
+            "tar --totals -cf x.tar .",
+            "tar --checkpoint=1 -cf x.tar .",
             "zip -r a.zip src",
             "zip -T a.zip",
             "vim notes.txt",

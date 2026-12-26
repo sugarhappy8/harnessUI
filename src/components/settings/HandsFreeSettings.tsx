@@ -1,5 +1,5 @@
 // [0.8.5] Settings -> Hands free: shortcut, default mode & speed, safety brakes, and readiness.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Eye, Hand, ShieldCheck, Zap } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type {
@@ -37,8 +37,8 @@ const DEFAULT_SETTINGS: HandsFreeSettingsDto = {
   defaultMode: "act",
   speed: "turbo",
   pauseOnMouseMove: true,
-  confirmSensitive: true,
-  speakStatus: false,
+  confirmSensitive: false,
+  speakStatus: true,
   customInstructions: "",
 };
 
@@ -52,15 +52,27 @@ export function HandsFreeSettings(props: {
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  const seqRef = useRef(0);
+  const settingsRef = useRef<HandsFreeSettingsDto>(DEFAULT_SETTINGS);
   const status = useHandsFree((s) => s.status);
   const refreshStatus = useHandsFree((s) => s.refresh);
 
   useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
     let alive = true;
+    const seq = seqRef.current;
     void refreshStatus();
     ipc
       .handsfreeSettings()
-      .then((s) => alive && setSettings(s))
+      .then((s) => {
+        if (alive && seqRef.current === seq) {
+          settingsRef.current = s;
+          setSettings(s);
+        }
+      })
       .catch((err) => alive && setError(toErrorInfo(err)));
     return () => {
       alive = false;
@@ -86,30 +98,44 @@ export function HandsFreeSettings(props: {
   }, [recording]);
 
   async function saveHotkey(combo: string | null) {
+    const seq = ++seqRef.current;
     setBusy(true);
     setError(null);
     try {
       const next = await ipc.handsfreeSetHotkey(combo);
-      setSettings(next);
+      if (seq === seqRef.current) {
+        settingsRef.current = next;
+        setSettings(next);
+      }
     } catch (err) {
-      setError(toErrorInfo(err));
+      if (seq === seqRef.current) setError(toErrorInfo(err));
     } finally {
-      setBusy(false);
+      if (seq === seqRef.current) setBusy(false);
     }
   }
 
   async function patchSettings(patch: Partial<HandsFreeSettingsDto>) {
-    const draft: HandsFreeSettingsDto = { ...settings, ...patch };
+    const seq = ++seqRef.current;
+    const prev = settingsRef.current;
+    const draft: HandsFreeSettingsDto = { ...prev, ...patch };
+    settingsRef.current = draft;
     setSettings(draft);
     setBusy(true);
     setError(null);
     try {
       const next = await ipc.handsfreeSetSettings(draft);
-      setSettings(next);
+      if (seq === seqRef.current) {
+        settingsRef.current = next;
+        setSettings(next);
+      }
     } catch (err) {
-      setError(toErrorInfo(err));
+      if (seq === seqRef.current) {
+        settingsRef.current = prev;
+        setSettings(prev);
+        setError(toErrorInfo(err));
+      }
     } finally {
-      setBusy(false);
+      if (seq === seqRef.current) setBusy(false);
     }
   }
 
@@ -294,28 +320,102 @@ export function HandsFreeSettings(props: {
       </SettingsCard>
 
       <SettingsCard title={HANDS_FREE.readinessHeading}>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <CheckCircle2
-              size={15}
-              aria-hidden
-              className={status.supportsVision ? "text-success" : "text-fg-muted"}
-            />
-            <span className="font-medium text-fg">
-              {status.supportsVision
-                ? `${HANDS_FREE.visionReady}${status.modelName ? ` · ${status.modelName}` : ""}`
-                : HANDS_FREE.visionMissing}
-            </span>
+        <div className="space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                size={15}
+                aria-hidden
+                className={status.supportsVision ? "text-success" : "text-fg-muted"}
+              />
+              <span className="font-medium text-fg">
+                {status.supportsVision
+                  ? `${HANDS_FREE.visionReady}${status.modelName ? ` · ${status.modelName}` : ""}`
+                  : HANDS_FREE.visionMissing}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {props.onOpenModels && (
+                <button type="button" onClick={props.onOpenModels} className={SECONDARY_BUTTON}>
+                  {HANDS_FREE.openModels}
+                </button>
+              )}
+              {props.onOpenPermissions && (
+                <button type="button" onClick={props.onOpenPermissions} className={SECONDARY_BUTTON}>
+                  {HANDS_FREE.openPermissions}
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            {props.onOpenModels && (
-              <button type="button" onClick={props.onOpenModels} className={SECONDARY_BUTTON}>
-                {HANDS_FREE.openModels}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                size={15}
+                aria-hidden
+                className={status.voiceReady ? "text-success" : "text-fg-muted"}
+              />
+              <span className="font-medium text-fg">
+                {HANDS_FREE.voiceLabel}:{" "}
+                <span className="font-normal text-fg-muted">
+                  {status.voiceLoading
+                    ? HANDS_FREE.engineLoading
+                    : status.voiceDownloading
+                      ? HANDS_FREE.engineDownloading
+                      : status.voiceReady
+                        ? (status.voiceModelName ?? HANDS_FREE.engineReady)
+                        : HANDS_FREE.engineMissing}
+                </span>
+              </span>
+            </div>
+            {!status.voiceReady && !status.voiceDownloading && (
+              <button
+                type="button"
+                onClick={() =>
+                  void ipc
+                    .handsfreeInstallVoice("voice")
+                    .then((next) => useHandsFree.getState().setStatus(next))
+                    .catch((err) => setError(toErrorInfo(err)))
+                }
+                className={SECONDARY_BUTTON}
+              >
+                {HANDS_FREE.getVoice}
               </button>
             )}
-            {props.onOpenPermissions && (
-              <button type="button" onClick={props.onOpenPermissions} className={SECONDARY_BUTTON}>
-                {HANDS_FREE.openPermissions}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                size={15}
+                aria-hidden
+                className={status.speechReady ? "text-success" : "text-fg-muted"}
+              />
+              <span className="font-medium text-fg">
+                {HANDS_FREE.speechLabel}:{" "}
+                <span className="font-normal text-fg-muted">
+                  {status.speechLoading
+                    ? HANDS_FREE.engineLoading
+                    : status.speechDownloading
+                      ? HANDS_FREE.engineDownloading
+                      : status.speechReady
+                        ? (status.speechModelName ?? HANDS_FREE.engineReady)
+                        : HANDS_FREE.engineMissing}
+                </span>
+              </span>
+            </div>
+            {!status.speechReady && !status.speechDownloading && (
+              <button
+                type="button"
+                onClick={() =>
+                  void ipc
+                    .handsfreeInstallVoice("speech")
+                    .then((next) => useHandsFree.getState().setStatus(next))
+                    .catch((err) => setError(toErrorInfo(err)))
+                }
+                className={SECONDARY_BUTTON}
+              >
+                {HANDS_FREE.getSpeech}
               </button>
             )}
           </div>

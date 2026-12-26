@@ -57,4 +57,16 @@ describe("MaskPainter (C8.2)", () => {
     expect(file.type).toBe("image/png");
     expect(state.sourceSha256).toBe(SOURCE.sha256);
   });
+
+  it("does not save mask when Enter is pressed while Cancel button is focused (FE-H14)", () => {
+    const onDone = vi.fn();
+    const onOpenChange = vi.fn();
+    render(<MaskPainter open source={SOURCE} initial={null} onDone={onDone} onOpenChange={onOpenChange} />);
+
+    const cancelBtns = screen.getAllByRole("button", { name: MASK_PAINTER.cancel });
+    const cancelBtn = cancelBtns[cancelBtns.length - 1]!;
+    cancelBtn.focus();
+    fireEvent.keyDown(cancelBtn, { key: "Enter" });
+    expect(onDone).not.toHaveBeenCalled();
+  });
 });

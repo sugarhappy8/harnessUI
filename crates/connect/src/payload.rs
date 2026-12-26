@@ -215,17 +215,29 @@ impl QrPayload {
     }
 
     /// Decodes a QR string, distinguishing a newer `HUI<n>-` version from unrelated text.
+    /// Rejects non-LAN-advertisable addresses (public, unspecified, loopback, multicast) and port 0.
     pub fn decode(text: &str) -> Result<Self, PayloadError> {
-        Self::decode_inner(text, false)
+        Self::decode_inner(text, false, false)
+    }
+
+    /// Decodes a QR string for a node explicitly bound to `BindMode::Loopback`, permitting
+    /// loopback socket addresses while still rejecting public/unspecified/multicast/port-0
+    /// addresses and enforcing production relay URL rules.
+    pub(crate) fn decode_with_loopback(text: &str) -> Result<Self, PayloadError> {
+        Self::decode_inner(text, true, false)
     }
 
     /// Test-only decoder allowing loopback IP relay URLs from `iroh::test_utils::run_relay_server()`.
     #[cfg(test)]
     pub fn decode_allowing_test_relay(text: &str) -> Result<Self, PayloadError> {
-        Self::decode_inner(text, true)
+        Self::decode_inner(text, true, true)
     }
 
-    fn decode_inner(text: &str, allow_test_relay: bool) -> Result<Self, PayloadError> {
+    fn decode_inner(
+        text: &str,
+        allow_loopback: bool,
+        allow_test_relay: bool,
+    ) -> Result<Self, PayloadError> {
         let text = text.trim();
         if text.len() > QR_TEXT_MAX {
             return Err(PayloadError::TooLong);
@@ -245,13 +257,18 @@ impl QrPayload {
                 &BASE32_NOPAD
                     .decode(body.as_bytes())
                     .map_err(|_| PayloadError::BadEncoding)?,
+                allow_loopback,
                 allow_test_relay,
             );
         }
         Err(PayloadError::WrongPrefix)
     }
 
-    fn decode_bytes(bytes: &[u8], allow_test_relay: bool) -> Result<Self, PayloadError> {
+    fn decode_bytes(
+        bytes: &[u8],
+        allow_loopback: bool,
+        allow_test_relay: bool,
+    ) -> Result<Self, PayloadError> {
         // Minimum header: 1 (ver) + 32 (id) + 16 (secret) + 4 (expiry) + 1 (flags) + 1 (count) = 55
         if bytes.len() < 55 {
             return Err(PayloadError::Truncated);
@@ -316,7 +333,12 @@ impl QrPayload {
             };
             let port = u16::from_be_bytes([bytes[cursor], bytes[cursor + 1]]);
             cursor += 2;
-            addrs.push(SocketAddr::new(ip, port));
+            let addr = SocketAddr::new(ip, port);
+            if addr.port() != 0
+                && (is_lan_advertisable(addr.ip()) || (allow_loopback && addr.ip().is_loopback()))
+            {
+                addrs.push(addr);
+            }
         }
 
         let relay = if (flags & FLAG_RELAY) != 0 {
@@ -583,6 +605,44 @@ mod tests {
         raw.push(0x99); // trailing byte
         let text = format!("{QR_PREFIX_V1}{}", BASE32_NOPAD.encode(&raw));
         assert_eq!(QrPayload::decode(&text), Err(PayloadError::TrailingBytes));
+    }
+
+    #[test]
+    fn decode_filters_disallowed_addresses() {
+        let host_id = DeviceKey::generate().device_id();
+        let mut raw = vec![QR_VERSION];
+        raw.extend_from_slice(host_id.as_bytes());
+        raw.extend_from_slice(&[5u8; 16]);
+        raw.extend_from_slice(&1_800_000_000u32.to_be_bytes());
+        raw.push(0); // flags
+        raw.push(4); // 4 crafted addresses
+        // 1. Public IP -> dropped
+        raw.push(4);
+        raw.extend_from_slice(&[198, 51, 100, 1]);
+        raw.extend_from_slice(&443u16.to_be_bytes());
+        // 2. Port 0 private IP -> dropped
+        raw.push(4);
+        raw.extend_from_slice(&[192, 168, 1, 10]);
+        raw.extend_from_slice(&0u16.to_be_bytes());
+        // 3. Loopback -> dropped by QrPayload::decode
+        raw.push(4);
+        raw.extend_from_slice(&[127, 0, 0, 1]);
+        raw.extend_from_slice(&50000u16.to_be_bytes());
+        // 4. Valid private LAN IP -> kept
+        raw.push(4);
+        raw.extend_from_slice(&[192, 168, 1, 20]);
+        raw.extend_from_slice(&51234u16.to_be_bytes());
+        let text = format!("{QR_PREFIX_V1}{}", BASE32_NOPAD.encode(&raw));
+        let decoded = QrPayload::decode(&text).unwrap();
+        assert_eq!(decoded.addrs, vec!["192.168.1.20:51234".parse().unwrap()]);
+        let decoded_test = QrPayload::decode_allowing_test_relay(&text).unwrap();
+        assert_eq!(
+            decoded_test.addrs,
+            vec![
+                "127.0.0.1:50000".parse().unwrap(),
+                "192.168.1.20:51234".parse().unwrap(),
+            ]
+        );
     }
 
     proptest! {

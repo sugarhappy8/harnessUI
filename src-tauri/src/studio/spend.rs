@@ -94,7 +94,12 @@ pub fn confirm_reasons(
         reasons.push(ConfirmReason::Video);
     }
     match (estimate, rules.at_usd) {
-        (Some(usd), Some(at)) if usd + LEEWAY_USD >= at => reasons.push(ConfirmReason::AtLeast),
+        (Some(usd), _) if !usd.is_finite() || usd < 0.0 => {
+            reasons.push(ConfirmReason::UnknownPrice);
+        }
+        (Some(usd), Some(at)) if !at.is_finite() || at < 0.0 || usd + LEEWAY_USD >= at => {
+            reasons.push(ConfirmReason::AtLeast);
+        }
         (None, _) if rules.unknown_price => reasons.push(ConfirmReason::UnknownPrice),
         _ => {}
     }
@@ -160,11 +165,11 @@ pub struct SpendRow {
 /// What `row` adds to today's spending, in US dollars: nothing when it was not charged;
 /// otherwise its reported cost, else its estimate, else [`UNKNOWN_PRICE_RESERVE_USD`].
 pub fn counted_usd(row: &SpendRow) -> f64 {
+    let valid = |v: Option<f64>| v.filter(|x| x.is_finite() && *x >= 0.0);
     match row.charge {
         Charge::None => 0.0,
-        Charge::Pending | Charge::Final | Charge::Maybe => row
-            .cost_usd
-            .or(row.estimate_usd)
+        Charge::Pending | Charge::Final | Charge::Maybe => valid(row.cost_usd)
+            .or_else(|| valid(row.estimate_usd))
             .unwrap_or(UNKNOWN_PRICE_RESERVE_USD),
     }
 }
@@ -256,7 +261,15 @@ pub fn check_limit(
     };
     let spent = spend.settled_usd + spend.pending_usd;
     let usd = estimate.unwrap_or(UNKNOWN_PRICE_RESERVE_USD);
-    if spent + usd > limit + LEEWAY_USD {
+    if !limit.is_finite()
+        || limit < 0.0
+        || !spent.is_finite()
+        || spent < 0.0
+        || !usd.is_finite()
+        || usd < 0.0
+        || !(spent + usd).is_finite()
+        || spent + usd > limit + LEEWAY_USD
+    {
         return Err(match estimate {
             Some(_) => LimitRefusal::Over { spent, limit },
             None => LimitRefusal::UnknownNeedsReserve { spent, limit },
@@ -604,5 +617,63 @@ mod tests {
     #[test]
     fn an_instant_jiff_cannot_read_counts_every_run() {
         assert_eq!(day_start_in(&TimeZone::UTC, i64::MAX), i64::MIN);
+    }
+
+    #[test]
+    fn non_finite_and_negative_values_fail_closed() {
+        let rules = ConfirmRules {
+            every_video: false,
+            at_usd: Some(1.0),
+            unknown_price: false,
+        };
+        assert_eq!(
+            confirm_reasons(MediaKind::Image, Paid(Some(f64::NAN)), &rules),
+            vec![ConfirmReason::UnknownPrice]
+        );
+        assert_eq!(
+            confirm_reasons(MediaKind::Image, Paid(Some(f64::INFINITY)), &rules),
+            vec![ConfirmReason::UnknownPrice]
+        );
+        assert_eq!(
+            confirm_reasons(MediaKind::Image, Paid(Some(-0.5)), &rules),
+            vec![ConfirmReason::UnknownPrice]
+        );
+        let bad_rules = ConfirmRules {
+            every_video: false,
+            at_usd: Some(f64::NAN),
+            unknown_price: false,
+        };
+        assert_eq!(
+            confirm_reasons(MediaKind::Image, Paid(Some(0.1)), &bad_rules),
+            vec![ConfirmReason::AtLeast]
+        );
+
+        assert_eq!(
+            counted_usd(&row(Some(f64::NAN), None, Charge::Final)),
+            UNKNOWN_PRICE_RESERVE_USD
+        );
+        assert_eq!(
+            counted_usd(&row(Some(0.25), Some(-1.0), Charge::Final)),
+            0.25
+        );
+        assert_eq!(
+            counted_usd(&row(Some(-2.0), Some(f64::INFINITY), Charge::Pending)),
+            UNKNOWN_PRICE_RESERVE_USD
+        );
+
+        let spend = Spend {
+            settled_usd: 0.0,
+            pending_usd: 0.0,
+        };
+        assert!(check_limit(Some(10.0), &spend, Paid(Some(f64::NAN))).is_err());
+        assert!(check_limit(Some(10.0), &spend, Paid(Some(f64::INFINITY))).is_err());
+        assert!(check_limit(Some(10.0), &spend, Paid(Some(-1.0))).is_err());
+        assert!(check_limit(Some(f64::NAN), &spend, Paid(Some(0.1))).is_err());
+        assert!(check_limit(Some(-1.0), &spend, Paid(Some(0.1))).is_err());
+        let bad_spend = Spend {
+            settled_usd: f64::NAN,
+            pending_usd: 0.0,
+        };
+        assert!(check_limit(Some(10.0), &bad_spend, Paid(Some(0.1))).is_err());
     }
 }

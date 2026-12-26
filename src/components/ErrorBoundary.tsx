@@ -70,3 +70,46 @@ export class ErrorBoundary extends Component<Props, State> {
     return this.props.children;
   }
 }
+
+/** Lightweight error boundary for secondary floating windows (Quick Ask, Hands Free, Indicator). */
+export function WindowErrorBoundary(props: {
+  name: string;
+  children: ReactNode;
+  silent?: boolean;
+}) {
+  return (
+    <ErrorBoundary
+      name={props.name}
+      fallback={
+        props.silent
+          ? () => null
+          : ({ reset }) => (
+              <div
+                role="alert"
+                className="flex flex-col items-center justify-center gap-2 rounded-xl border border-danger/40 bg-surface p-4 text-center text-sm text-fg shadow-lg"
+              >
+                <p className="font-medium">Something went wrong.</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={reset}
+                    className="rounded-lg border border-border bg-bg px-3 py-1 text-xs font-medium hover:bg-bg-muted"
+                  >
+                    Try again
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="rounded-lg border border-border bg-bg px-3 py-1 text-xs font-medium hover:bg-bg-muted"
+                  >
+                    Reload
+                  </button>
+                </div>
+              </div>
+            )
+      }
+    >
+      {props.children}
+    </ErrorBoundary>
+  );
+}

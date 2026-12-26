@@ -20,6 +20,9 @@ rubato = { workspace = true }
 # Compares voice names in one Unicode form (NFC) in "Name:" lines (Task RW3).
 unicode-normalization = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 # The tests write the sound files they read into a folder of their own.
 tempfile = { workspace = true }
