@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.8.7",
+  "appVersion": "0.8.8",
   "generatedBy": "python3 -I scripts/gen_codebase_index.py",
   "summary": {
     "crateCount": 16,
@@ -8,8 +8,8 @@
     "registeredTauriCommandCount": 460,
     "storeCount": 22,
     "componentFileCount": 220,
-    "frontendTestFiles": 266,
-    "oversizedOver1000": 83,
+    "frontendTestFiles": 267,
+    "oversizedOver1000": 84,
     "oversizedOver2000": 15
   },
   "crates": [
@@ -203,8 +203,8 @@
         "policy"
       ],
       "fileCount": 17,
-      "prodLines": 8397,
-      "testLines": 6003,
+      "prodLines": 8413,
+      "testLines": 6026,
       "topModules": [
         {
           "path": "crates/computer/src/apps.rs",
@@ -243,8 +243,8 @@
         },
         {
           "path": "crates/computer/src/profile.rs",
-          "prodLines": 511,
-          "testLines": 492
+          "prodLines": 518,
+          "testLines": 493
         },
         {
           "path": "crates/computer/src/server.rs",
@@ -253,8 +253,8 @@
         },
         {
           "path": "crates/computer/src/server_handsfree.rs",
-          "prodLines": 601,
-          "testLines": 337
+          "prodLines": 610,
+          "testLines": 359
         },
         {
           "path": "crates/computer/src/server_tests.rs",
@@ -1243,8 +1243,8 @@
         "voice"
       ],
       "fileCount": 259,
-      "prodLines": 124509,
-      "testLines": 111522,
+      "prodLines": 124631,
+      "testLines": 111726,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -6834,7 +6834,7 @@
       {
         "path": "src/components/settings/HandsFreeSettings.tsx",
         "domain": "settings",
-        "lines": 426,
+        "lines": 498,
         "components": [
           "HandsFreeSettings"
         ]
@@ -7814,7 +7814,7 @@
       {
         "path": "src/handsfree/HandsFreeModelsTray.tsx",
         "domain": "handsfree",
-        "lines": 252,
+        "lines": 331,
         "components": [
           "HandsFreeModelsTray"
         ]
@@ -7830,7 +7830,7 @@
       {
         "path": "src/handsfree/HandsFreePill.tsx",
         "domain": "handsfree",
-        "lines": 681,
+        "lines": 738,
         "components": [
           "HandsFreePill"
         ]
@@ -7917,8 +7917,12 @@
         "lines": 74
       },
       {
+        "path": "src/lib/dictate/devices.ts",
+        "lines": 215
+      },
+      {
         "path": "src/lib/dictate/recorder.ts",
-        "lines": 265
+        "lines": 387
       },
       {
         "path": "src/lib/dictate/types.ts",
@@ -7978,7 +7982,7 @@
       },
       {
         "path": "src/lib/talk/listener.ts",
-        "lines": 132
+        "lines": 145
       },
       {
         "path": "src/lib/talk/vad.ts",
@@ -8090,7 +8094,7 @@
       },
       {
         "path": "src/lib/words/handsfree.ts",
-        "lines": 121
+        "lines": 124
       },
       {
         "path": "src/lib/words/hardware.ts",
@@ -8123,7 +8127,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 266,
+    "frontendUnitCount": 267,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8713,6 +8717,13 @@
       "path": "src/lib/words/chat.ts",
       "language": "typescript",
       "prodLines": 1062,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src-tauri/src/handsfree/loop_runner.rs",
+      "language": "rust",
+      "prodLines": 1059,
       "testLines": 0,
       "tier": "over_1000"
     },

@@ -28,9 +28,9 @@ export const HANDS_FREE = {
     sharp: "Sharp",
   },
   speedHelp: {
-    turbo: "Fastest responses (960px, 1 frame). Best for everyday apps.",
-    balanced: "Good balance of speed and clarity (1280px, 2 frames).",
-    sharp: "Crispest detail for small text (1600px, 2 frames).",
+    turbo: "Snappy responses (1152px, bicubic, 1 frame). Best for large simple UI.",
+    balanced: "Recommended accuracy & speed (1408px, bicubic, 2 frames).",
+    sharp: "Crispest detail for dense small text (1664px, bicubic, 2 frames).",
   },
   controls: {
     micStart: "Start voice input",
@@ -59,6 +59,9 @@ export const HANDS_FREE = {
   visionLabel: "Vision",
   voiceLabel: "Voice (speaks back)",
   speechLabel: "Speech (hears you)",
+  micLabel: "Microphone",
+  micAuto: "Auto (physical mic)",
+  micSystemAudio: "System audio",
   engineReady: "Ready",
   engineLoading: "Loading…",
   engineDownloading: "Downloading…",

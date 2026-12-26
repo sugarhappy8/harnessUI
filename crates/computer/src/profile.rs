@@ -350,6 +350,13 @@ const FAMILIES: &[Family] = &[
         convention: Convention::Grid1000,
         lineage: Lineage::Qwen2,
     },
+    // Ornith 1.0 / 1.5 (DeepReinforce, built on Qwen3.5): 0-1000 grid, Qwen3 projector (align 32).
+    Family {
+        name: "Ornith",
+        needles: &[Needle::Word("ornith")],
+        convention: Convention::Grid1000,
+        lineage: Lineage::Qwen3,
+    },
     // Qwen3-VL, Qwen3.5 and later. Qwen3-VL is documented: relative coordinates from 0 to
     // 1000 (https://github.com/QwenLM/Qwen3-VL/blob/main/cookbooks/2d_grounding.ipynb; the
     // computer-use cookbook in the same folder reads clicks on a 1000 x 1000 grid). Qwen3.5
@@ -775,6 +782,7 @@ mod tests {
             ("Qwen3VL-8B-Instruct-Q4_K_M.gguf", Grid1000, q3(), "Qwen3"),
             ("qwen3-vl:8b", Grid1000, q3(), "Qwen3"),
             ("Qwen3.5-9B-Q4_K_M.gguf", Grid1000, q3(), "Qwen3"),
+            ("Ornith-1.5-9B-Q8_0.gguf", Grid1000, q3(), "Ornith"),
             ("Holo2-8B-Q4_K_M.gguf", Grid1000, q3(), "Holo"),
             ("Holo-3.1-35B-A3B", Grid1000, q3(), "Holo"),
             ("HOLO4-27B.gguf", Grid1000, q3(), "Holo"),

@@ -11,12 +11,24 @@ afterEach(() => {
   setListenerFactory(null);
 });
 
+const tauriListeners = new Map<string, (e: { payload: unknown }) => void>();
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, cb: (e: { payload: unknown }) => void) => {
+    tauriListeners.set(String(name), cb);
+    return () => {
+      tauriListeners.delete(String(name));
+    };
+  }),
+}));
+
 vi.mock("../lib/ipc", async () => {
   const actual = await vi.importActual<typeof import("../lib/ipc")>("../lib/ipc");
   return {
     ...actual,
     handsfreeStartTask: vi.fn(),
     handsfreeStatus: vi.fn(),
+    onHandsFreeState: vi.fn(() => Promise.resolve(() => undefined)),
     handsfreeRequestPermissions: vi.fn(),
     handsfreeSteer: vi.fn(),
     handsfreeStop: vi.fn(),
@@ -43,7 +55,7 @@ vi.mock("../lib/ipc", async () => {
 const readyStatus: HandsFreeStatus = {
   phase: "idle",
   mode: "act",
-  speed: "turbo",
+  speed: "balanced",
   goal: "",
   stepIndex: 0,
   maxSteps: 24,
@@ -78,7 +90,7 @@ describe("HandsFreePill", () => {
       ...readyStatus,
       phase: "guiding",
       mode: "guide",
-      speed: "turbo",
+      speed: "balanced",
       goal: "Show me settings",
       stepIndex: 1,
       caption: "Highlighting Settings",
@@ -91,7 +103,7 @@ describe("HandsFreePill", () => {
     fireEvent.submit(input.closest("form")!);
 
     await waitFor(() => {
-      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Show me settings", "guide", "turbo");
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Show me settings", "guide", "balanced");
     });
     expect(await screen.findByText("Highlighting Settings")).toBeTruthy();
   });
@@ -201,16 +213,19 @@ describe("HandsFreePill", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Models & speed" }));
+    expect(screen.getByText("Microphone")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Get voice" }));
     await waitFor(() => {
       expect(ipc.handsfreeInstallVoice).toHaveBeenCalledWith("voice");
     });
   });
 
-  it("auto-submits spoken transcript via VAD listener", async () => {
+  it("auto-submits spoken transcript via VAD listener with mic isolation enabled", async () => {
     let emitVad!: (e: VadEvent) => void;
-    setListenerFactory(async (onEvent) => {
+    let capturedOpts: Record<string, unknown> | undefined;
+    setListenerFactory(async (onEvent, opts) => {
       emitVad = onEvent;
+      capturedOpts = opts as Record<string, unknown>;
       return {
         setStrict: vi.fn(),
         pauseHearing: vi.fn(),
@@ -229,11 +244,14 @@ describe("HandsFreePill", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
     await waitFor(() => expect(emitVad).toBeDefined());
 
+    expect(capturedOpts?.autoGainControl).toBe(false);
+    expect(capturedOpts?.avoidLoopback).toBe(true);
+
     emitVad({ type: "start" });
     emitVad({ type: "end", audio: new Int16Array(16_000) });
 
     await waitFor(() => {
-      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open Safari", "act", "turbo");
+      expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open Safari", "act", "balanced");
     });
   });
 
@@ -255,5 +273,89 @@ describe("HandsFreePill", () => {
     await waitFor(() => {
       expect(ipc.handsfreeRequestPermissions).toHaveBeenCalledWith("all", true);
     });
+  });
+
+  it("stops active voice listening when clicking the close button", async () => {
+    const close = vi.fn();
+    setListenerFactory(async () => ({
+      setStrict: vi.fn(),
+      pauseHearing: vi.fn(),
+      close,
+    }));
+
+    render(<HandsFreePill initialStatus={readyStatus} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop listening" })).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "Close Hands free" }));
+    await waitFor(() => {
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(ipc.handsfreeClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("stops active voice listening on handsfree-closed event and keeps idle mode/speed toggles on background state events", async () => {
+    let emitState!: (s: HandsFreeStatus) => void;
+    vi.mocked(ipc.onHandsFreeState).mockImplementation(async (cb) => {
+      emitState = cb;
+      return () => undefined;
+    });
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(readyStatus);
+    vi.mocked(ipc.handsfreeStartTask).mockResolvedValue({ ...readyStatus, phase: "guiding" });
+
+    const close = vi.fn();
+    setListenerFactory(async () => ({
+      setStrict: vi.fn(),
+      pauseHearing: vi.fn(),
+      close,
+    }));
+
+    render(<HandsFreePill />);
+    await waitFor(() => expect(ipc.handsfreeStatus).toHaveBeenCalled());
+
+    // Switch pill locally to Guide while idle.
+    fireEvent.click(screen.getByRole("button", { name: /Starting mode: Do it/ }));
+    expect(screen.getByRole("button", { name: /Starting mode: Guide me/ })).toBeTruthy();
+
+    // Background idle voice-warm event reports default mode "act" -> must NOT clobber user's toggle.
+    emitState({ ...readyStatus, mode: "act", speed: "turbo", voiceLoading: true });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Starting mode: Guide me/ })).toBeTruthy());
+
+    // Start listening, then receive handsfree-closed from global shortcut toggle.
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop listening" })).toBeTruthy());
+    await waitFor(() => expect(tauriListeners.has("handsfree-closed")).toBe(true));
+    tauriListeners.get("handsfree-closed")?.({ payload: null });
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows physical microphones beyond index 4 even when 4 loopback devices exist", async () => {
+    const { HandsFreeModelsTray } = await import("./HandsFreeModelsTray");
+    render(
+      <HandsFreeModelsTray
+        status={readyStatus}
+        mode="act"
+        speed="balanced"
+        visionModels={[]}
+        loadingModelPath={null}
+        installingKind={null}
+        microphones={[
+          { deviceId: "l1", groupId: "g1", label: "Stereo Mix", hasLabel: true, isDefault: false, isLoopback: true },
+          { deviceId: "l2", groupId: "g2", label: "VB-Cable", hasLabel: true, isDefault: false, isLoopback: true },
+          { deviceId: "l3", groupId: "g3", label: "VoiceMeeter Output", hasLabel: true, isDefault: false, isLoopback: true },
+          { deviceId: "l4", groupId: "g4", label: "Wave Link System", hasLabel: true, isDefault: false, isLoopback: true },
+          { deviceId: "p1", groupId: "g5", label: "Shure SM7B Microphone", hasLabel: true, isDefault: false, isLoopback: false },
+        ]}
+        selectedMicId="p1"
+        onSelectMic={vi.fn()}
+        onModeChange={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onLoadVision={vi.fn()}
+        onBrowseModels={vi.fn()}
+        onInstallVoice={vi.fn()}
+        onOpenVoiceSettings={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Shure SM7B Microphone" })).toBeTruthy();
   });
 });

@@ -6,7 +6,7 @@ import type { HandsFreeMode, HandsFreeStatus } from "../lib/types";
 export const DEFAULT_HANDSFREE_STATUS: HandsFreeStatus = {
   phase: "idle",
   mode: "act",
-  speed: "turbo",
+  speed: "balanced",
   goal: "",
   stepIndex: 0,
   maxSteps: 24,

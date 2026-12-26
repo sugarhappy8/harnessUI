@@ -1,9 +1,10 @@
-// [0.8.7] Hands-free voice listener hook reusing the app's AudioWorklet + VAD engine
-// (src/lib/talk/listener.ts) with live WebSocket streaming AND automatic batch transcription
-// fallback (`handsfree_voice_transcribe`).
+// [0.8.8] Hands-free voice listener hook reusing the app's AudioWorklet + VAD engine
+// (src/lib/talk/listener.ts) with live WebSocket streaming, batch transcription fallback,
+// loopback/system-audio avoidance, disabled AGC, and echo-proof TTS pause with 400ms tail guard.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as ipc from "../lib/ipc";
+import { listMicrophones, type MicrophoneDevice } from "../lib/dictate/devices";
 import { RecorderError } from "../lib/dictate/recorder";
 import { makeListener, type Listener } from "../lib/talk/listener";
 import { talkPauseVad, type VadEvent } from "../lib/talk/vad";
@@ -11,6 +12,7 @@ import { cleanWords, dropWords } from "../store/talk";
 import { HANDS_FREE } from "../lib/words";
 
 const SAMPLE_RATE = 16_000;
+const ECHO_TAIL_MS = 400;
 
 function int16ToBytes(pcm: Int16Array): number[] {
   const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
@@ -45,6 +47,7 @@ interface LiveUtterance {
 }
 
 export interface UseHandsFreeVoiceOptions {
+  deviceId?: string | null;
   onTranscript: (text: string) => void | Promise<void>;
   onPartial?: (text: string) => void;
   onError?: (msg: string) => void;
@@ -57,20 +60,67 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
   const [transcribing, setTranscribing] = useState(false);
   const [level, setLevel] = useState(0);
   const [liveWords, setLiveWords] = useState("");
+  const [microphones, setMicrophones] = useState<MicrophoneDevice[]>([]);
+  const [activeMicLabel, setActiveMicLabel] = useState<string | null>(null);
+  const [skippedLoopback, setSkippedLoopback] = useState<string | null>(null);
 
   const listenerRef = useRef<Listener | null>(null);
   const liveRef = useRef<LiveUtterance | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const strictRef = useRef(false);
+  const transcribingPausedRef = useRef(false);
+  const speakingPausedRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const echoTailTimerRef = useRef<number | null>(null);
   const utteranceStartStrictRef = useRef(false);
   const startingRef = useRef(false);
+  const sessionGenRef = useRef(0);
   const aliveRef = useRef(true);
   const optsRef = useRef(opts);
   const liveWordsRef = useRef("");
+  const prevDeviceIdRef = useRef<string | null | undefined>(opts.deviceId);
+  const listeningRef = useRef(false);
 
   useEffect(() => {
     optsRef.current = opts;
   }, [opts]);
+
+  useEffect(() => {
+    listeningRef.current = listening;
+  }, [listening]);
+
+  const refreshMicrophones = useCallback(async () => {
+    const list = await listMicrophones();
+    if (aliveRef.current) {
+      setMicrophones(list);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMicrophones();
+    const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+    if (!media?.addEventListener) return;
+    const onChange = () => {
+      void refreshMicrophones();
+    };
+    media.addEventListener("devicechange", onChange);
+    return () => {
+      media.removeEventListener("devicechange", onChange);
+    };
+  }, [refreshMicrophones]);
+
+  const syncHearingPause = useCallback(() => {
+    listenerRef.current?.pauseHearing(
+      transcribingPausedRef.current || speakingPausedRef.current,
+    );
+  }, []);
+
+  const clearEchoTailTimer = useCallback(() => {
+    if (echoTailTimerRef.current !== null) {
+      window.clearTimeout(echoTailTimerRef.current);
+      echoTailTimerRef.current = null;
+    }
+  }, []);
 
   const stopLiveSession = useCallback(() => {
     const cur = liveRef.current;
@@ -85,6 +135,12 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
   }, []);
 
   const stopListening = useCallback(() => {
+    sessionGenRef.current += 1;
+    listeningRef.current = false;
+    startingRef.current = false;
+    clearEchoTailTimer();
+    transcribingPausedRef.current = false;
+    speakingPausedRef.current = isSpeakingRef.current;
     abortRef.current?.abort();
     abortRef.current = null;
     listenerRef.current?.close();
@@ -95,13 +151,36 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
     setTranscribing(false);
     setLevel(0);
     setLiveWords("");
+    setActiveMicLabel(null);
+    setSkippedLoopback(null);
     liveWordsRef.current = "";
-  }, [stopLiveSession]);
+  }, [clearEchoTailTimer, stopLiveSession]);
 
   const setStrict = useCallback((on: boolean) => {
     strictRef.current = on;
     listenerRef.current?.setStrict(on);
   }, []);
+
+  const setSpeaking = useCallback(
+    (isSpeaking: boolean) => {
+      isSpeakingRef.current = isSpeaking;
+      clearEchoTailTimer();
+      strictRef.current = isSpeaking;
+      listenerRef.current?.setStrict(isSpeaking);
+      if (isSpeaking) {
+        speakingPausedRef.current = true;
+        syncHearingPause();
+      } else {
+        if (!speakingPausedRef.current) return;
+        echoTailTimerRef.current = window.setTimeout(() => {
+          echoTailTimerRef.current = null;
+          speakingPausedRef.current = false;
+          syncHearingPause();
+        }, ECHO_TAIL_MS);
+      }
+    },
+    [clearEchoTailTimer, syncHearingPause],
+  );
 
   // Subscribe to partial transcripts from the local speech engine WebSocket.
   useEffect(() => {
@@ -132,7 +211,8 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
       liveWordsRef.current = "";
       setHearing(false);
       setTranscribing(true);
-      listenerRef.current?.pauseHearing(true);
+      transcribingPausedRef.current = true;
+      syncHearingPause();
 
       const id =
         live?.id ?? `hf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -164,15 +244,14 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
       const cleaned = cleanWords(candidate);
       setTranscribing(false);
       setLiveWords("");
-      if (listenerRef.current) {
-        listenerRef.current.pauseHearing(false);
-      }
+      transcribingPausedRef.current = false;
+      syncHearingPause();
 
       if (cleaned && !dropWords(cleaned, ms, startedStrict)) {
         await optsRef.current.onTranscript(cleaned);
       }
     },
-    [],
+    [syncHearingPause],
   );
 
   const handleVadEvent = useCallback(
@@ -227,13 +306,29 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
   );
 
   const startListening = useCallback(async () => {
-    if (listening || startingRef.current) return;
+    if (listeningRef.current || startingRef.current) return;
+    const gen = ++sessionGenRef.current;
     startingRef.current = true;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     try {
       const listener = await makeListener(handleVadEvent, {
-        vad: talkPauseVad("normal"),
+        vad: {
+          ...talkPauseVad("normal"),
+          minThreshold: 0.018,
+          continueMinThreshold: 0.01,
+          startMs: 200,
+          minSpeechMs: 220,
+        },
+        autoGainControl: false,
+        avoidLoopback: true,
+        deviceId: optsRef.current.deviceId ?? null,
+        onDeviceResolved: (info) => {
+          if (!aliveRef.current || sessionGenRef.current !== gen) return;
+          setActiveMicLabel(info.label || null);
+          setSkippedLoopback(info.skippedLoopbackLabel ?? null);
+          void refreshMicrophones();
+        },
         signal: ctrl.signal,
         onSpeechChunk: (pcm) => {
           const cur = liveRef.current;
@@ -246,39 +341,55 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
           });
         },
         onLost: (err) => {
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || sessionGenRef.current !== gen) return;
           stopListening();
           optsRef.current.onError?.(errorMessage(err));
         },
       });
-      if (ctrl.signal.aborted || !aliveRef.current) {
+      if (ctrl.signal.aborted || !aliveRef.current || sessionGenRef.current !== gen) {
         listener.close();
         return;
       }
       listener.setStrict(strictRef.current);
+      listener.pauseHearing(transcribingPausedRef.current || speakingPausedRef.current);
       listenerRef.current = listener;
+      listeningRef.current = true;
       setListening(true);
     } catch (err) {
-      if (ctrl.signal.aborted || !aliveRef.current) return;
+      if (ctrl.signal.aborted || !aliveRef.current || sessionGenRef.current !== gen) return;
       stopListening();
       optsRef.current.onError?.(errorMessage(err));
     } finally {
-      startingRef.current = false;
+      if (sessionGenRef.current === gen) {
+        startingRef.current = false;
+      }
     }
-  }, [handleVadEvent, listening, stopListening]);
+  }, [handleVadEvent, refreshMicrophones, stopListening]);
+
+  // Restart cleanly if the user switches microphone while actively listening or starting.
+  useEffect(() => {
+    const prev = prevDeviceIdRef.current;
+    prevDeviceIdRef.current = opts.deviceId;
+    if (prev !== opts.deviceId && (listeningRef.current || startingRef.current)) {
+      optsRef.current = opts;
+      stopListening();
+      void startListening();
+    }
+  }, [opts, startListening, stopListening]);
 
   const toggleListening = useCallback(() => {
-    if (listening) {
+    if (listeningRef.current) {
       stopListening();
     } else {
       void startListening();
     }
-  }, [listening, startListening, stopListening]);
+  }, [startListening, stopListening]);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      clearEchoTailTimer();
       abortRef.current?.abort();
       listenerRef.current?.close();
       listenerRef.current = null;
@@ -292,7 +403,7 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
         }
       }
     };
-  }, []);
+  }, [clearEchoTailTimer]);
 
   return {
     listening,
@@ -300,9 +411,14 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
     transcribing,
     level,
     liveWords,
+    microphones,
+    activeMicLabel,
+    skippedLoopback,
+    refreshMicrophones,
     startListening,
     stopListening,
     toggleListening,
     setStrict,
+    setSpeaking,
   };
 }

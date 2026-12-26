@@ -37,8 +37,12 @@ pub fn system_prompt(
             };
             format!(
                 r#"Reply with ONE compact JSON object and NO markdown or extra prose:
-{{"caption":"short 4-7 word status","confirm":false,"actions":[{{"type":"click","coord":[x,y]}}]}}
-You may batch up to 3 safe micro-actions (e.g. click + type + key Enter).
+{{"caption":"short 4-7 word status","confirm":false,"target":"short element name & screen area","actions":[{{"type":"click","coord":[x,y]}}]}}
+Precision rules:
+- Aim at the exact visual center of the clickable button, icon, or input field (a box [x1,y1,x2,y2] is also accepted and its center is clicked).
+- Prefer ONE action per step so you can verify the screen changed before clicking again.
+- Only batch click + type (+ optional key Enter) for an already-visible text input. Never batch multiple clicks on UI that has not opened yet.
+- If a previous click missed, check where the white cursor arrow landed in the screenshot and adjust your coordinates.
 Action types:
 - {{"type":"click","coord":[x,y]}} (optional "button":"right" or "clicks":2)
 - {{"type":"move","coord":[x,y]}}
@@ -89,6 +93,8 @@ pub struct PromptInput<'a> {
     pub frames: &'a [FrameRecord],
     pub custom_instructions: &'a str,
     pub confirm_sensitive: bool,
+    pub cursor_model_coord: Option<(i64, i64)>,
+    pub screen_unchanged: bool,
 }
 
 /// Builds a lean [`ChatRequest`] with sliding-window images and non-thinking fast defaults.
@@ -97,7 +103,7 @@ pub fn build_request(input: PromptInput<'_>) -> ChatRequest {
         .frames
         .last()
         .map(|f| (f.width, f.height))
-        .unwrap_or((1280, 720));
+        .unwrap_or((1408, 792));
 
     let mut messages = vec![ChatMessage::system(system_prompt(
         input.mode,
@@ -117,6 +123,15 @@ pub fn build_request(input: PromptInput<'_>) -> ChatRequest {
     } else {
         format!("\n\nRecent steps:\n{}", recent_history.join("\n"))
     };
+    let cursor_block = match input.cursor_model_coord {
+        Some((cx, cy)) => format!("\nCurrent cursor (white arrow on screen): [{cx}, {cy}]."),
+        None => String::new(),
+    };
+    let unchanged_block = if input.screen_unchanged {
+        "\nNote: The screen did not visibly change after your previous action — check where the white cursor arrow landed relative to your target and adjust your coordinates."
+    } else {
+        ""
+    };
 
     let keep = input.speed.keep_frames().max(1);
     let shown = if input.frames.len() > keep {
@@ -126,7 +141,7 @@ pub fn build_request(input: PromptInput<'_>) -> ChatRequest {
     };
 
     let mut parts: Vec<ContentPart> = vec![ContentPart::text(format!(
-        "Goal: {}{history_block}\n\nLook at the current screenshot and respond with the next JSON action.",
+        "Goal: {}{history_block}{cursor_block}{unchanged_block}\n\nLook at the current screenshot and respond with the next JSON action.",
         input.goal
     ))];
 
@@ -173,8 +188,8 @@ mod tests {
             },
             FrameRecord {
                 png: vec![7, 8, 9],
-                width: 960,
-                height: 540,
+                width: 1152,
+                height: 648,
             },
         ];
         let history = vec!["step 1: clicked Finder".to_string()];
@@ -188,8 +203,10 @@ mod tests {
             frames: &frames,
             custom_instructions: "",
             confirm_sensitive: false,
+            cursor_model_coord: None,
+            screen_unchanged: false,
         });
-        assert_eq!(req.max_tokens, Some(384));
+        assert_eq!(req.max_tokens, Some(448));
         let user_msg = &req.messages[1];
         let img_count = user_msg
             .content
@@ -201,6 +218,46 @@ mod tests {
         assert_eq!(
             serialized["chat_template_kwargs"]["enable_thinking"],
             json!(false)
+        );
+    }
+
+    #[test]
+    fn request_includes_cursor_coord_and_screen_unchanged_guidance() {
+        let frames = vec![FrameRecord {
+            png: vec![1, 2, 3],
+            width: 1408,
+            height: 792,
+        }];
+        let req = build_request(PromptInput {
+            model: "local:ornith-1.5-9b",
+            mode: HandsFreeMode::Act,
+            speed: HandsFreeSpeed::default(),
+            convention: Convention::Grid1000,
+            goal: "Click Save",
+            history: &[],
+            frames: &frames,
+            custom_instructions: "",
+            confirm_sensitive: false,
+            cursor_model_coord: Some((412, 288)),
+            screen_unchanged: true,
+        });
+        assert_eq!(HandsFreeSpeed::default(), HandsFreeSpeed::Balanced);
+        assert_eq!(req.max_tokens, Some(512));
+        let text = req.messages[1]
+            .content
+            .as_ref()
+            .and_then(|c| match c {
+                MessageContent::Parts(parts) => parts.iter().find_map(|p| match p {
+                    ContentPart::Text { text } => Some(text.as_str()),
+                    _ => None,
+                }),
+                MessageContent::Text(t) => Some(t.as_str()),
+            })
+            .unwrap_or("");
+        assert!(text.contains("[412, 288]"), "missing cursor coord: {text}");
+        assert!(
+            text.contains("did not visibly change"),
+            "missing unchanged hint: {text}"
         );
     }
 }
