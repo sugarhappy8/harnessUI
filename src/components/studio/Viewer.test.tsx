@@ -300,6 +300,43 @@ describe("Viewer", () => {
     }
   });
 
+  it("a letter typed in an open menu moves in the menu, and does nothing to the result", async () => {
+    setStore();
+    await open("o1");
+    await openMore();
+    const item = screen.getAllByRole("menuitem")[0]!;
+    await act(async () => {
+      fireEvent.keyDown(item, { key: "f" });
+      fireEvent.keyDown(item, { key: "ArrowRight" });
+    });
+    await flush();
+    expect(api.studioStar).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("1 / 4");
+  });
+
+  it("a Make bigger result can be made again, and has no settings to reuse", async () => {
+    const bigger: Run = {
+      ...LOCAL_RUN,
+      params: { mode: "upscale", scale: 4, sourceOutput: "o1", sourceName: "fox.png", upscaler: "hf:o/up:4x.pth" },
+    };
+    setStore({ runs: [bigger] });
+    vi.mocked(api.studioUpscale).mockRejectedValueOnce({ code: "studio_no_upscaler", message: "Get an upscaler first.", nextStep: "", details: "" });
+    const onClose = await open("l1");
+    const before = draft("image");
+    await key({ key: "r" });
+    expect(draft("image")).toBe(before);
+    const again = () => button(/^(Again|Run again)/);
+    // Refused: why is said here, with the viewer still open.
+    await click(again());
+    expect(api.studioUpscale).toHaveBeenCalledWith("o1", 4, "hf:o/up:4x.pth");
+    screen.getByText("Get an upscaler first.");
+    expect(onClose).not.toHaveBeenCalled();
+    vi.mocked(api.studioUpscale).mockResolvedValue({ ...bigger, id: "again", status: "queued", outputs: [] });
+    await click(again());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.studioStart).not.toHaveBeenCalled();
+  });
+
   it("while the delete question is open, its keys are its own", async () => {
     setStore();
     await open("o1");

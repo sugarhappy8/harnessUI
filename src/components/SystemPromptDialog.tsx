@@ -8,15 +8,8 @@ export function SystemPromptDialog(props: {
   onOpenChange: (open: boolean) => void;
   onSave: (text: string | null) => void;
 }) {
-  const [text, setText] = useState(props.initial);
   return (
-    <Dialog.Root
-      open={props.open}
-      onOpenChange={(o) => {
-        if (o) setText(props.initial);
-        props.onOpenChange(o);
-      }}
-    >
+    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         {/* [0.5.0 E1.1] A column no taller than the window (1rem above and below): the title and
@@ -33,28 +26,43 @@ export function SystemPromptDialog(props: {
             Instructions the model sees before every message in this chat. Leave empty for the
             default from Settings → General.
           </Dialog.Description>
-          <textarea
-            aria-label="System prompt"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            rows={12}
-            className="min-h-20 w-full rounded-md border border-border bg-bg-subtle p-3 font-mono text-[0.8125rem]"
-          />
-          <div className="mt-3 flex shrink-0 justify-end gap-2">
-            <Dialog.Close className="rounded-md border border-border px-3 py-1.5 text-sm">Cancel</Dialog.Close>
-            <button
-              type="button"
-              className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg"
-              onClick={() => {
-                props.onSave(text.trim() ? text : null);
-                props.onOpenChange(false);
-              }}
-            >
-              Save
-            </button>
-          </div>
+          <PromptForm {...props} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** The text and its two buttons. On the page only while the dialog is open, so each opening starts
+ *  from the open chat's own prompt, never from what an earlier opening left. */
+function PromptForm(props: {
+  initial: string;
+  onOpenChange: (open: boolean) => void;
+  onSave: (text: string | null) => void;
+}) {
+  const [text, setText] = useState(props.initial);
+  return (
+    <>
+      <textarea
+        aria-label="System prompt"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={12}
+        className="min-h-20 w-full rounded-md border border-border bg-bg-subtle p-3 font-mono text-[0.8125rem]"
+      />
+      <div className="mt-3 flex shrink-0 justify-end gap-2">
+        <Dialog.Close className="rounded-md border border-border px-3 py-1.5 text-sm">Cancel</Dialog.Close>
+        <button
+          type="button"
+          className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg"
+          onClick={() => {
+            props.onSave(text.trim() ? text : null);
+            props.onOpenChange(false);
+          }}
+        >
+          Save
+        </button>
+      </div>
+    </>
   );
 }

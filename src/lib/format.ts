@@ -49,10 +49,11 @@ const MONTHS = [
 export function dayGroup(updatedAt: number, now: number = Date.now()): string {
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
-  const day = 24 * 60 * 60 * 1000;
+  // By the calendar: a day the clocks change on is 23 or 25 hours long.
+  const daysAgo = (days: number) => new Date(startOfToday).setDate(startOfToday.getDate() - days);
   if (updatedAt >= startOfToday.getTime()) return "Today";
-  if (updatedAt >= startOfToday.getTime() - day) return "Yesterday";
-  if (updatedAt >= startOfToday.getTime() - 6 * day) return "This week";
+  if (updatedAt >= daysAgo(1)) return "Yesterday";
+  if (updatedAt >= daysAgo(6)) return "This week";
   const when = new Date(updatedAt);
   if (when.getFullYear() === startOfToday.getFullYear() && when.getMonth() === startOfToday.getMonth()) {
     return CHAT_GROUP_WORDS.earlierThisMonth;

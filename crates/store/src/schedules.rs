@@ -101,7 +101,8 @@ pub struct Schedule {
     pub paused: bool,
     /// Local wall-clock time (`YYYY-MM-DDTHH:MM`) of the latest finished run, if any.
     pub last_run_at: Option<String>,
-    /// Creation timestamp (Unix ms).
+    /// Since when the rule counts (Unix ms): the schedule was created, its rule changed or it
+    /// was resumed. No time before it is due or missed.
     pub created_at: i64,
 }
 
@@ -347,8 +348,16 @@ fn update_schedule(
     let rule = validate_schedule(&patch.name, &patch.prompt, &patch.rule)?;
     let rule_json = serde_json::to_string(&rule)?;
     let n = conn.execute(
-        "UPDATE schedules SET name = ?1, prompt = ?2, rule = ?3 WHERE id = ?4",
-        params![patch.name.trim(), patch.prompt.trim(), rule_json, id],
+        // A new rule counts from now: its earlier times never existed, so none was missed.
+        "UPDATE schedules SET name = ?1, prompt = ?2, rule = ?3, \
+         created_at = CASE WHEN rule = ?3 THEN created_at ELSE ?4 END WHERE id = ?5",
+        params![
+            patch.name.trim(),
+            patch.prompt.trim(),
+            rule_json,
+            now_ms(),
+            id
+        ],
     )?;
     if n == 0 {
         return Err(StoreError::not_found("schedule", id));
@@ -358,8 +367,10 @@ fn update_schedule(
 
 fn set_paused(conn: &Connection, id: i64, paused: bool) -> Result<Schedule, StoreError> {
     let n = conn.execute(
-        "UPDATE schedules SET paused = ?1 WHERE id = ?2",
-        params![i64::from(paused), id],
+        // Resuming counts from now: the times that passed while it was paused were not missed.
+        "UPDATE schedules SET paused = ?1, \
+         created_at = CASE WHEN paused = 1 AND ?1 = 0 THEN ?2 ELSE created_at END WHERE id = ?3",
+        params![i64::from(paused), now_ms(), id],
     )?;
     if n == 0 {
         return Err(StoreError::not_found("schedule", id));
@@ -791,5 +802,51 @@ mod tests {
             .expect("get")
             .expect("still present");
         assert_eq!(after_del.source_chat_id, None);
+    }
+
+    /// The rule counts from its last change and from the last resume, so times before that
+    /// are neither run nor reported as missed.
+    #[tokio::test]
+    async fn a_new_rule_or_a_resume_starts_counting_from_now() {
+        let store = Store::open_in_memory().expect("open");
+        let sched = store.create_schedule(sample(None)).await.expect("create");
+        let id = sched.id;
+        let age = async || {
+            store
+                .call(move |c| {
+                    c.execute("UPDATE schedules SET created_at = 5 WHERE id = ?1", [id])?;
+                    Ok(())
+                })
+                .await
+                .expect("age");
+        };
+        let patch = |name: &str, time: &str| SchedulePatch {
+            name: name.into(),
+            prompt: sched.prompt.clone(),
+            rule: ScheduleRule {
+                time: time.into(),
+                ..sched.rule.clone()
+            },
+        };
+
+        age().await;
+        let same_rule = store
+            .update_schedule(id, patch("Renamed", "08:30"))
+            .await
+            .expect("rename");
+        assert_eq!(same_rule.created_at, 5, "the rule is the same");
+        let new_rule = store
+            .update_schedule(id, patch("Renamed", "08:00"))
+            .await
+            .expect("new time");
+        assert!(new_rule.created_at >= sched.created_at);
+
+        age().await;
+        let not_paused = store.set_schedule_paused(id, false).await.expect("no-op");
+        assert_eq!(not_paused.created_at, 5, "it was not paused");
+        let paused = store.set_schedule_paused(id, true).await.expect("pause");
+        assert_eq!(paused.created_at, 5);
+        let resumed = store.set_schedule_paused(id, false).await.expect("resume");
+        assert!(resumed.created_at >= sched.created_at);
     }
 }

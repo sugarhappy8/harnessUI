@@ -150,7 +150,8 @@ export function MyComputers() {
   const relayRegionFromStatus = status?.relay?.region ?? null;
   const relayUrlFromStatus = status?.relay?.url ?? null;
   const relaySyncKey = `${relayKindFromStatus}:${relayRegionFromStatus ?? ""}:${relayUrlFromStatus ?? ""}`;
-  const [prevRelaySyncKey, setPrevRelaySyncKey] = useState(relaySyncKey);
+  // Empty at first: the status is usually known before this page opens, and is copied then too.
+  const [prevRelaySyncKey, setPrevRelaySyncKey] = useState("");
   if (relaySyncKey !== prevRelaySyncKey) {
     setPrevRelaySyncKey(relaySyncKey);
     if (relayKindFromStatus === "n0") {

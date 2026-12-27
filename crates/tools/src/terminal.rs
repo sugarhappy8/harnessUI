@@ -31,13 +31,16 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use base64::Engine;
 use mcp_host::{BuiltinServer, CallContext, ChatContext, Described, ToolDef, ToolOutput};
-use policy::command::{Parsed, Shell, classify, is_read_only, program_name};
-use policy::path::{Flavor, PathSandbox, RealFs, volume_case};
+use policy::command::{Parsed, Shell, SimpleCommand, classify, is_read_only, program_name};
+use policy::path::{Flavor, PathError, PathSandbox, RealFs, volume_case};
 use policy::{Action, Risk, Scope};
 use serde_json::{Map, Value, json};
 use tokio::io::AsyncReadExt;
 
 use crate::{errors, shorten};
+
+mod reads;
+mod stream;
 
 /// Output kept at most (8.4 raw limit).
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
@@ -52,6 +55,8 @@ const STDERR_TAIL_LINES: usize = 8;
 /// Folders on PATH and names in them looked at when a program was not found.
 const MAX_PATH_FOLDERS: usize = 200;
 const MAX_PATH_NAMES: usize = 20_000;
+/// The longest command line Windows starts a program with, in UTF-16 units, with some room.
+const MAX_WINDOWS_COMMAND_LINE: usize = 32_000;
 
 /// Which shell runs commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +372,63 @@ impl TerminalServer {
         .0
     }
 
+    /// The folder `~` stands for in PowerShell, whose commands expand it, in quotes too.
+    fn powershell_home(&self) -> Option<PathBuf> {
+        self.config
+            .base_env
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("USERPROFILE"))
+            .map(|(_, v)| PathBuf::from(v))
+            .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+            .filter(|home| !home.as_os_str().is_empty())
+            .or_else(|| self.home_dir())
+    }
+
+    /// The first path a read-only command is given that it may not read, and why: a path in
+    /// another folder, also as the bare name of a link that leads there. A relative path is
+    /// checked in every folder of `folders`; when there is none, it is refused.
+    fn refused_read<'a>(
+        &self,
+        cmd: &'a SimpleCommand,
+        line: &str,
+        folders: &[PathBuf],
+        sb: &PathSandbox,
+    ) -> Option<(&'a str, PathError)> {
+        let powershell = self.config.shell.grammar() == Shell::PowerShell;
+        let windows = self.flavor == Flavor::Windows;
+        for word in reads::path_words(cmd, line, powershell, windows) {
+            let in_home = powershell
+                && word
+                    .strip_prefix('~')
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']));
+            let full;
+            let path = if in_home {
+                let Some(home) = self.powershell_home() else {
+                    return Some((word, PathError::OutsideApprovedFolders));
+                };
+                full = format!("{}{}", home.display(), &word[1..]);
+                full.as_str()
+            } else {
+                word
+            };
+            let written = reads::looks_like_path(path, windows);
+            if written
+                && folders.is_empty()
+                && let Err(e) = sb.check(path, None, &RealFs)
+            {
+                return Some((word, e));
+            }
+            for folder in folders {
+                if (written || std::fs::symlink_metadata(folder.join(path)).is_ok())
+                    && let Err(e) = sb.check(path, Some(&folder.display().to_string()), &RealFs)
+                {
+                    return Some((word, e));
+                }
+            }
+        }
+        None
+    }
+
     /// The shell and its arguments for `command`. For Windows PowerShell the script around
     /// the command: UTF-8 output, no progress records (they reach a redirected stderr as
     /// CLIXML), and the exit code. `$?` is false when the last program wrote to its error
@@ -429,122 +491,9 @@ fn says_not_found(code: Option<i32>, output: &str) -> bool {
         || output.contains("is not recognized as")
 }
 
-/// Windows PowerShell started with `-EncodedCommand` writes its error, warning and progress
-/// streams to stderr as CLIXML (`#< CLIXML` and `<Objs …>` blocks) when stderr is not a
-/// console. Left as it is, that buries a command's real output and error messages under XML
-/// (seen by the owner in 0.0.4: commands looked as if they did not run). This keeps the text
-/// of the error, warning, verbose, debug and information records and drops the rest
-/// (progress). Text without such blocks is returned unchanged; a block cut at either end
-/// (the kept end of a long stream) is handled too.
-fn decode_clixml(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains("</Objs>") && !text.contains("<Objs ") && !text.contains("#< CLIXML") {
-        return std::borrow::Cow::Borrowed(text);
-    }
-    let plain = |t: &str| {
-        t.replace("#< CLIXML\r\n", "")
-            .replace("#< CLIXML\n", "")
-            .replace("#< CLIXML", "")
-    };
-    let mut out = String::new();
-    let mut rest = text;
-    loop {
-        let start = rest.find("<Objs ");
-        let orphan_end = rest.find("</Objs>");
-        match (start, orphan_end) {
-            // The end of a block whose start was cut off.
-            (s, Some(e)) if s.is_none_or(|s| e < s) => {
-                out.push_str(&clixml_streams(&rest[..e]));
-                rest = &rest[e + "</Objs>".len()..];
-            }
-            (Some(s), _) => {
-                out.push_str(&plain(&rest[..s]));
-                let block = &rest[s..];
-                match block.find("</Objs>") {
-                    Some(e) => {
-                        out.push_str(&clixml_streams(&block[..e]));
-                        rest = &block[e + "</Objs>".len()..];
-                    }
-                    None => {
-                        out.push_str(&clixml_streams(block));
-                        break;
-                    }
-                }
-            }
-            (None, _) => {
-                out.push_str(&plain(rest));
-                break;
-            }
-        }
-    }
-    std::borrow::Cow::Owned(out)
-}
-
-/// The text of the stream records (`<S S="Error">…</S>` and the like) in a CLIXML block.
-fn clixml_streams(block: &str) -> String {
-    const KEPT: &[&str] = &["error", "warning", "verbose", "debug", "information"];
-    let mut out = String::new();
-    let mut rest = block;
-    while let Some(i) = rest.find("<S S=\"") {
-        let after = &rest[i + "<S S=\"".len()..];
-        let Some(q) = after.find('"') else { break };
-        let kind = after[..q].to_ascii_lowercase();
-        let Some(gt) = after[q..].find('>') else {
-            break;
-        };
-        let body = &after[q + gt + 1..];
-        let Some(end) = body.find("</S>") else {
-            if KEPT.contains(&kind.as_str()) {
-                out.push_str(&clixml_text(body));
-            }
-            break;
-        };
-        if KEPT.contains(&kind.as_str()) {
-            out.push_str(&clixml_text(&body[..end]));
-        }
-        rest = &body[end + "</S>".len()..];
-    }
-    out
-}
-
-/// Undoes CLIXML's escapes: XML entities and `_xHHHH_` characters (`_x000D__x000A_` is a
-/// line break).
-fn clixml_text(t: &str) -> String {
-    let t = t
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&");
-    let mut out = String::with_capacity(t.len());
-    let mut rest = t.as_str();
-    while let Some(i) = rest.find("_x") {
-        out.push_str(&rest[..i]);
-        let code = rest.get(i + 2..i + 6);
-        let closes = rest.get(i + 6..i + 7) == Some("_");
-        match code
-            .filter(|_| closes)
-            .and_then(|h| u32::from_str_radix(h, 16).ok())
-            .and_then(char::from_u32)
-        {
-            Some('\r') => rest = &rest[i + 7..],
-            Some(c) => {
-                out.push(c);
-                rest = &rest[i + 7..];
-            }
-            None => {
-                out.push_str("_x");
-                rest = &rest[i + 2..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// The last lines of a command's error stream, from the bytes kept of its end.
 fn last_lines(tail: &[u8], cut_at_start: bool) -> String {
-    let raw = String::from_utf8_lossy(tail);
-    let text = decode_clixml(&raw);
+    let text = String::from_utf8_lossy(tail);
     let mut lines: Vec<&str> = text.lines().collect();
     // The kept bytes may start in the middle of a line.
     if cut_at_start && lines.len() > 1 {
@@ -607,6 +556,10 @@ const MOVES_OR_LOCKS: &[&str] = &[
     "robocopy",
 ];
 
+/// A variable in braces: `${HOME}`, `${env:APPDATA}`, `${HOME:-x}`.
+static VARIABLE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"\$\{([^{}\s]*)\}").expect("a valid pattern"));
+
 /// Why `command` is refused when one of its words, read as a path, reaches the app's own
 /// folders (0.0.5): a path inside one of them, also through a glob (`io.github.*`), `~`, an
 /// environment variable or `..`; or, for a delete, a move or a change of rights, a path that
@@ -634,11 +587,18 @@ fn reaches_app_folder(
     if folders.is_empty() {
         return None;
     }
-    let words: Vec<String> = command
-        .split(|c: char| c.is_whitespace() || ";|&()<>{}=,`".contains(c))
-        .map(|w| w.trim_matches(|c| c == '"' || c == '\''))
+    // `"${HOME}/x"` and `"$HOME"/x` are one word each: the braces of a variable become a mark
+    // the split leaves alone, and quotes go wherever they are.
+    let marked = VARIABLE.replace_all(command, "$$\u{1}$1\u{2}");
+    let words: Vec<String> = [command, marked.as_ref()]
+        .into_iter()
+        .flat_map(|text| text.split(|c: char| c.is_whitespace() || ";|&()<>{}=,`".contains(c)))
+        .flat_map(|w| {
+            let trimmed = w.trim_matches(['"', '\'']).to_string();
+            [trimmed, w.replace(['"', '\''], "")]
+        })
+        .map(|w| w.replace('\u{1}', "{").replace('\u{2}', "}"))
         .filter(|w| !w.is_empty())
-        .map(str::to_string)
         .collect();
     let destroys = destroys
         || words.iter().any(|w| {
@@ -680,9 +640,10 @@ fn reaches_app_folder(
 }
 
 /// A word as the components of an absolute path, lower-cased with `/` as separator: `~`,
-/// `$HOME`, `${VAR}`, `$env:VAR` and `%VAR%` at its start are expanded from this process's
-/// environment, a relative word is joined to `cwd`, and `.` and `..` are resolved. `None`
-/// when the word is relative and there is no `cwd`, or names a variable that is not set.
+/// `$HOME`, `${VAR}`, `$env:VAR`, `${env:VAR}` and `%VAR%` at its start are expanded from
+/// this process's environment, a relative word is joined to `cwd`, and `.` and `..` are
+/// resolved. `None` when the word is relative and there is no `cwd`, or names a variable
+/// that is not set.
 fn components(word: &str, cwd: Option<&str>) -> Option<Vec<String>> {
     let var = |name: &str| {
         let name = if name.eq_ignore_ascii_case("home") && std::env::var("HOME").is_err() {
@@ -694,15 +655,24 @@ fn components(word: &str, cwd: Option<&str>) -> Option<Vec<String>> {
     };
     let (head, rest): (Option<String>, &str) = if let Some(rest) = word.strip_prefix('~') {
         (var("HOME").or_else(|| var("USERPROFILE")), rest)
-    } else if let Some(rest) = word
-        .strip_prefix("$env:")
-        .or_else(|| word.strip_prefix("$ENV:"))
+    } else if word
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("$env:"))
     {
+        let rest = &word[5..];
         let end = rest.find(['/', '\\']).unwrap_or(rest.len());
         (var(&rest[..end]), &rest[end..])
     } else if let Some(rest) = word.strip_prefix("${") {
         let end = rest.find('}')?;
-        (var(&rest[..end]), &rest[end + 1..])
+        let name = match rest.get(..4) {
+            Some(start) if start.eq_ignore_ascii_case("env:") => &rest[4..end],
+            _ => &rest[..end],
+        };
+        // `${HOME:-x}` and `${HOME%/}` start from the same variable.
+        let name = name
+            .find(|c: char| ":-+=?%#/^,@".contains(c))
+            .map_or(name, |i| &name[..i]);
+        (var(name), &rest[end + 1..])
     } else if let Some(rest) = word.strip_prefix('$') {
         let end = rest
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -782,11 +752,6 @@ fn wildcard(pattern: &str, name: &str) -> bool {
         i += 1;
     }
     i == p.len()
-}
-
-fn arg_looks_like_path(a: &str) -> bool {
-    !a.starts_with('-')
-        && (a.contains('/') || a.contains('\\') || a.starts_with('.') || a.starts_with('~'))
 }
 
 #[async_trait]
@@ -944,6 +909,21 @@ impl BuiltinServer for TerminalServer {
                 ));
             }
         };
+        if matches!(self.config.shell, TerminalShell::PowerShell { .. }) {
+            // The command goes to PowerShell encoded, about 2.7 characters for each of its own.
+            let (program, args) = self.command_line(&command);
+            let length = args
+                .iter()
+                .map(|a| a.encode_utf16().count() + 1)
+                .sum::<usize>()
+                + program.as_os_str().len();
+            if length > MAX_WINDOWS_COMMAND_LINE {
+                return Described::Invalid(format!(
+                    "The command is too long for Windows PowerShell: it has {} characters and about 11,000 is the most. Write long text to a file with write_file, or split the command into several calls.",
+                    command.encode_utf16().count()
+                ));
+            }
+        }
         let verdict = classify(self.config.shell.grammar(), &command);
         let destroys = matches!(
             verdict.keep_asking,
@@ -961,7 +941,16 @@ impl BuiltinServer for TerminalServer {
         let scope = match &verdict.parsed {
             Parsed::Plain(cmds) => {
                 let mut parts = Vec::new();
-                for c in cmds {
+                let powershell = self.config.shell.grammar() == Shell::PowerShell;
+                let home = if powershell {
+                    self.powershell_home()
+                } else {
+                    self.home_dir()
+                };
+                let mut at =
+                    reads::Folders::new(&command, cmds.len(), &cwd.canonical, powershell, home);
+                for (i, c) in cmds.iter().enumerate() {
+                    at.reach(i);
                     let program = self.resolve(&c.program);
                     preview.push_str(&format!(
                         "\nprogram: {}",
@@ -970,14 +959,12 @@ impl BuiltinServer for TerminalServer {
                     if is_read_only(c) {
                         // Read-only programs are granted per program; their path arguments
                         // are held to approved folders.
-                        for a in c.args.iter().filter(|a| arg_looks_like_path(a)) {
-                            if let Err(e) = sb.check(a, Some(&cwd.canonical), &RealFs) {
-                                return deny(format!(
-                                    "{} reads {a}: {e}. Commands may read files in: {}. The user can approve another folder in the Tools panel.",
-                                    c.program,
-                                    folders()
-                                ));
-                            }
+                        if let Some((a, e)) = self.refused_read(c, &command, at.current(), &sb) {
+                            return deny(format!(
+                                "{} reads {a}: {e}. Commands may read files in: {}. The user can approve another folder in the Tools panel.",
+                                c.program,
+                                folders()
+                            ));
                         }
                         parts.push(Scope::ReadOnlyProgram { program });
                     } else {
@@ -987,6 +974,7 @@ impl BuiltinServer for TerminalServer {
                             cwd: cwd.canonical.clone(),
                         });
                     }
+                    at.follow(i, c);
                 }
                 if parts.len() == 1 {
                     parts.remove(0)
@@ -1157,33 +1145,39 @@ impl BuiltinServer for TerminalServer {
             let cut = truncated.clone();
             let stderr_end = stderr_end.clone();
             let progress = ctx.progress.clone();
+            let powershell = matches!(self.config.shell, TerminalShell::PowerShell { .. });
+            let mut text = stream::Stream::new(powershell && is_stderr);
             readers.push(tokio::spawn(async move {
                 let mut buf = vec![0u8; 16 * 1024];
                 loop {
-                    match stream.read(&mut buf).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            if let Some(p) = &progress {
-                                p(decode_clixml(&String::from_utf8_lossy(&buf[..n])).into_owned());
-                            }
-                            if is_stderr && let Ok(mut end) = stderr_end.lock() {
-                                end.0.extend_from_slice(&buf[..n]);
-                                if end.0.len() > STDERR_TAIL_BYTES {
-                                    let drop = end.0.len() - STDERR_TAIL_BYTES;
-                                    end.0.drain(..drop);
-                                    end.1 = true;
-                                }
-                            }
-                            if let Ok(mut o) = out.lock() {
-                                let room = OUTPUT_LIMIT.saturating_sub(o.len());
-                                if room < n
-                                    && let Ok(mut c) = cut.lock()
-                                {
-                                    *c = true;
-                                }
-                                o.extend_from_slice(&buf[..n.min(room)]);
+                    let (piece, ended) = match stream.read(&mut buf).await {
+                        Ok(0) | Err(_) => (text.finish(), true),
+                        Ok(n) => (text.push(&buf[..n]), false),
+                    };
+                    if !piece.is_empty() {
+                        if let Some(p) = &progress {
+                            p(String::from_utf8_lossy(&piece).into_owned());
+                        }
+                        if is_stderr && let Ok(mut end) = stderr_end.lock() {
+                            end.0.extend_from_slice(&piece);
+                            if end.0.len() > STDERR_TAIL_BYTES {
+                                let drop = end.0.len() - STDERR_TAIL_BYTES;
+                                end.0.drain(..drop);
+                                end.1 = true;
                             }
                         }
+                        if let Ok(mut o) = out.lock() {
+                            let room = OUTPUT_LIMIT.saturating_sub(o.len());
+                            if room < piece.len()
+                                && let Ok(mut c) = cut.lock()
+                            {
+                                *c = true;
+                            }
+                            o.extend_from_slice(&piece[..piece.len().min(room)]);
+                        }
+                    }
+                    if ended {
+                        break;
                     }
                 }
             }));
@@ -1197,11 +1191,19 @@ impl BuiltinServer for TerminalServer {
         if outcome.is_err() {
             let _ = child.kill().await;
         }
-        for r in readers {
-            let _ = tokio::time::timeout(Duration::from_secs(2), r).await;
+        for mut r in readers {
+            // A program that left the command's process group can keep the pipe open for as
+            // long as it runs: its output is no longer this call's.
+            if tokio::time::timeout(Duration::from_secs(2), &mut r)
+                .await
+                .is_err()
+            {
+                r.abort();
+                let _ = r.await;
+            }
         }
         let bytes = output.lock().map(|o| o.clone()).unwrap_or_default();
-        let text = decode_clixml(&String::from_utf8_lossy(&bytes)).into_owned();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         let header = match &outcome {
             Ok(Ok(status)) => match status.code() {
                 Some(code) => format!(
@@ -1690,32 +1692,162 @@ mod tests {
         }
     }
 
-    /// What Windows PowerShell writes to a redirected stderr (seen on the owner's computer):
-    /// the error text survives, the progress records and the XML go.
-    #[test]
-    fn powershell_clixml_on_stderr_becomes_plain_text() {
-        let raw = "Building...\r\n#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><Obj S=\"progress\" RefId=\"0\"><TN RefId=\"0\"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N=\"SourceId\">1</I64><PR N=\"Record\"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj><S S=\"Error\">npm ERR! Missing script: &quot;build:cached&quot;_x000D__x000A_</S><S S=\"Error\">npm ERR! A &lt;b&gt; &amp; c_x000D__x000A_</S></Objs>\r\ndone\r\n";
-        let text = decode_clixml(raw);
-        assert!(
-            !text.contains("<Objs") && !text.contains("CLIXML") && !text.contains("Preparing"),
-            "{text}"
+    /// A search pattern or a text argument with a slash in it is not a path; the files of the
+    /// same command still are, however they are given.
+    #[tokio::test]
+    async fn only_what_a_read_only_command_reads_is_held_to_the_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("ok/src")).unwrap();
+        std::fs::write(root.join("secret.txt"), "x").unwrap();
+        std::fs::write(root.join("ok/README.md"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("secret.txt"), root.join("ok/notes")).unwrap();
+        std::os::unix::fs::symlink(root.join("ok/README.md"), root.join("ok/inner")).unwrap();
+        let s = server(&[]);
+        let c = chat(&root.join("ok"));
+        for command in [
+            "grep -rn \"/api/users\" src",
+            "rg '/v1/' src",
+            "cut -d / -f 2 README.md",
+            "echo \"/tmp\"",
+            "git log --grep=/api",
+            "cat inner README.md",
+            "cat missing",
+            // After a cd, a relative path starts from the new folder.
+            "cd src && cat ../README.md",
+            "cd src && cat ../README.md | head -n 3",
+        ] {
+            let a = describe(&s, &c, json!({ "command": command })).await;
+            assert!(a.hard_limit.is_none(), "{command}: {:?}", a.hard_limit);
+        }
+        let secret = root.join("secret.txt").display().to_string();
+        for command in [
+            format!("grep -rn x {secret}"),
+            format!("grep -e x {secret}"),
+            "cat notes".to_string(),
+            "grep x notes".to_string(),
+            format!("diff --from-file={secret} README.md"),
+            format!("file -f{secret}"),
+            format!("git --git-dir={} show HEAD:x", root.display()),
+            "cd src && cat ../../secret.txt".to_string(),
+            "cd .. && cat ./secret.txt".to_string(),
+            "cd .. && cat secret.txt".to_string(),
+            "cd missing; cat ../secret.txt".to_string(),
+            "cd src | cat ../secret.txt".to_string(),
+        ] {
+            let a = describe(&s, &c, json!({ "command": command })).await;
+            let why = a
+                .hard_limit
+                .unwrap_or_else(|| panic!("{command} was let through"));
+            assert!(why.contains("outside the approved folders"), "{why}");
+        }
+    }
+
+    /// PowerShell's commands expand a leading `~`, in single quotes too.
+    #[tokio::test]
+    async fn a_home_path_in_powershell_is_not_a_folder_called_tilde() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("home/ok")).unwrap();
+        let mut s = fake_powershell(&root, "", 0);
+        s.config.base_env.insert(
+            "USERPROFILE".into(),
+            root.join("home").display().to_string(),
         );
-        assert!(text.contains("Building..."), "{text}");
+        let c = chat(&root.join("home/ok"));
+        for command in [
+            "Get-Content ~/.ssh/id_rsa",
+            "cat '~/.ssh/id_rsa'",
+            "Get-ChildItem ~",
+            "cd ~; Get-Content ./.netrc",
+        ] {
+            let a = describe(&s, &c, json!({ "command": command })).await;
+            assert!(a.hard_limit.is_some(), "{command} was let through");
+        }
+        for command in ["Get-Content ~/ok/a.txt", "Get-Content ~a.txt"] {
+            let a = describe(&s, &c, json!({ "command": command })).await;
+            assert!(a.hard_limit.is_none(), "{command}: {:?}", a.hard_limit);
+        }
+    }
+
+    /// Windows starts no program with more than 32,767 characters: said before the card, as
+    /// something the model can change, not as a broken computer.
+    #[tokio::test]
+    async fn a_command_too_long_for_windows_is_refused_before_it_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let powershell = fake_powershell(bin.path(), "", 0);
+        let c = chat(&root);
+        let command = |n: usize| json!({"command": format!("Write-Output '{}'", "x".repeat(n))});
+        let long = command(12_000);
+        let Described::Invalid(why) = powershell
+            .describe("run_command", long.as_object().unwrap(), &c)
+            .await
+        else {
+            panic!("let through");
+        };
         assert!(
-            text.contains("npm ERR! Missing script: \"build:cached\"\n"),
-            "{text}"
+            why.contains("too long for Windows PowerShell") && why.contains("write_file"),
+            "{why}"
         );
-        assert!(text.contains("npm ERR! A <b> & c\n"), "{text}");
-        assert!(text.contains("done"), "{text}");
-        // The kept end of a long stream starts inside a block.
-        let cut = "x000A_</S><S S=\"Error\">the last error_x000D__x000A_</S></Objs>";
-        assert_eq!(decode_clixml(cut), "the last error\n");
-        // Ordinary output is left alone, also text that merely mentions _x.
-        assert_eq!(decode_clixml("plain _x01 text\n"), "plain _x01 text\n");
-        assert!(matches!(
-            decode_clixml("plain"),
-            std::borrow::Cow::Borrowed(_)
-        ));
+        describe(&powershell, &c, command(11_000)).await;
+        describe(&server(&[]), &c, long).await;
+    }
+
+    /// The text of what a command prints is not touched outside PowerShell's error stream,
+    /// and what the card shows while it runs is what the result holds.
+    #[tokio::test]
+    async fn live_output_and_result_are_the_text_as_printed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let file = "#< CLIXML\n<Objs Version=\"1.1\"><S N=\"a\">kept</S></Objs>\n";
+        std::fs::write(root.join("export.clixml"), file).unwrap();
+        let c = chat(&root);
+        let live = Arc::new(Mutex::new(String::new()));
+        let shown = live.clone();
+        let s = server(&[]);
+        // The two bytes of an é come apart.
+        let command = "cat export.clixml; printf 'caf\\303'; sleep 0.3; printf '\\251\\n'";
+        let a = describe(&s, &c, json!({ "command": command })).await;
+        let ctx = CallContext {
+            chat: c,
+            cancel: CancellationToken::new(),
+            progress: Some(Arc::new(move |t: String| {
+                shown.lock().unwrap().push_str(&t)
+            })),
+        };
+        let out = s.call("run_command", &Map::new(), &a, ctx).await;
+        let text = out.joined_text();
+        let printed = format!("{file}café\n");
+        assert!(text.ends_with(&printed), "{text}");
+        assert_eq!(*live.lock().unwrap(), printed);
+    }
+
+    /// A program that moved to a session of its own keeps the pipe open: its output stops
+    /// being read once the call is over.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn nothing_is_reported_after_the_call_is_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let c = chat(&root);
+        let count = Arc::new(Mutex::new(0usize));
+        let seen = count.clone();
+        let s = server(&[]);
+        // (It ends by itself after about six seconds.)
+        let command = "setsid sh -c 'for i in $(seq 60); do echo tick; sleep 0.1; done' & echo hi";
+        let a = describe(&s, &c, json!({ "command": command })).await;
+        let ctx = CallContext {
+            chat: c,
+            cancel: CancellationToken::new(),
+            progress: Some(Arc::new(move |_| *seen.lock().unwrap() += 1)),
+        };
+        let out = s.call("run_command", &Map::new(), &a, ctx).await;
+        assert!(out.joined_text().contains("hi"));
+        let at_end = *count.lock().unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(*count.lock().unwrap(), at_end);
     }
 
     #[test]
@@ -1735,6 +1867,11 @@ mod tests {
             vec!["c:", "users", "me"]
         );
         assert!(components("$SURELY_NOT_SET_12345/x", Some("/w")).is_none());
+        // A variable however it is written.
+        let home = components("$HOME/x", None).unwrap();
+        for word in ["${HOME}/x", "${env:HOME}/x", "$Env:HOME/x", "${HOME:-/y}/x"] {
+            assert_eq!(components(word, None).unwrap(), home, "{word}");
+        }
     }
 
     /// The file and git tools do not write in skill folders; the terminal still runs there
@@ -2665,6 +2802,37 @@ mod confinement_tests {
             .await;
         assert!(out.is_error, "{out:?}");
         assert!(!skill_file.exists());
+    }
+
+    /// `${HOME}`, `"$HOME"/…` and `$Env:HOME` name the same folder as `$HOME`.
+    #[test]
+    fn reaches_app_folder_reads_a_variable_however_it_is_written() {
+        let Some(home) = ["HOME", "USERPROFILE"]
+            .iter()
+            .find_map(|name| std::env::var(name).ok())
+            .filter(|home| home.len() > 3)
+        else {
+            return;
+        };
+        let forbidden = vec![format!("{home}/Library/Keychains")];
+        let reaches = |command: &str, destroys| {
+            reaches_app_folder(command, "/work", destroys, &forbidden).is_some()
+        };
+        for command in [
+            "cat \"$HOME/Library/Keychains/login.keychain-db\"",
+            "cat \"${HOME}/Library/Keychains/login.keychain-db\"",
+            "cat ${HOME}/Library/Keychains/x",
+            "cat \"$HOME\"/Library/Keychains/x",
+            "cat \"${HOME}\"/Library/Key*/x",
+            "ls $(echo ${HOME}/Library/Keychains)",
+            "Get-ChildItem $Env:HOME\\Library\\Keychains",
+            "Get-ChildItem ${env:HOME}\\Library\\Keychains",
+        ] {
+            assert!(reaches(command, false), "{command} was let through");
+        }
+        assert!(reaches("rm -rf ${HOME}", true));
+        assert!(!reaches("cat ${HOME}/notes.txt", false));
+        assert!(!reaches("echo ${HOME} {a,b}", false));
     }
 
     #[test]

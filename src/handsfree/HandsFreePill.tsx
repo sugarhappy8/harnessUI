@@ -136,7 +136,8 @@ export function HandsFreePill(props: {
       const text = (textOverride ?? input).trim();
       if (!text) return;
       setLocalError(null);
-      setInput("");
+      // Spoken words never were in the box: what is typed there stays.
+      if (!fromVoice) setInput("");
       if (active && fromVoice) {
         const cmd = matchVoiceControlCommand(text, status.phase);
         if (cmd) {
@@ -145,6 +146,7 @@ export function HandsFreePill(props: {
         }
       }
       speech.stopSpeaking();
+      speech.forgetSpoken();
       try {
         if (active) {
           const next = await ipc.handsfreeSteer(text);
@@ -168,7 +170,6 @@ export function HandsFreePill(props: {
   const voice = useHandsFreeVoice({
     deviceId: selectedMicId,
     embedded: props.embedded,
-    onPartial: (partial) => setInput(partial),
     onTranscript: (text) => submitText(text, true),
     onError: (msg) => setLocalError(msg),
   });
@@ -234,6 +235,19 @@ export function HandsFreePill(props: {
       })
       .catch(() => undefined);
 
+    // A model loaded or unloaded in the main window reaches the still open pill here.
+    const onFocus = () => {
+      void ipc
+        .handsfreeStatus()
+        .then((s) => {
+          if (!alive) return;
+          setStatus(s);
+          syncModels(s);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener("focus", onFocus);
+
     void ipc.handsfreePrepareVoice?.().catch(() => undefined);
 
     const unsubState = ipc.onHandsFreeState((s) => {
@@ -265,6 +279,7 @@ export function HandsFreePill(props: {
 
     return () => {
       alive = false;
+      window.removeEventListener("focus", onFocus);
       void unsubState.then((u) => u());
       void unsubOpened.then((u) => u());
       void unsubClosed.then((u) => u());
@@ -375,8 +390,15 @@ export function HandsFreePill(props: {
   const handleClose = useCallback(() => {
     voice.stopListening();
     speech.stopSpeaking();
+    // A run must not go on, or wait for an answer, with its Stop button out of sight.
+    if (active) {
+      void ipc
+        .handsfreeStop()
+        .then(setStatus)
+        .catch(() => undefined);
+    }
     void ipc.handsfreeClose().catch(() => undefined);
-  }, [speech, voice]);
+  }, [active, speech, voice]);
 
   useEffect(() => {
     voiceActionRef.current = async (action) => {
@@ -488,9 +510,9 @@ export function HandsFreePill(props: {
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               voice.transcribing
-                ? HANDS_FREE.thinkingVoiceLine
+                ? voice.liveWords || HANDS_FREE.thinkingVoiceLine
                 : voice.hearing
-                  ? HANDS_FREE.hearingLine
+                  ? voice.liveWords || HANDS_FREE.hearingLine
                   : isListeningUI
                     ? HANDS_FREE.listeningLine
                     : active
@@ -772,7 +794,8 @@ export function HandsFreePill(props: {
               type="button"
               onClick={() => {
                 setLocalError(null);
-                void handleStop();
+                // Only a run that failed is cleared away: one still working goes on.
+                if (status.phase === "error") void handleStop();
               }}
               className={`rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-bg-muted ${FOCUS_RING}`}
             >

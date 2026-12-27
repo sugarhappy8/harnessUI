@@ -24,7 +24,8 @@ pub struct ElementInfo {
     pub input_type: String,
     /// Lowercase `role` attribute.
     pub role: String,
-    /// The visible label: aria-label, value, text, title or alt, trimmed.
+    /// The visible label: aria-label, a button's value, an input's label or placeholder,
+    /// text, title or alt, trimmed. Never what a field holds.
     pub label: String,
     /// A submit button or submit/image input that belongs to a form.
     pub is_submit_control: bool,
@@ -42,7 +43,8 @@ pub struct ElementInfo {
     pub is_link: bool,
     /// The link's absolute `href`.
     pub href: Option<String>,
-    /// Disabled controls do nothing when clicked.
+    /// Disabled by the browser, so a click does nothing. `aria-disabled` only says so: such
+    /// a control still works and does not count.
     pub disabled: bool,
     /// The focused element is inside a frame the tool cannot look into.
     pub opaque_frame: bool,
@@ -354,6 +356,12 @@ pub fn click_intent(el: &ElementInfo, typed: bool) -> Option<SubmitReason> {
     None
 }
 
+/// Whether Enter on `el` presses the default button of its form: a text field, and any
+/// other input too (a checkbox, a radio button, a slider).
+fn enter_submits_from(el: &ElementInfo) -> bool {
+    el.is_editable || el.tag == "input"
+}
+
 /// D8 intent for a key press, given the focused element (`None` when nothing in
 /// particular has focus). Enter in a form field, Enter after typing, and Enter or Space on
 /// a button that [`click_intent`] would flag.
@@ -379,7 +387,7 @@ pub fn key_intent(key: &str, focused: Option<&ElementInfo>, typed: bool) -> Opti
         if el.is_button_like || el.is_submit_control {
             return click_intent(el, typed);
         }
-        if is_enter && el.is_editable && el.in_form {
+        if is_enter && el.in_form && enter_submits_from(el) {
             return Some(SubmitReason::EnterInFormField);
         }
     }
@@ -433,7 +441,7 @@ pub fn key_keeps_asking(key: &str, focused: Option<&ElementInfo>) -> Option<poli
     if el.is_button_like || el.is_submit_control || (is_enter && el.is_link) {
         return click_keeps_asking(el);
     }
-    if is_enter && el.is_editable {
+    if is_enter && enter_submits_from(el) {
         return submit_keeps_asking(el);
     }
     None
@@ -848,6 +856,35 @@ mod tests {
             key_intent("Enter", Some(&opaque), false),
             Some(SubmitReason::OpaqueFocus)
         );
+    }
+
+    /// Browsers submit a form for Enter on its checkboxes, radio buttons and sliders too.
+    #[test]
+    fn enter_on_any_input_of_a_form_may_submit_it() {
+        for input_type in ["checkbox", "radio", "range"] {
+            let mut el = ElementInfo {
+                tag: "input".into(),
+                input_type: input_type.into(),
+                in_form: true,
+                form_submit_label: "Place order".into(),
+                ..Default::default()
+            };
+            assert_eq!(
+                key_intent("Enter", Some(&el), false),
+                Some(SubmitReason::EnterInFormField),
+                "{input_type}"
+            );
+            assert!(
+                key_keeps_asking("Enter", Some(&el)).is_some(),
+                "{input_type}"
+            );
+            // Space only ticks it, and outside a form there is nothing to submit.
+            assert_eq!(key_intent("Space", Some(&el), false), None);
+            assert_eq!(key_keeps_asking("Space", Some(&el)), None);
+            el.in_form = false;
+            assert_eq!(key_intent("Enter", Some(&el), false), None);
+            assert_eq!(key_keeps_asking("Enter", Some(&el)), None);
+        }
     }
 
     #[test]

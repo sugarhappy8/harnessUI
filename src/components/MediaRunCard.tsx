@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Loader2, MessageSquare } from "lucide-react";
 import { listenInEffect } from "../lib/listen";
-import { STUDIO_CHAT_LINK } from "../lib/words";
+import { MEDIA_CARD, STUDIO_CHAT_LINK } from "../lib/words";
+import { toErrorInfo, useApp } from "../store/app";
 import { useStudio } from "../store/studio";
 import * as studioApi from "./studio/api";
 import type { Run } from "./studio/types";
@@ -44,6 +45,8 @@ function isRunWorking(status: Run["status"]): boolean {
 function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
   const { runId, isVideo } = props;
   const [run, setRun] = useState<Run | null>(null);
+  // Why there is no run to show: it was deleted in Studio, or could not be read.
+  const [missing, setMissing] = useState<string | null>(null);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
 
@@ -52,9 +55,13 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
     studioApi
       .studioRun(runId)
       .then((found) => {
-        if (alive && found) setRun(found);
+        if (!alive) return;
+        if (found) setRun(found);
+        else setMissing(isVideo ? MEDIA_CARD.videoGone : MEDIA_CARD.pictureGone);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setMissing(isVideo ? MEDIA_CARD.videoUnread : MEDIA_CARD.pictureUnread);
+      });
     const stop = listenInEffect(() =>
       studioApi.onStudioProgress((updated) => {
         if (alive && updated.id === runId) setRun(updated);
@@ -64,7 +71,7 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
       alive = false;
       stop();
     };
-  }, [runId]);
+  }, [runId, isVideo]);
 
   const firstOutput = run?.status === "done" ? (run.outputs[0] ?? null) : null;
   useEffect(() => {
@@ -101,6 +108,14 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
     }
     window.dispatchEvent(new CustomEvent("app:open-studio", { detail: kind }));
   };
+
+  if (!run && missing !== null) {
+    return (
+      <div data-media-run-card={runId} className="mt-2 rounded-xl border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
+        {missing}
+      </div>
+    );
+  }
 
   if (!run || isRunWorking(run.status)) {
     const pct = run?.progress != null ? Math.round(Math.min(1, Math.max(0, run.progress)) * 100) : null;
@@ -146,7 +161,12 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
             <button
               type="button"
               className={`${CARD_BUTTON} inline-flex items-center gap-1`}
-              onClick={() => void useStudio.getState().sendToChat(firstOutput)}
+              onClick={() =>
+                useStudio
+                  .getState()
+                  .sendToChat(firstOutput)
+                  .catch((e: unknown) => useApp.getState().showError(toErrorInfo(e)))
+              }
             >
               <MessageSquare size={12} aria-hidden />
               {STUDIO_CHAT_LINK.sendToChat}
@@ -168,6 +188,8 @@ function StudioMediaCard(props: { runId: string; isVideo: boolean }) {
 function VoiceMediaCard(props: { clipId: string }) {
   const { clipId } = props;
   const [clip, setClip] = useState<VoiceClip | null>(null);
+  // Why there is no clip to show, as for a Studio run.
+  const [missing, setMissing] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
 
@@ -176,9 +198,13 @@ function VoiceMediaCard(props: { clipId: string }) {
     voiceApi
       .voiceClip(clipId)
       .then((found) => {
-        if (alive && found) setClip(found);
+        if (!alive) return;
+        if (found) setClip(found);
+        else setMissing(MEDIA_CARD.clipGone);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setMissing(MEDIA_CARD.clipUnread);
+      });
     const stop = listenInEffect(() =>
       voiceApi.onVoiceClip((updated) => {
         if (alive && updated.id === clipId) setClip(updated);
@@ -221,6 +247,14 @@ function VoiceMediaCard(props: { clipId: string }) {
   const openInVoice = () => {
     window.dispatchEvent(new Event("app:open-voice"));
   };
+
+  if (!clip && missing !== null) {
+    return (
+      <div data-media-clip-card={clipId} className="mt-2 rounded-xl border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
+        {missing}
+      </div>
+    );
+  }
 
   if (!clip || clip.state === "working") {
     const progress =

@@ -9,11 +9,13 @@ import type { ResetCause } from "../ErrorBoundary";
 import { useStudio } from "../../store/studio";
 import { CRASH } from "../../lib/words";
 
-/** Studio's results again: Get models, a model's page, the viewer and the model sheet closed,
+/** Studio's results again: Get models, Remix, the grid, a model's page, the viewer and the model sheet closed,
  *  and the last search and the repositories read dropped (they are read again when asked). */
 export function backToStudioHome(): void {
   useStudio.setState({
     localView: false,
+    remixView: false,
+    grid: false,
     detail: null,
     detailError: null,
     localSearch: null,
@@ -28,12 +30,13 @@ export function StudioBoundary(props: { children: ReactNode }) {
   const view = useStudio((s) => s.view);
   const tab = useStudio((s) => s.tab);
   const localView = useStudio((s) => s.localView);
+  const remixView = useStudio((s) => s.remixView);
   const detailOpen = useStudio((s) => s.detail !== null);
   return (
     <PanelBoundary
       where="studio"
       fill
-      resetKeys={[view, tab, localView, detailOpen]}
+      resetKeys={[view, tab, localView, remixView, detailOpen]}
       onReset={(cause: ResetCause) => {
         // Try again keeps the place; anything else the person did while the notice showed
         // (back to the chat, another tab) starts Studio from its results.

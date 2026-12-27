@@ -23,6 +23,8 @@ const MAX_RULES: usize = 40_000;
 const MAX_FACTS: usize = 400;
 /// Blocks inside blocks followed at most; text nested deeper cannot be confined.
 const MAX_NESTING: usize = 64;
+/// The longest selector a nested rule is given in the facts; far more than is shown.
+const MAX_SELECTOR: usize = 8 * 1024;
 /// What an address the copy may not keep becomes.
 pub const INERT_URL: &str = "about:invalid";
 
@@ -651,6 +653,9 @@ impl Parser<'_> {
     /// Reads rules until a `}` at this level or the end. `parent` is the selector of an
     /// enclosing style rule (CSS nesting), `media` the enclosing `@media` prelude.
     fn rules(&mut self, parent: &str, media: &str, level: usize) {
+        if self.too_deep(level) {
+            return;
+        }
         while self.i < self.b.len() {
             if self.facts.rules >= MAX_RULES {
                 self.facts.cut = true;
@@ -664,7 +669,10 @@ impl Parser<'_> {
             match self.b[self.i] {
                 b'}' => {
                     self.i += 1;
-                    return;
+                    if level > 0 {
+                        return;
+                    }
+                    // A stray `}` at the top closes nothing: browsers skip it and read on.
                 }
                 b';' => {
                     self.i += 1;
@@ -688,6 +696,18 @@ impl Parser<'_> {
                 }
             }
         }
+    }
+
+    /// Whether the block whose `{` was just read is nested deeper than [`MAX_NESTING`]; it
+    /// is then skipped whole, since each level takes room on the call stack and a page
+    /// chooses how deep its sheets go.
+    fn too_deep(&mut self, level: usize) -> bool {
+        if level < MAX_NESTING {
+            return false;
+        }
+        self.facts.cut = true;
+        self.i = self.block_end(self.i);
+        true
     }
 
     fn at_rule(&mut self, parent: &str, media: &str, level: usize) {
@@ -726,8 +746,9 @@ impl Parser<'_> {
             }
             "font-face" => {
                 let end = self.block_end(body_start);
-                let body = &self.css[body_start..end.saturating_sub(1).max(body_start)];
-                self.font_face(body);
+                // A sheet that ends inside the block has no closing brace to leave out.
+                let body = &self.css[body_start..end];
+                self.font_face(body.strip_suffix('}').unwrap_or(body));
                 self.i = end;
             }
             "media" => {
@@ -756,6 +777,9 @@ impl Parser<'_> {
 
     /// The declarations (and nested rules) of a style rule whose `{` was just read.
     fn style_block(&mut self, selector: &str, media: &str, level: usize) {
+        if self.too_deep(level) {
+            return;
+        }
         self.facts.rules += 1;
         let mut decls: Vec<(String, String)> = Vec::new();
         loop {
@@ -1029,11 +1053,21 @@ fn nest(parent: &str, inner: &str) -> String {
     if parent.is_empty() {
         return inner.to_string();
     }
-    if inner.contains('&') {
-        inner.replace('&', parent)
-    } else {
-        format!("{parent} {inner}")
+    if !inner.contains('&') {
+        return cut_at(&format!("{parent} {inner}"), MAX_SELECTOR);
     }
+    // Each `&` repeats the parent, so nested rules can double a selector at every level.
+    let mut out = String::new();
+    for (n, part) in inner.split('&').enumerate() {
+        if n > 0 {
+            out.push_str(parent);
+        }
+        out.push_str(part);
+        if out.len() > MAX_SELECTOR {
+            break;
+        }
+    }
+    cut_at(&out, MAX_SELECTOR)
 }
 
 /// Whitespace collapsed to single spaces and comments dropped.
@@ -1449,6 +1483,54 @@ mod tests {
             ]
         );
         assert!(!f.cut);
+    }
+
+    /// A page chooses how deep its sheets go: reading them must not use up the call stack.
+    #[test]
+    fn a_deeply_nested_sheet_is_cut_and_not_followed_down() {
+        for open in ["a{", "@media x{", "a{@media x{", "@layer x{a{"] {
+            let f = facts(&open.repeat(20_000), &base());
+            assert!(f.cut, "{open}");
+            assert!(f.rules <= MAX_NESTING, "{open}: {}", f.rules);
+        }
+        // What comes after such a block is still read, and ordinary nesting is not cut.
+        let css = format!(
+            "{}{}.b:hover{{color:red}}",
+            "a{".repeat(MAX_NESTING + 5),
+            "}".repeat(MAX_NESTING + 5)
+        );
+        let f = facts(&css, &base());
+        assert!(f.cut);
+        assert_eq!(f.states.len(), 1, "{:?}", f.states);
+        // `&` doubles the selector at each level; it stays bounded.
+        let css = format!("a{{{}b:hover{{x:y}}", "&&{".repeat(MAX_NESTING - 2));
+        assert!(!facts(&css, &base()).cut);
+    }
+
+    #[test]
+    fn a_stray_closing_brace_does_not_end_the_reading() {
+        let f = facts(
+            ".a{color:red}} } @keyframes k{to{x:y}} .b:hover{color:red}",
+            &base(),
+        );
+        assert_eq!(f.keyframes.len(), 1);
+        assert_eq!(f.states.len(), 1);
+        assert_eq!(f.rules, 2);
+    }
+
+    #[test]
+    fn a_font_face_the_sheet_ends_in_is_read_to_its_last_character() {
+        for (css, family) in [
+            ("@font-face{font-family:Caf\u{e9}", "Caf\u{e9}"),
+            ("@font-face{font-family:Cut\u{fffd}", "Cut\u{fffd}"),
+            ("@font-face{font-family:Plain", "Plain"),
+            ("@font-face{font-family:Closed}", "Closed"),
+        ] {
+            let f = facts(css, &base());
+            assert_eq!(f.font_faces.len(), 1, "{css}");
+            assert_eq!(f.font_faces[0].family, family, "{css}");
+        }
+        assert!(facts("@font-face{", &base()).font_faces.is_empty());
     }
 
     #[test]

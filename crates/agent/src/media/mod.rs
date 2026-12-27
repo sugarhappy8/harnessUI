@@ -426,7 +426,9 @@ pub enum MediaError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaLimits {
-    /// The largest picture answer, streamed to a file (base64 pictures inside JSON).
+    /// The largest picture answer, streamed to a file (base64 pictures inside JSON). A
+    /// request for so many pictures that they may need more gets more
+    /// ([`MediaLimits::answer_cap`]).
     pub response_cap: u64,
     /// The largest picture file.
     pub picture_cap: u64,
@@ -451,6 +453,20 @@ impl Default for MediaLimits {
             check_timeout: Duration::from_secs(30),
             download_idle: Duration::from_secs(60),
         }
+    }
+}
+
+impl MediaLimits {
+    /// The largest answer to `req`, a request for pictures: [`MediaLimits::response_cap`], or
+    /// what all its pictures at [`MediaLimits::picture_cap`] each take, when that is more (a
+    /// paid run must not be thrown away for its number of pictures). Half as much again as
+    /// the pictures covers their base64 (a third more) and the JSON around them.
+    pub(crate) fn answer_cap(&self, req: &MediaRequest) -> u64 {
+        let pictures = req.params.get("n").and_then(Value::as_f64).unwrap_or(1.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let pictures = pictures.clamp(1.0, 100.0) as u64;
+        let each = self.picture_cap.saturating_add(self.picture_cap / 2);
+        self.response_cap.max(pictures.saturating_mul(each))
     }
 }
 

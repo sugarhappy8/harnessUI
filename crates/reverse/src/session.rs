@@ -264,7 +264,10 @@ impl Session {
             self.set_closed(old.view.chat_id, ClosedReason::OtherChat);
         }
         self.open_seq += 1;
-        self.closed.remove(&chat);
+        if self.closed.remove(&chat).is_some() {
+            // Its place too, or the next closed reason of this chat would be forgotten with it.
+            self.closed_order.retain(|c| *c != chat);
+        }
         self.last_open = Some((chat, generation));
         let folder = identity.is_none();
         self.binding = Some(Binding {
@@ -455,6 +458,24 @@ mod tests {
             generation,
             serde_json::Map::new(),
         );
+    }
+
+    /// Two chats that take turns: each keeps one place in the order, so a reason of today is
+    /// not forgotten for one of long ago.
+    #[test]
+    fn taking_turns_never_forgets_a_current_closed_reason() {
+        let mut s = Session::new();
+        for turn in 0..(MAX_CLOSED as i64 + 10) {
+            open(&mut s, 1 + turn % 2, "/a/x", 1);
+            assert!(s.closed_order.len() <= 1, "turn {turn}");
+            if turn > 0 {
+                assert_eq!(
+                    s.closed_reason(1 + (turn + 1) % 2),
+                    Some(ClosedReason::OtherChat),
+                    "turn {turn}"
+                );
+            }
+        }
     }
 
     #[test]

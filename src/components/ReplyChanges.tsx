@@ -261,7 +261,13 @@ export function ReplyChangesRow(props: {
 
   const pending = changes.files.filter((f) => !f.undone);
   const done = changes.undone || pending.length === 0;
-  const canRedo = done && redoDeadline !== null;
+  // Also after an Undo that had to leave a file alone: what it did put back can be redone.
+  const canRedo = redoDeadline !== null && (done || changes.files.some((f) => f.undone));
+
+  /** Draws the chat again with what the files are now, unless another chat was opened meanwhile. */
+  const reload = async () => {
+    if (useApp.getState().activeChatId === props.chatId) await openChat(props.chatId);
+  };
 
   const undo = () => {
     setWorking(true);
@@ -272,7 +278,7 @@ export function ReplyChangesRow(props: {
         redoDeadlines.set(key, deadline);
         setRedoDeadline(deadline);
         setLine(UNDO.report(report));
-        await openChat(props.chatId);
+        await reload();
       })
       .catch((err: unknown) => showError(toErrorInfo(err)))
       .finally(() => setWorking(false));
@@ -286,7 +292,7 @@ export function ReplyChangesRow(props: {
         redoDeadlines.delete(key);
         setRedoDeadline(null);
         setLine(UNDO.redoReport(report));
-        await openChat(props.chatId);
+        await reload();
       })
       .catch((err: unknown) => showError(toErrorInfo(err)))
       .finally(() => setWorking(false));
@@ -333,19 +339,18 @@ export function ReplyChangesRow(props: {
           >
             {UNDO.viewChanges}
           </button>
-          {done ? (
-            canRedo && (
-              <button
-                type="button"
-                disabled={props.busy || working}
-                onClick={redo}
-                className={`${CARD_BUTTON} inline-flex items-center gap-1.5`}
-              >
-                <Redo2 size={13} aria-hidden />
-                {UNDO.redo}
-              </button>
-            )
-          ) : (
+          {canRedo && (
+            <button
+              type="button"
+              disabled={props.busy || working}
+              onClick={redo}
+              className={`${CARD_BUTTON} inline-flex items-center gap-1.5`}
+            >
+              <Redo2 size={13} aria-hidden />
+              {UNDO.redo}
+            </button>
+          )}
+          {!done && (
             <button
               type="button"
               disabled={props.busy || working}

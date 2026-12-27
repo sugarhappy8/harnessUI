@@ -1407,3 +1407,37 @@ describe("Voice", () => {
     }
   });
 });
+
+describe("a chat asked for by Quick ask", () => {
+  it("closes the dialog that would cover it, and says when the chat cannot be opened", async () => {
+    await renderApp();
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    expect(settings.open).toBe(true);
+    await act(async () => {
+      started("open-chat")[0]!.handler(7);
+      await flush();
+    });
+    expect(settings.open).toBe(false);
+    expect(ipcMock.getChat).toHaveBeenCalledWith(7);
+    expect(useApp.getState().error?.details).toBe("no chat");
+    useApp.setState({ error: null });
+  });
+});
+
+describe("the app's shortcuts on a Mac", () => {
+  it("take ⌘ only: Control+letter is the text box's own", async () => {
+    await renderApp();
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      for (const key of ["n", "k", "p", "b", "f", "l", ","]) {
+        const e = new KeyboardEvent("keydown", { key, ctrlKey: true, cancelable: true });
+        act(() => void window.dispatchEvent(e));
+        expect(e.defaultPrevented, key).toBe(false);
+      }
+      fireEvent.keyDown(window, { key: ",", metaKey: true });
+      expect(settings.open).toBe(true);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+});

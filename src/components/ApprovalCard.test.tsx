@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ApprovalRequest, KeepAsking } from "../lib/types";
 import type { ApprovalModeName } from "../lib/ipc";
-import { APPROVAL_CHOICES } from "../lib/words";
+import { APPROVAL_CHOICES, CHAT_WORDS } from "../lib/words";
 
 // The chat's approval mode is switched through these commands only.
 const ipcMock = vi.hoisted(() => ({
@@ -457,7 +457,7 @@ describe("the focus after an answer (WW2 R2-19)", () => {
   it("goes to the note's box when Add a note shows it", () => {
     render(<ApprovalCard request={base} onDecide={() => undefined} />);
     fireEvent.click(screen.getByText("Add a note"));
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Note for the model (optional)" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: CHAT_WORDS.approvalNote }));
   });
 });
 

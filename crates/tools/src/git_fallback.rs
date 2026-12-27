@@ -207,14 +207,22 @@ pub(crate) const NOT_INSIDE_A_REPOSITORY: &str = " is not inside a git repositor
 pub(crate) enum NoRepository {
     /// The folder is in no repository.
     NotInside,
+    /// The repository's folder belongs to another user, so it is not used (as git does).
+    NotTrusted,
     /// The folder is in a bare repository, this git folder, which has no working tree.
     Bare(PathBuf),
 }
 
 /// The repository containing `start`, searching upward like `git rev-parse`.
 pub(crate) fn discover(start: &Path) -> Result<RepoPaths, NoRepository> {
-    let repo = Repository::open_ext(start, RepositoryOpenFlags::empty(), &[] as &[&str])
-        .map_err(|_| NoRepository::NotInside)?;
+    let repo =
+        Repository::open_ext(start, RepositoryOpenFlags::empty(), &[] as &[&str]).map_err(|e| {
+            if e.code() == git2::ErrorCode::Owner {
+                NoRepository::NotTrusted
+            } else {
+                NoRepository::NotInside
+            }
+        })?;
     repo_paths(&repo).map_err(|_| NoRepository::Bare(clean(repo.path())))
 }
 
@@ -340,6 +348,25 @@ pub(crate) fn pathspec_for(root: &Path, p: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// The patterns libgit2 needs for one spec. It takes a spec with `*`, `?` or `[` as a
+/// pattern only, while git also takes it as the name of a folder (`app/[id]`), so such a
+/// spec gets a second pattern for everything in the folder of that very name.
+fn with_folder(spec: &str) -> Vec<String> {
+    let mut out = vec![spec.to_string()];
+    if spec != "*" && spec.contains(['*', '?', '[']) {
+        let mut folder = String::with_capacity(spec.len() + 8);
+        for c in spec.trim_end_matches('/').chars() {
+            if matches!(c, '*' | '?' | '[' | ']' | '\\') {
+                folder.push('\\');
+            }
+            folder.push(c);
+        }
+        folder.push_str("/*");
+        out.push(folder);
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------
@@ -494,15 +521,18 @@ pub(crate) fn status(root: &Path, cancel: &CancellationToken) -> Result<String, 
         let Some(xy) = porcelain_xy(entry.status()) else {
             continue;
         };
-        let path = String::from_utf8_lossy(entry.path_bytes()).into_owned();
-        let old = entry
-            .head_to_index()
-            .filter(|_| xy[0] == 'R')
-            .and_then(|d| {
-                d.old_file()
-                    .path()
-                    .map(|p| p.to_string_lossy().into_owned())
-            });
+        let renamed = entry.head_to_index().filter(|_| xy[0] == 'R');
+        // The entry's own path is the old name of a staged rename.
+        let path = renamed
+            .as_ref()
+            .and_then(|d| d.new_file().path_bytes())
+            .unwrap_or_else(|| entry.path_bytes());
+        let path = String::from_utf8_lossy(path).into_owned();
+        let old = renamed.as_ref().and_then(|d| {
+            d.old_file()
+                .path()
+                .map(|p| p.to_string_lossy().into_owned())
+        });
         let line = match old {
             Some(old) if old != path => format!("{}{} {old} -> {path}", xy[0], xy[1]),
             _ => format!("{}{} {path}", xy[0], xy[1]),
@@ -542,7 +572,9 @@ pub(crate) fn diff(
     let repo = open_at(root)?;
     let mut opts = DiffOptions::new();
     if let Some(p) = path {
-        opts.pathspec(pathspec_for(root, p)).map_err(gerr)?;
+        for spec in with_folder(&pathspec_for(root, p)) {
+            opts.pathspec(spec).map_err(gerr)?;
+        }
     }
     let d = if staged {
         let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
@@ -614,11 +646,13 @@ fn short_id(obj: &git2::Object<'_>) -> String {
 
 /// Whether the commit changes `spec`: against its parent, or for a merge against every
 /// parent (git's default history simplification shows a merge only then).
-fn touches(repo: &Repository, commit: &git2::Commit<'_>, spec: &str) -> Result<bool, String> {
+fn touches(repo: &Repository, commit: &git2::Commit<'_>, specs: &[String]) -> Result<bool, String> {
     let tree = commit.tree().map_err(gerr)?;
     let differs = |parent: Option<&git2::Tree<'_>>| -> Result<bool, String> {
         let mut o = DiffOptions::new();
-        o.pathspec(spec).map_err(gerr)?;
+        for spec in specs {
+            o.pathspec(spec.as_str()).map_err(gerr)?;
+        }
         let d = repo
             .diff_tree_to_tree(parent, Some(&tree), Some(&mut o))
             .map_err(gerr)?;
@@ -650,7 +684,7 @@ pub(crate) fn log(
             "your current branch '{b}' does not have any commits yet"
         ));
     }
-    let spec = path.map(|p| pathspec_for(root, p));
+    let specs = path.map(|p| with_folder(&pathspec_for(root, p)));
     let mut walk = repo.revwalk().map_err(gerr)?;
     walk.set_sorting(Sort::TIME).map_err(gerr)?;
     walk.push_head().map_err(gerr)?;
@@ -664,8 +698,8 @@ pub(crate) fn log(
             break;
         }
         let commit = repo.find_commit(oid.map_err(gerr)?).map_err(gerr)?;
-        if let Some(spec) = &spec
-            && !touches(&repo, &commit, spec)?
+        if let Some(specs) = &specs
+            && !touches(&repo, &commit, specs)?
         {
             continue;
         }
@@ -782,8 +816,9 @@ fn stage(
     };
     let mut refused: Vec<(String, String)> = Vec::new();
     for spec in &list {
+        let patterns = with_folder(spec);
         if !all {
-            let ps = Pathspec::new([spec.as_str()]).map_err(gerr)?;
+            let ps = Pathspec::new(&patterns).map_err(gerr)?;
             let in_workdir = ps
                 .match_workdir(repo, PathspecFlags::DEFAULT)
                 .map(|m| m.entries().len() > 0)
@@ -818,12 +853,12 @@ fn stage(
             }
             0
         };
-        let added = index.add_all([spec.as_str()], IndexAddOption::DEFAULT, Some(&mut gate));
+        let added = index.add_all(&patterns, IndexAddOption::DEFAULT, Some(&mut gate));
         if cancel.is_cancelled() {
             break;
         }
         added.map_err(gerr)?;
-        let updated = index.update_all([spec.as_str()], Some(&mut gate));
+        let updated = index.update_all(&patterns, Some(&mut gate));
         if cancel.is_cancelled() {
             break;
         }
@@ -865,7 +900,56 @@ fn stage(
     Ok(())
 }
 
-/// Stages `paths` (everything when empty) and commits with `message`. No hooks run.
+/// The tree of a commit of the paths `specs` match and nothing else that is staged, like
+/// `git commit --only`: the parent's tree with those paths as they are in `index`.
+fn tree_of_only(
+    repo: &Repository,
+    index: &git2::Index,
+    parent: Option<&git2::Tree<'_>>,
+    specs: &[String],
+) -> Result<git2::Oid, String> {
+    let mut only = git2::Index::new().map_err(gerr)?;
+    if let Some(tree) = parent {
+        only.read_tree(tree).map_err(gerr)?;
+    }
+    let ps = Pathspec::new(specs.iter().flat_map(|s| with_folder(s))).map_err(gerr)?;
+    let ignore_case = repo
+        .config()
+        .and_then(|c| c.get_bool("core.ignorecase"))
+        .unwrap_or(false);
+    let flags = if ignore_case {
+        PathspecFlags::IGNORE_CASE
+    } else {
+        PathspecFlags::DEFAULT
+    };
+    let given = |e: &git2::IndexEntry| ps.matches_path(&entry_path(&e.path), flags);
+    let old: Vec<PathBuf> = only
+        .iter()
+        .filter(|e| given(e))
+        .map(|e| entry_path(&e.path))
+        .collect();
+    for path in old {
+        only.remove(&path, 0).map_err(gerr)?;
+    }
+    for entry in index.iter().filter(|e| given(e)) {
+        only.add(&entry).map_err(gerr)?;
+    }
+    only.write_tree_to(repo).map_err(gerr)
+}
+
+/// A path as git stores and lists it: bytes on Unix, UTF-8 on Windows.
+pub(crate) fn entry_path(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// Stages `paths` (everything when empty) and commits them with `message`; what else is
+/// staged stays staged. No hooks run.
 pub(crate) fn commit(
     root: &Path,
     message: &str,
@@ -899,10 +983,15 @@ pub(crate) fn commit(
     stage(&repo, &mut index, &specs, cancel)?;
     check(cancel)?;
     index.write().map_err(gerr)?;
-    let tree_id = index.write_tree().map_err(gerr)?;
-    let tree = repo.find_tree(tree_id).map_err(gerr)?;
     let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
     let parent_tree = parent.as_ref().and_then(|p| p.tree().ok());
+    // (With unresolved conflicts, writing the whole index is the error that says so.)
+    let tree_id = if specs.is_empty() || index.has_conflicts() {
+        index.write_tree().map_err(gerr)?
+    } else {
+        tree_of_only(&repo, &index, parent_tree.as_ref(), &specs)?
+    };
+    let tree = repo.find_tree(tree_id).map_err(gerr)?;
     let unchanged = match &parent_tree {
         Some(t) => t.id() == tree_id,
         None => tree.is_empty(),

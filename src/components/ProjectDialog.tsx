@@ -213,6 +213,10 @@ export function ProjectDialog() {
       <Dialog.Portal>
         <Dialog.Overlay className={DIALOG_OVERLAY} />
         <Dialog.Content
+          // Escape in a pin being edited drops that edit; it does not close the dialog.
+          onEscapeKeyDown={(e) => {
+            if (e.target instanceof Element && e.target.closest("[data-pin-edit]")) e.preventDefault();
+          }}
           className={`${DIALOG_PANEL} flex max-h-[85vh] w-full ${isNew ? "max-w-md" : "max-w-xl"} flex-col`}
           aria-describedby={undefined}
         >

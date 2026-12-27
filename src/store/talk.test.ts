@@ -1412,6 +1412,128 @@ describe("D7.3 live words in Talk", () => {
     expect(send).toHaveBeenCalledWith("Tell me about Lisbon");
   });
 
+  it("shows all the words heard so far, though the engine sends them a piece at a time", async () => {
+    let delta: (d: { id: string; text: string }) => void = () => undefined;
+    const liveStart = vi.fn<(id: string) => Promise<void>>(async () => undefined);
+    setDictateApi({
+      ...dictate,
+      liveStart,
+      liveAppend: async () => undefined,
+      liveCommit: async () => ({ text: "Tell me about Paris" }),
+      liveCancel: async () => undefined,
+      onLiveDelta: async (cb) => {
+        delta = cb;
+        return () => undefined;
+      },
+    });
+    await talk();
+    fake().emit({ type: "start" });
+    await flush();
+    const id = liveStart.mock.calls[0]![0];
+    for (const text of ["Tell", " me", " about"]) delta({ id, text });
+    expect(useTalk.getState().liveWords).toBe("Tell me about");
+    // The next utterance starts from nothing.
+    fake().emit({ type: "cancel" });
+    fake().emit({ type: "start" });
+    await flush();
+    delta({ id: liveStart.mock.calls[1]![0], text: "Stop" });
+    expect(useTalk.getState().liveWords).toBe("Stop");
+  });
+
+  it("sends the live sound in order, one append at a time, to its last chunk, before it commits", async () => {
+    const started: (() => void)[] = [];
+    const calls: string[] = [];
+    const appended: (() => void)[] = [];
+    setDictateApi({
+      ...dictate,
+      liveStart: () => new Promise<void>((resolve) => started.push(resolve)),
+      liveAppend: (_id, pcm) => {
+        calls.push(`append ${Array.from(new Int16Array(pcm.slice().buffer)).join(",")}`);
+        return new Promise<void>((resolve) => appended.push(resolve));
+      },
+      liveCommit: async () => {
+        calls.push("commit");
+        return { text: "Stop the server" };
+      },
+      liveCancel: async () => undefined,
+      onLiveDelta: async () => () => undefined,
+    });
+    await talk();
+    fake().emit({ type: "start" });
+    const chunk = (...samples: number[]) => fake().opts.onSpeechChunk?.(Int16Array.from(samples));
+    // Heard while the engine still starts.
+    chunk(1, 2);
+    chunk(3);
+    started[0]!();
+    await flush();
+    expect(calls).toEqual(["append 1,2,3"]);
+    // The last chunk comes just before the end, while the first is still on its way.
+    chunk(4, 5);
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    expect(calls).toEqual(["append 1,2,3"]);
+    appended[0]!();
+    await flush();
+    expect(calls).toEqual(["append 1,2,3", "append 4,5"]);
+    appended[1]!();
+    await flush();
+    expect(calls).toEqual(["append 1,2,3", "append 4,5", "commit"]);
+    expect(send).toHaveBeenCalledWith("Stop the server");
+  });
+
+  it("keeps a live append within the engine's 64 KiB, and sends nothing more once Talk ends", async () => {
+    const sizes: number[] = [];
+    let answer: () => void = () => undefined;
+    let started: () => void = () => undefined;
+    const liveCancel = vi.fn(async () => undefined);
+    setDictateApi({
+      ...dictate,
+      liveStart: () => new Promise<void>((resolve) => (started = resolve)),
+      liveAppend: (_id, pcm) => {
+        sizes.push(pcm.byteLength);
+        return new Promise<void>((resolve) => (answer = resolve));
+      },
+      liveCommit: async () => ({ text: "never" }),
+      liveCancel,
+      onLiveDelta: async () => () => undefined,
+    });
+    await talk();
+    fake().emit({ type: "start" });
+    for (let i = 0; i < 5; i++) fake().opts.onSpeechChunk?.(audio(1));
+    started();
+    await flush();
+    answer();
+    await flush();
+    expect(sizes).toEqual([64_000, 64_000]);
+    useTalk.getState().end();
+    expect(liveCancel).toHaveBeenCalledTimes(1);
+    answer();
+    await flush();
+    expect(sizes).toHaveLength(2);
+  });
+
+  it("turns the whole utterance into text when a live append fails", async () => {
+    const liveCommit = vi.fn(async () => ({ text: "never" }));
+    setDictateApi({
+      ...dictate,
+      liveStart: async () => undefined,
+      liveAppend: async () => {
+        throw new Error("closed");
+      },
+      liveCommit,
+      liveCancel: async () => undefined,
+      onLiveDelta: async () => () => undefined,
+    });
+    await talk();
+    fake().emit({ type: "start" });
+    await flush();
+    fake().opts.onSpeechChunk?.(audio(0.2));
+    fake().emit({ type: "end", audio: audio(2) });
+    await flush();
+    expect(liveCommit).not.toHaveBeenCalled();
+    expect(dictate.transcribe).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back cleanly to one-shot transcribe when the live session fails", async () => {
     const liveStart = vi.fn(async () => {
       throw new Error("realtime unsupported");

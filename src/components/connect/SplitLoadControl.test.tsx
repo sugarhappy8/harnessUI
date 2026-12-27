@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONNECT } from "../../lib/words";
+import { useApp } from "../../store/app";
 import { useConnect } from "../../store/connect";
-import { SplitLoadPickerBar, setActiveSplitPeer } from "./SplitLoadControl";
+import { SplitLoadPickerBar, SplitLoadSettingsCard, setActiveSplitPeer } from "./SplitLoadControl";
 
 describe("SplitLoadControl (FE-H15)", () => {
   beforeEach(() => {
@@ -37,6 +39,49 @@ describe("SplitLoadControl (FE-H15)", () => {
     fireEvent.click(screen.getByRole("button", { name: "On" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("Peer unreachable");
+  });
+
+  it("asks for a restart only while the loaded model was started with another choice", async () => {
+    vi.spyOn(useConnect.getState(), "setDeviceAllowed").mockImplementation((args) => {
+      useConnect.setState((s) => ({
+        status: {
+          ...s.status!,
+          devices: s.status!.devices.map((d) => (d.id === args.id ? { ...d, ...args } : d)),
+        },
+      }));
+      return Promise.resolve(useConnect.getState().status!);
+    });
+    const runtime = (state: string) =>
+      act(() => useApp.setState({ runtime: { state } as never }));
+    const before = useApp.getState().runtime;
+    try {
+      runtime("ready");
+      render(<SplitLoadSettingsCard loaded split={null} onRestart={() => undefined} />);
+      const toggle = async () => {
+        await act(async () => {
+          fireEvent.click(screen.getByLabelText(new RegExp(CONNECT.splitPickerToggle("Mac Mini"))));
+        });
+      };
+      const hint = () => screen.queryByText(CONNECT.splitPickerReloadHint);
+      useConnect.setState((s) => ({
+        status: { ...s.status!, devices: s.status!.devices.filter((d) => d.id === "peer-2") },
+      }));
+      await act(async () => undefined);
+
+      await toggle();
+      expect(hint()).toBeTruthy();
+      await toggle(); // put back
+      expect(hint()).toBeNull();
+
+      await toggle();
+      expect(hint()).toBeTruthy();
+      // Restarted from another control.
+      runtime("starting");
+      runtime("ready");
+      expect(hint()).toBeNull();
+    } finally {
+      useApp.setState({ runtime: before });
+    }
   });
 
   it("attempts rollback of previously enabled peer if enabling new peer fails", async () => {

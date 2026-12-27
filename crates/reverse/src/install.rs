@@ -467,6 +467,18 @@ fn is_part_dir(name: &str, part: &str) -> Option<String> {
     version_key(version).map(|_| version.to_string())
 }
 
+/// The version of `part` a folder left by an interrupted install or repair holds:
+/// `.tmp-<name>-<version>` (being unpacked) or `.old-<name>-<version>-<pid>` (moved aside by
+/// [`swap_dir_atomic`]).
+fn leftover_part_dir(name: &str, part: &str) -> Option<String> {
+    if let Some(bare) = name.strip_prefix(".tmp-") {
+        return is_part_dir(bare, part);
+    }
+    let (bare, pid) = name.strip_prefix(".old-")?.rsplit_once('-')?;
+    let is_pid = !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+    is_pid.then(|| is_part_dir(bare, part)).flatten()
+}
+
 fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut h = Sha256::new();
@@ -1139,17 +1151,14 @@ impl Installer {
             self.forget_downloads_if_complete(part.component);
         }
 
-        // 4. Older versions of these parts are no longer used (best effort: on Windows a
-        // running rea keeps its files open until it stops).
-        for (part, _) in &plan {
-            self.remove_other_versions(part);
-        }
+        // Older versions stay: rea may still be using them ([`Self::retire_old_versions`]).
+        self.forget_stale_downloads();
         tracing::info!(?component, "reverse engineering part installed");
         self.usable(component)
     }
 
     /// The same as [`download`](Self::download): the pinned version goes into its own
-    /// folder and the old one is deleted once the new one is complete.
+    /// folder; the old one stays until [`retire_old_versions`](Self::retire_old_versions).
     pub async fn update(
         &self,
         component: Component,
@@ -1223,19 +1232,56 @@ impl Installer {
         Ok(())
     }
 
-    fn remove_other_versions(&self, part: &Part) {
-        let Ok(entries) = std::fs::read_dir(self.layout.root()) else {
+    /// Deletes the older versions of every part whose pinned version is complete, and what an
+    /// interrupted install or repair of it left (best effort: what cannot be deleted now is
+    /// tried again the next time). Called where rea does not run, or with `in_use` naming the
+    /// folders the running (or starting) rea uses, which stay.
+    pub(crate) fn retire_old_versions(&self, in_use: &dyn Fn(&Path) -> bool) {
+        for part in &self.lock.parts {
+            let Ok(entries) = std::fs::read_dir(self.layout.root()) else {
+                return;
+            };
+            for e in entries.filter_map(Result::ok) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let old = is_part_dir(&name, &part.name).is_some_and(|v| v != part.version)
+                    || leftover_part_dir(&name, &part.name).is_some();
+                if !old
+                    || !e.file_type().is_ok_and(|t| t.is_dir())
+                    || in_use(&e.path())
+                    // While a part is missing or repaired, nothing of it is deleted: the old
+                    // version still works, and a download may be writing here.
+                    || !self.pinned_ok(part)
+                {
+                    continue;
+                }
+                if let Err(err) = std::fs::remove_dir_all(e.path()) {
+                    tracing::warn!(folder = %name, "an older reverse-engineering folder could not be removed yet: {err}");
+                }
+            }
+        }
+    }
+
+    /// Deletes paused downloads of files this app version no longer pins: they are named
+    /// after their hash, so nothing resumes them and no row shows them. Best effort.
+    pub(crate) fn forget_stale_downloads(&self) {
+        let Ok(entries) = std::fs::read_dir(self.layout.downloads()) else {
             return;
         };
+        let pinned: Vec<String> = self
+            .lock
+            .parts
+            .iter()
+            .flat_map(|p| &p.builds)
+            .map(|b| part_file_name(&b.file))
+            .collect();
         for e in entries.filter_map(Result::ok) {
             let name = e.file_name().to_string_lossy().into_owned();
-            let bare = name.strip_prefix(".tmp-").unwrap_or(&name);
-            if let Some(version) = is_part_dir(bare, &part.name)
-                && (version != part.version || name.starts_with(".tmp-"))
-                && e.file_type().is_ok_and(|t| t.is_dir())
-                && let Err(err) = std::fs::remove_dir_all(e.path())
+            if name.ends_with(".part")
+                && !pinned.contains(&name)
+                && e.file_type().is_ok_and(|t| t.is_file())
+                && let Err(err) = std::fs::remove_file(e.path())
             {
-                tracing::warn!(folder = %name, "an older reverse-engineering folder could not be removed yet: {err}");
+                tracing::warn!(file = %name, "an old reverse-engineering download could not be removed: {err}");
             }
         }
     }
@@ -1271,8 +1317,9 @@ impl Installer {
             };
             for e in entries.filter_map(Result::ok) {
                 let name = e.file_name().to_string_lossy().into_owned();
-                let bare = name.strip_prefix(".tmp-").unwrap_or(&name);
-                let ours = names.iter().any(|n| is_part_dir(bare, n).is_some());
+                let ours = names.iter().any(|n| {
+                    is_part_dir(&name, n).is_some() || leftover_part_dir(&name, n).is_some()
+                });
                 if ours && e.file_type().is_ok_and(|t| t.is_dir()) {
                     std::fs::remove_dir_all(e.path())?;
                 }
@@ -1314,6 +1361,20 @@ impl Installer {
                 remove_file_if_present(&path)?;
             }
             remove_dir_if_present(&self.layout.tmp_part_dir(&part.dir))?;
+            // The copy a repair moved aside, when the app ended before the new one took its
+            // place.
+            for e in std::fs::read_dir(self.layout.root())
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+            {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if leftover_part_dir(&name, &part.name).is_some()
+                    && e.file_type().is_ok_and(|t| t.is_dir())
+                {
+                    remove_dir_if_present(&e.path())?;
+                }
+            }
         }
         if matches!(state, DiskState::Partial(_)) {
             for f in found.into_iter().flatten() {
@@ -1462,6 +1523,27 @@ mod tests {
         assert_eq!(is_part_dir("reaX-1.0", "rea"), None);
         assert_eq!(is_part_dir("home", "rea"), None);
         assert_eq!(is_part_dir("node-", "node"), None);
+    }
+
+    #[test]
+    fn folders_left_by_an_interrupted_install_are_recognised() {
+        for (name, part, version) in [
+            (".tmp-ghidra-12.1.4", "ghidra", Some("12.1.4")),
+            (".old-ghidra-12.1.4-1234", "ghidra", Some("12.1.4")),
+            (".old-java-21.0.13+9-77", "java", Some("21.0.13+9")),
+            (".old-ghidra-12.1.4-1234", "java", None),
+            (".old-ghidra-12.1.4", "ghidra", None),
+            (".old-ghidra-12.1.4-", "ghidra", None),
+            (".old-ghidra-12.1.4-x", "ghidra", None),
+            (".old-rea-agents-1", "rea", None),
+            ("ghidra-12.1.4", "ghidra", None),
+        ] {
+            assert_eq!(
+                leftover_part_dir(name, part).as_deref(),
+                version,
+                "{name} {part}"
+            );
+        }
     }
 
     #[test]

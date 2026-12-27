@@ -334,3 +334,17 @@ describe("no fixed px font sizes (0.5.0 E1.2)", () => {
     }
   });
 });
+
+describe("Hands Free's capsule and ripple", () => {
+  it("shows its state in the Dark theme too: the dark rule weighs no more than the states after it", () => {
+    const dark = ':where(.dark, [data-theme="dark"]) .hf-capsule';
+    expect(block(dark)).toContain("border-color");
+    expect(css).not.toMatch(/^\s*(\.dark|\[data-theme="dark"\]) \.hf-capsule/m);
+    expect(css.indexOf("\n.hf-capsule--listening {")).toBeGreaterThan(css.indexOf(dark));
+  });
+
+  it("keeps the ripple on its point under Reduce motion, where the animation that centres it is off", () => {
+    const still = css.slice(css.lastIndexOf("  .hf-ripple {"));
+    expect(still.slice(0, still.indexOf("}"))).toContain("transform: translate(-50%, -50%);");
+  });
+});

@@ -1174,8 +1174,11 @@ impl RuntimeManager {
                 // [0.6.0 D1.4c] The speed-up file could not be read, so the supervisor is
                 // retrying once with n-gram speculation: remember it as unreadable before
                 // ready so later loads leave it out until it changes or the user forgets it.
-                if matches!(event, ServerEvent::Stage(LoadStage::RetryingWithoutSpeedUp))
-                    && let Some(speedup) = &speedup_file
+                // Left out for memory, the file is fine and the load is still the one asked for.
+                if matches!(
+                    event,
+                    ServerEvent::Stage(LoadStage::RetryingWithoutSpeedUp { memory: false })
+                ) && let Some(speedup) = &speedup_file
                 {
                     me.remember_unreadable_speedup_file(&events_model, speedup)
                         .await;

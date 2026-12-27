@@ -350,7 +350,9 @@ export function GetModelsView() {
       />
       {query !== "" ? (
         <Section title={GET_MODELS.results} icon={TrendingUp}>
-          {queryError && <ErrorBanner error={queryError} onDismiss={() => setQueryError(null)} />}
+          {/* Dismissed, the words are asked for again, as Popular is: without an answer or its
+              failure the results would say "Searching…" with nothing asked. */}
+          {queryError && <ErrorBanner error={queryError} onDismiss={() => ask(query, filter)} />}
           {!queryError && results === null && <Quiet status>{GET_MODELS.searching}</Quiet>}
           {results !== null && <Results hits={results.filter((h) => resultShown(h, repos, fitsOnly))} empty={GET_MODELS.noResults[filter]} onOpen={open} />}
         </Section>

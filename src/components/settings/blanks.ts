@@ -11,7 +11,8 @@ export type ParseBlanksResult =
   | { ok: false; error: BlankError };
 
 function isBlankNameChar(ch: string): boolean {
-  return ch === " " || /[\p{L}\p{N}]/u.test(ch);
+  // The same characters as Rust's `char::is_alphanumeric`: vowel signs count as letters.
+  return ch === " " || /[\p{Alphabetic}\p{N}]/u.test(ch);
 }
 
 /** Extracts distinct `{name}` blanks in order of first appearance, rejecting bad `{` and > 5 blanks. */

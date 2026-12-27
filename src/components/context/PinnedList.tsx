@@ -137,6 +137,7 @@ function PinItem(props: {
             onKeyDown={onKey}
             rows={3}
             autoFocus
+            data-pin-edit
             aria-label="Pinned instruction"
             aria-describedby={counterId}
             className={`w-full resize-y rounded-lg border border-border bg-bg p-2 text-sm focus:border-accent ${FOCUS_RING}`}

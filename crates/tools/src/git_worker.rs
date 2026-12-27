@@ -689,6 +689,10 @@ fn push(
     let mut cb = s.callbacks();
     cb.push_negotiation(|updates| {
         for u in updates {
+            // libgit2 lists the branch even when the remote already has all of it.
+            if u.src() == u.dst() {
+                continue;
+            }
             let src = u.src_refname().unwrap_or("?");
             let dst = u.dst_refname().unwrap_or("?");
             let name = |r: &str| r.strip_prefix("refs/heads/").unwrap_or(r).to_string();

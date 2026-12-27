@@ -5,6 +5,7 @@ import * as dictateApi from "../lib/dictate/api";
 import type { TimedText, TranscriptFormat } from "../lib/dictate/types";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo } from "../lib/types";
+import { TRANSCRIBE_WORDS } from "../lib/words";
 import { toErrorInfo } from "./app";
 
 export interface TranscribeState {
@@ -108,6 +109,8 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
         doneSeconds: res.seconds,
         totalSeconds: res.seconds,
         unsaved: hasWords,
+        // Music or silence is no failure for the engine; said here, or it would end saying nothing.
+        error: hasWords ? null : { code: "dictate_nothing_heard", ...TRANSCRIBE_WORDS.nothingHeard, details: "" },
       });
       syncQuitHold(hasWords);
     } catch (e) {

@@ -16,7 +16,7 @@ export function GitSettings() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
 
-  const refresh = useCallback(() => {
+  useEffect(() => {
     void ipc
       .gitInfo()
       .then((i) => {
@@ -26,7 +26,13 @@ export function GitSettings() {
       })
       .catch((e) => setError(toErrorInfo(e)));
   }, []);
-  useEffect(refresh, [refresh]);
+  // After a token change: the name and email being typed stay as they are.
+  const refresh = useCallback(() => {
+    void ipc
+      .gitInfo()
+      .then(setInfo)
+      .catch((e) => setError(toErrorInfo(e)));
+  }, []);
 
   async function addToken() {
     try {

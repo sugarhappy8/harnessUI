@@ -14,14 +14,56 @@ use crate::netpolicy;
 use crate::session::{Browser, CMD, RefTarget, Wait, isolated_world, resolve_node};
 use crate::snapshot::{self, Rect, RenderContext};
 
+/// Said when a tool is aimed at a frame whose renderer died.
+const FRAME_IS_DEAD: &str = "That embedded frame crashed. Navigate again to reload the page.";
+
+/// Embedded frames read for one snapshot or search, at most.
+const MAX_FRAMES: usize = 10;
+
+/// Walking a page as it is shown, web components included: `up` goes from a node to the slot
+/// that shows it, else its parent, else the element whose shadow root holds it (`closest` and
+/// `contains` stop at a shadow root). `isControl` tells what a click acts on. Everything is
+/// read through the prototypes, because a form's named controls shadow its own properties
+/// (`<input name="parentElement">`).
+macro_rules! composed_tree_js {
+    () => {
+        r#"
+  const nodeType = (n) => Reflect.get(Node.prototype, 'nodeType', n);
+  const isText = (n) => nodeType(n) === 3 || nodeType(n) === 4;
+  const parentOf = (n) => Reflect.get(Node.prototype, 'parentElement', n);
+  const childrenOf = (n) => Reflect.get(Node.prototype, 'childNodes', n);
+  const up = (n) => {
+    const slottable = isText(n) ? Text : nodeType(n) === 1 ? Element : null;
+    const slot = slottable && Reflect.get(slottable.prototype, 'assignedSlot', n);
+    if (slot || parentOf(n)) return slot || parentOf(n);
+    const root = Node.prototype.getRootNode.call(n);
+    return (nodeType(root) === 11 && root.host) || null;
+  };
+  const isControl = (n) => nodeType(n) === 1 && Element.prototype.matches.call(n, 'button, input, select, textarea, a[href], label, summary, [role=button], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=tab], [role=option], [role=checkbox], [role=radio], [role=switch], [contenteditable=""], [contenteditable=true]');
+"#
+    };
+}
+
 /// What the tool learns about an element, run on the element in an isolated world. Form
 /// properties are read through the prototypes, because a form's named controls shadow its
 /// own properties (`<input name="action">` would replace `form.action`).
-pub(crate) const ELEMENT_INFO_JS: &str = r#"function() {
-  let el = this.nodeType === 1 ? this : this.parentElement;
+pub(crate) const ELEMENT_INFO_JS: &str = concat!(
+    "function() {",
+    composed_tree_js!(),
+    r#"
+  let el = nodeType(this) === 1 ? this : (parentOf(this) || up(this));
   if (!el) return null;
-  const sel = 'button, input, select, textarea, a[href], label, summary, [role=button], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=tab], [role=option], [role=checkbox], [role=radio], [role=switch], [contenteditable=""], [contenteditable=true]';
-  const hit = el.closest(sel);
+  let hit = isControl(this) ? this : null;
+  // A hit test names the element whose text was hit. When that text is shown inside a
+  // button of the element's own shadow root, the button is what a click there presses.
+  if (!hit && nodeType(this) === 1) {
+    for (const t of childrenOf(this)) {
+      if (!isText(t) || !t.data.trim()) continue;
+      for (let n = up(t); n && n !== this && !hit; n = up(n)) if (isControl(n)) hit = n;
+      if (hit) break;
+    }
+  }
+  for (let n = this; n && !hit; n = up(n)) if (isControl(n)) hit = n;
   if (hit) el = hit;
   if (el.tagName === 'LABEL' && el.control) el = el.control;
   const attr = (e, n) => Element.prototype.getAttribute.call(e, n);
@@ -46,7 +88,31 @@ pub(crate) const ELEMENT_INFO_JS: &str = r#"function() {
     if (submit && el.hasAttribute('formaction')) action = el.formAction;
   }
   const text = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-  const label = text(attr(el, 'aria-label')) || (isInput ? text(el.value) || text(el.placeholder) : '') || text(el.innerText) || text(attr(el, 'title')) || text(attr(el, 'alt')) || text(el.textContent);
+  // The text an element shows. `innerText` leaves out what shadow roots and slots show, so
+  // where there are any the shown tree is read instead.
+  const shadowOf = (n) => Reflect.get(Element.prototype, 'shadowRoot', n);
+  const shownText = (e) => {
+    const inside = e.querySelectorAll('*');
+    let mixed = !!shadowOf(e);
+    for (let i = 0; !mixed && i < inside.length && i < 2000; i++) mixed = !!shadowOf(inside[i]) || inside[i].localName === 'slot';
+    if (!mixed) return text(e.innerText);
+    let left = 2000;
+    const read = (n, depth) => {
+      if (isText(n)) return n.data;
+      if (nodeType(n) !== 1 || depth > 60 || left-- <= 0) return '';
+      const display = getComputedStyle(n).display;
+      if (display === 'none') return '';
+      const slotted = n.localName === 'slot' ? n.assignedNodes() : [];
+      let s = '';
+      for (const c of shadowOf(n) ? childrenOf(shadowOf(n)) : slotted.length ? slotted : childrenOf(n)) s += read(c, depth + 1);
+      return display.startsWith('inline') || display === 'contents' ? s : ' ' + s + ' ';
+    };
+    return text(read(e, 0)) || text(e.innerText);
+  };
+  // A button's value is its label. What any other input holds is not: it may be a password.
+  const valueIsLabel = isInput && buttonLike && type !== 'password';
+  const inputLabel = valueIsLabel ? text(el.value) : isInput ? text(el.labels && el.labels[0] && el.labels[0].innerText) || text(el.placeholder) : '';
+  const label = text(attr(el, 'aria-label')) || inputLabel || shownText(el) || text(attr(el, 'title')) || text(attr(el, 'alt')) || (isInput && !valueIsLabel ? text(attr(el, 'name')) : '') || text(el.textContent);
   // The form's default button (its first submit control, in tree order): Enter in one of
   // the form's fields presses it.
   let submitLabel = '';
@@ -58,20 +124,132 @@ pub(crate) const ELEMENT_INFO_JS: &str = r#"function() {
       const bType = String(b.type || '').toLowerCase();
       const isSubmit = (bTag === 'button' && (bType === '' || bType === 'submit')) || (bTag === 'input' && (bType === 'submit' || bType === 'image'));
       if (isSubmit && !b.disabled) {
-        submitLabel = text(attr(b, 'aria-label')) || (bTag === 'input' ? text(b.value) : '') || text(b.innerText) || text(attr(b, 'title')) || text(attr(b, 'alt')) || text(b.textContent);
+        submitLabel = text(attr(b, 'aria-label')) || (bTag === 'input' ? text(b.value) : '') || shownText(b) || text(attr(b, 'title')) || text(attr(b, 'alt')) || text(b.textContent);
         break;
       }
+    }
+  }
+  // An SVG link's `href` is an object.
+  let href = null;
+  if (tag === 'a') {
+    href = el.href;
+    if (typeof href !== 'string') {
+      try { href = new URL(attr(el, 'href'), document.baseURI).href; } catch (e) { href = null; }
     }
   }
   return {
     tag, inputType: type, role, label, formSubmitLabel: submitLabel,
     isSubmitControl: submit, inForm: !!form, formMethod: method, formAction: action,
     isButtonLike: buttonLike, isEditable: editable,
-    isLink: tag === 'a' && el.hasAttribute('href'), href: tag === 'a' ? el.href : null,
-    disabled: !!el.disabled || attr(el, 'aria-disabled') === 'true',
+    isLink: tag === 'a' && el.hasAttribute('href'), href,
+    // Not `aria-disabled`: that only says so, and a click still works.
+    disabled: Element.prototype.matches.call(el, ':disabled'),
     checked: (type === 'checkbox' || type === 'radio') ? !!el.checked : null
   };
+}"#
+);
+
+/// Whether a click that hits `h` presses this element: `h` is inside it as shown (through
+/// slots and shadow roots), its text is shown inside it, or it is in the element's label. A
+/// control of a shadow root between the two is what the click would press instead, so an
+/// element that is no control itself does not count then.
+const HIT_IS_ELEMENT_JS: &str = concat!(
+    "function(h) {",
+    composed_tree_js!(),
+    r#"
+  const me = nodeType(this) === 1 ? this : (parentOf(this) || up(this));
+  if (!me) return false;
+  if (me === h || me.contains(h)) return true;
+  const label = nodeType(h) === 1 ? h.closest('label') : null;
+  if (label && label.control === me) return true;
+  for (let n = h; n; n = up(n)) {
+    if (n === me) return true;
+    if (isControl(n) && !isControl(me)) return false;
+  }
+  // The hit test names the element that holds a text, also when a slot shows that text in
+  // here. Asked from the slot, so closed shadow roots are covered too.
+  for (const slot of me.querySelectorAll('slot')) {
+    let inner = slot;
+    while (inner && inner !== me && !isControl(inner)) inner = parentOf(inner);
+    if (inner !== me && !isControl(me)) continue;
+    for (const n of slot.assignedNodes({flatten: true})) {
+      if (isText(n) ? parentOf(n) === h : isControl(me) && (n === h || n.contains(h))) return true;
+    }
+  }
+  return false;
+}"#
+);
+
+/// Puts a date or time field's value in, since such fields take no inserted text. Returns
+/// null for any other element, "ok", "locked", or the field's type when the browser refused
+/// the value (what the field held is then put back).
+const SET_DATE_JS: &str = r#"function(v, clear) {
+  if (this.nodeType !== 1 || this.localName !== 'input' || !['date', 'time', 'month', 'week', 'datetime-local'].includes(this.type)) return null;
+  if (v === '' && !clear) return 'ok';
+  if (this.readOnly || this.matches(':disabled')) return 'locked';
+  const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  const before = value.get.call(this);
+  value.set.call(this, v.trim());
+  if (v !== '' && value.get.call(this) === '') {
+    value.set.call(this, before);
+    return this.type;
+  }
+  for (const kind of ['input', 'change']) this.dispatchEvent(new Event(kind, {bubbles: true, composed: true}));
+  return 'ok';
 }"#;
+
+/// The part of the focus script that finds the focused element, through shadow roots.
+macro_rules! focused_js {
+    () => {
+        "let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; const me = this.nodeType === 1 ? this : this.parentElement; const has = a === me || !!(me && me.contains(a));"
+    };
+}
+
+/// How a date or time field of `input_type` is written.
+fn date_format(input_type: &str) -> &'static str {
+    match input_type {
+        "date" => "YYYY-MM-DD, for example 2027-01-15",
+        "time" => "HH:MM (24 hours), for example 14:30",
+        "month" => "YYYY-MM, for example 2027-01",
+        "week" => "YYYY-Www, for example 2027-W03",
+        _ => "YYYY-MM-DDTHH:MM, for example 2027-01-15T14:30",
+    }
+}
+
+/// Said when a page has more embedded frames than are read.
+fn unread_frames_note(frames: usize) -> String {
+    match frames.saturating_sub(MAX_FRAMES) {
+        0 => String::new(),
+        n => format!(
+            "[{n} more embedded frame(s) on this page were not read; use browser_screenshot to see what they show]\n"
+        ),
+    }
+}
+
+/// What `browser_find` answers: the lines that fit, and how many matches are not among them.
+fn found_text(
+    lines: &[String],
+    total: usize,
+    url: &str,
+    query: &str,
+    frames_note: &str,
+    budget: usize,
+) -> String {
+    let (body, _) = snapshot::fit_lines(lines, budget.saturating_sub(200 + frames_note.len()));
+    let mut out = format!(
+        "{total} element(s) on {} match \"{}\":\n{body}",
+        snapshot::clean_text(url, 200),
+        snapshot::clean_text(query, 100)
+    );
+    let more = total.saturating_sub(body.lines().count());
+    if more > 0 {
+        out.push_str(&format!(
+            "[{more} more not listed; use more specific words]\n"
+        ));
+    }
+    out.push_str(frames_note);
+    out
+}
 
 /// Divides screenshot (device) pixels by the device pixel ratio to get CSS pixels.
 pub fn device_to_css(x: f64, y: f64, dpr: f64) -> (f64, f64) {
@@ -196,6 +374,10 @@ impl Browser {
         session: &str,
         frame_id: &str,
     ) -> Result<(String, String), String> {
+        // A renderer that died answers nothing; do not wait for it.
+        if self.lock().frame_crashed(frame_id) {
+            return Err(FRAME_IS_DEAD.into());
+        }
         let ctx = isolated_world(&self.cdp, session, frame_id)
             .await
             .map_err(|e| format!("could not read the frame's address ({})", cdp_err(e)))?;
@@ -337,9 +519,13 @@ impl Browser {
                             .and_then(Value::as_str)
                             .map(str::to_string)
                     });
+                // A frame whose renderer died cannot be looked into.
                 let known = child.and_then(|c| {
                     let s = self.lock();
-                    s.frames.get(&c).map(|f| (c.clone(), f.session.clone()))
+                    s.frames
+                        .get(&c)
+                        .filter(|_| !s.frame_crashed(&c))
+                        .map(|f| (c.clone(), f.session.clone()))
                 });
                 match known {
                     Some((child, child_session)) => {
@@ -422,6 +608,9 @@ impl Browser {
             if !content.contains(vx, vy) {
                 // The frame element's border or padding: the click stays outside the frame.
                 return Ok(hit);
+            }
+            if self.lock().frame_crashed(&child) {
+                return Err(FRAME_IS_DEAD.into());
             }
             vx -= content.x;
             vy -= content.y;
@@ -591,8 +780,9 @@ impl Browser {
             hidden_frames = outside.len();
             children.retain(|(id, _)| !outside.contains(id));
         }
+        let frames_note = unread_frames_note(children.len());
         let mut child_trees = Vec::new();
-        for (id, frame) in children.iter().take(10) {
+        for (id, frame) in children.iter().take(MAX_FRAMES) {
             if let Some(why) = &frame.blocked {
                 child_trees.push((
                     frame.origin.clone(),
@@ -615,6 +805,7 @@ impl Browser {
         }
         let mut lines = Vec::new();
         let mut hidden = 0;
+        let mut too_deep = false;
         {
             let mut s = self.lock();
             let t = s.tab_mut(tab).ok_or("That browser tab was closed.")?;
@@ -631,6 +822,7 @@ impl Browser {
             );
             lines.extend(rendered.lines);
             hidden += rendered.hidden_interactive;
+            too_deep |= rendered.too_deep;
             let no_bounds = HashMap::new();
             for (origin, tree, frame_id, session) in &child_trees {
                 match tree {
@@ -654,6 +846,7 @@ impl Browser {
                             &mut |b| refs.alloc(session, frame_id, b),
                         );
                         lines.extend(rendered.lines);
+                        too_deep |= rendered.too_deep;
                     }
                 }
             }
@@ -674,6 +867,12 @@ impl Browser {
                 "[{hidden} more interactive elements{frames} are outside the view: scroll with browser_press_key PageDown, look for one with browser_find, or call browser_snapshot with full=true]\n"
             ));
         }
+        if too_deep {
+            footer.push_str(
+                "[some very deeply nested content was left out; look for it with browser_find]\n",
+            );
+        }
+        footer.push_str(&frames_note);
         if lines.is_empty() {
             lines.push("(nothing readable in view)".into());
         }
@@ -753,8 +952,9 @@ impl Browser {
         let main = self.ax_tree(&info.session, None).await?;
         let (viewport, bounds) = self.viewport_and_bounds(&info.session).await;
         let children = self.lock().child_frames(tab);
+        let frames_note = unread_frames_note(children.len());
         let mut child_trees = Vec::new();
-        for (id, frame) in children.iter().take(10) {
+        for (id, frame) in children.iter().take(MAX_FRAMES) {
             if frame.blocked.is_some() {
                 continue;
             }
@@ -805,25 +1005,24 @@ impl Browser {
             }
         }
         if lines.is_empty() {
-            return Ok(format!(
+            let mut out = format!(
                 "Nothing on {} matches \"{}\".",
                 snapshot::clean_text(&info.url, 200),
                 snapshot::clean_text(query, 100)
-            ));
+            );
+            if !frames_note.is_empty() {
+                out.push_str(&format!("\n{frames_note}"));
+            }
+            return Ok(out);
         }
-        let (body, _) = snapshot::fit_lines(&lines, budget.saturating_sub(200));
-        let mut out = format!(
-            "{total} element(s) on {} match \"{}\":\n{body}",
-            snapshot::clean_text(&info.url, 200),
-            snapshot::clean_text(query, 100)
-        );
-        if total > lines.len() {
-            out.push_str(&format!(
-                "[{} more not listed; use more specific words]\n",
-                total - lines.len()
-            ));
-        }
-        Ok(out)
+        Ok(found_text(
+            &lines,
+            total,
+            &info.url,
+            query,
+            &frames_note,
+            budget,
+        ))
     }
 
     /// Readable text of the page (its main content when it has one) or of one element.
@@ -1076,7 +1275,7 @@ impl Browser {
                 "Runtime.callFunctionOn",
                 json!({
                     "objectId": t,
-                    "functionDeclaration": "function(h){ const me = this.nodeType === 1 ? this : this.parentElement; if (!me) return false; if (me === h || me.contains(h)) return true; const l = h.nodeType === 1 ? h.closest('label') : null; return !!(l && l.control === me); }",
+                    "functionDeclaration": HIT_IS_ELEMENT_JS,
                     "arguments": [{"objectId": h}],
                     "returnByValue": true
                 }),
@@ -1116,9 +1315,10 @@ impl Browser {
     /// Clicks `target` at `(x, y)`. In a cross-site frame (another process) the browser
     /// routes input by what that process last painted; a frame that has not painted yet
     /// lets the click fall through to the page behind it. There the click is confirmed by
-    /// a `mousedown` listener on the element (in the isolated world) and tried once more
-    /// if it did not arrive. A click that falls through reaches only the frame's own
-    /// element in the page, which does nothing.
+    /// a listener on the frame's window (in the isolated world) and tried once more if it did
+    /// not arrive. Where in the frame it lands was checked before; the element itself may see
+    /// no `mousedown` (a styled checkbox is pressed through its label). A click that falls
+    /// through reaches only the frame's own element in the page, which does nothing.
     pub(crate) async fn click_element(
         &self,
         tab: &str,
@@ -1159,8 +1359,9 @@ impl Browser {
         Err("The click did not reach the element inside the embedded frame (it was not ready). Take a new snapshot and try again.".into())
     }
 
-    /// Installs a one-shot `mousedown` listener on the element and returns the id of a
-    /// promise that resolves to whether it fired (false after 1.5 s).
+    /// Installs a one-shot listener for a press anywhere in the element's frame and returns
+    /// the id of a promise that resolves to whether it fired (false after 1.5 s). A page that
+    /// keeps `mousedown` to itself may still let `pointerdown` through.
     async fn arm_mousedown(&self, target: &RefTarget) -> Option<String> {
         let ctx = isolated_world(&self.cdp, &target.session, &target.frame_id)
             .await
@@ -1174,7 +1375,7 @@ impl Browser {
                 "Runtime.callFunctionOn",
                 json!({
                     "objectId": object,
-                    "functionDeclaration": "function(){ const me = this.nodeType === 1 ? this : this.parentElement; return new Promise(r => { const t = setTimeout(() => r(false), 1500); me.addEventListener('mousedown', () => { clearTimeout(t); r(true); }, {once: true, capture: true}); }); }",
+                    "functionDeclaration": "function(){ const w = this.ownerDocument.defaultView; return new Promise(r => { const kinds = ['pointerdown', 'mousedown']; const end = (hit) => { clearTimeout(t); for (const k of kinds) w.removeEventListener(k, on, true); r(hit); }; const on = (e) => { if (e.isTrusted) end(true); }; const t = setTimeout(() => end(false), 1500); for (const k of kinds) w.addEventListener(k, on, true); }); }",
                     "returnByValue": false,
                     "awaitPromise": false,
                 }),
@@ -1188,7 +1389,9 @@ impl Browser {
             .map(str::to_string)
     }
 
-    /// Focuses the element, optionally selects what it holds, and inserts `text`.
+    /// Focuses the element, optionally selects what it holds, and inserts `text`. Without
+    /// `clear`, the text goes where the caret stands in a field that already has the focus,
+    /// and after what any other field holds. Date and time fields are set to `text`.
     pub(crate) async fn type_into(
         &self,
         tab: &str,
@@ -1206,6 +1409,17 @@ impl Browser {
                 CMD,
             )
             .await;
+        let to_end = !clear
+            && !text.is_empty()
+            && self
+                .call_on(
+                    target,
+                    concat!("function(){ ", focused_js!(), " return has; }"),
+                    vec![],
+                )
+                .await?
+                .as_bool()
+                != Some(true);
         self.cdp
             .call(
                 "DOM.focus",
@@ -1218,8 +1432,12 @@ impl Browser {
         let focused = self
             .call_on(
                 target,
-                "function(clear){ let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; const me = this.nodeType === 1 ? this : this.parentElement; if (a !== me && !(me && me.contains(a))) return false; if (clear) { if (typeof me.select === 'function' && 'value' in me) { me.select(); } else if (me.isContentEditable) { const r = document.createRange(); r.selectNodeContents(me); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } } return true; }",
-                vec![json!({"value": clear})],
+                concat!(
+                    "function(clear, toEnd){ ",
+                    focused_js!(),
+                    r#" if (!has) return false; if (clear || toEnd) { if (typeof me.select === 'function' && 'value' in me) { if (clear) me.select(); else { try { me.setSelectionRange(me.value.length, me.value.length); } catch (e) { getSelection().modify('move', 'forward', 'documentboundary'); } } } else if (me.isContentEditable) { const r = document.createRange(); r.selectNodeContents(me); if (toEnd) r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } } return true; }"#
+                ),
+                vec![json!({"value": clear}), json!({"value": to_end})],
             )
             .await?;
         if focused.as_bool() != Some(true) {
@@ -1227,6 +1445,27 @@ impl Browser {
                 "That field did not take the focus (the page moved it). Take a new snapshot."
                     .into(),
             );
+        }
+        let set = self
+            .call_on(
+                target,
+                SET_DATE_JS,
+                vec![json!({"value": text}), json!({"value": clear})],
+            )
+            .await?;
+        match set.as_str() {
+            None => {}
+            Some("ok") => return Ok(()),
+            Some("locked") => {
+                return Err("That field cannot be changed (it is read-only or disabled).".into());
+            }
+            Some(kind) => {
+                return Err(format!(
+                    "\"{}\" is not a value this {kind} field takes. Write it as {}.",
+                    snapshot::clean_text(text, 60),
+                    date_format(kind)
+                ));
+            }
         }
         if text.is_empty() {
             if clear {
@@ -1255,7 +1494,7 @@ impl Browser {
         let ok = self
             .call_on(
                 target,
-                "function(v){ const s = this; if (!s.options) return 'not-select'; const o = [...s.options].find(o => o.value === v || o.label === v || o.text.trim() === v); if (!o) return 'no-option'; s.value = o.value; s.dispatchEvent(new Event('input', {bubbles: true})); s.dispatchEvent(new Event('change', {bubbles: true})); return 'ok'; }",
+                "function(v){ const s = this; if (!s.options) return 'not-select'; const o = [...s.options].find(o => o.value === v || o.label === v || o.text.trim() === v); if (!o) return 'no-option'; s.selectedIndex = o.index; s.dispatchEvent(new Event('input', {bubbles: true})); s.dispatchEvent(new Event('change', {bubbles: true})); return 'ok'; }",
                 vec![json!({"value": value})],
             )
             .await?;
@@ -1644,6 +1883,39 @@ mod tests {
         let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
         assert_eq!(png_size(&b64), Some((1280, 800)));
         assert_eq!(png_size("bm90IGEgcG5n"), None);
+    }
+
+    #[test]
+    fn a_search_says_how_many_matches_it_left_out() {
+        let lines: Vec<String> = (0..21)
+            .map(|i| format!("- link \"{}\" [ref=e{i}]", "x".repeat(200)))
+            .collect();
+        let out = found_text(&lines, 25, "https://a.example/", "x", "", 1750);
+        let listed = out.matches("[ref=e").count();
+        assert!(listed > 0 && listed < 21, "{out}");
+        assert!(
+            out.contains(&format!("[{} more not listed;", 25 - listed)),
+            "{out}"
+        );
+        let out = found_text(&lines[..2], 2, "https://a.example/", "x", "", 4000);
+        assert!(!out.contains("not listed"), "{out}");
+    }
+
+    #[test]
+    fn frames_that_are_not_read_are_mentioned() {
+        assert_eq!(unread_frames_note(0), "");
+        assert_eq!(unread_frames_note(MAX_FRAMES), "");
+        let note = unread_frames_note(MAX_FRAMES + 2);
+        assert!(note.starts_with("[2 more embedded frame(s)"), "{note}");
+        let out = found_text(
+            &["- link".into()],
+            1,
+            "https://a.example/",
+            "x",
+            &note,
+            4000,
+        );
+        assert!(out.ends_with(&note), "{out}");
     }
 
     #[test]

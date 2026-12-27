@@ -52,12 +52,14 @@ use rubato::{
     Async, Fft, FixedAsync, FixedSync, Indexing, Resampler, SincInterpolationParameters,
     SincInterpolationType, WindowFunction,
 };
+use symphonia::core::codecs::audio::well_known::CODEC_ID_MP3;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::{Duration, Timestamp};
 
 /// Samples a second of every sound this module gives back, and of the reference recording a
 /// voice is made from. It is the rate the suggested cloning models work at (design 5).
@@ -231,18 +233,29 @@ impl<E: std::fmt::Display> std::fmt::Display for StreamDecodeError<E> {
 
 impl<E: std::fmt::Debug + std::fmt::Display> std::error::Error for StreamDecodeError<E> {}
 
+/// What [`decode_file_stream`] delivered.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreamDecoded {
+    /// How long the delivered sound is.
+    pub seconds: f64,
+    /// Whether that is all the file holds. `false` when a part of the file could not be read:
+    /// the sound that could be was delivered, and the person should be told of the rest.
+    pub whole: bool,
+}
+
 /// Decodes the audio file at `path` into mono `f32` samples at [`REFERENCE_RATE`], delivering
 /// small blocks to `on_block` without holding the whole file's sound in memory (0.7.0 C12).
 ///
 /// Enforces `max_bytes` on disk and `max_seconds` of decoded sound (minimum
 /// [`MIN_BYTES_SECONDS`]). Returning `Err(e)` from `on_block` stops decoding immediately and
-/// returns `Err(StreamDecodeError::Stop(e))`. Returns the total seconds decoded on success.
+/// returns `Err(StreamDecodeError::Stop(e))`. Returns the total seconds decoded on success, and
+/// whether that was the whole file.
 pub fn decode_file_stream<E>(
     path: &Path,
     max_bytes: u64,
     max_seconds: f64,
     mut on_block: impl FnMut(&[f32]) -> Result<(), E>,
-) -> Result<f64, StreamDecodeError<E>> {
+) -> Result<StreamDecoded, StreamDecodeError<E>> {
     let limits = Limits {
         max_bytes,
         max_seconds,
@@ -272,7 +285,7 @@ pub fn decode_file_stream<E>(
             DecodeError::Unreadable
         }));
     }
-    Ok(seconds)
+    Ok(StreamDecoded { seconds, whole })
 }
 
 /// Opens `path` as a capped [`MediaSource`] after verifying it is a regular file within `limits`.
@@ -470,12 +483,23 @@ fn read_all_into<E>(
         .default_track(TrackType::Audio)
         .ok_or(StreamDecodeError::Decode(DecodeError::Unreadable))?;
     let track_id = track.id;
-    let said_frames = track.num_frames;
     let about = track
         .codec_params
         .as_ref()
         .and_then(|about| about.audio())
         .ok_or(StreamDecodeError::Decode(DecodeError::Unreadable))?;
+    // An MP3 file says how long it is only in the tag some encoders write, which also gives the
+    // silence they added. Without that the reader guesses the length from the first few pieces,
+    // and a guess must neither turn a file away nor cut its sound short.
+    let mp3 = about.codec == CODEC_ID_MP3;
+    let guessed = mp3 && track.delay.is_none() && track.padding.is_none();
+    let said_frames = track.num_frames.filter(|_| !guessed);
+    // Where the sound an MP3 file's tag speaks of ends, the encoder's silence included. What
+    // comes after is more sound (files joined end to end), not silence to be cut.
+    let tag_end = said_frames
+        .filter(|_| mp3)
+        .and_then(|frames| frames.checked_add(track.padding.unwrap_or(0).into()))
+        .and_then(|frames| Timestamp::try_from(frames).ok());
     // What the file says of itself, before any of its sound is read.
     if let Some(rate) = about.sample_rate {
         if !SOURCE_RATES.contains(&rate) {
@@ -486,13 +510,14 @@ fn read_all_into<E>(
         }
     }
     let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(about, &AudioDecoderOptions::default())
+        .make_audio_decoder(about, &AudioDecoderOptions::default().gapless(!guessed))
         .map_err(|_| StreamDecodeError::Decode(DecodeError::Unreadable))?;
     read_packets(
         format.as_mut(),
         decoder.as_mut(),
         track_id,
         said_frames,
+        tag_end,
         limits,
         sink,
     )
@@ -500,13 +525,15 @@ fn read_all_into<E>(
 
 /// Takes the sound of one track of a file, piece by piece, from its reader through its
 /// decoder into `sink`. `said_frames` is how many samples the file says the track has in
-/// each channel. `Ok(true)` when the file was read to its end and nothing in it was wrong;
+/// each channel; pieces that start at or after `tag_end` are taken whole, whatever the reader
+/// would cut from their end. `Ok(true)` when the file was read to its end and nothing in it was wrong;
 /// `Ok(false)` when a part of it could not be read, and `sink` holds the rest.
 fn read_packets<E>(
     format: &mut dyn FormatReader,
     decoder: &mut dyn AudioDecoder,
     track_id: u32,
     said_frames: Option<u64>,
+    tag_end: Option<Timestamp>,
     limits: &Limits,
     sink: &mut impl BlockSink<E>,
 ) -> Result<bool, StreamDecodeError<E>> {
@@ -521,13 +548,16 @@ fn read_packets<E>(
         if packets > packet_cap {
             break false;
         }
-        let packet = match format.next_packet() {
+        let mut packet = match format.next_packet() {
             Ok(Some(packet)) => packet,
             Ok(None) => break true,
             Err(_) => break false,
         };
         if packet.track_id != track_id {
             continue;
+        }
+        if tag_end.is_some_and(|end| packet.pts >= end) {
+            packet.trim_end = Duration::ZERO;
         }
         let audio = match decoder.decode(&packet) {
             Ok(audio) => audio,
@@ -1302,6 +1332,70 @@ mod tests {
         assert_is_the_fixture_tone("mine.mp3", MP3, 0.01);
     }
 
+    /// An MP3 file of nothing but silence with no tag to say how long it is: for each
+    /// `(count, kbit)`, that many pieces of 576 samples at 22.05 kHz in one channel, held in
+    /// 8 or in 160 kbit/s.
+    fn untagged_mp3(runs: &[(usize, u32)]) -> Vec<u8> {
+        let mut file = Vec::new();
+        for &(count, kbit) in runs {
+            let index: u8 = match kbit {
+                8 => 1,
+                160 => 14,
+                other => panic!("{other} kbit/s"),
+            };
+            let mut piece = vec![0xFF, 0xF3, index << 4, 0xC0];
+            piece.resize((72 * kbit as usize * 1000) / 22_050, 0);
+            file.extend(piece.repeat(count));
+        }
+        file
+    }
+
+    /// How long that many pieces of [`untagged_mp3`] are, in seconds.
+    fn pieces_seconds(count: usize) -> f64 {
+        count as f64 * 576.0 / 22_050.0
+    }
+
+    #[test]
+    fn two_mp3_files_joined_end_to_end_are_both_read() {
+        // The tag at the start speaks of the first one only.
+        let joined = [MP3, MP3].concat();
+        let sound = from_bytes(&joined).unwrap();
+        assert!(
+            (3.0..3.1).contains(&sound.seconds),
+            "{} seconds",
+            sound.seconds
+        );
+        // The end of the second one is the tone, not silence.
+        let end = &sound.samples[sound.samples.len() - at_rate(1.0)..];
+        assert_eq!(strongest(end, 420, 460), 440.0);
+        assert!(rms(end) > 0.9 * tone_rms(FIXTURE_AMPLITUDE));
+    }
+
+    #[test]
+    fn an_mp3_file_that_starts_with_large_pieces_is_read_to_its_end() {
+        // Taken for the size of all of them, the first pieces make this half a second.
+        let file = untagged_mp3(&[(20, 160), (100, 8)]);
+        let sound = from_bytes(&file).unwrap();
+        assert!(
+            (sound.seconds - pieces_seconds(120)).abs() < 0.001,
+            "{} seconds",
+            sound.seconds
+        );
+    }
+
+    #[test]
+    fn an_mp3_file_that_starts_with_small_pieces_is_not_taken_for_a_long_one() {
+        // Taken for the size of all of them, the first pieces make this eleven seconds.
+        let file = untagged_mp3(&[(20, 8), (20, 160)]);
+        let sound = decode_bytes(file.clone(), MAX_FILE_BYTES, 5.0).unwrap();
+        assert!((sound.seconds - pieces_seconds(40)).abs() < 0.001);
+        // One that is over the limit is still turned away.
+        assert_eq!(
+            decode_bytes(file, MAX_FILE_BYTES, 0.9),
+            Err(DecodeError::TooLong)
+        );
+    }
+
     #[test]
     fn a_flac_file_is_read() {
         assert_is_the_fixture_tone("mine.flac", FLAC, 0.01);
@@ -1911,7 +2005,7 @@ mod tests {
         };
         let sound = sound_from(&LIMITS, |samples| {
             let mut sink = VecSink(samples);
-            match read_packets(&mut file, &mut decoder, 0, None, &LIMITS, &mut sink) {
+            match read_packets(&mut file, &mut decoder, 0, None, None, &LIMITS, &mut sink) {
                 Ok(whole) => Ok(whole),
                 Err(StreamDecodeError::Decode(e)) => Err(e),
                 Err(StreamDecodeError::Stop(never)) => match never {},
@@ -2105,14 +2199,45 @@ mod tests {
 
         let whole = decode_file(&path).unwrap();
         let mut streamed = Vec::new();
-        let seconds = decode_file_stream(&path, MAX_FILE_BYTES, 10.0, |block| -> Result<(), ()> {
+        let read = decode_file_stream(&path, MAX_FILE_BYTES, 10.0, |block| -> Result<(), ()> {
             streamed.extend_from_slice(block);
             Ok(())
         })
         .unwrap();
-        assert_eq!(seconds, whole.seconds);
+        assert_eq!(
+            read,
+            StreamDecoded {
+                seconds: whole.seconds,
+                whole: true
+            }
+        );
         assert_eq!(streamed.len(), whole.samples.len());
         assert_eq!(streamed, whole.samples);
+
+        // A file cut short: the sound it has, and word that it is not all there.
+        let cut = folder.path().join("cut.wav");
+        let bytes = tone_wav(44_100, 2, 2.0);
+        std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+        let read = decode_file_stream(&cut, MAX_FILE_BYTES, 10.0, |_| -> Result<(), ()> { Ok(()) })
+            .unwrap();
+        assert!(!read.whole);
+        assert!((0.9..1.1).contains(&read.seconds), "{}", read.seconds);
+        // Every kind of file that is all there says so, an MP3 file with no tag among them.
+        for (name, bytes) in [
+            ("tone.mp3", MP3.to_vec()),
+            ("tone.flac", FLAC.to_vec()),
+            ("tone.ogg", OGG.to_vec()),
+            ("joined.mp3", [MP3, MP3].concat()),
+            ("untagged.mp3", untagged_mp3(&[(20, 8), (20, 160)])),
+        ] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let read = decode_file_stream(&path, MAX_FILE_BYTES, 10.0, |_| -> Result<(), ()> {
+                Ok(())
+            })
+            .unwrap();
+            assert!(read.whole, "{name}");
+        }
 
         // Early stop stops reading and propagates the caller's error.
         let mut seen = 0usize;

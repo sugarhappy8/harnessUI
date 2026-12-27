@@ -301,7 +301,9 @@ fn split_clean_parts(raw: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// If `raw` lies strictly inside `root` (matching prefix and every root part, case-insensitively
-/// when the prefix is a Windows drive), returns the relative segments beneath `root`.
+/// when the prefix is a Windows drive), returns the relative segments beneath `root`. A segment
+/// with a `:` is refused: on Windows, joining `D:` to a folder leaves the folder, and
+/// `name:stream` names a hidden stream. The app never puts one in a gallery file's name.
 fn relative_under(raw: &str, root: &str) -> Option<Vec<String>> {
     let (rp, rparts) = split_clean_parts(raw)?;
     let (bp, bparts) = split_clean_parts(root)?;
@@ -319,7 +321,11 @@ fn relative_under(raw: &str, root: &str) -> Option<Vec<String>> {
             return None;
         }
     }
-    Some(rparts[bparts.len()..].to_vec())
+    let rel = &rparts[bparts.len()..];
+    if rel.iter().any(|seg| seg.contains(':')) {
+        return None;
+    }
+    Some(rel.to_vec())
 }
 
 fn join_rel(base: &Path, rel: &[String]) -> String {
@@ -358,7 +364,8 @@ fn missing_gallery_path(output_id: &str, places: &RestorePlaces) -> String {
         .into_owned()
 }
 
-fn sqlite_ro_uri(path: &Path) -> Result<String, RebuildError> {
+/// The read-only `file:` URI that `ATTACH` opens `path` with.
+pub(crate) fn sqlite_ro_uri(path: &Path) -> Result<String, RebuildError> {
     use std::fmt::Write as _;
     let s = path.to_str().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not valid UTF-8")
@@ -740,6 +747,41 @@ fn sanitize_rows(conn: &mut Connection, places: &RestorePlaces) -> Result<u32, R
         }
     }
 
+    // 8. Audiobooks: their ids name folders under `books/`, which deleting a book removes.
+    for table in ["voice_books", "voice_book_chapters", "voice_book_parts"] {
+        let mut stmt = tx.prepare(&format!("SELECT id FROM {table}"))?;
+        let ids: Vec<String> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for id in ids {
+            if !is_lowercase_uuid(&id) {
+                return Err(RebuildError::Broken(format!(
+                    "{table} id is not a lowercase UUID: {id}"
+                )));
+            }
+        }
+    }
+    // A backup holds no audiobook audio, so a finished chapter may have no file here, and a
+    // finished chapter is never made again. Finished books come back paused: resuming puts
+    // the chapters together from the parts whose files are still on this computer, and reads
+    // the others aloud again. A part keeps only the file the app itself would have given it.
+    tx.execute(
+        "UPDATE voice_books SET state = 'paused' WHERE state IN ('done', 'working')",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE voice_book_chapters SET file = NULL, \
+         state = CASE WHEN state IN ('done', 'working') THEN 'pending' ELSE state END",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE voice_book_parts SET file = NULL, state = 'pending' \
+         WHERE file IS NOT NULL AND file IS NOT ( \
+             SELECT printf('books/%s/parts/%s/%04d.wav', c.book_id, c.id, voice_book_parts.idx) \
+             FROM voice_book_chapters c WHERE c.id = voice_book_parts.chapter_id)",
+        [],
+    )?;
+
     tx.commit()?;
     Ok(paths_cleared)
 }
@@ -1101,5 +1143,128 @@ mod tests {
         assert_eq!(rep.schema_from, MIGRATIONS.len() as u32);
         assert!(!crate::copy::with_suffix(&dest, "-wal").exists());
         assert!(!crate::copy::with_suffix(&dest, "-shm").exists());
+    }
+
+    const BOOK: &str = "33333333-3333-4333-8333-333333333333";
+    const CHAPTER: &str = "44444444-4444-4444-8444-444444444444";
+    const PART: &str = "55555555-5555-4555-8555-555555555555";
+
+    /// Rebuilds a backup holding one finished audiobook, with one part per file in
+    /// `part_files` (`PART` is the first one's id).
+    fn restore_book(
+        dir: &Path,
+        ids: (&str, &str, &str),
+        chapter_file: &str,
+        part_files: &[&str],
+    ) -> Result<Connection, RebuildError> {
+        let bak = dir.join("bak.db");
+        seed_at_latest(&bak);
+        let conn = Connection::open(&bak).unwrap();
+        let (book, chapter, part) = ids;
+        conn.execute(
+            "INSERT INTO voice_books (id, title, source_name, model_name, voice_label, state,
+                                      created_at, updated_at)
+             VALUES (?1, 'Book', 'book.epub', 'Kokoro', 'Heart', 'done', '2026', '2026')",
+            [book],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO voice_book_chapters (id, book_id, idx, title, text, state, file)
+             VALUES (?1, ?2, 0, 'One', 'Hello.', 'done', ?3)",
+            [chapter, book, chapter_file],
+        )
+        .unwrap();
+        for (i, file) in part_files.iter().enumerate() {
+            let id = if i == 0 {
+                part.to_owned()
+            } else {
+                format!("{i:08}{}", &PART[8..])
+            };
+            conn.execute(
+                "INSERT INTO voice_book_parts (id, chapter_id, idx, text, state, file, seconds)
+                 VALUES (?1, ?2, ?3, 'Hello.', 'done', ?4, 1.5)",
+                rusqlite::params![id, chapter, i, file],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let dest = dir.join("dest.db");
+        rebuild_from_backup(&bak, &dest, MIGRATIONS.len() as u32, &sample_places(dir))?;
+        Ok(Connection::open(&dest).unwrap())
+    }
+
+    #[test]
+    fn an_audiobook_id_that_is_not_a_uuid_is_refused() {
+        for bad in ["/home/me/Documents", "../../..", ""] {
+            for ids in [
+                (bad, CHAPTER, PART),
+                (BOOK, bad, PART),
+                (BOOK, CHAPTER, bad),
+            ] {
+                let dir = TempDir::new().unwrap();
+                let err = restore_book(dir.path(), ids, "x.wav", &["x.wav"]).unwrap_err();
+                assert!(matches!(err, RebuildError::Broken(_)), "{ids:?}: {err:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_restored_audiobook_can_be_resumed_and_names_only_its_own_files() {
+        let dir = TempDir::new().unwrap();
+        let own = format!("books/{BOOK}/parts/{CHAPTER}/0000.wav");
+        let conn = restore_book(
+            dir.path(),
+            (BOOK, CHAPTER, PART),
+            "/etc/passwd",
+            &[&own, "/etc/passwd", &own],
+        )
+        .unwrap();
+        let book: String = conn
+            .query_row("SELECT state FROM voice_books", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(book, "paused");
+        let chapter: (String, Option<String>) = conn
+            .query_row("SELECT state, file FROM voice_book_chapters", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(chapter, ("pending".into(), None));
+        let mut stmt = conn
+            .prepare("SELECT state, file FROM voice_book_parts ORDER BY idx")
+            .unwrap();
+        let parts: Vec<(String, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            parts,
+            [
+                ("done".into(), Some(own)),
+                ("pending".into(), None),
+                // The first part's file, claimed by the third.
+                ("pending".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gallery_path_with_a_drive_or_stream_inside_it_is_refused() {
+        let dir = TempDir::new().unwrap();
+        let places = sample_places(dir.path());
+        assert!(sanitize_gallery_path("/old/studio/2026-12/a.png", &places).is_some());
+        for bad in [
+            "/old/studio/D:/docs/taxes.pdf",
+            "/old/studio/D:",
+            "/old/studio/2026-12/a.png:hidden",
+        ] {
+            assert_eq!(sanitize_gallery_path(bad, &places), None, "{bad}");
+        }
+        // The folder itself may have one in its name (not on Windows).
+        let places = RestorePlaces {
+            backup_gallery_root: Some("/home/me/My: art".into()),
+            ..places
+        };
+        assert!(sanitize_gallery_path("/home/me/My: art/2026-12/a.png", &places).is_some());
     }
 }

@@ -1347,6 +1347,23 @@ describe("0.8.0 power & quality catalog tiers and capability filters", () => {
     expect(api.studioLocalSearch).toHaveBeenCalledWith("esrgan", "pictures");
   });
 
+  it("a failed search's error dismissed asks again, rather than reading Searching… with nothing asked", async () => {
+    await showLocal();
+    vi.mocked(api.studioLocalSearch).mockRejectedValueOnce({ code: "hf_offline", message: "Hugging Face could not be reached.", nextStep: "", details: "" });
+    typeIn(searchBox(), "flux");
+    await act(async () => {
+      fireEvent.submit(searchBox().closest("form")!);
+    });
+    await flush();
+    screen.getByText("Hugging Face could not be reached.");
+    vi.mocked(api.studioLocalSearch).mockClear();
+    vi.mocked(api.studioLocalSearch).mockResolvedValue({ items: [sdxlHit] });
+    await click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(api.studioLocalSearch).toHaveBeenCalledTimes(1);
+    expect(api.studioLocalSearch).toHaveBeenCalledWith("flux", "pictures");
+    screen.getByRole("article", { name: sdxlHit.repo });
+  });
+
   it("does not loop infinitely when popular search resolves after localSearch changed (TAIL-05)", async () => {
     await showLocal(LOCAL, { open: false });
     let resolvePop!: (page: { items: LocalSearchHit[] }) => void;

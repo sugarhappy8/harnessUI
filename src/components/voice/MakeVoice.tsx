@@ -66,7 +66,7 @@ import { Waveform } from "./Waveform";
 // (or Escape) once there are picks or a name, it asks first (`confirmBox`).
 
 /** The kinds of file the app reads (the backend's decoders). */
-const KINDS = ["mp3", "wav", "flac", "ogg", "oga"];
+export const KINDS = ["mp3", "wav", "flac", "ogg", "oga"];
 /** The reference's limits, in seconds (the backend's, in the Voice contract): at most 15, at
  *  least 5. */
 const MOST = REFERENCE_MOST_SECONDS;
@@ -106,12 +106,12 @@ function kindOf(path: string): string {
 }
 
 /** Whether the app reads a file of this name. */
-function isAudio(path: string): boolean {
+export function isAudio(path: string): boolean {
   return KINDS.includes(kindOf(path));
 }
 
 /** Why a dropped file of another kind is not read: Opus has words of its own (Task RW2). */
-function notReadWhy(path: string): string {
+export function notReadWhy(path: string): string {
   return kindOf(path) === "opus" ? VOICE.make.notOpus : VOICE.make.notAudio;
 }
 

@@ -66,6 +66,9 @@ pub struct CopyCandidate {
     pub kind: CopyKind,
 }
 
+/// Starts the label of the database kept before a restore: `app.db.before-restore-<stamp>`.
+pub(crate) const RESTORE_LABEL: &str = "restore-";
+
 /// Total size in bytes of `db` plus its `-wal` file (if present).
 pub fn database_bytes(db: &Path) -> u64 {
     let main = std::fs::metadata(db).map(|m| m.len()).unwrap_or(0);
@@ -219,7 +222,8 @@ pub fn copy_database(src: &Path, dest: &Path) -> Result<CopyInfo, CopyError> {
             )
         })?;
         // Open read-only first; if SQLite refuses VACUUM INTO on a read-only handle (e.g.
-        // needing WAL recovery on a freshly opened file), fall back to RW with query_only.
+        // needing recovery on a freshly opened file), fall back to RW. Not with query_only,
+        // which refuses VACUUM INTO; it does not change `src`.
         let ro_res = open_readonly(src).and_then(|conn| {
             conn.execute("VACUUM INTO ?1", [partial_str])?;
             Ok(())
@@ -234,7 +238,6 @@ pub fn copy_database(src: &Path, dest: &Path) -> Result<CopyInfo, CopyError> {
                 OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
             )?;
             conn.busy_timeout(Duration::from_secs(5))?;
-            conn.pragma_update(None, "query_only", "ON")?;
             conn.execute("VACUUM INTO ?1", [partial_str])?;
         }
 
@@ -424,7 +427,7 @@ pub fn find_copies(data_dir: &Path, db_name: &str) -> Vec<CopyCandidate> {
 
     // 2. `<data_dir>/<db_name>.before-*` (upgrade and before-restore copies).
     let before_prefix = format!("{db_name}.before-");
-    let before_restore_prefix = format!("{db_name}.before-restore-");
+    let before_restore_prefix = format!("{before_prefix}{RESTORE_LABEL}");
     if let Ok(entries) = std::fs::read_dir(data_dir) {
         for entry in entries.flatten() {
             let Ok(ft) = entry.file_type() else {
@@ -593,5 +596,47 @@ mod tests {
             usize::try_from(info.user_version).expect("u32"),
             crate::MIGRATIONS.len()
         );
+    }
+
+    /// A journal left by a crash can't be rolled back read-only, so the copy needs the
+    /// read-write attempt.
+    #[test]
+    fn a_database_left_mid_write_is_copied_as_it_was_before() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let live = dir.path().join("live.db");
+        let conn = Connection::open(&live).expect("open");
+        conn.execute_batch(
+            "PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; PRAGMA cache_spill = 1; \
+             CREATE TABLE t (v TEXT); \
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) \
+             INSERT INTO t SELECT 'old' || hex(zeroblob(200)) FROM n; \
+             BEGIN; UPDATE t SET v = 'new' || hex(zeroblob(200));",
+        )
+        .expect("half a write");
+        let src = dir.path().join("app.db");
+        std::fs::copy(&live, &src).expect("copy db");
+        std::fs::copy(
+            with_suffix(&live, "-journal"),
+            with_suffix(&src, "-journal"),
+        )
+        .expect("copy journal");
+        assert!(
+            open_readonly(&src)
+                .and_then(
+                    |c| Ok(c.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))?)
+                )
+                .is_err(),
+            "the read-only attempt must fail for this test to mean anything"
+        );
+
+        let dest = dir.path().join("out.db");
+        copy_database(&src, &dest).expect("copy");
+        let old: i64 = Connection::open(&dest)
+            .expect("open copy")
+            .query_row("SELECT count(*) FROM t WHERE v LIKE 'old%'", [], |r| {
+                r.get(0)
+            })
+            .expect("count");
+        assert_eq!(old, 500);
     }
 }

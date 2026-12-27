@@ -47,6 +47,7 @@ vi.mock("./context/api", () => ({
   onPinsChanged: vi.fn(async () => () => undefined),
 }));
 
+const contextApi = await import("./context/api");
 const { useProjects } = await import("../store/projects");
 const { ProjectList } = await import("./ProjectList");
 const { ProjectDialog } = await import("./ProjectDialog");
@@ -107,6 +108,50 @@ describe("Projects UI (0.6.5 C3.4)", () => {
     expect(screen.getByRole("button", { name: PROJECT_WORDS.showAll(7) })).toBeTruthy();
   });
 
+  it("offers Show all while chats of a project are missing from the newest ones, also when none of them is there", async () => {
+    const project = { ...makeProjects(1)[0]!, chats: 3 };
+    const chats = makeChats(1, 3);
+    useProjects.setState({ projects: [project], loaded: true, allChatsByProject: {}, dialog: null });
+    ipcMock.listChats.mockResolvedValue(chats);
+    const row = (c: ChatSummary) => (
+      <li key={c.id} data-proj-chat={c.id}>
+        {c.title}
+      </li>
+    );
+    const { rerender } = render(<ProjectList chats={[]} renderChatRow={row} />);
+    expect(document.querySelectorAll("[data-proj-chat]")).toHaveLength(0);
+    rerender(<ProjectList chats={chats.slice(0, 1)} renderChatRow={row} />);
+    expect(document.querySelectorAll("[data-proj-chat]")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: PROJECT_WORDS.showAll(3) }));
+    await waitFor(() => expect(document.querySelectorAll("[data-proj-chat]")).toHaveLength(3));
+    expect(ipcMock.listChats).toHaveBeenCalledWith(null, 500, 1);
+    // All of them are there, and they are few: nothing more to show or to fold.
+    expect(screen.queryByRole("button", { name: /^Show/ })).toBeNull();
+  });
+
+  it("ProjectDialog keeps the first of two quick switches in a project's tools", async () => {
+    const tool = (name: string) => ({
+      exposed: name, server: "files", original: name, description: "", enabledInChat: false, available: true,
+      schemaError: null, tokenEstimate: 1, companion: false, shown: false,
+    });
+    let stored: string[] = [];
+    ipcMock.listProjectTools.mockImplementation(async () =>
+      ["read_file", "write_file"].map((n) => ({ ...tool(n), enabledInChat: stored.includes(n) })),
+    );
+    ipcMock.setProjectTools.mockImplementation(async (_id: number, enabled: string[]) => {
+      stored = enabled;
+    });
+    useProjects.setState({ projects: makeProjects(1), loaded: true, allChatsByProject: {}, dialog: 1 });
+    render(<ProjectDialog />);
+    const first = await screen.findByRole("checkbox", { name: "read_file" });
+    // Both before the first save has answered.
+    fireEvent.click(first);
+    fireEvent.click(screen.getByRole("checkbox", { name: "write_file" }));
+    await waitFor(() => expect(ipcMock.setProjectTools).toHaveBeenCalledTimes(2));
+    expect(ipcMock.setProjectTools).toHaveBeenLastCalledWith(1, ["read_file", "write_file"]);
+    await waitFor(() => expect(first.getAttribute("aria-checked")).toBe("true"));
+  });
+
   it("ProjectDialog asks only for the name first, then shows all fields after Create", async () => {
     const created: Project = {
       id: 11,
@@ -140,6 +185,23 @@ describe("Projects UI (0.6.5 C3.4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove /home/me/book" }));
     await waitFor(() => expect(ipcMock.removeProjectFolder).toHaveBeenCalledWith(1));
     expect(ipcMock.removeApprovedFolder).not.toHaveBeenCalled();
+  });
+
+  it("Escape in a pin being edited drops that edit and leaves ProjectDialog open", async () => {
+    vi.mocked(contextApi.listPins).mockResolvedValueOnce({
+      pins: [{ id: 5, scope: "project", text: "Answer in German." }],
+      max: 20,
+      maxChars: 1000,
+    } as never);
+    useProjects.setState({ projects: makeProjects(1), loaded: true, allChatsByProject: {}, dialog: 1 });
+    render(<ProjectDialog />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit pin" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Pinned instruction" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Pinned instruction" })).toBeNull();
+    expect(useProjects.getState().dialog).toBe(1);
+    // Anywhere else in it Escape closes it, as before.
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "New pinned instruction" }), { key: "Escape" });
+    expect(useProjects.getState().dialog).toBeNull();
   });
 
   it("ProjectDialog lets a project switch to its own library and renders its folder list (0.6.5 C3.10)", async () => {

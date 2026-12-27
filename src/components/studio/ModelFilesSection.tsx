@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { Dialog, DropdownMenu, RadioGroup } from "radix-ui";
 import clsx from "clsx";
 import { ChevronDown, ChevronRight, Download, FileDown, FolderOpen, HardDrive, Loader2, Wrench, X } from "lucide-react";
@@ -164,7 +164,9 @@ export function ModelFilesSection(p: { model: InstalledLocal }) {
   const [busy, setBusy] = useState(false);
   // The other installed models' files, read once a *Change* opens.
   const [others, setOthers] = useState<InstalledFile[] | null>(null);
-  const asked = useRef(false);
+  // The installed models they were read for: another list (one downloaded, deleted or set up) is
+  // read again as the menu opens.
+  const askedFor = useRef<InstalledLocal[] | null>(null);
   // The part whose file comes from Hugging Face, while its dialog is open.
   const [hubFor, setHubFor] = useState<{ role: PartRole; opener: HTMLElement | null } | null>(null);
 
@@ -195,9 +197,14 @@ export function ModelFilesSection(p: { model: InstalledLocal }) {
   const reviewing = review?.id === model.id ? review : null;
 
   const wantInstalled = () => {
-    if (asked.current) return;
-    asked.current = true;
-    installedFiles(useStudio.getState().local?.installed ?? [], model, modelFiles).then(setOthers, () => setOthers([]));
+    const installed = useStudio.getState().local?.installed ?? [];
+    if (askedFor.current === installed) return;
+    askedFor.current = installed;
+    setOthers(null);
+    const put = (list: InstalledFile[]) => {
+      if (askedFor.current === installed) setOthers(list);
+    };
+    installedFiles(installed, model, modelFiles).then(put, () => put([]));
   };
 
   /** The change applied: the model's row rewritten at once, or (`downloadGroup`) the set-up
@@ -213,7 +220,7 @@ export function ModelFilesSection(p: { model: InstalledLocal }) {
     } catch (e) {
       const err = toErrorInfo(e);
       const gate = gateOf(err);
-      // A gate turns the review's Download off, with what to do; anything else is said.
+      // A gate is said in the review, with what to do; anything else is said below it.
       if (gate !== null) setReview((r) => (r?.id === model.id ? { ...r, gate } : r));
       else setRefused(err);
     } finally {
@@ -244,6 +251,16 @@ export function ModelFilesSection(p: { model: InstalledLocal }) {
     setReview({ id: model.id, choice, plan, gate: null, repo });
     setBusy(false);
   }
+
+  // Settings closed (a token may have been saved there): a change a gate stopped is planned again.
+  const planAgain = useEffectEvent(() => {
+    if (reviewing !== null && reviewing.gate !== null && !busy) void propose(reviewing.choice, reviewing.repo);
+  });
+  useEffect(() => {
+    const closed = () => planAgain();
+    window.addEventListener("app:settings-closed", closed);
+    return () => window.removeEventListener("app:settings-closed", closed);
+  }, []);
 
   async function fromDisk(role: PartRole) {
     let path: string | null;
@@ -313,7 +330,8 @@ export function ModelFilesSection(p: { model: InstalledLocal }) {
               kind={model.kind}
               engine={engine}
               busy={busy}
-              onApply={() => void apply(reviewing.choice)}
+              // Without its plan (its terms were not accepted yet), it is planned first.
+              onApply={() => void (reviewing.plan === null ? propose(reviewing.choice, reviewing.repo) : apply(reviewing.choice))}
               onCancel={() => setReview(null)}
             />
           ) : (
@@ -382,7 +400,9 @@ export function ModelFilesSection(p: { model: InstalledLocal }) {
  *  words, size, licence and whether it is already on this computer (PlanParts); the licences
  *  in plain words and what you make may be used for (Licences); warnings; the total to
  *  download; Cancel, back to the set-up as it is, and one Download, off while a gate stops it
- *  (with what to do: a token, the model's terms) or a part has no file. */
+ *  (with what to do: a token, the model's terms) or a part has no file. Terms are accepted in the
+ *  browser, which nothing here hears of: a change stopped for them keeps Download on, to try
+ *  again (as the model's page does). */
 function PlanReview(props: {
   review: Review;
   kind: InstalledLocal["kind"];
@@ -397,7 +417,8 @@ function PlanReview(props: {
   const total = plan ? plan.toFetchBytes + (engineBytes ?? 0) : null;
   // A set-up with a part still lacking a file has no firm total: what is known is a floor.
   const lacking = plan ? plan.slots.filter((s) => s.required && s.source === "missing") : [];
-  const off = props.busy || review.gate !== null || plan === null || !plan.canDownload;
+  const off =
+    props.busy || review.gate === "hf_needs_token" || (plan === null ? review.gate !== "hf_needs_terms" : !plan.canDownload);
   return (
     <div data-files-review className="flex flex-col gap-4 rounded-xl border border-accent/30 bg-accent/5 p-3">
       {plan && (

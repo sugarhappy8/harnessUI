@@ -39,6 +39,29 @@ describe("OverlayStage", () => {
     expect(screen.getByText("Clicking Save")).toBeTruthy();
   });
 
+  it("wraps a long label inside its pill instead of letting it run out", () => {
+    const label = "Click the Settings icon in the top right corner, then choose Display from the list";
+    const at = { x: 0.5, y: 0.5, label };
+    render(
+      <OverlayStage
+        state={{
+          mode: "handsfree-guide",
+          annotations: [
+            { id: "b", kind: "box", width: 0.2, height: 0.1, ...at },
+            { id: "r", kind: "ripple", ...at },
+          ],
+        }}
+      />,
+    );
+    const labels = screen.getAllByText(label);
+    expect(labels).toHaveLength(2);
+    for (const el of labels) {
+      expect(el.className).toContain("max-w-xs");
+      expect(el.className).toContain("break-words");
+      expect(el.className).not.toContain("whitespace-nowrap");
+    }
+  });
+
   it("renders spotlight box and step callout in handsfree-guide mode", () => {
     const { container } = render(
       <OverlayStage

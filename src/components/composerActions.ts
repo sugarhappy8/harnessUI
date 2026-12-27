@@ -35,9 +35,10 @@ export interface ComposerActionsContext {
   modelLabels?: ReadonlyMap<string, string>;
 }
 
-/** True when a saved prompt starts a new chat (sets its own model or instructions). */
+/** True when a saved prompt starts a new chat (sets its own model, instructions or tools; an empty
+ *  list of tools is a choice too: none). */
 export function isPersonaPrompt(p: SavedPrompt): boolean {
-  return Boolean(p.modelRef || (p.systemPrompt && p.systemPrompt.trim().length > 0));
+  return Boolean(p.modelRef || (p.systemPrompt && p.systemPrompt.trim().length > 0) || Array.isArray(p.tools));
 }
 
 /** The sentence inserted at the start of the message box for a skill. */

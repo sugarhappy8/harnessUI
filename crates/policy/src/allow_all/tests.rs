@@ -191,6 +191,11 @@ fn rule1_every_delete_command_still_asks() {
         (PS, "C:\\Windows\\System32\\del.exe x"),
         (PS, "Clear-Content notes.txt"),
         (PS, "clc notes.txt"),
+        (PS, "cli notes.txt"),
+        (PS, "clc *.log"),
+        (PS, "Get-ChildItem *.log | cli"),
+        (PS, "powershell -Command \"clc notes.txt\""),
+        (SH, "pwsh -c 'cli notes.txt'"),
         (PS, "Remove-Item 'my folder'"),
         (PS, "Remove-Item \"my folder\""),
         (PS, "del \"a b.txt\""),
@@ -492,6 +497,48 @@ fn rule3_a_command_that_cannot_be_broken_down_asks_when_it_names_a_destroy() {
         (PS, "powershell -Command \"Restart-Computer\""),
         (PS, "& runas /user:Administrator cmd"),
         (PS, "Start-Process notepad -Verb RunAs -ArgumentList $x"),
+        // Git commands that discard work and say so only by their words' places. What
+        // discards work as a plain command does so with a redirection, a pattern, a
+        // variable or a wrapper too.
+        (SH, "git restore . 2>&1"),
+        (SH, "git restore src/*.rs"),
+        (SH, "git restore \"$FILE\""),
+        (SH, "git checkout -- . 2>/dev/null"),
+        (SH, "git checkout -- *.rs"),
+        (SH, "git checkout HEAD~1 $FILE"),
+        (SH, "git checkout $(cat ref) -- src"),
+        (SH, "git checkout src/main.rs 2>&1"),
+        (SH, "git stash clear 2>&1 | tail"),
+        (SH, "git branch -D $BRANCH"),
+        (SH, "git switch -f main > log.txt"),
+        (SH, "git reflog expire --expire=now --all 2>&1"),
+        (SH, "git filter-branch --msg-filter cat HEAD 2>&1"),
+        (SH, "cd \"$DIR\" && git restore ."),
+        (SH, "if true; then git stash clear; fi"),
+        (SH, "bash -c 'git restore .'"),
+        (SH, "bash -c \"cd x && git branch -D old\""),
+        (SH, "echo 'git restore .' | sh"),
+        (SH, "sh <<'EOF'\ngit restore .\nEOF"),
+        (SH, "env X=1 git restore ."),
+        (SH, "flock /tmp/lock git restore ."),
+        (SH, "git ls-files | xargs git checkout --"),
+        (SH, "find . -name x -exec git checkout -- {} ;"),
+        (SH, "git -c core.pager=cat restore ."),
+        (SH, "git submodule foreach 'git checkout -- .'"),
+        (SH, "git rebase --exec='git restore .' main"),
+        (SH, "git rebase -x 'git restore .' main"),
+        (SH, "git bisect run git restore ."),
+        (SH, "ssh host \"git branch -D old\""),
+        (
+            SH,
+            "python3 -c \"import subprocess; subprocess.run(['git', 'restore', '.'])\"",
+        ),
+        (PS, "git restore . 2>&1"),
+        (PS, "git checkout -- *.rs"),
+        (PS, "& git stash clear"),
+        (PS, "& \"C:\\Program Files\\Git\\bin\\git.exe\" restore ."),
+        (PS, "Get-ChildItem | ForEach-Object { git restore $_ }"),
+        (PS, "Start-Process git -ArgumentList 'restore','.'"),
     ];
     for (shell, line) in rows {
         let f = facts(*shell, line);
@@ -501,6 +548,33 @@ fn rule3_a_command_that_cannot_be_broken_down_asks_when_it_names_a_destroy() {
             "{line:?}: {f:?}"
         );
         assert_still_asks(&command_action(*shell, line), line);
+    }
+}
+
+/// The other direction: the same programs doing what gives everything back, and the words
+/// of a destroying command where they are not one.
+#[test]
+fn rule3_git_that_discards_nothing_is_allowed_in_a_line_read_as_text() {
+    for (shell, line) in [
+        (SH, "git checkout main 2>&1"),
+        (SH, "git checkout $BRANCH"),
+        (SH, "git checkout -b feature origin/main 2>&1"),
+        (SH, "git checkout main # restore the old files"),
+        (SH, "git restore --staged . 2>&1"),
+        (SH, "git stash pop 2>&1 | tail -n 5"),
+        (SH, "git branch -d merged 2>&1"),
+        (SH, "git branch --list *D*"),
+        (SH, "git status 2>&1"),
+        (SH, "git config --get user.name 2>&1"),
+        (SH, "git commit -m \"git restore . is safe now\" 2>&1"),
+        (SH, "echo 'use git restore . to undo' > notes.txt"),
+        (SH, "npm run restore 2>&1"),
+        (PS, "git checkout main 2>&1"),
+        (PS, "robocopy a b 2>&1"),
+    ] {
+        let f = facts(shell, line);
+        assert!(f.opaque, "{line:?}: {f:?}");
+        assert_eq!(f.keep_asking, None, "{line:?}: {f:?}");
     }
 }
 
@@ -579,7 +653,7 @@ fn rule3_without_such_a_word_it_is_allowed() {
 }
 
 /// "format" names a disk program. Where the parser can tell, it counts only as the
-/// program. Where it cannot, the word counts wherever it stands as a word of its own.
+/// program. Where it cannot, the word counts wherever a program can stand.
 #[test]
 fn rule3_the_word_format_is_a_hit_only_where_it_can_be_the_program() {
     // The parser can tell: the program is format.
@@ -611,7 +685,7 @@ fn rule3_the_word_format_is_a_hit_only_where_it_can_be_the_program() {
         );
         assert_allowed(&command_action(shell, line), line);
     }
-    // The parser cannot tell: the word itself is a hit.
+    // The parser cannot tell, and the word stands where a program can.
     for (shell, line) in [
         (SH, "echo y | $TOOL format"),
         (SH, "x=1 format D"),
@@ -621,11 +695,27 @@ fn rule3_the_word_format_is_a_hit_only_where_it_can_be_the_program() {
         (PS, "cmd /c format D:"),
         (PS, "& format D:"),
         (PS, "iex \"format D:\""),
+        (PS, "format D: 2>&1"),
+        (PS, "echo y | format.com $d"),
+        (PS, "cmd /c \"cd x & format D:\""),
+        (PS, "foreach ($d in 'D:') { format $d }"),
+        (PS, "Start-Process -FilePath format -ArgumentList $d"),
+        (PS, "python -c \"import os; os.system('format D:')\""),
     ] {
         assert_eq!(kind(shell, line), Some(KeepAsking::Destroy), "{line:?}");
     }
-    // Not the word: a flag's name, a method, or a longer word.
+    // Not the word: another program's argument, a flag's name, a method, or a longer word.
     for (shell, line) in [
+        (SH, "npm run format 2>&1"),
+        (SH, "npm run format > log.txt"),
+        (SH, "dotnet format 2>&1 | tail -20"),
+        (SH, "CI=1 npm run format"),
+        (SH, "env CI=1 npm run format"),
+        (SH, "timeout 60 npm run format"),
+        (SH, "bash -c 'npm run format'"),
+        (SH, "yarn format src/*.ts"),
+        (PS, "npm run format 2>&1"),
+        (PS, "cmd /c npm run format"),
         (SH, "git log --format=%s > log.txt"),
         (SH, "python -c \"print('{}'.format(1))\""),
         (SH, "echo formatting > x"),
@@ -698,6 +788,8 @@ fn rule3_a_program_told_to_run_a_command_of_its_own_still_asks() {
         "tar -xf x.tar --to-command=sh",
         "zip -r a.zip . -T -TT 'id #'",
         "vim -c ':!id' notes.txt",
+        "tar cIf ./prog out.tar .",
+        "sed --exp '1e touch marker' notes.txt",
         "busybox awk 'BEGIN{system(\"id\")}'",
     ] {
         let found = facts(SH, line);
@@ -712,6 +804,39 @@ fn rule3_a_program_told_to_run_a_command_of_its_own_still_asks() {
             "{line}: {found:?}"
         );
         assert_still_asks(&command_action(SH, line), line);
+    }
+    // Also in a line that cannot be broken down.
+    for line in [
+        "sed --exp='1e touch marker' notes.txt",
+        "sed --expression='1e touch marker' notes.txt",
+        "sed \"1e $CMD\" notes.txt",
+        "sed -n 's/x/y/e' notes.txt > out.txt",
+        "tar -I ./prog -cf out.tar . 2>&1",
+        "tar cIf ./prog out.tar $DIR",
+        "for f in *.txt; do sed '1e id' $f; done",
+        "echo $(awk 'BEGIN{system(\"id\")}')",
+    ] {
+        let found = facts(SH, line);
+        assert_eq!(
+            found.keep_asking.as_ref().map(|(kind, _)| *kind),
+            Some(KeepAsking::Hidden),
+            "{line}: {found:?}"
+        );
+        assert!(found.network, "{line}: {found:?}");
+    }
+    for line in [
+        "sed -n \"${start},${end}p\" notes.txt",
+        "sed -i \"s/old name/$NEW/\" notes.txt",
+        "sed -e 's/a b/c d/' notes.txt > out.txt",
+        "sed \"s|a|$HOME/x|g\" notes.txt | tail -n 5",
+        "awk \"{print \\$1}\" notes.txt 2>&1",
+        "awk -F, '{print $1}' *.csv",
+        "tar -czf \"$OUT\" src 2>&1",
+        "echo \"sed '1e id'\" > notes.txt",
+    ] {
+        let found = facts(SH, line);
+        assert!(found.opaque, "{line}: {found:?}");
+        assert!(found.keep_asking.is_none(), "{line}: {found:?}");
     }
     // The same programs doing their ordinary work are plain commands.
     for line in [
@@ -790,6 +915,9 @@ fn a_delete_word_passed_to_another_program_still_asks() {
         (PS, "wsl rm -rf x"),
         (PS, "robocopy a b /MIR"),
         (PS, "robocopy a b /PURGE"),
+        (PS, "robocopy a b /MIR 2>&1"),
+        (PS, "robocopy $src b /mir"),
+        (PS, "cmd /c robocopy a b /MIR"),
         (PS, "net user bob /delete"),
         (PS, "Remove-AppxPackage x"),
         (PS, "Uninstall-Module x"),
@@ -833,6 +961,18 @@ fn a_delete_word_passed_to_another_program_still_asks() {
         (SH, "python tools/delete_cache.py"),
         (SH, "git commit -m 'Remove unused code'"),
         (SH, "cargo test delete_user"),
+        // PowerShell's `cli` (Clear-Item) is a common name for a folder or a package.
+        (SH, "cd packages/cli && npm test"),
+        (SH, "cargo test -p cli"),
+        (SH, "npx eslint src/cli"),
+        (SH, "mkdir src/cli"),
+        (SH, "cli --version"),
+        (SH, "./bin/cli build"),
+        (SH, "cargo test --manifest-path crates/cli/Cargo.toml 2>&1"),
+        (SH, "cd cli && npm test 2>&1"),
+        (PS, "cargo test -p cli"),
+        (PS, "cargo test -p cli 2>&1"),
+        (PS, ".\\cli.ps1 build"),
         (SH, "git rebase main"),
         (SH, "git bisect start"),
         (SH, "bash -x build.sh"),
@@ -1823,6 +1963,19 @@ fn rule2_more_commands_that_discard_or_destroy_still_ask() {
         (SH, "git gc --prune=all --aggressive"),
         (SH, "git reflog expire --expire=now --all"),
         (SH, "git update-ref -d refs/heads/feature"),
+        // A single name that looks like a file.
+        (SH, "git checkout src/main.rs"),
+        (SH, "git checkout README.md"),
+        (SH, "git checkout .env"),
+        (SH, "git checkout ./Makefile"),
+        (SH, "git checkout ../other"),
+        (SH, "git checkout src/"),
+        (SH, "git checkout 'src/*'"),
+        (SH, "git checkout :/"),
+        (SH, "git checkout --theirs src/main.rs"),
+        (SH, "git checkout v1.0.md"),
+        (PS, "git checkout src\\main.rs"),
+        (PS, "git checkout .\\Makefile"),
         (SH, "git filter-branch --tree-filter 'true' HEAD"),
         (PS, "git checkout HEAD README.md"),
     ];
@@ -1846,6 +1999,18 @@ fn rule2_more_commands_that_discard_or_destroy_still_ask() {
         "git checkout -B feature origin/main",
         "git checkout -t origin/feature",
         "git checkout --detach v1.0",
+        "git checkout v1.0",
+        "git checkout release/1.2",
+        "git checkout 2.x",
+        "git checkout v2.0.0-rc.1",
+        "git checkout v2.0.rc1",
+        "git checkout renovate/node-20.x",
+        "git checkout feature/login",
+        "git checkout main...topic",
+        "git checkout HEAD~1",
+        "git checkout -",
+        "git checkout 1a2b3c4",
+        "git checkout -b fix/main.rs",
         "git gc",
         "git reflog",
         "git reflog show main",

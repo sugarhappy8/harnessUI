@@ -1243,6 +1243,44 @@ fn a_block_that_never_closes_falls_back_to_forty_lines() {
 }
 
 #[test]
+fn a_value_in_brackets_ends_where_the_bracket_closes() {
+    let body = "    x();\n".repeat(60);
+    let text = format!(
+        "export const Foo = memo(function Foo() {{\n{body}}});\nexport function bar() {{\n}}\n"
+    );
+    let all = find_symbols(&text, Lang::TypeScript);
+    assert_eq!(
+        (all[0].name.as_ref(), all[0].line, all[0].end_line),
+        ("Foo", 1, 62)
+    );
+    check(&all, "bar", Function, None, 63, 64);
+    for rows in [31, 60, 500] {
+        let text = format!(
+            "const T: &[&str] = &[\n{}];\nfn after() {{}}\n",
+            "    \"a\",\n".repeat(rows as usize)
+        );
+        let all = find_symbols(&text, Lang::Rust);
+        check(&all, "T", Const, None, 1, rows + 2);
+        check(&all, "after", Function, None, rows + 3, rows + 3);
+    }
+    // A bracket that never closes: forty lines, as for a block.
+    let text = format!("const T: &[&str] = &[\n{}", "    \"a\",\n".repeat(100));
+    check(&find_symbols(&text, Lang::Rust), "T", Const, None, 1, 40);
+}
+
+#[test]
+fn a_string_carried_on_by_a_backslash_moves_no_line() {
+    let text = "fn a() {\n    let s = \"one \\\n        two\";\n}\nfn b() {\n    c();\n}\n";
+    let all = find_symbols(text, Lang::Rust);
+    check(&all, "a", Function, None, 1, 4);
+    check(&all, "b", Function, None, 5, 7);
+    let text = "def f():\n    s = 'one \\\ntwo'\n    return s\n\ndef g():\n    pass\n";
+    let all = find_symbols(text, Lang::Python);
+    check(&all, "f", Function, None, 1, 4);
+    check(&all, "g", Function, None, 6, 7);
+}
+
+#[test]
 fn windows_line_endings_change_nothing() {
     let unix = "def a():\n    return 1\n\nclass B:\n    def c(self):\n        pass\n";
     let windows = unix.replace('\n', "\r\n");

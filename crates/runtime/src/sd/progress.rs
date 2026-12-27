@@ -82,6 +82,8 @@ pub struct LocalProgress {
 #[derive(Debug, Clone)]
 pub struct ProgressParser {
     last: LocalProgress,
+    /// The run enlarges a picture ([`ProgressParser::for_upscale`]).
+    upscale: bool,
 }
 
 impl ProgressParser {
@@ -100,6 +102,17 @@ impl ProgressParser {
                 elapsed_ms: 0,
                 sec_per_step: None,
             },
+            upscale: false,
+        }
+    }
+
+    /// A parser for a `-M upscale` run. It prints none of the lines that start a stage of a
+    /// drawing, so its first `=` bar, whose steps are the tiles it enlarges, starts
+    /// [`LocalStage::Drawing`].
+    pub fn for_upscale() -> Self {
+        Self {
+            upscale: true,
+            ..Self::new(1, 1)
         }
     }
 
@@ -124,14 +137,17 @@ impl ProgressParser {
         Some(self.last.clone())
     }
 
-    /// Only an `=` bar timed per step, while drawing, counts steps: `#` bars read weights,
-    /// and the decoder's tile bars come after the drawing.
+    /// Only an `=` bar timed per step, while drawing (or enlarging), counts steps: `#` bars
+    /// read weights, and the decoder's tile bars come after the drawing.
     fn on_bar(&mut self, bar: &Bar) {
         let sec_per_step = match bar.unit {
             Unit::SecondsPerStep => bar.speed,
             Unit::StepsPerSecond => 1.0 / bar.speed,
             Unit::Bytes => return,
         };
+        if self.upscale && bar.kind == BarKind::Steps {
+            self.advance(LocalStage::Drawing);
+        }
         if bar.kind != BarKind::Steps || self.last.stage != LocalStage::Drawing {
             return;
         }
@@ -391,6 +407,33 @@ mod tests {
         let mut stages: Vec<LocalStage> = updates.iter().map(|(_, u)| u.stage).collect();
         stages.dedup();
         stages
+    }
+
+    /// An enlargement prints no line of a drawing: its tile bars alone show that the model is
+    /// loaded and how far it is.
+    #[test]
+    fn an_upscale_counts_its_tiles_once_the_model_is_loaded() {
+        let tile = "  |=====>        | 3/9 -      2.10s/it - ETA 00:12\x1b[K";
+        let mut p = ProgressParser::for_upscale();
+        let loading = p
+            .feed("  |####          | 1/4 -   120.00MB/s\x1b[K", 500)
+            .unwrap();
+        assert_eq!((loading.stage, loading.step), (LocalStage::Loading, 0));
+        let x = p.feed(tile, 9_000).unwrap();
+        assert_eq!(
+            (x.stage, x.step, x.steps, x.sec_per_step),
+            (LocalStage::Drawing, 3, 9, Some(2.10))
+        );
+        assert!(overall(&x) > 0.15);
+        assert_eq!(
+            p.feed("[I] save result image 0 to 'x.png' (success)", 20_000)
+                .unwrap()
+                .stage,
+            LocalStage::Saving
+        );
+        // A drawing's tile bars before its own first step still count nothing.
+        let early = ProgressParser::new(1, 1).feed(tile, 9_000).unwrap();
+        assert_eq!((early.stage, early.step), (LocalStage::Loading, 0));
     }
 
     #[test]

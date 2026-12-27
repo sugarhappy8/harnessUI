@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertDialog } from "radix-ui";
 import { Download, ExternalLink, Trash2, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -21,27 +21,29 @@ export function BackendDownloads(props: { onChanged: () => void }) {
   const [confirm, setConfirm] = useState<PackInfo | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const { onChanged } = props;
+  // Of two reads of the list that cross, only the newest one's answer is kept.
+  const reads = useRef(0);
 
   const load = useCallback(() => {
+    const mine = ++reads.current;
     return ipc
       .listPacks()
-      .then(setPacks)
+      .then((list) => {
+        if (mine === reads.current) setPacks(list);
+      })
       .catch((err) => setError(toErrorInfo(err)));
   }, []);
 
   useEffect(() => {
     let alive = true;
     let unlisten: (() => void) | undefined;
-    ipc
-      .listPacks()
-      .then((p) => alive && setPacks(p))
-      .catch((err) => alive && setError(toErrorInfo(err)));
+    void load();
     void ipc
       .onPackProgress((p) => {
         setProgress((old) => ({ ...old, [p.id]: p }));
         if (p.finished) {
           if (p.error) setError(p.error);
-          void ipc.listPacks().then((list) => alive && setPacks(list));
+          if (alive) void load();
           onChanged();
         }
       })
@@ -53,15 +55,22 @@ export function BackendDownloads(props: { onChanged: () => void }) {
       alive = false;
       unlisten?.();
     };
-  }, [onChanged]);
+  }, [onChanged, load]);
 
   async function start(p: PackInfo) {
     setConfirm(null);
+    // Before the command is sent: a download that ends at once says so (`finished`) before the
+    // command's own answer is handled, and nothing may take that back.
+    setProgress((old) => ({ ...old, [p.id]: { id: p.id, done: p.bytesDone, total: p.downloadBytes, unpacking: false, finished: false, error: null } }));
     try {
       await ipc.downloadPack(p.id, true);
-      setProgress((old) => ({ ...old, [p.id]: { id: p.id, done: p.bytesDone, total: p.downloadBytes, unpacking: false, finished: false, error: null } }));
       await load();
     } catch (err) {
+      setProgress((old) => {
+        const rest = { ...old };
+        delete rest[p.id];
+        return rest;
+      });
       setError(toErrorInfo(err));
     }
   }

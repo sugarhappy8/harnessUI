@@ -103,8 +103,9 @@ def download_paragraph(windows: str, mac: str) -> str:
     """Where to download and how to open the builds, for the release page only."""
     return (
         f"**Download.** Windows 10 or 11 (64-bit): `{windows}`. "
-        f"Mac with macOS 13.3 or later (Apple silicon or Intel): `{mac}`; drag harnessUI into the "
-        "Applications folder and open it from there, so it can update itself. The files with the "
+        f"Mac with macOS 13.3 or later (Apple silicon, M1 or newer): `{mac}`; drag harnessUI into the "
+        "Applications folder and open it from there, so it can update itself. It does not run on "
+        "Intel Macs; the last version for those is 0.5.2. The files with the "
         "version in their names are the same installers. These builds are not code-signed: on "
         "Windows choose *More info*, then *Run anyway*; on a Mac open the app once, then choose "
         "*Open Anyway* in *System Settings → Privacy & Security* (on macOS 14 and older, "

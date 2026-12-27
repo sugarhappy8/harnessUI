@@ -42,12 +42,18 @@ function collectNormalized(root: HTMLElement): { norm: string; runs: TextRun[]; 
   return { norm: norm.trimEnd(), runs, map };
 }
 
+/** `s` in lower case, a character for each of its own, so a place found in it is that place in `s`
+ *  (the Turkish capital "İ" is the one letter whose lower case is longer: "i" and a dot above). */
+function foldCase(s: string): string {
+  return s.replace(/\u0130/g, "i").toLowerCase();
+}
+
 /** Finds the DOM `Range` matching `sentence` inside `root` (case-insensitive, whitespace-normalized). */
 export function findSentenceRange(root: HTMLElement, sentence: string): Range | null {
   const needle = sentence.trim().replace(/\s+/g, " ");
   if (!needle) return null;
   const { norm, map } = collectNormalized(root);
-  const idx = norm.toLowerCase().indexOf(needle.toLowerCase());
+  const idx = foldCase(norm).indexOf(foldCase(needle));
   if (idx < 0) return null;
   const endIdx = idx + needle.length - 1;
   const startPos = map[idx];

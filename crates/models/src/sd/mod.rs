@@ -28,7 +28,7 @@ pub mod testing;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CannotRunReason {
-    /// Lumina 2, which the engine detects as Z-Image.
+    /// Lumina 2, which the engine detects as Ming-Image.
     Lumina2,
     /// LTX-Video 0.9, which the engine detects as `ltxav` though it has no audio part.
     LtxVideo09,

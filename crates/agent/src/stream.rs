@@ -142,8 +142,40 @@ pub enum StreamEvent {
 struct CallState {
     started: bool,
     id: Option<String>,
+    /// The id the server sent, also when another one was made up for it.
+    sent_id: Option<String>,
     name: Option<String>,
     pending_args: String,
+    /// The arguments so far, folded as [`ToolCallAccumulator`] does.
+    args: String,
+}
+
+impl CallState {
+    /// Whether an entry with this id and name, for the position of this call, begins another
+    /// call: some servers send several whole calls that all say index 0, or none at all.
+    /// Fragments of one call do not: they come without a name, or with the same one while the
+    /// arguments are not complete yet.
+    fn is_followed_by(&self, id: Option<&str>, name: Option<&str>) -> bool {
+        let (true, Some(name)) = (self.started, name) else {
+            return false;
+        };
+        let other_name = self.name.as_deref() != Some(name);
+        match (self.sent_id.as_deref(), id) {
+            (Some(sent), Some(id)) => sent != id && (other_name || self.has_whole_args()),
+            _ => other_name && self.has_whole_args(),
+        }
+    }
+
+    fn has_whole_args(&self) -> bool {
+        self.args.trim_end().ends_with('}') && is_json_object(&self.args)
+    }
+
+    fn add_args(&mut self, fragment: &str) {
+        if is_json_object(fragment) && self.has_whole_args() {
+            self.args.clear();
+        }
+        self.args.push_str(fragment);
+    }
 }
 
 /// Maps decoded chunks (JSON objects) to [`StreamEvent`]s, keeping the per-response state
@@ -151,6 +183,8 @@ struct CallState {
 #[derive(Debug, Default)]
 pub struct ChunkParser {
     calls: BTreeMap<usize, CallState>,
+    /// The call each index the server sent stands for now (its key in `calls`).
+    sent_indexes: BTreeMap<usize, usize>,
     used_ids: HashSet<String>,
     last_index: Option<usize>,
     finished_sent: bool,
@@ -330,8 +364,12 @@ impl ChunkParser {
             .and_then(Value::as_u64)
             .and_then(|i| usize::try_from(i).ok())
         {
-            Some(index) => index,
-            None => self.infer_index(id, position),
+            Some(sent) => self.index_for(sent, id, name),
+            None => {
+                let index = self.infer_index(id, name, position);
+                self.sent_indexes.entry(index).or_insert(index);
+                index
+            }
         };
         self.last_index = Some(index);
 
@@ -339,8 +377,14 @@ impl ChunkParser {
         if state.id.is_none() {
             state.id = id.map(str::to_owned);
         }
+        if state.sent_id.is_none() {
+            state.sent_id = id.map(str::to_owned);
+        }
         if state.name.is_none() {
             state.name = name.map(str::to_owned);
+        }
+        if let Some(fragment) = &arguments {
+            state.add_args(fragment);
         }
         if state.started {
             if let Some(fragment) = arguments {
@@ -356,12 +400,42 @@ impl ChunkParser {
         }
     }
 
+    fn next_free(&self) -> usize {
+        self.calls.keys().next_back().map_or(0, |last| last + 1)
+    }
+
+    /// The call an entry with the index `sent` belongs to: that index itself, unless the
+    /// server gives one index to several calls ([`CallState::is_followed_by`]). Then each gets
+    /// its own, a fragment that carries the id of one of them goes to that one, and any other
+    /// goes to the last.
+    fn index_for(&mut self, sent: usize, id: Option<&str>, name: Option<&str>) -> usize {
+        let index = match self.sent_indexes.get(&sent) {
+            Some(&current) => {
+                let known = |state: &CallState| id.is_some() && state.sent_id.as_deref() == id;
+                let state = self.calls.get(&current);
+                if state.is_some_and(known) {
+                    current
+                } else if let Some((&index, _)) = self.calls.iter().rfind(|(_, state)| known(state))
+                {
+                    return index;
+                } else if state.is_some_and(|state| state.is_followed_by(id, name)) {
+                    self.next_free()
+                } else {
+                    current
+                }
+            }
+            None if self.calls.contains_key(&sent) => self.next_free(),
+            None => sent,
+        };
+        self.sent_indexes.insert(sent, index);
+        index
+    }
+
     /// The index for a call the server sent without one: the call with the same id if
     /// there is one, and a new index for a new id. Without an id, a later entry of the same
     /// `tool_calls` array (`position > 0`) is always another call, while the first entry
-    /// continues the call last written to.
-    fn infer_index(&self, id: Option<&str>, position: usize) -> usize {
-        let next_free = self.calls.keys().next_back().map_or(0, |last| last + 1);
+    /// continues the call last written to, unless it has a name and that call is whole.
+    fn infer_index(&self, id: Option<&str>, name: Option<&str>, position: usize) -> usize {
         if let Some(id) = id {
             if let Some((&index, _)) = self
                 .calls
@@ -370,12 +444,17 @@ impl ChunkParser {
             {
                 return index;
             }
-            return next_free;
+            return self.next_free();
         }
         if position > 0 {
-            return next_free;
+            return self.next_free();
         }
-        self.last_index.unwrap_or(0)
+        let last = self.last_index.unwrap_or(0);
+        let whole = |state: &CallState| state.started && state.has_whole_args();
+        if name.is_some() && self.calls.get(&last).is_some_and(whole) {
+            return self.next_free();
+        }
+        last
     }
 
     fn start_call(&mut self, index: usize, out: &mut Vec<StreamEvent>) {
@@ -869,6 +948,100 @@ mod tests {
         assert_eq!(calls[1].call.function.name, "delete_file");
         assert_eq!(calls[1].call.function.arguments, r#"{"path":"b.txt"}"#);
         assert_ne!(calls[0].call.id, calls[1].call.id);
+    }
+
+    fn calls_of(entries: &[Value]) -> Vec<(String, String, String)> {
+        let chunks: Vec<Value> = entries
+            .iter()
+            .map(|entry| json!({"choices":[{"delta":{"tool_calls":[entry]}}]}))
+            .collect();
+        accumulate(&parse_chunks(&chunks))
+            .into_iter()
+            .map(|c| (c.call.id, c.call.function.name, c.call.function.arguments))
+            .collect()
+    }
+
+    fn call(id: &str, name: &str, arguments: &str) -> (String, String, String) {
+        (id.into(), name.into(), arguments.into())
+    }
+
+    /// Several whole calls that all say index 0: each keeps its own name and arguments.
+    #[test]
+    fn calls_that_share_an_index_stay_separate() {
+        let calls = calls_of(&[
+            json!({"index":0,"id":"a","function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}),
+            json!({"index":0,"id":"b","function":{"name":"delete_file","arguments":"{\"path\":\"b.txt\"}"}}),
+            json!({"index":0,"id":"c","function":{"name":"delete_file","arguments":"{\"path\":"}}),
+            json!({"index":0,"function":{"arguments":"\"c.txt\"}"}}),
+        ]);
+        assert_eq!(
+            calls,
+            vec![
+                call("a", "read_file", r#"{"path":"a.txt"}"#),
+                call("b", "delete_file", r#"{"path":"b.txt"}"#),
+                call("c", "delete_file", r#"{"path":"c.txt"}"#),
+            ]
+        );
+        // A call without arguments, then another tool; then an index of its own, which the
+        // second call took over.
+        let calls = calls_of(&[
+            json!({"index":0,"id":"a","function":{"name":"list","arguments":""}}),
+            json!({"index":0,"id":"b","function":{"name":"read","arguments":"{\"p\":1}"}}),
+            json!({"index":1,"id":"c","function":{"name":"read","arguments":"{\"p\":2}"}}),
+            json!({"index":1,"id":"c","function":{"arguments":"{\"p\":3}"}}),
+        ]);
+        assert_eq!(
+            calls,
+            vec![
+                call("a", "list", "{}"),
+                call("b", "read", r#"{"p":1}"#),
+                call("c", "read", r#"{"p":3}"#),
+            ]
+        );
+        // Without ids, another name after whole arguments is another call too.
+        let calls = calls_of(&[
+            json!({"index":0,"function":{"name":"read","arguments":"{\"p\":1}"}}),
+            json!({"index":0,"function":{"name":"write","arguments":"{\"p\":2}"}}),
+        ]);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            (calls[1].1.as_str(), calls[1].2.as_str()),
+            ("write", r#"{"p":2}"#)
+        );
+    }
+
+    /// A server that sends a fresh id, or the name again, with every fragment of one call.
+    #[test]
+    fn fragments_with_new_ids_or_repeated_names_stay_one_call() {
+        let calls = calls_of(&[
+            json!({"index":0,"id":"a","function":{"name":"f","arguments":""}}),
+            json!({"index":0,"id":"b","function":{"name":"f","arguments":"{\"x\":"}}),
+            json!({"index":0,"id":"c","function":{"arguments":"1"}}),
+            json!({"index":0,"id":"d","function":{"name":"f","arguments":"}"}}),
+        ]);
+        assert_eq!(calls, vec![call("a", "f", r#"{"x":1}"#)]);
+    }
+
+    #[test]
+    fn whole_calls_one_per_chunk_without_index_or_id_stay_separate() {
+        let calls = calls_of(&[
+            json!({"function":{"name":"read","arguments":"{\"p\":1}"}}),
+            json!({"function":{"name":"read","arguments":"{\"p\":2}"}}),
+            json!({"function":{"name":"write","arguments":"{\"p\":"}}),
+            json!({"function":{"name":"write","arguments":"3}"}}),
+        ]);
+        let shown: Vec<(&str, &str)> = calls
+            .iter()
+            .map(|(_, name, args)| (name.as_str(), args.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("read", r#"{"p":1}"#),
+                ("read", r#"{"p":2}"#),
+                ("write", r#"{"p":3}"#)
+            ]
+        );
     }
 
     #[test]

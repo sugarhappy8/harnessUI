@@ -25,5 +25,8 @@ describe("fileName", () => {
     expect(fileName("", "md")).toBe("artifact.md");
     expect(fileName("x".repeat(300), "md")).toBe(`${"x".repeat(80)}.md`);
     expect(fileName("../../etc/passwd", "md")).toBe(".. .. etc passwd.md");
+    // Never half of an emoji, which the app cannot be sent.
+    expect(fileName(`${"x".repeat(79)}📝 plan`, "md")).toBe(`${"x".repeat(79)}.md`);
+    expect(fileName(`${"x".repeat(78)}📝 plan`, "md")).toBe(`${"x".repeat(78)}📝.md`);
   });
 });

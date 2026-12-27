@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { Check, FolderOpen, Plus, Search, Settings2, Sparkles, Trash2, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -126,8 +126,12 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
     await pickModel(`local:${m.path}`, { onChatSet: props.onClose });
   }
 
-  const readInfos = useCallback((list: InstalledModel[]) => {
-    let alive = true;
+  // Of two reads of the list that cross, only the newest one's answers are kept.
+  const reads = useRef(0);
+  // What the settings panel saved while the fits were being read: newer than what they then say.
+  const savedInfos = useRef<Record<string, ModelLoadInfo>>({});
+  const readInfos = useCallback((list: InstalledModel[], current: () => boolean) => {
+    savedInfos.current = {};
     void Promise.all(
       list.map((m) =>
         ipc
@@ -136,41 +140,41 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
           .catch(() => null),
       ),
     ).then((pairs) => {
-      if (!alive) return;
+      if (!current()) return;
       const next: Record<string, ModelLoadInfo> = {};
       for (const p of pairs) if (p) next[p[0]] = p[1];
-      setInfos(next);
+      setInfos({ ...next, ...savedInfos.current });
     });
-    return () => {
-      alive = false;
-    };
   }, []);
 
   const load = useCallback(() => {
     // [0.0.6 item 8, WP8] An import or a delete changes "On this computer" in the chat's model list.
     useApp.getState().refreshModelOptions().catch(() => undefined);
+    const mine = ++reads.current;
+    const current = () => mine === reads.current;
     return Promise.all([ipc.listInstalledModels(), ipc.diskUsage()])
       .then(([m, u]) => {
+        if (!current()) return;
         setModels(m);
         setUsage(u);
-        readInfos(m);
+        readInfos(m, current);
       })
-      .catch((err) => setError(toErrorInfo(err)));
+      .catch((err) => current() && setError(toErrorInfo(err)));
   }, [readInfos]);
   useEffect(() => {
     let alive = true;
-    let stop: () => void = () => undefined;
+    const mine = ++reads.current;
+    const current = () => alive && mine === reads.current;
     Promise.all([ipc.listInstalledModels(), ipc.diskUsage()])
       .then(([m, u]) => {
-        if (!alive) return;
+        if (!current()) return;
         setModels(m);
         setUsage(u);
-        stop = readInfos(m);
+        readInfos(m, current);
       })
-      .catch((err) => alive && setError(toErrorInfo(err)));
+      .catch((err) => current() && setError(toErrorInfo(err)));
     return () => {
       alive = false;
-      stop();
     };
   }, [readInfos]);
 
@@ -366,7 +370,10 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
           key={settingsFor}
           path={settingsFor}
           onClose={() => setSettingsFor(null)}
-          onSaved={(info) => setInfos((all) => ({ ...all, [info.path]: info }))}
+          onSaved={(info) => {
+            savedInfos.current[info.path] = info;
+            setInfos((all) => ({ ...all, [info.path]: info }));
+          }}
         />
       )}
     </div>

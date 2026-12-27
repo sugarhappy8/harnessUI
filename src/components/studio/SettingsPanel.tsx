@@ -115,7 +115,7 @@ export function SettingsPanel(props: { tab: StudioTab }) {
       {fields.length > 0 && (
         <div className="flex flex-col gap-5">
           {fields.map((spec) => (
-            <SettingField key={spec.key} tab={tab} spec={spec} />
+            <SettingField key={`${tab} ${spec.key}`} tab={tab} spec={spec} />
           ))}
         </div>
       )}
@@ -128,7 +128,8 @@ export function SettingsPanel(props: { tab: StudioTab }) {
         onFrom={(of, from) => setFromByTab((all) => ({ ...all, [of]: from }))}
       />
       {/* A model with no type yet has no settings to show: its Files come first. */}
-      {!installed?.needsSetup && <AdvancedSection tab={tab} />}
+      {/* Drawn afresh for another tab: a size typed on one, not yet one that fits, is that tab's. */}
+      {!installed?.needsSetup && <AdvancedSection key={`advanced ${tab}`} tab={tab} />}
       {loras && installed && <LorasSection tab={tab} model={installed} />}
       {installed && <ModelFilesSection key={installed.id} model={installed} />}
     </div>

@@ -99,4 +99,19 @@ describe("useTranscribe", () => {
 
     expect(useTranscribe.getState().unsaved).toBe(true);
   });
+
+  it("says so when the recording holds no words", async () => {
+    vi.mocked(dictateApi.onDictateFileProgress).mockResolvedValue(() => undefined);
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValue({ segments: [], text: "", seconds: 30 });
+    await useTranscribe.getState().start("/tmp/music.mp3");
+    expect(useTranscribe.getState()).toMatchObject({
+      working: false,
+      unsaved: false,
+      error: { code: "dictate_nothing_heard", message: "No words were found in this recording." },
+    });
+
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValue({ segments: [{ startS: 0, endS: 1, text: "Hi" }], text: "Hi", seconds: 1 });
+    await useTranscribe.getState().start("/tmp/voice.mp3");
+    expect(useTranscribe.getState()).toMatchObject({ unsaved: true, error: null });
+  });
 });

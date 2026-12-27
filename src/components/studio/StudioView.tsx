@@ -12,7 +12,7 @@ import { FOCUS_RING } from "../ui/styles";
 import { Composer } from "./Composer";
 import { Notices } from "./EmptyStates";
 import { GetModelsView } from "./GetModels";
-import { Grid } from "./Grid";
+import { Grid, matches } from "./Grid";
 import { ImportDialog } from "./ImportDialog";
 import { useNativePictureDrops } from "./RefTray";
 import { RemixView } from "./remix/RemixView";
@@ -20,7 +20,7 @@ import { queueSummary, RunCard } from "./RunCard";
 import { SettingsPanel } from "./SettingsPanel";
 import { CARD_BUTTON } from "./styles";
 import { TopBar } from "./TopBar";
-import type { Run } from "./types";
+import type { Run, RunsFilter } from "./types";
 import { Viewer } from "./Viewer";
 
 // Studio's view (0.1.0, design Wireframe 1; design 10.1 since 0.2.0 Task U3): the top bar
@@ -61,11 +61,24 @@ function useWideWindow(): boolean {
   );
 }
 
+/** How a run ends. */
+const ENDED: ReadonlySet<Run["status"]> = new Set<Run["status"]>(["done", "failed", "blocked", "cancelled", "interrupted"]);
+
 /** The card stream of `tab`: the gallery's runs with each run's newest state, and the runs
- *  reported since (`live`) that it has not read, oldest first (the newest just above the composer). */
-function streamOf(runs: Run[], live: Record<string, Run>, tab: StudioTab): Run[] {
+ *  reported since (`live`) that it has not read, oldest first (the newest just above the composer).
+ *  Of those, one that has ended shows only when the gallery's search and Starred let it through,
+ *  or it is `started`, the run started since they were set. */
+function streamOf(runs: Run[], live: Record<string, Run>, tab: StudioTab, filter: RunsFilter, started: string | null): Run[] {
+  const read = new Set(runs.map((r) => r.id));
+  const shown = (run: Run) =>
+    read.has(run.id) ||
+    !ENDED.has(run.status) ||
+    run.id === started ||
+    (matches(run, { ...filter, kind: tab }) && (!filter.starred || run.outputs.some((o) => o.starred)));
   const byId = new Map<string, Run>();
-  for (const run of [...Object.values(live), ...runs]) if (run.kind === tab && !byId.has(run.id)) byId.set(run.id, run);
+  for (const run of [...Object.values(live).filter(shown), ...runs]) {
+    if (run.kind === tab && !byId.has(run.id)) byId.set(run.id, run);
+  }
   return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
 }
 
@@ -90,7 +103,12 @@ export function StudioView() {
   const openViewer = useStudio((s) => s.openViewer);
   const more = useStudio((s) => s.next !== null);
   const startedRun = useStudio((s) => s.startedRun);
-  const stream = useMemo(() => streamOf(runs, live, tab), [runs, live, tab]);
+  // The gallery's filter, and the run started last when it was set: one started since keeps its card.
+  const filter = useStudio((s) => s.filter);
+  const [seenFilter, setSeenFilter] = useState({ filter, startedRun });
+  if (seenFilter.filter !== filter) setSeenFilter({ filter, startedRun });
+  const startedSince = startedRun === seenFilter.startedRun ? null : startedRun;
+  const stream = useMemo(() => streamOf(runs, live, tab, filter, startedSince), [runs, live, tab, filter, startedSince]);
   const scroller = useRef<HTMLElement>(null);
   // [0.5.0 E1.1] In a short window (under 28rem: the smallest window at 150% is 320 px tall) the
   // results and the composer scroll as one column (below), as the composer alone took most of the
@@ -147,11 +165,13 @@ export function StudioView() {
   useEffect(() => followStudioDownloads(), []);
 
   // The cards read the tab's own gallery: a tab changed (by its tab, Reuse, Animate, a viewer's
-  // Again) reads its first page. The grid has its own filters.
+  // Again) reads its first page. The grid has its own filters; its date is not the cards', which
+  // have no control for it (Add to Remix leaves the grid without `setGrid`).
   useEffect(() => {
     if (!loaded || grid || remixView) return;
     const s = useStudio.getState();
-    if (s.filter.kind !== tab) s.setFilter({ kind: tab }).catch(fail);
+    if (s.filter.since != null) s.setFilter({ kind: tab, since: null }).catch(fail);
+    else if (s.filter.kind !== tab) s.setFilter({ kind: tab }).catch(fail);
   }, [loaded, grid, remixView, tab]);
 
   const fullPage = localView || remixView;

@@ -123,6 +123,11 @@ function switched(list: ToolDto[], names: string[], on: boolean): string[] {
   return [...current];
 }
 
+/** `list` as it is once `names` are on or off, shown before the app has saved it. */
+function withSwitched(list: ToolDto[], names: string[], on: boolean): ToolDto[] {
+  return list.map((t) => (names.includes(t.exposed) ? { ...t, enabledInChat: on } : t));
+}
+
 /** What the small mark next to a tool that is on says, and its tooltip. */
 const MARK = {
   shown: { text: "shown", title: "Sent with every request in this chat" },
@@ -158,6 +163,17 @@ export function ToolsPanel(props: {
   // chat's own list is shown and switched: a switch saves the whole list to the shown chat,
   // so until its own list is read (or when that read fails) there is nothing to switch.
   const [read, setRead] = useState<{ chatId: number; list: ToolDto[] } | null>(null);
+  // A switch saves the whole list, so a second one, before the first is saved and read again,
+  // starts from the list with the first in it: `newest` is what the panel shows or is about to.
+  const newest = useRef(read);
+  const show = useCallback((next: { chatId: number; list: ToolDto[] }) => {
+    newest.current = next;
+    setRead(next);
+  }, []);
+  /** The last change made here to the shown chat's tools. */
+  const change = useRef<{ chatId: number; saved: boolean } | null>(null);
+  /** Changes are saved one after the other: the last one made is the one that stays. */
+  const saves = useRef<Promise<void>>(Promise.resolve());
   const ownList = read !== null && read.chatId === props.chatId;
   const tools = ownList ? read.list : NO_TOOLS;
   const [folders, setFolders] = useState<ApprovedFolder[]>([]);
@@ -193,13 +209,16 @@ export function ToolsPanel(props: {
 
   const refresh = useCallback(() => {
     const chatId = props.chatId;
+    // Not a list read before a change was saved, which lacks it: the save reads the list again.
+    const before = change.current;
+    const unsaved = before !== null && !before.saved && before.chatId === chatId;
     ipc
       .listChatTools(chatId)
       .then((list) => {
-        if (shownChat.current === chatId) setRead({ chatId, list });
+        if (shownChat.current === chatId && !unsaved && change.current === before) show({ chatId, list });
       })
       .catch((e) => showError(toErrorInfo(e)));
-  }, [props.chatId, showError]);
+  }, [props.chatId, showError, show]);
 
   // Global folders and this chat's own; loaded skills; the selection setting. Read when
   // the panel opens.
@@ -256,9 +275,21 @@ export function ToolsPanel(props: {
   // group is on in a new chat depends on it.
   useEffect(() => {
     refresh();
+    // Tools switched elsewhere (the note about a dropped program). A change made here reads the
+    // list again itself, once it is saved.
+    const switchedElsewhere = (e: Event) => {
+      const own = change.current;
+      const saving = own !== null && !own.saved && own.chatId === props.chatId;
+      if ((e as CustomEvent<number>).detail === props.chatId && !saving) refresh();
+    };
+    window.addEventListener("chat-tools-changed", switchedElsewhere);
     // [0.0.7 P6] Stopped even when it starts after this cleanup ran.
-    return listenInEffect(() => ipc.onMcpChanged(refresh));
-  }, [refresh, props.nCtx]);
+    const stop = listenInEffect(() => ipc.onMcpChanged(refresh));
+    return () => {
+      window.removeEventListener("chat-tools-changed", switchedElsewhere);
+      stop();
+    };
+  }, [refresh, props.nCtx, props.chatId]);
 
   // The companions (find_tools, call_tool, read_output, update_task) come along with any
   // other tool. They are not switches and are not counted as tools that are on.
@@ -282,18 +313,29 @@ export function ToolsPanel(props: {
     return [...all.filter(([s]) => !LAST_GROUPS.includes(s)), ...all.filter(([s]) => LAST_GROUPS.includes(s))];
   }, [tools]);
 
-  async function save(next: string[]) {
-    try {
-      await ipc.setChatTools(props.chatId, next);
-      refresh();
-    } catch (e) {
-      showError(toErrorInfo(e));
+  /** Turns `names` on or off in `chatId`, whose tools are `list`. */
+  function save(chatId: number, list: ToolDto[], names: string[], on: boolean): Promise<void> {
+    const enabled = switched(list, names, on);
+    const mine = { chatId, saved: false };
+    if (shownChat.current === chatId) {
+      change.current = mine;
+      show({ chatId, list: withSwitched(list, names, on) });
     }
+    saves.current = saves.current
+      .then(() => ipc.setChatTools(chatId, enabled))
+      .catch((e) => showError(toErrorInfo(e)))
+      .then(() => {
+        mine.saved = true;
+        // What was stored, also after a save that failed.
+        if (change.current === mine) refresh();
+      });
+    return saves.current;
   }
 
   function toggle(names: string[], on: boolean) {
-    if (!ownList) return;
-    void save(switched(tools, names, on));
+    const now = newest.current;
+    if (now === null || now.chatId !== props.chatId) return;
+    void save(now.chatId, now.list, names, on);
   }
 
   const codingTools = tools.filter((t) => t.server === CODING_APPS && !t.companion);
@@ -313,15 +355,22 @@ export function ToolsPanel(props: {
     setFinding(true);
     try {
       setCoding(await ipc.findCodingApps());
-      const list = await ipc.listChatTools(chatId);
+      let list: ToolDto[];
+      let before: typeof change.current;
+      do {
+        // With every switch pressed meanwhile in it.
+        before = change.current;
+        await saves.current;
+        list = await ipc.listChatTools(chatId);
+      } while (shownChat.current === chatId && change.current !== before);
       // [0.0.7 P6a review] Into this panel only while it still shows that chat: after a switch
       // it would be the next chat's list, and a switch there would save it to that chat. The
       // chat it was switched on in still gets its coding apps below.
-      if (shownChat.current === chatId) setRead({ chatId, list });
+      if (shownChat.current === chatId) show({ chatId, list });
       const names = list
         .filter((t) => t.server === CODING_APPS && !t.companion && t.available && !t.schemaError)
         .map((t) => t.exposed);
-      if (names.length > 0) await save(switched(list, names, true));
+      if (names.length > 0) await save(chatId, list, names, true);
     } catch (e) {
       showError(toErrorInfo(e));
     } finally {
@@ -772,15 +821,22 @@ export function ToolsPanel(props: {
  *  project without chat-only controls (folders, skills, browser sign-ins, grants). */
 export function ProjectToolsList(props: { projectId: number }) {
   const [tools, setTools] = useState<ToolDto[]>([]);
+  // As in ToolsPanel: a switch starts from the list with the ones before it, saves go one after
+  // the other, and a list read before the last change is not shown.
+  const newest = useRef(tools);
+  const changes = useRef(0);
+  const saves = useRef<Promise<void>>(Promise.resolve());
   const [loading, setLoading] = useState(true);
   const showError = useApp((s) => s.showError);
 
   const refresh = useCallback(() => {
     let alive = true;
+    const before = changes.current;
     ipc
       .listProjectTools(props.projectId)
       .then((list) => {
-        if (alive) {
+        if (alive && changes.current === before) {
+          newest.current = list;
           setTools(list);
           setLoading(false);
         }
@@ -807,15 +863,18 @@ export function ProjectToolsList(props: { projectId: number }) {
     return [...all.filter(([s]) => !LAST_GROUPS.includes(s)), ...all.filter(([s]) => LAST_GROUPS.includes(s))];
   }, [tools]);
 
-  async function toggle(names: string[], on: boolean) {
-    const next = switched(tools, names, on);
-    try {
-      await ipc.setProjectTools(props.projectId, next);
-      const updated = await ipc.listProjectTools(props.projectId);
-      setTools(updated);
-    } catch (e) {
-      showError(toErrorInfo(e));
-    }
+  function toggle(names: string[], on: boolean) {
+    const enabled = switched(newest.current, names, on);
+    newest.current = withSwitched(newest.current, names, on);
+    setTools(newest.current);
+    const mine = ++changes.current;
+    saves.current = saves.current
+      .then(() => ipc.setProjectTools(props.projectId, enabled))
+      .catch((e) => showError(toErrorInfo(e)))
+      .then(() => {
+        // What was stored, also after a save that failed.
+        if (changes.current === mine) refresh();
+      });
   }
 
   if (loading) {
@@ -836,7 +895,7 @@ export function ProjectToolsList(props: { projectId: number }) {
               label={<span className="font-medium">{SERVER_LABEL[server] ?? server}</span>}
               checked={allOn}
               disabled={names.length === 0}
-              onChange={(checked) => void toggle(names, checked)}
+              onChange={(checked) => toggle(names, checked)}
             />
             <ul className="mt-1 space-y-1 pl-6">
               {list.map((t) => (
@@ -845,7 +904,7 @@ export function ProjectToolsList(props: { projectId: number }) {
                     label={<span className="truncate font-mono text-xs">{t.exposed}</span>}
                     checked={t.enabledInChat && t.available}
                     disabled={!t.available || t.schemaError !== null}
-                    onChange={(checked) => void toggle([t.exposed], checked)}
+                    onChange={(checked) => toggle([t.exposed], checked)}
                   />
                 </li>
               ))}

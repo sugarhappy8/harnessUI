@@ -51,6 +51,78 @@ describe("detectMediaMime", () => {
   });
 });
 
+describe("ScenePlayer's shots", () => {
+  const origPlay = HTMLMediaElement.prototype.play;
+  const origPause = HTMLMediaElement.prototype.pause;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useRemix.setState(INITIAL_REMIX, true);
+    useStudio.setState(INITIAL_STUDIO, true);
+    HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
+    HTMLMediaElement.prototype.pause = vi.fn();
+  });
+
+  afterEach(() => {
+    cleanup();
+    HTMLMediaElement.prototype.play = origPlay;
+    HTMLMediaElement.prototype.pause = origPause;
+  });
+
+  function player(clips: RemixClip[]) {
+    render(
+      <Tooltip.Provider>
+        <ScenePlayer clips={clips} onAddFromGallery={() => undefined} onNotice={() => undefined} onError={() => undefined} />
+      </Tooltip.Provider>,
+    );
+  }
+
+  const two = [makeClip(), makeClip({ id: "clip-2", outputId: "out-2", label: "Second", trimEndMs: null })];
+
+  it("says why a shot cannot be shown, and stops playing at it", async () => {
+    vi.mocked(api.studioOutputBytes).mockImplementation(async (id) => {
+      if (id === "out-2") throw { code: "not_found", message: "That result is gone.", nextStep: "", details: "" };
+      return new ArrayBuffer(8);
+    });
+    player(two);
+    await waitFor(() => expect(document.querySelector("video")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Play scene" }));
+    fireEvent.ended(document.querySelector("video")!);
+    await screen.findByText("That result is gone.");
+    expect(screen.queryByText("Loading shot…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Play scene" })).toBeTruthy();
+  });
+
+  it("can be paused while the next shot is still being read", async () => {
+    vi.mocked(api.studioOutputBytes).mockImplementation((id) =>
+      id === "out-2" ? new Promise(() => undefined) : Promise.resolve(new ArrayBuffer(8)),
+    );
+    player(two);
+    await waitFor(() => expect(document.querySelector("video")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Play scene" }));
+    fireEvent.ended(document.querySelector("video")!);
+    await screen.findByText("Loading shot…");
+    fireEvent.click(screen.getByRole("button", { name: "Pause scene" }));
+    expect(screen.getByRole("button", { name: "Play scene" })).toBeTruthy();
+  });
+
+  it("another shot's bar starts empty, and so does the first one's on the way back", async () => {
+    vi.mocked(api.studioOutputBytes).mockResolvedValue(new ArrayBuffer(8));
+    player(two);
+    await waitFor(() => expect(document.querySelector("video")).toBeTruthy());
+    const video = document.querySelector("video")!;
+    video.currentTime = 1.6;
+    fireEvent.timeUpdate(video);
+    const width = (n: number) =>
+      screen.getByRole("button", { name: `Jump to shot ${n}` }).querySelector("span")!.style.width;
+    expect(width(1)).toBe("80%");
+    fireEvent.click(screen.getByRole("button", { name: "Next shot" }));
+    expect(width(2)).toBe("0%");
+    fireEvent.click(screen.getByRole("button", { name: "Previous shot" }));
+    expect(width(1)).toBe("0%");
+  });
+});
+
 describe("ScenePlayer replay", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -1,5 +1,5 @@
 // [0.6.5 C1.7] Settings → Library page and reusable folder list (also used by ProjectDialog in C3.10).
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, FolderOpen, Pause, Play, RefreshCw, Trash2 } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { formatBytes } from "../../lib/format";
@@ -13,6 +13,16 @@ import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { SettingsCard } from "./SettingsPage";
 
 const SKIPPED_PAGE_SIZE = 200;
+
+/** How often the page asks how far a library model's download is. */
+const DOWNLOAD_POLL_MS = 2500;
+
+/** How many of the skipped, or of the failed, files are listed, and whether there are more. */
+interface Listed {
+  count: number;
+  more: boolean;
+}
+const NOT_LISTED: Listed = { count: 0, more: false };
 
 /** Cuts a long path in the middle while keeping both the start and the folder's own name readable. */
 function cutMiddle(text: string, max = 52): string {
@@ -275,8 +285,9 @@ export function LibrarySettings() {
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [skippedOpen, setSkippedOpen] = useState(false);
   const [skippedFiles, setSkippedFiles] = useState<LibraryFile[]>([]);
-  const [skippedOffset, setSkippedOffset] = useState(0);
-  const [hasMoreSkipped, setHasMoreSkipped] = useState(false);
+  const [skippedListed, setSkippedListed] = useState<Listed>(NOT_LISTED);
+  const [failedListed, setFailedListed] = useState<Listed>(NOT_LISTED);
+  const hasMoreSkipped = skippedListed.more || failedListed.more;
   const [confirmClear, setConfirmClear] = useState(false);
 
   const loadStatus = useCallback(async () => {
@@ -323,6 +334,43 @@ export function LibrarySettings() {
     );
   }, [loadStatus]);
 
+  // The library says nothing of its models' downloads: how far one is, and its end, are asked for.
+  const downloading = status?.model.state === "downloading" || status?.reranker.state === "downloading";
+  useEffect(() => {
+    if (!downloading) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      ipc
+        .libraryStatus()
+        .then((next) => {
+          if (alive) setStatus(next);
+        })
+        .catch(() => undefined);
+    }, DOWNLOAD_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [downloading]);
+
+  // Reading stopped for want of the model, and the model is here now: it goes on at once, not at
+  // the next check half an hour later. Asked once for each time the model comes.
+  const modelState = status?.model.state;
+  const readingWaits = status?.state === "needsModel";
+  const askedToRead = useRef(false);
+  useEffect(() => {
+    if (modelState !== "ready") {
+      askedToRead.current = false;
+      return;
+    }
+    if (!readingWaits || askedToRead.current) return;
+    askedToRead.current = true;
+    ipc
+      .libraryRescan()
+      .then(setStatus)
+      .catch((err: unknown) => setError(toErrorInfo(err)));
+  }, [modelState, readingWaits]);
+
   async function handlePauseToggle(paused: boolean) {
     setBusy(true);
     setError(null);
@@ -364,8 +412,8 @@ export function LibrarySettings() {
       ]);
       const combined = [...skipped, ...failed];
       setSkippedFiles(combined);
-      setSkippedOffset(skipped.length);
-      setHasMoreSkipped(skipped.length === SKIPPED_PAGE_SIZE);
+      setSkippedListed({ count: skipped.length, more: skipped.length === SKIPPED_PAGE_SIZE });
+      setFailedListed({ count: failed.length, more: failed.length === SKIPPED_PAGE_SIZE });
       setSkippedOpen(true);
     } catch (err) {
       setError(toErrorInfo(err));
@@ -378,10 +426,13 @@ export function LibrarySettings() {
     if (!status || busy) return;
     setBusy(true);
     try {
-      const page = await ipc.libraryFiles("skipped", skippedOffset, SKIPPED_PAGE_SIZE, status.libraryId);
+      // The skipped files first, then the failed ones.
+      const [filter, listed, setListed] = skippedListed.more
+        ? (["skipped", skippedListed, setSkippedListed] as const)
+        : (["failed", failedListed, setFailedListed] as const);
+      const page = await ipc.libraryFiles(filter, listed.count, SKIPPED_PAGE_SIZE, status.libraryId);
       setSkippedFiles((prev) => [...prev, ...page]);
-      setSkippedOffset((prev) => prev + page.length);
-      setHasMoreSkipped(page.length === SKIPPED_PAGE_SIZE);
+      setListed({ count: listed.count + page.length, more: page.length === SKIPPED_PAGE_SIZE });
     } catch (err) {
       setError(toErrorInfo(err));
     } finally {

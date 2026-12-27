@@ -72,6 +72,7 @@ use objc2_screen_capture_kit::{
 use crate::apps::{AppInfo, Target};
 use crate::geometry::{GlobalPoint, MonitorInfo, Rect};
 use crate::keys::Key;
+use crate::platform::chars::{mac_char_key, send_char};
 use crate::platform::hit::{Hit, ListedWindow as WinInfo, front_window, hit_test, hit_test_behind};
 use crate::platform::{
     Backends, Capture, CaptureError, Captured, Gate, Injector, InputError, InputEvent,
@@ -140,6 +141,80 @@ unsafe extern "C" {
         key_callbacks: *const c_void,
         value_callbacks: *const c_void,
     ) -> *mut c_void;
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    /// `const CFStringRef kTISPropertyUnicodeKeyLayoutData`.
+    static kTISPropertyUnicodeKeyLayoutData: *const c_void;
+    /// `TISInputSourceRef TISCopyCurrentKeyboardLayoutInputSource(void)` (Create rule).
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> *mut c_void;
+    /// `TISInputSourceRef TISCopyCurrentASCIICapableKeyboardLayoutInputSource(void)` (Create
+    /// rule).
+    fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> *mut c_void;
+    /// `void *TISGetInputSourceProperty(TISInputSourceRef, CFStringRef)` (Get rule).
+    fn TISGetInputSourceProperty(source: *mut c_void, key: *const c_void) -> *const c_void;
+    /// `const UInt8 *CFDataGetBytePtr(CFDataRef)`.
+    fn CFDataGetBytePtr(data: *const c_void) -> *const c_void;
+    /// `UInt8 LMGetKbdType(void)`.
+    fn LMGetKbdType() -> u8;
+    /// `OSStatus UCKeyTranslate(const UCKeyboardLayout *, UInt16 virtualKeyCode, UInt16
+    /// keyAction, UInt32 modifierKeyState, UInt32 keyboardType, OptionBits, UInt32
+    /// *deadKeyState, UniCharCount maxStringLength, UniCharCount *actualStringLength, UniChar *)`.
+    fn UCKeyTranslate(
+        layout: *const c_void,
+        key_code: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard_type: u32,
+        options: u32,
+        dead_key_state: *mut u32,
+        max_length: usize,
+        length: *mut usize,
+        text: *mut u16,
+    ) -> i32;
+}
+
+/// The key that types `c` on the keyboard layout in use while `modifiers` (a layout's modifier
+/// state: 1 is Command, 2 is Shift) are held. Main thread only.
+fn layout_key(c: char, modifiers: u32) -> Option<u16> {
+    const KEY_DOWN: u16 = 0;
+    let mut wanted = [0u16; 2];
+    let wanted: &[u16] = c.encode_utf16(&mut wanted);
+    // SAFETY: the input source is owned (Create rule) and released by CFRetained after the last
+    // use of its layout data; every pointer passed is valid for the call.
+    unsafe {
+        let with_layout = |source: *mut c_void| {
+            let source = CFRetained::<CFType>::from_raw(NonNull::new(source)?.cast::<CFType>());
+            let source_ptr = (&*source as *const CFType).cast_mut().cast::<c_void>();
+            let data = TISGetInputSourceProperty(source_ptr, kTISPropertyUnicodeKeyLayoutData);
+            (!data.is_null()).then_some((source, data))
+        };
+        // Some input methods have no layout data of their own.
+        let (_source, data) = with_layout(TISCopyCurrentKeyboardLayoutInputSource())
+            .or_else(|| with_layout(TISCopyCurrentASCIICapableKeyboardLayoutInputSource()))?;
+        let layout = CFDataGetBytePtr(data);
+        let keyboard = u32::from(LMGetKbdType());
+        // The main keys come before the number pad.
+        (0u16..128).find(|&code| {
+            let mut dead = 0u32;
+            let mut length = 0usize;
+            let mut text = [0u16; 4];
+            let status = UCKeyTranslate(
+                layout,
+                code,
+                KEY_DOWN,
+                modifiers,
+                keyboard,
+                0,
+                &mut dead,
+                text.len(),
+                &mut length,
+                text.as_mut_ptr(),
+            );
+            status == 0 && dead == 0 && text.get(..length) == Some(wanted)
+        })
+    }
 }
 
 /// The application with the keyboard focus, as Accessibility reports it. Unlike
@@ -618,6 +693,13 @@ fn cg_button(button: MouseButton) -> CGMouseButton {
 }
 
 impl PointerState {
+    /// Whether a button event belongs at the live cursor rather than where this app last moved
+    /// the pointer: no move came before it, or it releases a button the user holds (Stop
+    /// releases those as well), wherever the user has dragged to since.
+    fn needs_live_point(&self, button: MouseButton, down: bool) -> bool {
+        self.last_point == GlobalPoint::new(0.0, 0.0) || (!down && self.held_button != Some(button))
+    }
+
     fn plan_move(&mut self, to: GlobalPoint) -> PlannedMouseEvent {
         self.last_point = to;
         let (event_type, button) = match self.held_button {
@@ -695,11 +777,33 @@ fn build_mouse_cgevent(plan: PlannedMouseEvent) -> Result<CFRetained<CGEvent>, I
     Ok(ev)
 }
 
+/// The event flags of the modifiers `held` through enigo.
+fn held_flags(held: &[enigo::Key]) -> CGEventFlags {
+    use enigo::Key as E;
+    let mut flags = CGEventFlags(0);
+    for key in held {
+        flags |= match key {
+            E::Shift => CGEventFlags::MaskShift,
+            E::Control => CGEventFlags::MaskControl,
+            E::Option => CGEventFlags::MaskAlternate,
+            E::Meta => CGEventFlags::MaskCommand,
+            _ => CGEventFlags(0),
+        };
+    }
+    flags
+}
+
+/// Adds the modifiers this app holds: a mouse event's own source may only know the hardware
+/// keys, and Cmd-click would then arrive as a plain click.
+fn add_flags(ev: &CGEvent, held: CGEventFlags) {
+    CGEvent::set_flags(Some(ev), CGEvent::flags(Some(ev)) | held);
+}
+
 thread_local! {
     static POINTER: RefCell<PointerState> = RefCell::new(PointerState::default());
 }
 
-fn post_mouse_event(event: &InputEvent) -> Result<(), InputError> {
+fn post_mouse_event(event: &InputEvent, held: CGEventFlags) -> Result<(), InputError> {
     if !accessibility_granted() {
         return Err(InputError::NoPermission(
             "Accessibility permission is missing: allow this app in System Settings → Privacy & Security → Accessibility.".into(),
@@ -710,8 +814,7 @@ fn post_mouse_event(event: &InputEvent) -> Result<(), InputError> {
         match event {
             InputEvent::Move { to } => st.plan_move(*to),
             InputEvent::Button { button, down } => {
-                // Seed last_point from live cursor if no Move preceded this button event.
-                if st.last_point == GlobalPoint::new(0.0, 0.0)
+                if st.needs_live_point(*button, *down)
                     && let Some(ev) = CGEvent::new(None)
                 {
                     let loc = CGEvent::location(Some(&ev));
@@ -728,6 +831,7 @@ fn post_mouse_event(event: &InputEvent) -> Result<(), InputError> {
         }
     });
     let ev = build_mouse_cgevent(plan)?;
+    add_flags(&ev, held);
     CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
     Ok(())
 }
@@ -742,7 +846,9 @@ fn enigo_event(e: &mut enigo::Enigo, event: &InputEvent) -> Result<(), InputErro
         }
     };
     let r = match event {
-        InputEvent::Move { .. } | InputEvent::Button { .. } => return post_mouse_event(event),
+        InputEvent::Move { .. } | InputEvent::Button { .. } => {
+            return post_mouse_event(event, held_flags(&e.held().0));
+        }
         InputEvent::Scroll { dx, dy } => {
             // enigo: positive scrolls down / right.
             let mut r = Ok(());
@@ -753,6 +859,15 @@ fn enigo_event(e: &mut enigo::Enigo, event: &InputEvent) -> Result<(), InputErro
                 r = e.scroll(*dx, Axis::Horizontal);
             }
             r
+        }
+        InputEvent::Key {
+            key: Key::Char(c),
+            down,
+        } => {
+            return send_char(e, *c, *down, |held, chord| {
+                let command = held.contains(&enigo::Key::Meta);
+                mac_char_key(*c, command, chord, |state| layout_key(*c, state))
+            });
         }
         InputEvent::Key { key, down } => e.key(enigo_key(*key)?, dir(*down)),
         InputEvent::Text { text } => e.text(text),
@@ -1220,6 +1335,33 @@ mod tests {
         st.plan_button(MouseButton::Left, false, now, DOUBLE_CLICK_INTERVAL);
         let after = st.plan_move(GlobalPoint::new(60.0, 90.0));
         assert_eq!(after.event_type, CGEventType::MouseMoved);
+    }
+
+    #[test]
+    fn mouse_events_carry_the_modifiers_this_app_holds() {
+        let mut st = PointerState::default();
+        st.plan_move(GlobalPoint::new(10.0, 20.0));
+        let now = std::time::Instant::now();
+        let down = st.plan_button(MouseButton::Left, true, now, DOUBLE_CLICK_INTERVAL);
+        let ev = build_mouse_cgevent(down).unwrap();
+        add_flags(&ev, held_flags(&[enigo::Key::Meta, enigo::Key::Shift]));
+        let flags = CGEvent::flags(Some(&ev));
+        assert!(flags.contains(CGEventFlags::MaskCommand | CGEventFlags::MaskShift));
+        assert_eq!(held_flags(&[enigo::Key::Return]), CGEventFlags(0));
+    }
+
+    #[test]
+    fn releasing_a_button_the_user_holds_happens_at_the_live_cursor() {
+        let mut st = PointerState::default();
+        assert!(st.needs_live_point(MouseButton::Left, true));
+        st.plan_move(GlobalPoint::new(300.0, 400.0));
+        assert!(!st.needs_live_point(MouseButton::Left, true));
+        // The user drags; this app pressed nothing.
+        assert!(st.needs_live_point(MouseButton::Left, false));
+        let now = std::time::Instant::now();
+        st.plan_button(MouseButton::Left, true, now, DOUBLE_CLICK_INTERVAL);
+        assert!(!st.needs_live_point(MouseButton::Left, false));
+        assert!(st.needs_live_point(MouseButton::Right, false));
     }
 
     #[test]

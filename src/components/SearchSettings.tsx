@@ -114,7 +114,12 @@ export function SearchSettings() {
         versionMatching: settings.versionMatching,
         ...change,
       })
-      .then(apply)
+      .then((s) => {
+        // Another setting leaves the service chosen on screen and the address being typed alone.
+        if ("provider" in change || "searxngUrl" in change) return apply(s);
+        setSettings(s);
+        setTested(null);
+      })
       .catch((e) => setError(toErrorInfo(e)));
   }
 

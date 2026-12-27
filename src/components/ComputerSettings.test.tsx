@@ -222,5 +222,31 @@ describe("ComputerSettings", () => {
     expect(ipcMock.testClicks).toHaveBeenNthCalledWith(1, OTHER, 1, true);
     expect(ipcMock.testClicks).toHaveBeenNthCalledWith(5, OTHER, 5, true);
   });
-});
+  it("a cancelled test does not go on when a new one starts", async () => {
+    const answers: ((a: unknown) => void)[] = [];
+    ipcMock.testClicks.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const answer = (i: number) =>
+      act(async () => {
+        answers[i]!({ answered: true, hits: { pixels: false, grid1000: true, box1000: false, box1000Yx: false } });
+      });
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Test the clicks" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Test the clicks" }));
+    });
+    expect(ipcMock.testClicks).toHaveBeenCalledTimes(2);
+    // The first run's pending round answers now: it asks for nothing more, and the new run goes on.
+    await answer(0);
+    expect(ipcMock.testClicks).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    for (let i = 1; i <= 5; i++) await answer(i);
+    expect(ipcMock.testClicks).toHaveBeenCalledTimes(6);
+    expect(screen.getByText("5 of 5 rings hit using 0–1000 grid, [x, y].")).toBeTruthy();
+  });
 
+});

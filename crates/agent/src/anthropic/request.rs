@@ -239,8 +239,8 @@ fn system_text(messages: &[ChatMessage]) -> String {
 }
 
 /// The `thinking` parameter for what the app wants (`wanted`) and what the model accepts:
-/// on, `adaptive` with summarised thinking text, else `enabled` with half the output limit
-/// as its budget (models before 4.6, which also need every assistant step of the tool-use
+/// on, `adaptive` with summarised thinking text, else `enabled` with the chosen level's
+/// budget, at most half the output limit ([`crate::ThinkingLimit::budget`]; models before 4.6, which also need every assistant step of the tool-use
 /// loop to start with its thinking block, so the budget form is left out when one was not
 /// kept); off, `disabled`, else `between_tools`, else nothing (a model that always thinks).
 fn thinking_param(
@@ -255,10 +255,11 @@ fn thinking_param(
             return Some(json!({"type": "adaptive", "display": "summarized"}));
         }
         if modes.enabled && max_tokens >= 2 * MIN_THINKING_BUDGET && !unreplayed {
-            let raw = level
-                .and_then(crate::ThinkingLimit::tokens)
-                .unwrap_or(max_tokens / 2);
-            let budget = raw.max(MIN_THINKING_BUDGET).min(max_tokens - 1);
+            // At most half the output limit, so the answer always keeps room.
+            let budget = level
+                .unwrap_or_default()
+                .budget(max_tokens)
+                .max(MIN_THINKING_BUDGET);
             return Some(
                 json!({"type": "enabled", "budget_tokens": budget, "display": "summarized"}),
             );

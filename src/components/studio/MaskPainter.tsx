@@ -33,10 +33,13 @@ const MIN_SOFT = 0;
 const MAX_SOFT = 50;
 const MAX_PREVIEW_DIM = 512;
 
-/** Loads `source` bytes from Studio refs as an object URL and its natural dimensions. */
+/** Loads `source` bytes from Studio refs as an object URL and its natural dimensions: `loaded` once
+ *  the picture drawn has said them (`onLoad`), `failed` when it could not be read or drawn. */
 function useSourceImage(open: boolean, source: RefItem | null) {
   const [url, setUrl] = useState<string | null>(null);
   const [dims, setDims] = useState<{ width: number; height: number }>({ width: 512, height: 512 });
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!open || !source) return;
@@ -51,7 +54,7 @@ function useSourceImage(open: boolean, source: RefItem | null) {
         setUrl(objectUrl);
       })
       .catch(() => {
-        // Keep fallback dimensions in mock/test environments where bytes are unavailable.
+        if (active) setFailed(true);
       });
     return () => {
       active = false;
@@ -59,7 +62,19 @@ function useSourceImage(open: boolean, source: RefItem | null) {
     };
   }, [open, source]);
 
-  return { url, dims, setDims };
+  /** The picture drawn (its size is known), or not one that can be. */
+  const onLoad = (img: HTMLImageElement) => {
+    if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+      setFailed(true);
+      return;
+    }
+    setDims({ width: img.naturalWidth, height: img.naturalHeight });
+    setLoaded(true);
+    setFailed(false);
+  };
+  const onError = () => setFailed(true);
+
+  return { url, dims, loaded, failed, onLoad, onError };
 }
 
 /** Modal painter over the draft's `source` picture (C8.2). */
@@ -112,7 +127,7 @@ function MaskPainterBody(props: {
   onDone: (file: File, nextState: MaskStrokesState) => void;
 }) {
   const { source, initial, onCancel, onDone } = props;
-  const { url, dims, setDims } = useSourceImage(true, source);
+  const { url, dims, loaded, failed, onLoad, onError } = useSourceImage(true, source);
   const [tool, setTool] = useState<"brush" | "eraser">("brush");
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [soft, setSoft] = useState(DEFAULT_SOFT);
@@ -169,7 +184,8 @@ function MaskPainterBody(props: {
   }, [redrawTint]);
 
   const finish = useCallback(async () => {
-    if (saving) return;
+    // Before the picture's size is known the mask would not match it.
+    if (saving || !loaded) return;
     setSaving(true);
     setError(null);
     try {
@@ -188,7 +204,7 @@ function MaskPainterBody(props: {
     } finally {
       setSaving(false);
     }
-  }, [dims.height, dims.width, history, onDone, saving, source.sha256]);
+  }, [dims.height, dims.width, history, loaded, onDone, saving, source.sha256]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -233,9 +249,12 @@ function MaskPainterBody(props: {
     const sx = canvas.width / Math.max(1, dims.width);
     const sy = canvas.height / Math.max(1, dims.height);
     const radius = Math.max(1, (stroke.size * sx) / 2);
+    // Inverted, the whole mask is flipped after its strokes: the brush takes tint away and the
+    // eraser adds it, as the redraw at the stroke's end shows.
+    const clears = (stroke.tool === "eraser") !== history.inverted;
     ctx.save();
-    ctx.globalCompositeOperation = stroke.tool === "eraser" ? "destination-out" : "source-over";
-    ctx.fillStyle = stroke.tool === "eraser" ? "rgba(0,0,0,1)" : "rgba(59,130,246,0.45)";
+    ctx.globalCompositeOperation = clears ? "destination-out" : "source-over";
+    ctx.fillStyle = clears ? "rgba(0,0,0,1)" : "rgba(59,130,246,0.45)";
     ctx.beginPath();
     ctx.arc(pt.x * sx, pt.y * sy, radius, 0, Math.PI * 2);
     ctx.fill();
@@ -243,7 +262,8 @@ function MaskPainterBody(props: {
   }
 
   function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (e.button !== 0 && e.pointerType === "mouse") return;
+    // A stroke's points are in the picture's pixels, which are not known until it is drawn.
+    if (!loaded || (e.button !== 0 && e.pointerType === "mouse")) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (typeof canvas.setPointerCapture === "function") {
@@ -384,12 +404,8 @@ function MaskPainterBody(props: {
               src={url}
               alt=""
               draggable={false}
-              onLoad={(e) => {
-                const img = e.currentTarget;
-                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                  setDims({ width: img.naturalWidth, height: img.naturalHeight });
-                }
-              }}
+              onLoad={(e) => onLoad(e.currentTarget)}
+              onError={onError}
               className="max-h-[28rem] max-w-full select-none rounded-lg object-contain"
             />
           )}
@@ -412,6 +428,11 @@ function MaskPainterBody(props: {
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-xs">
         <div className="space-y-0.5 text-fg-muted">
+          {failed && (
+            <p role="alert" className="text-danger">
+              {MASK_PAINTER.unreadable}
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-danger">
               {error}
@@ -426,7 +447,7 @@ function MaskPainterBody(props: {
           </button>
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !loaded}
             onClick={() => void finish()}
             className={`${PRIMARY_BUTTON} disabled:opacity-50`}
           >
@@ -527,7 +548,7 @@ function ExtendPictureBody(props: {
 }) {
   const { source, multiple, maxSide, onCancel, onApply } = props;
   const step = Math.max(8, multiple);
-  const { url, dims, setDims } = useSourceImage(true, source);
+  const { url, dims, loaded, failed, onLoad, onError } = useSourceImage(true, source);
   const [left, setLeft] = useState(0);
   const [right, setRight] = useState(0);
   const [top, setTop] = useState(0);
@@ -537,10 +558,11 @@ function ExtendPictureBody(props: {
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   const plan = padPlan(dims.width, dims.height, { left, right, top, bottom }, step, maxSide);
-  const totalAdded = left + right + top + bottom;
+  // What is really added: each side is rounded down to the model's step, so a few pixels may be none.
+  const totalAdded = plan ? plan.left + plan.right + plan.top + plan.bottom : 0;
 
   async function apply() {
-    if (!plan || totalAdded === 0 || !imgRef.current) return;
+    if (!plan || totalAdded === 0 || !loaded || !imgRef.current) return;
     setSaving(true);
     setError(null);
     try {
@@ -588,12 +610,8 @@ function ExtendPictureBody(props: {
             ref={imgRef}
             src={url}
             alt=""
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                setDims({ width: img.naturalWidth, height: img.naturalHeight });
-              }
-            }}
+            onLoad={(e) => onLoad(e.currentTarget)}
+            onError={onError}
             className="max-h-36 rounded-md object-contain"
           />
         )}
@@ -602,6 +620,11 @@ function ExtendPictureBody(props: {
         </p>
       </div>
 
+      {failed && (
+        <p role="alert" className="text-xs text-danger">
+          {MASK_PAINTER.unreadable}
+        </p>
+      )}
       {!plan && (
         <p role="alert" className="text-xs text-danger">
           {MASK_PAINTER.tooBig}
@@ -620,7 +643,7 @@ function ExtendPictureBody(props: {
         </button>
         <button
           type="button"
-          disabled={saving || !plan || totalAdded === 0}
+          disabled={saving || !loaded || !plan || totalAdded === 0}
           onClick={() => void apply()}
           className={`${PRIMARY_BUTTON} disabled:opacity-40`}
         >

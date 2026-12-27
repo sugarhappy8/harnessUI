@@ -179,6 +179,10 @@ export interface DownloadGroup {
   /** 0.2.0 Studio: the id of the LoRA this group downloads, so a finished one can be offered
    *  for use; `null` (or left out) for any other group. */
   loraId?: string | null;
+  /** The id of the upscaler this group downloads (`hf:<owner>/<repo>:<file>`), so two of one file
+   *  name in a repository keep apart; `null` for any other group, left out by a backend that does
+   *  not say. */
+  upscalerId?: string | null;
   /** 0.3.0 Voice: the id of the voice model this group downloads (`catalog:<id>` for a
    *  suggested one), so Voice shows its progress and Downloads names it; `null` (or left out)
    *  for any other group. */

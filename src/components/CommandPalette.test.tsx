@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 
 const themeMock = vi.hoisted(() => ({
   loadTheme: vi.fn(() => "dark" as const),
@@ -124,5 +124,51 @@ describe("CommandPalette (Mod+P)", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     expect((input as HTMLInputElement).value).toBe("");
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("the palette's selected row", () => {
+  const ids = () => screen.getAllByRole("option").map((o) => o.id);
+
+  it("is named by the search box as the arrow keys move it, and by nothing when no row matches", () => {
+    render(<CommandPalette open onOpenChange={vi.fn()} />);
+    const input = screen.getByRole("combobox");
+    expect(input.getAttribute("aria-activedescendant")).toBe(ids()[0]);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    const active = document.getElementById(input.getAttribute("aria-activedescendant")!)!;
+    expect(active.id).toBe(ids()[1]);
+    expect(active.getAttribute("aria-selected")).toBe("true");
+    expect(new Set(ids()).size).toBe(ids().length);
+    fireEvent.change(input, { target: { value: "zzzz-no-match" } });
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+
+  it("follows a pointer that moves, never a still one the rows moved under", () => {
+    render(<CommandPalette open onOpenChange={vi.fn()} />);
+    const input = screen.getByRole("combobox");
+    const row = screen.getAllByRole("option")[3]!;
+    /** A `mousemove` as a browser sends it (jsdom knows no `movementY`). */
+    const move = (movementY: number) => {
+      const e = createEvent.mouseMove(row);
+      Object.defineProperties(e, { movementX: { value: 0 }, movementY: { value: movementY } });
+      fireEvent(row, e);
+    };
+    fireEvent.mouseOver(row);
+    move(0);
+    expect(input.getAttribute("aria-activedescendant")).toBe(ids()[0]);
+    move(3);
+    expect(input.getAttribute("aria-activedescendant")).toBe(ids()[3]);
+  });
+
+  it("is not run by Enter that accepts an input method's word", () => {
+    const onOpenChange = vi.fn();
+    render(<CommandPalette open onOpenChange={onOpenChange} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(newChat).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(newChat).toHaveBeenCalledTimes(1);
   });
 });

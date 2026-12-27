@@ -418,7 +418,8 @@ pub struct RpcSplit {
     pub port: u16,
     /// How much of the model each side holds, this computer's devices first then the
     /// helper's, as whole-number weights (`--tensor-split 3,2`). Empty leaves the split to
-    /// llama.cpp (proportional to each device's free memory).
+    /// llama.cpp (proportional to each device's free memory). Not passed with `--fit on`,
+    /// which works the split out itself and gives up when it is already set.
     #[serde(default)]
     pub weights: Vec<u32>,
 }
@@ -428,24 +429,23 @@ pub struct RpcSplit {
 pub const RPC_DEVICE: &str = "RPC0";
 
 impl RpcSplit {
-    /// The `--rpc` and `--tensor-split` words. Weights that are all 0 give no
-    /// `--tensor-split` (a split of nothing is not a split).
-    fn args(&self) -> Vec<String> {
-        let mut args = vec![
+    /// The `--rpc` words. They must come before `--device`: the pinned build reads its
+    /// options in order, and [`RPC_DEVICE`] exists only once `--rpc` has been read.
+    fn rpc_args(&self) -> [String; 2] {
+        [
             "--rpc".to_owned(),
             format!("{}:{}", Ipv4Addr::LOCALHOST, self.port),
-        ];
-        if !self.weights.is_empty() && self.weights.iter().any(|w| *w > 0) {
-            args.push("--tensor-split".to_owned());
-            args.push(
-                self.weights
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(","),
-            );
+        ]
+    }
+
+    /// The `--tensor-split` words. Weights that are all 0 give none (a split of nothing is
+    /// not a split).
+    fn tensor_split_args(&self) -> Vec<String> {
+        if self.weights.iter().all(|w| *w == 0) {
+            return Vec::new();
         }
-        args
+        let weights: Vec<String> = self.weights.iter().map(u32::to_string).collect();
+        vec!["--tensor-split".to_owned(), weights.join(",")]
     }
 }
 
@@ -655,13 +655,18 @@ pub const LLAMA_FLAGS: &[&str] = &[
 /// ```text
 /// --host 127.0.0.1 --port P --no-webui --no-slots --offline --jinja --cors-origins none
 /// --no-context-shift --video-ffmpeg-dir no-ffmpeg -a harnessui-local -m M [--mmproj X]
-/// -c C -np 1 --ctx-checkpoints N --device D <placement> [--cpu-moe | --n-cpu-moe K]
+/// [--rpc 127.0.0.1:R] -c C -np 1 --ctx-checkpoints N --device D <placement>
+/// [--cpu-moe | --n-cpu-moe K]
 /// [-nkvo] [-t T] [-fa on | -fa off | -fa on -ctk q8_0 -ctv q8_0] [-lm mmap+mlock]
 /// --cache-ram R [--reasoning-budget B]
 /// [--spec-type ngram-mod | --spec-type draft-mtp [-md F]]
+/// [--tensor-split W,W]
 /// ```
 ///
-/// The last line is Faster replies ([`Speculation`], 0.5.0 D1): nothing for `None`,
+/// `--rpc` and `--tensor-split` only for a model split with a paired computer
+/// ([`RpcSplit`]).
+///
+/// The `--spec-type` line is Faster replies ([`Speculation`], 0.5.0 D1): nothing for `None`,
 /// `--spec-type ngram-mod` for `Ngram`, and `--spec-type draft-mtp` with `-md F` only when the
 /// model has a speed-up file of its own for `Mtp`. No other `--spec-*` option is passed, so the
 /// pinned build's numbers (`--spec-ngram-mod-n-min` 48, `-n-max` 64, `-n-match` 24) are the ones
@@ -736,8 +741,13 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         args.push(mmproj.to_string_lossy().into_owned());
     }
     args.extend(cfg.role.args());
-    let device = match cfg.rpc_split() {
-        Some(_) => format!("{},{RPC_DEVICE}", cfg.device_arg()),
+    // CN4: only a chat model on this computer's own device is ever split.
+    let split = cfg.rpc_split();
+    let device = match split {
+        Some(split) => {
+            args.extend(split.rpc_args());
+            format!("{},{RPC_DEVICE}", cfg.device_arg())
+        }
         None => cfg.device_arg().to_owned(),
     };
     args.extend([
@@ -794,9 +804,11 @@ pub fn build_args(cfg: &LaunchConfig) -> Vec<String> {
         args.push("256".to_owned());
     }
     args.extend(cfg.speculation.args());
-    // CN4: only a chat model on this computer's own device is ever split.
-    if let Some(split) = cfg.rpc_split() {
-        args.extend(split.args());
+    // The pinned build's fitting (`common/fit.cpp`) aborts when a split is already set, and
+    // the model would then not be fitted at all: with `--fit on` it works out the split.
+    let fitted = cfg.gpu == GpuUse::Fit && !cfg.fine.custom_placement();
+    if let Some(split) = split.filter(|_| !fitted) {
+        args.extend(split.tensor_split_args());
     }
     args
 }
@@ -1611,6 +1623,8 @@ mod tests {
         assert_eq!(args[dev + 1], "Vulkan0,RPC0");
         let at = args.iter().position(|a| a == "--rpc").unwrap();
         assert_eq!(args[at + 1], "127.0.0.1:50100");
+        // llama-server reads its options in order and knows RPC0 only after `--rpc`.
+        assert!(at < dev, "{args:?}");
         let ts = args.iter().position(|a| a == "--tensor-split").unwrap();
         assert_eq!(args[ts + 1], "3,2");
         // No weights: llama.cpp splits by free memory.
@@ -1641,6 +1655,37 @@ mod tests {
         assert!(!args.iter().any(|a| a.contains("RPC0")));
         // Without a split nothing changes.
         assert!(!build_args(&config()).iter().any(|a| a == "--rpc"));
+    }
+
+    /// llama.cpp's fitting gives up when `--tensor-split` is set, so "As much as fits" leaves
+    /// the split to it; a placement chosen by hand is not fitted and keeps the weights.
+    #[test]
+    fn a_fitted_split_model_leaves_the_split_to_llama_cpp() {
+        let fit = LaunchConfig {
+            rpc: Some(RpcSplit {
+                port: 50_100,
+                weights: vec![60, 40],
+            }),
+            device: Some("Vulkan0".into()),
+            gpu: GpuUse::Fit,
+            ..config()
+        };
+        let args = build_args(&fit);
+        assert!(args.windows(2).any(|w| w == ["--fit", "on"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["--rpc", "127.0.0.1:50100"]));
+        assert!(args.windows(2).any(|w| w == ["--device", "Vulkan0,RPC0"]));
+        assert!(!args.iter().any(|a| a == "--tensor-split"), "{args:?}");
+
+        let by_hand = LaunchConfig {
+            fine: FineLaunch {
+                gpu_layers: Some(20),
+                ..FineLaunch::default()
+            },
+            ..fit
+        };
+        let args = build_args(&by_hand);
+        assert!(args.windows(2).any(|w| w == ["--fit", "off"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["--tensor-split", "60,40"]));
     }
 
     /// One entry of `llama-server --help`: its option names (`-h`, `--help`, `--usage`) and its

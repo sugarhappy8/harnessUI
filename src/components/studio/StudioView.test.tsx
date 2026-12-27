@@ -861,6 +861,40 @@ describe("StudioView", () => {
     expect(document.querySelector("[data-queue-strip]")).toBeNull();
   });
 
+  it("the search and Starred leave out this session's finished runs that they do not let through", async () => {
+    const cards = () => [...document.querySelectorAll("[data-run-card]")].map((c) => c.getAttribute("data-run-card"));
+    const ended = (id: string, prompt: string): Run => ({ ...RUN, id, prompt, outputs: RUN.outputs.map((o) => ({ ...o, id: `${id}-${o.idx}`, runId: id, starred: false })) });
+    const fox = ended("fox", "A fox in snow");
+    const boat = ended("boat", "A boat at sea");
+    const making: Run = { ...ended("making", "A bird"), status: "running", outputs: [], finishedAt: null };
+    await show({ runs: [] });
+    act(() => useStudio.setState({ live: { fox, boat, making } }));
+    expect([...cards()].sort()).toEqual(["boat", "fox", "making"]);
+    await act(async () => useStudio.getState().setFilter({ text: "fox" }));
+    await flush();
+    // One still being made always shows.
+    expect([...cards()].sort()).toEqual(["fox", "making"]);
+    await act(async () => useStudio.getState().setFilter({ text: "", starred: true }));
+    await flush();
+    expect(cards()).toEqual(["making"]);
+    // One started with the filter on keeps its card once it is done.
+    act(() => useStudio.setState((s) => ({ startedRun: "making", live: { ...s.live, making: { ...making, status: "done" } } })));
+    await flush();
+    expect(cards()).toEqual(["making"]);
+  });
+
+  it("the grid's date does not stay on the cards when Add to Remix leaves the grid", async () => {
+    await show({ runs: [RUN] });
+    await act(async () => useStudio.getState().setGrid(true));
+    await act(async () => useStudio.getState().setFilter({ kind: "image", since: 1_700_000_000_000 }));
+    await act(async () => useStudio.getState().showRemix(true));
+    await act(async () => useStudio.getState().showRemix(false));
+    await flush();
+    expect(useStudio.getState().grid).toBe(false);
+    expect(useStudio.getState().filter.since ?? null).toBeNull();
+    expect(vi.mocked(api.studioRuns).mock.lastCall?.[0]).toEqual({ kind: "image", since: null });
+  });
+
   it("the Video tab offers a local video model first, and OpenRouter as the backup", async () => {
     // getLocal
     await show({ endpoints: [endpoint({ company: "openai" })], local: { ...LOCAL, installed: [] } });

@@ -59,7 +59,8 @@ export function hardwareFitHint(h: HardwareLine): string | null {
     ? h.ramBytes ?? h.graphicsBytes
     : h.graphicsBytes ?? h.ramBytes;
   if (usableBytes === null || usableBytes <= 0) return null;
-  const gb = usableBytes / 1024 ** 3;
+  // Rounded as its chip shows it: a "24 GB" card reports a little less than 24 GiB.
+  const gb = Math.round(usableBytes / 1024 ** 3);
   if (gb >= 24) return "Great for large 14B–32B models (or split bigger ones across 2 computers).";
   if (gb >= 12) return "Great for 7B–14B everyday & coding models.";
   if (gb >= 6) return "Best with fast 3B–8B models.";

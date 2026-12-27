@@ -22,11 +22,14 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../../lib/ipc", () => ipcMock);
 const refreshModelOptions = vi.hoisted(() => vi.fn(async () => undefined));
 const openChat = vi.hoisted(() => vi.fn(async (id: number | null) => void id));
-vi.mock("../../store/app", () => ({
-  toErrorInfo: (e: unknown) => ({ code: "bad_request", message: String(e), nextStep: "", details: "" }),
-  useApp: (select: (s: Record<string, unknown>) => unknown) =>
-    select({ refreshModelOptions, activeChatId: 5, openChat }),
-}));
+const appState = vi.hoisted(() => ({ activeChatId: 5 }));
+vi.mock("../../store/app", () => {
+  const getState = () => ({ refreshModelOptions, openChat, ...appState });
+  return {
+    toErrorInfo: (e: unknown) => ({ code: "bad_request", message: String(e), nextStep: "", details: "" }),
+    useApp: Object.assign((select: (s: Record<string, unknown>) => unknown) => select(getState()), { getState }),
+  };
+});
 const openUrl = vi.hoisted(() => vi.fn(async (url: string) => void url));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
@@ -123,6 +126,7 @@ async function submit() {
 describe("Settings → Endpoints", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    appState.activeChatId = 5;
     providers = [];
     ipcMock.listProviders.mockImplementation(async () => providers);
     ipcMock.saveProvider.mockImplementation(async (p) => {
@@ -431,5 +435,63 @@ describe("Settings → Endpoints", () => {
     expect(combo.textContent).toContain("4,096 tokens, about 3,000 words (default)");
     fireEvent.pointerDown(combo, { button: 0, ctrlKey: false, pointerType: "mouse" });
     expect(screen.getByRole("option", { name: "8,192 tokens, about 6,000 words" })).toBeTruthy();
+  });
+});
+
+describe("Settings → Endpoints: slow and failed changes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    appState.activeChatId = 5;
+    providers = [provider({})];
+    ipcMock.listProviders.mockImplementation(async () => providers);
+    ipcMock.testProvider.mockResolvedValue([]);
+  });
+  afterEach(cleanup);
+  const click = (name: string | RegExp) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+
+  it("does not go back to the chat that was open when Save was pressed", async () => {
+    ipcMock.saveProvider.mockImplementation(async () => provider({}));
+    let answer: (models: unknown[]) => void = () => undefined;
+    ipcMock.testProvider.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await show();
+    await click("Edit Anthropic");
+    await submit();
+    // The open chat follows the endpoint at once, though the endpoint has not answered yet.
+    expect(openChat.mock.calls).toEqual([[5]]);
+    appState.activeChatId = 6;
+    await act(async () => answer([]));
+    expect(openChat.mock.calls).toEqual([[5]]);
+  });
+
+  it("adds a new endpoint once however often Save is pressed, and lists what a refused key left", async () => {
+    let refuse: (e: unknown) => void = () => undefined;
+    ipcMock.saveProvider.mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+    await show();
+    await click(/Add an endpoint/);
+    await type("API key", "sk-ant-test");
+    const form = screen.getByRole("form", { name: "New endpoint" });
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(ipcMock.saveProvider).toHaveBeenCalledTimes(1);
+    const save = () => screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
+    providers = [provider({}), provider({ id: 2, name: "Second", hasApiKey: false })];
+    await act(async () => refuse("The API key could not be saved to the system keychain."));
+    expect(screen.getByRole("alert").textContent).toContain("system keychain");
+    expect(save().disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Edit Second" })).toBeTruthy();
+  });
+
+  it("says when an endpoint could not be removed", async () => {
+    ipcMock.deleteProvider.mockRejectedValueOnce("The database is locked.");
+    await show();
+    await click("Remove Anthropic");
+    expect(screen.getByRole("alert").textContent).toContain("The database is locked.");
+    expect(screen.getByRole("button", { name: "Remove Anthropic" })).toBeTruthy();
   });
 });

@@ -98,8 +98,14 @@ pub enum LoadStage {
     },
     /// [0.5.0 D1.4c] The model loaded but its speed-up file could not be read
     /// ([`LoadFailure::SpeedUpFileInvalid`]), so it is loaded again with n-gram speculation
-    /// on the same backend. JSON `{"kind":"retryingWithoutSpeedUp"}`.
-    RetryingWithoutSpeedUp,
+    /// on the same backend. JSON `{"kind":"retryingWithoutSpeedUp"}`, and with `memory`
+    /// `{"kind":"retryingWithoutSpeedUp","memory":true}`.
+    RetryingWithoutSpeedUp {
+        /// The speed-up file is fine, but there was not enough memory for it after the model.
+        /// The app does not remember such a file as unreadable.
+        #[serde(default, skip_serializing_if = "is_false")]
+        memory: bool,
+    },
     /// Moving to the next backend down after `from` failed. Sent by the supervisor as
     /// [`ServerEvent::SteppedDown`], never as [`ServerEvent::Stage`].
     SteppingDown {
@@ -160,7 +166,7 @@ impl LoadStage {
                 | Self::RetryingWithoutFastAttention { .. }
                 | Self::RetryingWithLessGpu { .. }
                 | Self::RetryingWithoutImageFile { .. }
-                | Self::RetryingWithoutSpeedUp
+                | Self::RetryingWithoutSpeedUp { .. }
                 | Self::SteppingDown { .. }
         )
     }
@@ -220,7 +226,7 @@ mod tests {
             Some(LoadStage::ReadingSpeedUp)
         );
         assert!(!LoadStage::ReadingSpeedUp.is_adjustment());
-        assert!(LoadStage::RetryingWithoutSpeedUp.is_adjustment());
+        assert!(LoadStage::RetryingWithoutSpeedUp { memory: false }.is_adjustment());
     }
 
     #[test]
@@ -273,7 +279,8 @@ mod tests {
             },
             LoadStage::RetryingWithoutImageFile { memory: false },
             LoadStage::RetryingWithoutImageFile { memory: true },
-            LoadStage::RetryingWithoutSpeedUp,
+            LoadStage::RetryingWithoutSpeedUp { memory: false },
+            LoadStage::RetryingWithoutSpeedUp { memory: true },
         ] {
             assert_eq!(
                 LoadStage::of_event(&ServerEvent::Stage(retry.clone())),
@@ -312,7 +319,8 @@ mod tests {
             },
             LoadStage::RetryingWithoutImageFile { memory: false },
             LoadStage::RetryingWithoutImageFile { memory: true },
-            LoadStage::RetryingWithoutSpeedUp,
+            LoadStage::RetryingWithoutSpeedUp { memory: false },
+            LoadStage::RetryingWithoutSpeedUp { memory: true },
             LoadStage::SteppingDown {
                 from: BackendKind::Vulkan,
                 to: BackendKind::Cpu,
@@ -391,8 +399,12 @@ mod tests {
                 r#"{"kind":"retryingWithoutImageFile","memory":true}"#,
             ),
             (
-                LoadStage::RetryingWithoutSpeedUp,
+                LoadStage::RetryingWithoutSpeedUp { memory: false },
                 r#"{"kind":"retryingWithoutSpeedUp"}"#,
+            ),
+            (
+                LoadStage::RetryingWithoutSpeedUp { memory: true },
+                r#"{"kind":"retryingWithoutSpeedUp","memory":true}"#,
             ),
             (
                 LoadStage::SteppingDown {

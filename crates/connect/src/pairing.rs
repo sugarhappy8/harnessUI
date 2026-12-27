@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
-use iroh::endpoint::{Connection, VarInt};
+use iroh::endpoint::{Connection, ConnectionError, VarInt};
 use iroh::{Endpoint, EndpointAddr, TransportAddr};
 use rand::RngCore;
 use tokio::sync::oneshot;
@@ -617,6 +617,7 @@ pub async fn handle_host_pair_qr(
         .map_err(|_| PairRefusal::Unreachable)?;
 
     let accepted = await_host_decision(
+        &conn,
         decider.as_ref(),
         HostPairPrompt {
             guest_id,
@@ -632,18 +633,15 @@ pub async fn handle_host_pair_qr(
         Ok(()) => {
             let exporter = export_32(&conn, PAIR_KEY_EXPORTER_LABEL, &host_id, &guest_id)?;
             let pair_key = derive_pair_key(&*secret, &exporter);
-            let _ = write_frame(
+            write_frame(
                 &mut send,
                 &PairMessage::PairAccepted {
                     name: sanitize_name(&host_name),
                 },
             )
-            .await;
-            let _ = tokio::time::timeout(
-                Duration::from_secs(5),
-                read_frame::<_, PairMessage>(&mut recv),
-            )
-            .await;
+            .await
+            .map_err(|_| PairRefusal::Unreachable)?;
+            await_guest_done(&conn, &mut recv).await?;
             let _ = send.finish();
             conn.close(VarInt::from_u32(CLOSE_CODE_OK), b"done");
             Ok(PairOutcome {
@@ -793,6 +791,7 @@ pub async fn handle_host_pair_code(
         .map_err(|_| PairRefusal::Unreachable)?;
 
     let accepted = await_host_decision(
+        &conn,
         decider.as_ref(),
         HostPairPrompt {
             guest_id,
@@ -808,18 +807,15 @@ pub async fn handle_host_pair_code(
         Ok(()) => {
             let exporter = export_32(&conn, PAIR_KEY_EXPORTER_LABEL, &host_id, &guest_id)?;
             let pair_key = derive_pair_key(&shared_k, &exporter);
-            let _ = write_frame(
+            write_frame(
                 &mut send,
                 &PairMessage::PairAccepted {
                     name: sanitize_name(&host_name),
                 },
             )
-            .await;
-            let _ = tokio::time::timeout(
-                Duration::from_secs(5),
-                read_frame::<_, PairMessage>(&mut recv),
-            )
-            .await;
+            .await
+            .map_err(|_| PairRefusal::Unreachable)?;
+            await_guest_done(&conn, &mut recv).await?;
             let _ = send.finish();
             conn.close(VarInt::from_u32(CLOSE_CODE_OK), b"done");
             Ok(PairOutcome {
@@ -852,16 +848,43 @@ async fn send_refusal(
     let _ = tokio::time::timeout(Duration::from_millis(500), conn.closed()).await;
 }
 
+/// Waits for the host user's answer, or for the guest to leave before it is given.
 async fn await_host_decision(
+    conn: &Connection,
     decider: &dyn HostPairDecider,
     prompt: HostPairPrompt,
     timeout: Duration,
 ) -> Result<(), PairRefusal> {
     let rx = decider.ask(prompt);
-    match tokio::time::timeout(timeout, rx).await {
-        Ok(Ok(true)) => Ok(()),
-        Ok(Ok(false)) | Ok(Err(_)) => Err(PairRefusal::Declined),
-        Err(_) => Err(PairRefusal::TimedOut),
+    tokio::select! {
+        answer = tokio::time::timeout(timeout, rx) => match answer {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) | Ok(Err(_)) => Err(PairRefusal::Declined),
+            Err(_) => Err(PairRefusal::TimedOut),
+        },
+        _ = conn.closed() => Err(PairRefusal::Unreachable),
+    }
+}
+
+/// Waits until the guest shows it took `PairAccepted`, so the host never saves a pairing the
+/// guest does not have. The guest sends `PairDone` and closes at once, which often overtakes the
+/// frame, so its clean "done" close counts as well.
+async fn await_guest_done(
+    conn: &Connection,
+    recv: &mut iroh::endpoint::RecvStream,
+) -> Result<(), PairRefusal> {
+    let frame =
+        tokio::time::timeout(Duration::from_secs(5), read_frame::<_, PairMessage>(recv)).await;
+    if matches!(frame, Ok(Ok(PairMessage::PairDone))) {
+        return Ok(());
+    }
+    match conn.close_reason() {
+        Some(ConnectionError::ApplicationClosed(app))
+            if app.error_code == VarInt::from_u32(CLOSE_CODE_OK) && &app.reason[..] == b"done" =>
+        {
+            Ok(())
+        }
+        _ => Err(PairRefusal::Unreachable),
     }
 }
 
@@ -1438,6 +1461,124 @@ mod tests {
         assert_eq!(host_task.await.unwrap(), Err(PairRefusal::Declined));
         assert!(!mgr.is_open());
         guest_ep.close().await;
+    }
+
+    /// Leaves the choice open and lets the test answer it.
+    struct HeldDecider(
+        Mutex<Option<oneshot::Receiver<bool>>>,
+        Mutex<Option<oneshot::Sender<()>>>,
+    );
+
+    impl HostPairDecider for HeldDecider {
+        fn ask(&self, _prompt: HostPairPrompt) -> oneshot::Receiver<bool> {
+            if let Some(asked) = self.1.lock().unwrap().take() {
+                let _ = asked.send(());
+            }
+            self.0.lock().unwrap().take().unwrap()
+        }
+    }
+
+    /// The guest quits while the host user still looks at the question: nothing is paired.
+    #[tokio::test]
+    async fn a_guest_that_leaves_before_the_answer_is_not_paired() {
+        for by_code in [false, true] {
+            let (host_ep, guest_ep, host_id, guest_id, host_addr) = loopback_endpoints().await;
+            let clock = Arc::new(SystemClock);
+            let mgr = Arc::new(PairWindowManager::new(
+                PairLimits::default(),
+                clock.clone(),
+                None,
+            ));
+            let opened = mgr
+                .open(host_id, "Host", host_addr.port(), vec![host_addr], true)
+                .unwrap();
+            let (_answer, answer_rx) = oneshot::channel();
+            let (asked_tx, asked) = oneshot::channel();
+            let decider = Arc::new(HeldDecider(
+                Mutex::new(Some(answer_rx)),
+                Mutex::new(Some(asked_tx)),
+            ));
+            let mgr_h = mgr.clone();
+            let host_task = tokio::spawn(async move {
+                let conn = host_ep.accept().await.unwrap().await.unwrap();
+                if by_code {
+                    handle_host_pair_code(conn, host_id, "Host".into(), mgr_h, decider).await
+                } else {
+                    handle_host_pair_qr(conn, host_id, "Host".into(), mgr_h, decider).await
+                }
+            });
+            let guest_task = tokio::spawn({
+                let guest_ep = guest_ep.clone();
+                async move {
+                    if by_code {
+                        guest_pair_with_code(
+                            &guest_ep,
+                            guest_id,
+                            "Guest",
+                            "0.6.0",
+                            host_id,
+                            &[host_addr],
+                            &opened.code,
+                            PairLimits::default(),
+                            |_| {},
+                        )
+                        .await
+                    } else {
+                        guest_pair_with_qr_test_relay(
+                            &guest_ep,
+                            guest_id,
+                            "Guest",
+                            "0.6.0",
+                            &opened.qr_text,
+                            None,
+                            clock.as_ref(),
+                            PairLimits::default(),
+                            |_| {},
+                        )
+                        .await
+                    }
+                }
+            });
+            asked.await.unwrap();
+            guest_task.abort();
+            guest_ep.close().await;
+            let res = tokio::time::timeout(Duration::from_secs(5), host_task)
+                .await
+                .expect("the host kept waiting for an answer")
+                .unwrap();
+            assert_eq!(res, Err(PairRefusal::Unreachable));
+            assert!(!mgr.is_open());
+        }
+    }
+
+    /// The host said yes, but the guest closes without having taken it.
+    #[tokio::test]
+    async fn a_guest_that_does_not_confirm_is_not_paired() {
+        for confirms in [false, true] {
+            let (host_ep, guest_ep, host_id, _guest_id, host_addr) = loopback_endpoints().await;
+            let host_task = tokio::spawn(async move {
+                let conn = host_ep.accept().await.unwrap().await.unwrap();
+                let (_send, mut recv) = conn.accept_bi().await.unwrap();
+                await_guest_done(&conn, &mut recv).await
+            });
+            let target = EndpointAddr {
+                id: host_id.to_endpoint_id(),
+                addrs: [TransportAddr::Ip(host_addr)].into_iter().collect(),
+            };
+            let conn = guest_ep.connect(target, ALPN_PAIR_QR).await.unwrap();
+            let (mut send, _recv) = conn.open_bi().await.unwrap();
+            send.write_all(&[0]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let reason: &[u8] = if confirms { b"done" } else { b"" };
+            conn.close(VarInt::from_u32(CLOSE_CODE_OK), reason);
+            let expected = if confirms {
+                Ok(())
+            } else {
+                Err(PairRefusal::Unreachable)
+            };
+            assert_eq!(host_task.await.unwrap(), expected);
+            guest_ep.close().await;
+        }
     }
 
     #[tokio::test]

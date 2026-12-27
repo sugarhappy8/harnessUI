@@ -25,7 +25,7 @@ const { CHATTERBOX, ENGINE, KOKORO, models, PREFS } = await import("../component
 const { setListenerFactory } = await import("../lib/talk/listener");
 const { useApp } = await import("./app");
 const { setDictateApi, useDictate } = await import("./dictate");
-const { DICTATE } = await import("../lib/words");
+const { DICTATE, TALK } = await import("../lib/words");
 const { useStudio } = await import("./studio");
 const { followVoice, useVoice } = await import("./voice");
 const { useTalk } = await import("./talk");
@@ -125,6 +125,19 @@ describe("a voice model Talk needs, Voice never opened", () => {
     expect(opened).toBe(1);
     // Voice is still not read as a whole: it is when it opens.
     expect(useVoice.getState().loaded).toBe(false);
+  });
+
+  it("a download that failed is no longer Talk's line once it is asked for again", async () => {
+    await useTalk.getState().start();
+    await flush();
+    vi.mocked(api.voiceDownloadSuggested).mockRejectedValueOnce({ code: "network", message: "No connection.", nextStep: "Check it.", details: "" });
+    await useTalk.getState().getNeed("voice");
+    expect(useTalk.getState().line).toBe("No connection. Check it.");
+    const again = useTalk.getState().getNeed("voice");
+    expect(useTalk.getState()).toMatchObject({ phase: "needs", line: TALK.needs });
+    await again;
+    await flush();
+    expect(useTalk.getState().line).toBe(TALK.needs);
   });
 
   it("a models read that fails then is no Voice banner (Voice never asked for it); Talk keeps saying what it needs", async () => {

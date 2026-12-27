@@ -52,12 +52,17 @@ function SearchFallback(props: { refused: SearchProvider }) {
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     let live = true;
-    getSearchSettings().then(
-      (settings) => live && setLoad({ state: "ready", settings }),
-      () => live && setLoad({ state: "failed" }),
-    );
+    const read = () =>
+      void getSearchSettings().then(
+        (settings) => live && setLoad({ state: "ready", settings }),
+        () => live && setLoad((shown) => (shown.state === "ready" ? shown : { state: "failed" })),
+      );
+    read();
+    // Settings opens over the chat: a key added there makes another service ready.
+    window.addEventListener("app:settings-closed", read);
     return () => {
       live = false;
+      window.removeEventListener("app:settings-closed", read);
     };
   }, []);
   if (load.state !== "ready") return null;
@@ -72,18 +77,23 @@ function SearchFallback(props: { refused: SearchProvider }) {
   const choose = (provider: SearchProvider) => {
     setSaving(true);
     setFailed(false);
-    setSearchSettings({
-      provider,
-      searxngUrl: settings.searxngUrl,
-      pages: settings.pages,
-      versionMatching: settings.versionMatching,
-    }).then(
-      () => setDone(provider),
-      () => {
-        setSaving(false);
-        setFailed(true);
-      },
-    );
+    // The other settings as they are now, not as they were when this card was drawn.
+    getSearchSettings()
+      .then((now) =>
+        setSearchSettings({
+          provider,
+          searxngUrl: now.searxngUrl,
+          pages: now.pages,
+          versionMatching: now.versionMatching,
+        }),
+      )
+      .then(
+        () => setDone(provider),
+        () => {
+          setSaving(false);
+          setFailed(true);
+        },
+      );
   };
   const ready = readyServices(settings, props.refused);
   return (

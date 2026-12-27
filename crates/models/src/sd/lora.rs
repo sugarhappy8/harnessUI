@@ -67,8 +67,9 @@ pub(crate) fn format(index: &TensorIndex) -> Option<LoraFormat> {
 /// The version a LoRA was most likely made for. Names are read with `_` as `.`, so kohya's
 /// `lora_unet_double_blocks_0_…` meets `double_blocks`. In order: the SD rows (CLIP-G's
 /// `te2`, then a UNet's cross-attention width, then SD 3's `joint_blocks`); the DiT families
-/// ([`dit_hint`]); the trainer's `ss_base_model_version`; and kohya's `lora_unet_`, which is
-/// SD 1's UNet only when no DiT name was found.
+/// ([`dit_hint`]); the trainer's `ss_base_model_version`; diffusers' `text_encoder_2` where it
+/// is a CLIP (SDXL's; SD 3's comes with its DiT, FLUX's is a T5); and kohya's `lora_unet_`,
+/// which is SD 1's UNet only when no DiT name was found.
 pub(crate) fn base(index: &TensorIndex) -> Option<SdVersion> {
     use SdVersion::*;
     let names: Vec<String> = index
@@ -113,6 +114,9 @@ pub(crate) fn base(index: &TensorIndex) -> Option<SdVersion> {
             return Some(*base);
         }
     }
+    if any(&|n| n.starts_with("text.encoder.2.text.model.")) {
+        return Some(Sdxl);
+    }
     if index
         .tensors
         .iter()
@@ -124,11 +128,31 @@ pub(crate) fn base(index: &TensorIndex) -> Option<SdVersion> {
 }
 
 /// A UNet transformer block's cross-attention key in dotted form:
-/// `…blocks.N.attn2.to.k.lora.down.weight`. LTX-2's `audio_attn2_to_k` meets the same words
-/// once `_` reads as `.`, but not after a block number.
+/// `…blocks.N.attn2.to.k` and any of the down suffixes ([`DOWN`]), with diffusers' older
+/// `attn2.processor.to.k` too. LTX-2's `audio_attn2_to_k` meets the same words once `_` reads
+/// as `.`, but not after a block number. A DiT can have the PEFT name as well (LTX-Video's is
+/// 2048 wide, as SDXL's), so that one must be in a UNet's own block.
 fn unet_cross_attention_key(dotted: &str) -> bool {
-    dotted
-        .strip_suffix(".attn2.to.k.lora.down.weight")
+    const UNET_BLOCKS: [&str; 6] = [
+        "down.blocks.",
+        "up.blocks.",
+        "mid.block.",
+        "input.blocks.",
+        "output.blocks.",
+        "middle.block.",
+    ];
+    let module = match dotted.strip_suffix(".lora.down.weight") {
+        Some(module) => Some(module),
+        None => [".lora.A.weight", ".lora.A.default.weight"]
+            .iter()
+            .find_map(|down| dotted.strip_suffix(down))
+            .filter(|module| UNET_BLOCKS.iter().any(|b| module.contains(b))),
+    };
+    module
+        .and_then(|m| {
+            m.strip_suffix(".attn2.to.k")
+                .or_else(|| m.strip_suffix(".attn2.processor.to.k"))
+        })
         .and_then(|head| head.rsplit_once('.'))
         .is_some_and(|(container, n)| {
             container.ends_with("blocks") && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
@@ -1289,6 +1313,36 @@ mod tests {
         for (width, want) in [(2048, Sdxl), (1024, Sd2), (768, Sd1)] {
             assert_eq!(base(&[(&to_k, &[8, width])]), Some(want), "{width}");
         }
+        // Diffusers' own names: PEFT's, and the older attention processor's.
+        let unet = "unet.down_blocks.1.attentions.0.transformer_blocks.0.attn2";
+        for to_k in [
+            format!("{unet}.to_k.lora_A.weight"),
+            format!("{unet}.to_k.lora_A.default.weight"),
+            format!("{unet}.to_k.lora.down.weight"),
+            format!("{unet}.processor.to_k_lora.down.weight"),
+        ] {
+            for (width, want) in [(2048, Sdxl), (1024, Sd2), (768, Sd1)] {
+                assert_eq!(base(&[(&to_k, &[8, width])]), Some(want), "{to_k} {width}");
+            }
+        }
+        // A DiT's cross-attention of the same width is no SDXL.
+        assert_ne!(
+            base(&[(
+                "transformer.transformer_blocks.0.attn2.to_k.lora_A.weight",
+                &[8, 2048]
+            )]),
+            Some(Sdxl)
+        );
+        // SDXL's second text encoder alone; FLUX's second one is a T5.
+        let te2 = "text_encoder_2.text_model.encoder.layers.0.self_attn.q_proj.lora_A.weight";
+        assert_eq!(base(&[(te2, &[8, 1280])]), Some(Sdxl));
+        assert_eq!(
+            base(&[(
+                "text_encoder_2.encoder.block.0.layer.0.SelfAttention.q.lora_A.weight",
+                &[8, 4096]
+            )]),
+            None
+        );
         // The width row beats a DiT marker in the same file.
         assert_eq!(
             base(&[

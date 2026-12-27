@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -8,7 +8,7 @@ import { printHtml } from "../lib/printPage";
 import { isMacNow } from "../lib/shortcut";
 import type { ErrorInfo, ExportFormat, ExportOptions } from "../lib/types";
 import { EXPORT_WORDS } from "../lib/words";
-import { toErrorInfo } from "../store/app";
+import { toErrorInfo, useApp } from "../store/app";
 import { fileName } from "./artifacts/when";
 import { ErrorBanner } from "./ErrorBanner";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
@@ -64,41 +64,62 @@ export function ExportChatDialog(props: ExportChatDialogProps) {
   const options: ExportOptions = { attachments, reasoning, tools };
   const title = props.mode === "single" ? EXPORT_WORDS.title : EXPORT_WORDS.titleAll;
 
+  // Which showing of the dialog this is: an export it started can end after it was closed, or
+  // closed and opened again, and must not speak in the new one.
+  const showing = useRef(0);
+  // Whether this showing's export runs, also while the computer's own save dialog is open: a
+  // second press, before the button is drawn off, starts nothing.
+  const running = useRef(false);
+  useEffect(() => {
+    running.current = false;
+    return () => {
+      showing.current += 1;
+    };
+  }, [props.open]);
+
   async function onExport() {
+    if (running.current) return;
+    running.current = true;
+    const mine = showing.current;
+    const here = () => showing.current === mine;
     setError(null);
+    setBusy(true);
+    try {
+      const done = await exportNow();
+      if (!here()) return;
+      if (done === "close") props.onOpenChange(false);
+      else if (done !== null) setStatus(done);
+    } catch (err) {
+      // With the dialog gone, the app's own error line says why nothing was saved.
+      if (here()) setError(toErrorInfo(err));
+      else useApp.getState().showError(toErrorInfo(err));
+    } finally {
+      if (here()) {
+        running.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
+  /** Exports what is chosen. Answers what the dialog says then, "close" when it has nothing left
+   *  to say, or null when no place was chosen. */
+  async function exportNow(): Promise<string | null> {
     if (props.mode === "all") {
       const picked = await openDialog({ directory: true, multiple: false });
-      if (typeof picked !== "string") return;
-      const fmt: ExportFormat = format === "html" ? "html" : "markdown";
-      props.onStartAll(fmt, options, picked);
-      props.onOpenChange(false);
-      return;
+      if (typeof picked !== "string") return null;
+      props.onStartAll(format === "html" ? "html" : "markdown", options, picked);
+      return "close";
     }
 
     const { chatId, chatTitle } = props;
     if (format === "pdf") {
-      setBusy(true);
-      try {
-        const words = exportWords();
-        if (isMacNow()) {
-          await ipc.openExportInBrowser(chatId, options, words);
-          setStatus(EXPORT_WORDS.browserOpened);
-          return;
-        }
+      const words = exportWords();
+      if (!isMacNow()) {
         const html = await ipc.exportChatHtml(chatId, options, words);
-        const result = await printHtml(html);
-        if (result === "printed") {
-          props.onOpenChange(false);
-        } else {
-          await ipc.openExportInBrowser(chatId, options, words);
-          setStatus(EXPORT_WORDS.browserOpened);
-        }
-      } catch (err) {
-        setError(toErrorInfo(err));
-      } finally {
-        setBusy(false);
+        if ((await printHtml(html)) === "printed") return "close";
       }
-      return;
+      await ipc.openExportInBrowser(chatId, options, words);
+      return EXPORT_WORDS.browserOpened;
     }
 
     const ext = format === "html" ? "html" : "md";
@@ -108,17 +129,8 @@ export function ExportChatDialog(props: ExportChatDialogProps) {
       defaultPath,
       filters: [{ name: filterName, extensions: [ext] }],
     });
-    if (typeof chosen !== "string") return;
-
-    setBusy(true);
-    try {
-      const saved = await ipc.exportChat(chatId, format, options, exportWords(), chosen);
-      setStatus(EXPORT_WORDS.saved(saved));
-    } catch (err) {
-      setError(toErrorInfo(err));
-    } finally {
-      setBusy(false);
-    }
+    if (typeof chosen !== "string") return null;
+    return EXPORT_WORDS.saved(await ipc.exportChat(chatId, format, options, exportWords(), chosen));
   }
 
   const formats: { value: SingleFormat; label: string; hint: string }[] = [

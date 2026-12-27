@@ -26,22 +26,9 @@ import { SwitchField } from "../ui/SwitchField";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
 import { SettingsCard } from "./SettingsPage";
+import { keyEventToAccelerator } from "./accelerator";
 
-const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
 const AUTO_MIC_VALUE = "__auto__";
-
-function keyEventToAccelerator(e: KeyboardEvent): string | null {
-  if (MODIFIER_KEYS.has(e.key)) return null;
-  const mods: string[] = [];
-  if (e.ctrlKey) mods.push("Control");
-  if (e.altKey) mods.push("Alt");
-  if (e.shiftKey) mods.push("Shift");
-  if (e.metaKey) mods.push("Super");
-  if (mods.length === 0) return null;
-  const key =
-    e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key;
-  return [...mods, key].join("+");
-}
 
 const DEFAULT_SETTINGS: HandsFreeSettingsDto = {
   shortcut: null,
@@ -120,6 +107,15 @@ export function HandsFreeSettings(props: {
       alive = false;
     };
   }, [refreshStatus]);
+
+  // A voice or speech model on its way: asked again until it has ended, or its row would keep
+  // saying it downloads. The pill does the same for its own window.
+  const downloading = status.voiceDownloading || status.speechDownloading;
+  useEffect(() => {
+    if (!downloading) return;
+    const timer = window.setInterval(() => void refreshStatus(), 2500);
+    return () => window.clearInterval(timer);
+  }, [downloading, refreshStatus]);
 
   useEffect(() => {
     if (!recording) return;

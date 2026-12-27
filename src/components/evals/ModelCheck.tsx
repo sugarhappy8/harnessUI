@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
-import { toErrorInfo } from "../../store/app";
+import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { Tip } from "../ui/Tip";
+import { patchEvalRun, startEvalRun, useEvalRuns } from "./evalRun";
 import {
   checkConfirm,
   useEndpointHost,
@@ -12,7 +13,6 @@ import {
   ProgressLine,
   RunConfirm,
   arrivalWords,
-  useEvalProgress,
   useModelChoice,
 } from "./shared";
 import type { ModelProfile, ProbeName, ProfileView } from "./types";
@@ -39,12 +39,14 @@ export function chosenWords(profile: ModelProfile): string {
  * the chosen model, runs the check when asked (after a confirmation), and forgets them.
  */
 export function ModelCheck() {
-  const { options, value, setChosen } = useModelChoice();
+  const check = useEvalRuns((s) => s.check);
+  const running = check.modelRef !== null;
+  const { options, value, setChosen } = useModelChoice(check.modelRef);
+  const runtimeState = useApp((s) => s.runtime?.state);
+  const backend = useApp((s) => s.runtime?.backend);
   const [view, setView] = useState<ProfileView | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [running, setRunning] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const progress = useEvalProgress("check", running);
 
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -61,20 +63,13 @@ export function ModelCheck() {
     return () => {
       alive = false;
     };
-  }, [value, reload]);
+    // A local model can be checked once it is loaded, and is saved by the backend it runs on.
+  }, [value, reload, check.ended, runtimeState, backend]);
 
   async function start() {
     if (!value) return;
-    setRunning(true);
     setError(null);
-    try {
-      await ipc.startCapabilityCheck(value);
-    } catch (err) {
-      setError(toErrorInfo(err));
-    } finally {
-      setRunning(false);
-      setReload((n) => n + 1);
-    }
+    await startEvalRun("check", value);
   }
 
   async function forget() {
@@ -91,6 +86,7 @@ export function ModelCheck() {
   const profile = current?.profile ?? null;
   const label = options.find((o) => o.ref === value)?.label ?? "";
   const host = useEndpointHost(value);
+  const problem = error ?? check.error;
   return (
     <section aria-label="Model check" className="mt-6 space-y-3 border-t border-border pt-5">
       <div>
@@ -100,7 +96,15 @@ export function ModelCheck() {
           that work best are used in chats with that model. Nothing runs unless you start it.
         </p>
       </div>
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {problem && (
+        <ErrorBanner
+          error={problem}
+          onDismiss={() => {
+            setError(null);
+            patchEvalRun("check", { error: null });
+          }}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <ModelSelect id="check-model" options={options} value={value} disabled={running} onChange={setChosen} />
         {running ? (
@@ -123,7 +127,7 @@ export function ModelCheck() {
         )}
       </div>
       {current && !current.available && current.reason && <p className="text-xs text-fg-muted">{current.reason}</p>}
-      {running && <ProgressLine progress={progress} idle="Starting the check" />}
+      {running && <ProgressLine progress={check.progress} idle="Starting the check" />}
       {profile && !running && (
         <div className="space-y-2">
           <p className="text-xs text-fg-muted">

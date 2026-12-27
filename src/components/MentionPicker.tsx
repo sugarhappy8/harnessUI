@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Braces, FileText, Plug } from "lucide-react";
 import type { McpResourceInfo, MentionHit, MentionInput } from "../lib/types";
 import { COMPOSER_ACTION_WORDS } from "../lib/words";
@@ -94,6 +95,11 @@ export function MentionPicker(props: {
   onChooseResource?: (resource: McpResourceInfo) => void;
   onHover: (index: number) => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  // The row the arrow keys reach is shown, also when it is outside the part of the list on screen.
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [props.active]);
   const resources = props.mcpResources ?? [];
   const total = props.hits.length + resources.length;
   if (total === 0) {
@@ -108,8 +114,12 @@ export function MentionPicker(props: {
   }
   return (
     <ul
+      ref={list}
       id={props.id}
       role="listbox"
+      // Also on its scrollbar and its headings: the focus stays in the message box, whose losing it
+      // closes the list.
+      onMouseDown={(e) => e.preventDefault()}
       aria-label="Files and definitions"
       className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-float"
     >
@@ -122,9 +132,10 @@ export function MentionPicker(props: {
             id={optionId(props.id, i)}
             role="option"
             aria-selected={selected}
-            // Keep the focus in the message box.
-            onMouseDown={(e) => e.preventDefault()}
-            onMouseEnter={() => props.onHover(i)}
+            // Only a pointer that moved: rows that scroll under a still one are not chosen.
+            onMouseMove={(e) => {
+              if (e.movementX !== 0 || e.movementY !== 0) props.onHover(i);
+            }}
             onClick={() => props.onChoose(hit)}
             className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm ${
               selected ? "bg-bg-muted" : "hover:bg-bg-subtle"
@@ -168,8 +179,10 @@ export function MentionPicker(props: {
                 id={optionId(props.id, i)}
                 role="option"
                 aria-selected={selected}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => props.onHover(i)}
+                // Only a pointer that moved: rows that scroll under a still one are not chosen.
+                onMouseMove={(e) => {
+                  if (e.movementX !== 0 || e.movementY !== 0) props.onHover(i);
+                }}
                 onClick={() => props.onChooseResource?.(res)}
                 className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm ${
                   selected ? "bg-bg-muted" : "hover:bg-bg-subtle"

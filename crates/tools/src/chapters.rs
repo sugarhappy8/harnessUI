@@ -7,8 +7,10 @@
 //! - Source file size capped at [`MAX_FILE_BYTES`] (64 MiB).
 //! - Total extracted text capped at [`MAX_TOTAL_CHARS`] (2,000,000 characters).
 //! - Chapter count capped at [`MAX_CHAPTERS`] (300 chapters).
-//! - EPUB zip entries are checked for path traversal, entry count, per-entry size, total unpacked
-//!   size, and compression ratio (zip-bomb defense) before reading, with bounded `.take()` reads.
+//! - EPUB zip entries are checked for path traversal and entry count, and the text entries for
+//!   per-entry size, total unpacked size, and compression ratio (zip-bomb defense) before reading.
+//!   Every entry that is read is counted against the same limits while it is unpacked. Pictures,
+//!   fonts and audio are never unpacked, so their size does not matter.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -126,13 +128,44 @@ pub fn chapters_from_plain_text(
     input: &str,
     is_markdown: bool,
 ) -> Result<Vec<Chapter>, ChapterError> {
+    // Windows tools often start a UTF-8 file with a byte order mark.
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut current_title: Option<String> = None;
     let mut current_body = String::new();
+    // The open Markdown code fence: its character and length.
+    let mut fence: Option<(char, usize)> = None;
+    // Whether the line starts a paragraph (nothing, a blank line or a heading is above it).
+    let mut starts_paragraph = true;
 
     for line in normalized.lines() {
-        let heading = detect_heading(line, is_markdown);
+        if is_markdown {
+            let mark = fence_mark(line);
+            if let Some((open, len)) = fence {
+                if !current_body.is_empty() {
+                    current_body.push('\n');
+                }
+                if mark.is_some_and(|(c, n, bare)| c == open && n >= len && bare) {
+                    fence = None;
+                } else {
+                    // Code: no headings, and nothing in it is emphasis.
+                    current_body.push_str(line);
+                }
+                starts_paragraph = false;
+                continue;
+            }
+            if let Some((c, n, _)) = mark {
+                fence = Some((c, n));
+                if !current_body.is_empty() {
+                    current_body.push('\n');
+                }
+                starts_paragraph = false;
+                continue;
+            }
+        }
+        let heading = detect_heading(line, is_markdown, starts_paragraph);
+        starts_paragraph = heading.is_some() || line.trim().is_empty();
         if let Some(title) = heading {
             flush_chapter(&mut chapters, current_title.take(), &mut current_body);
             current_title = Some(title);
@@ -238,6 +271,11 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
         if !safe_zip_path(&entry_name) {
             return Err(ChapterError::Unreadable);
         }
+        // Only text is ever unpacked: a large picture or sound file is no reason to refuse.
+        // (`read_zip_string` applies these limits again to every entry it reads.)
+        if !is_text_entry(&entry_name) {
+            continue;
+        }
         let unpacked = entry.size();
         let compressed = entry.compressed_size().max(1);
         if unpacked > MAX_ZIP_ENTRY_BYTES {
@@ -268,9 +306,15 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
     if spine.is_empty() {
         return Err(ChapterError::Unreadable);
     }
-    let ncx_titles = match ncx_href.and_then(|href| resolve_zip_rel(&opf_dir, &href)) {
+    let ncx_titles = match ncx_href.and_then(|href| find_entry(&archive, &opf_dir, &href)) {
         Some(full) => match read_zip_string(&mut archive, &full, &mut remaining_total) {
-            Ok(xml) => parse_ncx_titles(&xml, &opf_dir),
+            Ok(xml) => {
+                // The addresses in the contents are relative to the contents file.
+                let ncx_dir = full
+                    .rsplit_once('/')
+                    .map_or(String::new(), |(dir, _)| format!("{dir}/"));
+                parse_ncx_titles(&xml, |src| find_entry(&archive, &ncx_dir, src))
+            }
             Err(ChapterError::TooLarge) => return Err(ChapterError::TooLarge),
             Err(_) => HashMap::new(),
         },
@@ -282,7 +326,7 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
         let Some(href) = manifest.get(&item_id) else {
             continue;
         };
-        let Some(entry_path) = resolve_zip_rel(&opf_dir, href) else {
+        let Some(entry_path) = find_entry(&archive, &opf_dir, href) else {
             continue;
         };
         let xhtml = match read_zip_string(&mut archive, &entry_path, &mut remaining_total) {
@@ -305,9 +349,6 @@ pub fn read_epub(path: &Path) -> Result<Vec<Chapter>, ChapterError> {
             title: clean_title(&title),
             text: body,
         });
-        if chapters.len() >= MAX_CHAPTERS {
-            break;
-        }
     }
     if chapters.is_empty() {
         return Err(ChapterError::Unreadable);
@@ -352,7 +393,22 @@ fn flush_chapter(chapters: &mut Vec<Chapter>, title: Option<String>, body: &mut 
     chapters.push(Chapter { title, text });
 }
 
-fn detect_heading(line: &str, is_markdown: bool) -> Option<String> {
+/// The code fence a Markdown line opens or closes: its character, its length, and whether
+/// nothing follows it (only such a line closes a fence).
+fn fence_mark(line: &str) -> Option<(char, usize, bool)> {
+    let trimmed = line.trim();
+    let c = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let len = trimmed.chars().take_while(|&x| x == c).count();
+    let rest = &trimmed[len..];
+    // ```code``` on one line is code inside a paragraph, not a fence.
+    if len < 3 || (c == '`' && rest.contains('`')) {
+        return None;
+    }
+    Some((c, len, rest.is_empty()))
+}
+
+/// `starts_paragraph`: whether nothing, a blank line or a heading is above this line.
+fn detect_heading(line: &str, is_markdown: bool, starts_paragraph: bool) -> Option<String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
@@ -369,11 +425,123 @@ fn detect_heading(line: &str, is_markdown: bool) -> Option<String> {
             }
         }
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if (lower.starts_with("chapter ") || lower.starts_with("part ")) && trimmed.len() <= 100 {
+    if trimmed.len() <= 100 && is_numbered_heading(trimmed, starts_paragraph) {
         return Some(clean_title(trimmed));
     }
     None
+}
+
+/// "Chapter 3", "PART TWO: The Sea", "Chapter the First": the word, then a number. A wrapped
+/// line of prose can start with "part of the reason" or even "Part one", so a line inside a
+/// paragraph counts only when it is written like a heading: a capital, and nothing after the
+/// number but a title set off by a colon or a dash. Nowhere does the number run on into a
+/// sentence ("Part one of the plan").
+fn is_numbered_heading(line: &str, starts_paragraph: bool) -> bool {
+    let mut words = line.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    if !first.eq_ignore_ascii_case("chapter") && !first.eq_ignore_ascii_case("part") {
+        return false;
+    }
+    let mut number = words.next().unwrap_or("");
+    if number.eq_ignore_ascii_case("the") {
+        number = words.next().unwrap_or("");
+    }
+    // "2:The Sea", "2.", "II-"
+    let end = number
+        .find(|c: char| !c.is_alphanumeric() && c != '-' && c != '.')
+        .unwrap_or(number.len());
+    let (value, after) = number.split_at(end);
+    if !is_chapter_number(value.trim_end_matches(['.', '-'])) {
+        return false;
+    }
+    let mut words = words.peekable();
+    if starts_paragraph {
+        // "Part one of the plan was", "Chapter 3 describes": prose.
+        let sentence = after.is_empty()
+            && !value.ends_with('.')
+            && words
+                .peek()
+                .is_some_and(|w| w.starts_with(char::is_lowercase));
+        return !sentence;
+    }
+    let set_off = |s: &str| s.starts_with([':', '-', '\u{2013}', '\u{2014}']);
+    let titled = if after.is_empty() {
+        words.next().is_none_or(set_off)
+    } else {
+        set_off(after)
+    };
+    first.starts_with(|c: char| c.is_uppercase()) && titled && !value.ends_with('.')
+}
+
+/// Digits ("12", "1.2", "3a"), a Roman numeral, or a number written out ("twenty-one",
+/// "first").
+fn is_chapter_number(word: &str) -> bool {
+    const SPELLED: &[&str] = &[
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "thirty",
+        "forty",
+        "fifty",
+        "sixty",
+        "seventy",
+        "eighty",
+        "ninety",
+        "hundred",
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "sixth",
+        "seventh",
+        "eighth",
+        "ninth",
+        "tenth",
+        "eleventh",
+        "twelfth",
+        "thirteenth",
+        "fourteenth",
+        "fifteenth",
+        "sixteenth",
+        "seventeenth",
+        "eighteenth",
+        "nineteenth",
+        "twentieth",
+        "thirtieth",
+        "fortieth",
+        "fiftieth",
+        "last",
+    ];
+    if word.is_empty() {
+        return false;
+    }
+    if word.starts_with(|c: char| c.is_ascii_digit()) {
+        return true;
+    }
+    let lower = word.to_ascii_lowercase();
+    // Not "civil" or "did", which are made of the same letters.
+    let roman = regex::Regex::new("^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$");
+    roman.is_ok_and(|r| r.is_match(&lower)) || lower.split('-').all(|w| SPELLED.contains(&w))
 }
 
 fn strip_inline_markdown(line: &str) -> String {
@@ -384,24 +552,31 @@ fn strip_inline_markdown(line: &str) -> String {
     }
     let mut out = String::with_capacity(line.len());
     let chars: Vec<char> = line.chars().collect();
+    // `[label](url)` at `i`: where the label ends, and where the whole link ends.
+    let link_at = |i: usize| {
+        if chars.get(i) != Some(&'[') {
+            return None;
+        }
+        let close_b = i + 1 + chars[i + 1..].iter().position(|&c| c == ']')?;
+        if chars.get(close_b + 1) != Some(&'(') {
+            return None;
+        }
+        let close_p = chars[close_b + 2..].iter().position(|&c| c == ')')?;
+        Some((close_b, close_b + 2 + close_p + 1))
+    };
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '[' {
-            // [label](url) -> label
-            if let Some(close_b) = chars[i + 1..].iter().position(|&c| c == ']') {
-                let close_b = i + 1 + close_b;
-                if chars.get(close_b + 1) == Some(&'(')
-                    && let Some(close_p) = chars[close_b + 2..].iter().position(|&c| c == ')')
-                {
-                    for &c in &chars[i + 1..close_b] {
-                        out.push(c);
-                    }
-                    i = close_b + 2 + close_p + 1;
-                    continue;
-                }
-            }
+        // ![label](url) -> label
+        if chars[i] == '!' && link_at(i + 1).is_some() {
+            i += 1;
         }
-        if matches!(chars[i], '*' | '_' | '`') {
+        if let Some((label_end, end)) = link_at(i) {
+            // [label](url) -> label
+            out.extend(&chars[i + 1..label_end]);
+            i = end;
+            continue;
+        }
+        if matches!(chars[i], '*' | '_' | '`') && !is_literal_mark(&chars, i) {
             i += 1;
             continue;
         }
@@ -409,6 +584,26 @@ fn strip_inline_markdown(line: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// Whether the `*` or `_` at `i` is part of the text and not emphasis: the underscore of
+/// `MAX_FILE_SIZE`, the asterisk of `2 * 3` or `2*3` (not a list's bullet).
+fn is_literal_mark(chars: &[char], i: usize) -> bool {
+    let before = i.checked_sub(1).map(|j| chars[j]);
+    let after = chars.get(i + 1).copied();
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    match chars[i] {
+        '_' => before.is_alphanumeric() && after.is_alphanumeric(),
+        '*' => {
+            (before.is_ascii_digit() && after.is_ascii_digit())
+                || (before.is_whitespace()
+                    && after.is_whitespace()
+                    && chars[..i].iter().any(|&c| !c.is_whitespace() && c != '*'))
+        }
+        _ => false,
+    }
 }
 
 fn chunk_text(text: &str, prefix: &str) -> Vec<Chapter> {
@@ -509,19 +704,84 @@ fn safe_zip_path(name: &str) -> bool {
     true
 }
 
-fn resolve_zip_rel(base_dir: &str, rel: &str) -> Option<String> {
+/// Whether an entry can hold text that is read: the package, the contents and the chapters.
+fn is_text_entry(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    ["xhtml", "html", "htm", "xml", "opf", "ncx"]
+        .iter()
+        .any(|t| ext.eq_ignore_ascii_case(t))
+}
+
+/// The entry that `href`, an address relative to `base_dir`, names. An address is
+/// percent-encoded ("Chapter%201.xhtml" is the file "Chapter 1.xhtml"); some books list the
+/// file name as it is, so that is tried when the decoded name is not there.
+fn find_entry(
+    archive: &zip::ZipArchive<std::fs::File>,
+    base_dir: &str,
+    href: &str,
+) -> Option<String> {
+    let decoded = resolve_zip_rel(base_dir, href, percent_decode);
+    if let Some(name) = &decoded
+        && archive.index_for_name(name).is_some()
+    {
+        return decoded;
+    }
+    resolve_zip_rel(base_dir, href, |part| Some(part.to_string()))
+        .filter(|name| archive.index_for_name(name).is_some())
+        .or(decoded)
+}
+
+/// One part of a path with its `%XX` sequences decoded; a `%` that starts none stays. `None`
+/// when the result is not text or would not be a single name in this folder.
+fn percent_decode(part: &str) -> Option<String> {
+    let bytes = part.as_bytes();
+    let hex = |i: usize| {
+        bytes
+            .get(i)
+            .and_then(|b| char::from(*b).to_digit(16))
+            .map(|d| d as u8)
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(high), Some(low)) = (hex(i + 1), hex(i + 2))
+        {
+            out.push(high * 16 + low);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let name = String::from_utf8(out).ok()?;
+    let one_name =
+        part == name || !(name == ".." || name == "." || name.contains(['/', '\\', '\0']));
+    one_name.then_some(name)
+}
+
+/// `rel` resolved against `base_dir`, with each of its parts read by `decode`.
+fn resolve_zip_rel(
+    base_dir: &str,
+    rel: &str,
+    decode: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     let clean_rel = rel.split('#').next().unwrap_or(rel);
     if clean_rel.is_empty() || clean_rel.contains('\\') || clean_rel.starts_with('/') {
         return None;
     }
-    let mut stack: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    let mut stack: Vec<String> = base_dir
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
     for part in clean_rel.split('/') {
         match part {
             "" | "." => {}
             ".." => {
                 stack.pop()?;
             }
-            other => stack.push(other),
+            other => stack.push(decode(other)?),
         }
     }
     if stack.is_empty() {
@@ -600,6 +860,8 @@ fn parse_opf(xml: &str) -> (HashMap<String, String>, Vec<String>, Option<String>
     let mut spine = Vec::new();
     let mut ncx_id: Option<String> = None;
     let mut reader = Reader::from_str(xml);
+    // A bare "&" in the book's title must not end the reading before the list of files.
+    reader.config_mut().allow_dangling_amp = true;
     loop {
         match reader.read_event() {
             Ok(Event::Empty(e) | Event::Start(e)) => {
@@ -654,9 +916,15 @@ fn parse_opf(xml: &str) -> (HashMap<String, String>, Vec<String>, Option<String>
     (manifest, spine, ncx_href)
 }
 
-fn parse_ncx_titles(xml: &str, opf_dir: &str) -> HashMap<String, String> {
+/// The title of each entry in the contents, by the entry's name as `resolve` finds it from
+/// the address in the contents file.
+fn parse_ncx_titles(
+    xml: &str,
+    resolve: impl Fn(&str) -> Option<String>,
+) -> HashMap<String, String> {
     let mut titles = HashMap::new();
     let mut reader = Reader::from_str(xml);
+    reader.config_mut().allow_dangling_amp = true;
     let mut in_text = false;
     let mut current_label = String::new();
     loop {
@@ -668,16 +936,19 @@ fn parse_ncx_titles(xml: &str, opf_dir: &str) -> HashMap<String, String> {
                     in_text = true;
                     current_label.clear();
                 } else if tag == "content" {
-                    record_ncx_src(&e, opf_dir, &current_label, &mut titles);
+                    record_ncx_src(&e, &resolve, &current_label, &mut titles);
                 }
             }
             Ok(Event::Empty(e)) => {
                 if local_name(e.name().as_ref()) == "content" {
-                    record_ncx_src(&e, opf_dir, &current_label, &mut titles);
+                    record_ncx_src(&e, &resolve, &current_label, &mut titles);
                 }
             }
             Ok(Event::Text(t)) if in_text => {
                 current_label.push_str(t.as_ref());
+            }
+            Ok(Event::GeneralRef(r)) if in_text => {
+                current_label.push(resolve_reference(r.as_ref()));
             }
             Ok(Event::End(e)) => {
                 if local_name(e.name().as_ref()) == "text" {
@@ -693,7 +964,7 @@ fn parse_ncx_titles(xml: &str, opf_dir: &str) -> HashMap<String, String> {
 
 fn record_ncx_src(
     e: &quick_xml::events::BytesStart<'_>,
-    opf_dir: &str,
+    resolve: impl Fn(&str) -> Option<String>,
     label: &str,
     titles: &mut HashMap<String, String>,
 ) {
@@ -704,15 +975,93 @@ fn record_ncx_src(
     for attr in e.attributes().flatten() {
         if local_name(attr.key.as_ref()) == "src"
             && let Some(val) = attr_val(&attr)
-            && let Some(path) = resolve_zip_rel(opf_dir, &val)
+            && let Some(path) = resolve(&val)
         {
             titles.entry(path).or_insert_with(|| cleaned.clone());
         }
     }
 }
 
+/// The character of an `&...;` reference: a number (`#8217`, `#x2014`), XML's own five, or
+/// one of HTML's names. One that is not known is read as a space, so that the words around it
+/// stay apart.
+fn resolve_reference(name: &str) -> char {
+    /// HTML's names for U+00A0 to U+00FF, in order.
+    const LATIN1: &str = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not \
+        shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 \
+        frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute \
+        Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times \
+        Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring \
+        aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute \
+        ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
+    const OTHER: &[(&str, char)] = &[
+        ("amp", '&'),
+        ("lt", '<'),
+        ("gt", '>'),
+        ("quot", '"'),
+        ("apos", '\''),
+        ("OElig", '\u{152}'),
+        ("oelig", '\u{153}'),
+        ("Scaron", '\u{160}'),
+        ("scaron", '\u{161}'),
+        ("Yuml", '\u{178}'),
+        ("fnof", '\u{192}'),
+        ("circ", '\u{2c6}'),
+        ("tilde", '\u{2dc}'),
+        ("zwnj", '\u{200c}'),
+        ("zwj", '\u{200d}'),
+        ("lrm", '\u{200e}'),
+        ("rlm", '\u{200f}'),
+        ("ndash", '\u{2013}'),
+        ("mdash", '\u{2014}'),
+        ("lsquo", '\u{2018}'),
+        ("rsquo", '\u{2019}'),
+        ("sbquo", '\u{201a}'),
+        ("ldquo", '\u{201c}'),
+        ("rdquo", '\u{201d}'),
+        ("bdquo", '\u{201e}'),
+        ("dagger", '\u{2020}'),
+        ("Dagger", '\u{2021}'),
+        ("bull", '\u{2022}'),
+        ("hellip", '\u{2026}'),
+        ("permil", '\u{2030}'),
+        ("prime", '\u{2032}'),
+        ("Prime", '\u{2033}'),
+        ("lsaquo", '\u{2039}'),
+        ("rsaquo", '\u{203a}'),
+        ("frasl", '\u{2044}'),
+        ("euro", '\u{20ac}'),
+        ("trade", '\u{2122}'),
+        ("larr", '\u{2190}'),
+        ("rarr", '\u{2192}'),
+        ("minus", '\u{2212}'),
+        ("infin", '\u{221e}'),
+        ("asymp", '\u{2248}'),
+        ("ne", '\u{2260}'),
+        ("le", '\u{2264}'),
+        ("ge", '\u{2265}'),
+    ];
+    if name.starts_with('#') {
+        return crate::docx::resolve_entity(name)
+            .ok()
+            .and_then(|s| s.chars().next())
+            .filter(|c| !c.is_control())
+            .unwrap_or(' ');
+    }
+    if let Some((_, c)) = OTHER.iter().find(|(n, _)| *n == name) {
+        return *c;
+    }
+    LATIN1
+        .split_whitespace()
+        .zip('\u{a0}'..='\u{ff}')
+        .find(|(n, _)| *n == name)
+        .map_or(' ', |(_, c)| c)
+}
+
 fn extract_xhtml_text(xhtml: &str) -> (Option<String>, String) {
     let mut reader = Reader::from_str(xhtml);
+    // A bare "&" is text; it must not end the chapter there.
+    reader.config_mut().allow_dangling_amp = true;
     let mut skip_depth = 0usize;
     let mut in_heading = false;
     let mut heading_buf = String::new();
@@ -738,6 +1087,9 @@ fn extract_xhtml_text(xhtml: &str) -> (Option<String>, String) {
             Ok(Event::Empty(e)) => {
                 let tag = local_name(e.name().as_ref()).to_ascii_lowercase();
                 if skip_depth == 0 && (tag == "br" || tag == "hr") {
+                    if in_heading {
+                        heading_buf.push(' ');
+                    }
                     out.push('\n');
                 }
             }
@@ -773,21 +1125,11 @@ fn extract_xhtml_text(xhtml: &str) -> (Option<String>, String) {
                 out.push_str(s);
             }
             Ok(Event::GeneralRef(r)) if skip_depth == 0 => {
-                let replacement = match r.as_ref() {
-                    "amp" => Some("&"),
-                    "lt" => Some("<"),
-                    "gt" => Some(">"),
-                    "quot" => Some("\""),
-                    "apos" => Some("'"),
-                    "nbsp" => Some(" "),
-                    _ => None,
-                };
-                if let Some(s) = replacement {
-                    if in_heading {
-                        heading_buf.push_str(s);
-                    }
-                    out.push_str(s);
+                let c = resolve_reference(r.as_ref());
+                if in_heading {
+                    heading_buf.push(c);
                 }
+                out.push(c);
             }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
@@ -854,6 +1196,197 @@ mod tests {
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0].title, "Part 1");
         assert_eq!(chunks[1].title, "Part 2");
+    }
+
+    /// `don&#8217;t` must not be read aloud as "dont", and a stray `&` must not end a chapter.
+    #[test]
+    fn character_references_and_stray_ampersands_are_kept() {
+        let (heading, text) = extract_xhtml_text(
+            "<html><body><h1>Tom &amp; Jerry<br/>R&eacute;sum&#233;</h1><p>don&#8217;t word&#160;word one&mdash;two&hellip; a&#x2014;b x&nosuch;y 5&yuml;</p><p>Q & A, then more.</p><p>The end.</p></body></html>",
+        );
+        assert_eq!(heading.as_deref(), Some("Tom & Jerry R\u{e9}sum\u{e9}"));
+        assert!(
+            text.contains(
+                "don\u{2019}t word\u{a0}word one\u{2014}two\u{2026} a\u{2014}b x y 5\u{ff}"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("Q & A, then more."), "{text}");
+        assert!(text.contains("The end."), "{text}");
+        assert_eq!(resolve_reference("nbsp"), '\u{a0}');
+        assert_eq!(resolve_reference("times"), '\u{d7}');
+        assert_eq!(resolve_reference("#0"), ' ');
+
+        let titles = parse_ncx_titles(
+            r#"<ncx><navPoint><navLabel><text>Tom &amp; Jerry &#8212; Q & A</text></navLabel><content src="a.xhtml"/></navPoint></ncx>"#,
+            |src| Some(src.to_string()),
+        );
+        assert_eq!(titles["a.xhtml"], "Tom & Jerry \u{2014} Q & A");
+    }
+
+    #[test]
+    fn only_numbered_chapter_lines_are_headings() {
+        let prose = "He sat by the window, and\npart of the reason he had come was\nchapter and verse of\npart one of the plan, as told in\nChapter 2. After that he left.\n";
+        let chapters = chapters_from_plain_text(prose, false).unwrap();
+        assert_eq!(chapters.len(), 1, "{chapters:?}");
+        assert!(
+            chapters[0]
+                .text
+                .contains("part of the reason he had come was chapter and verse")
+        );
+        assert!(chapters[0].text.contains("Chapter 2. After that"));
+
+        let book = "PART ONE\nChapter I\nIt began.\nChapter 2\nIt went on.\n\nChapter the Third\n\nMore.\n\nchapter twenty-one: The Sea\nWaves.\nChapter 22 \u{2014} Home\nDone.\n\nPart of it was true.\n\nPart one of the plan was done.\n\nPart civil servant, part spy.\n";
+        let titles: Vec<String> = chapters_from_plain_text(book, false)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.title)
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Chapter I",
+                "Chapter 2",
+                "Chapter the Third",
+                "chapter twenty-one: The Sea",
+                "Chapter 22 \u{2014} Home"
+            ]
+        );
+    }
+
+    #[test]
+    fn code_fences_hold_no_headings_and_keep_their_text() {
+        let md = "# Setup\n\n```sh\n# install deps\npip install a_b *.whl\n```\n\nThen ```x``` runs.\n\n~~~\n```\n# not one\n~~~\n\n# Use\n\nRun it.\n";
+        let chapters = chapters_from_plain_text(md, true).unwrap();
+        assert_eq!(chapters.len(), 2, "{chapters:?}");
+        assert_eq!(chapters[0].title, "Setup");
+        assert_eq!(
+            chapters[0].text,
+            "# install deps pip install a_b *.whl\n\nThen x runs.\n\n``` # not one"
+        );
+        assert_eq!(chapters[1].title, "Use");
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_heading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        std::fs::write(&path, "\u{feff}# Prologue\r\n\r\nText.\r\n").unwrap();
+        let chapters = read_text_file(&path, true).unwrap();
+        assert_eq!(chapters[0].title, "Prologue");
+        assert_eq!(chapters[0].text, "Text.");
+    }
+
+    #[test]
+    fn only_emphasis_marks_are_removed_from_markdown() {
+        for (line, want) in [
+            ("Set MAX_FILE_SIZE to 2 * 3", "Set MAX_FILE_SIZE to 2 * 3"),
+            ("2*3 is **six** and _not_ *five*", "2*3 is six and not five"),
+            ("![A cat](cat.png) sat!", "A cat sat!"),
+            ("Wow![link](x) and ![no", "Wowlink and ![no"),
+            ("* a bullet with `code`", " a bullet with code"),
+            ("  * nested", "   nested"),
+        ] {
+            assert_eq!(strip_inline_markdown(line), want, "{line}");
+        }
+    }
+
+    const CONTAINER: &str = r#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#;
+
+    #[test]
+    fn encoded_addresses_and_contents_in_another_folder_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub = dir.path().join("book.epub");
+        write_epub(
+            &epub,
+            &[
+                ("META-INF/container.xml", CONTAINER),
+                (
+                    "OEBPS/content.opf",
+                    r#"<package><metadata><title>Q & A</title></metadata><manifest><item id="ncx" href="toc/toc.ncx" media-type="application/x-dtbncx+xml"/><item id="c1" href="Text/Chapter%201.xhtml"/><item id="c2" href="Text/caf%C3%A9.xhtml"/><item id="c3" href="Text/50%25.xhtml"/><item id="c4" href="Text/raw%20name.xhtml"/><item id="c5" href="%2e%2e/Text%2Fx.xhtml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/><itemref idref="c4"/><itemref idref="c5"/></spine></package>"#,
+                ),
+                (
+                    "OEBPS/toc/toc.ncx",
+                    r#"<ncx><navMap><navPoint><navLabel><text>Opening</text></navLabel><content src="../Text/Chapter%201.xhtml#top"/></navPoint></navMap></ncx>"#,
+                ),
+                (
+                    "OEBPS/Text/Chapter 1.xhtml",
+                    "<html><body><p>One.</p></body></html>",
+                ),
+                (
+                    "OEBPS/Text/caf\u{e9}.xhtml",
+                    "<html><body><p>Two.</p></body></html>",
+                ),
+                (
+                    "OEBPS/Text/50%.xhtml",
+                    "<html><body><p>Three.</p></body></html>",
+                ),
+                // Listed under its file name as it is, percent sign and all.
+                (
+                    "OEBPS/Text/raw%20name.xhtml",
+                    "<html><body><p>Four.</p></body></html>",
+                ),
+                ("Text/x.xhtml", "<html><body><p>Never.</p></body></html>"),
+            ],
+        );
+        let chapters = read_epub(&epub).unwrap();
+        let texts: Vec<&str> = chapters.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["One.", "Two.", "Three.", "Four."]);
+        assert_eq!(chapters[0].title, "Opening");
+    }
+
+    #[test]
+    fn a_book_with_more_items_than_chapters_keeps_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub = dir.path().join("long.epub");
+        let count = MAX_CHAPTERS + 50;
+        let (mut items, mut refs) = (String::new(), String::new());
+        for i in 0..count {
+            items.push_str(&format!(r#"<item id="c{i}" href="{i}.xhtml"/>"#));
+            refs.push_str(&format!(r#"<itemref idref="c{i}"/>"#));
+        }
+        let opf = format!("<package><manifest>{items}</manifest><spine>{refs}</spine></package>");
+        let bodies: Vec<(String, String)> = (0..count)
+            .map(|i| {
+                (
+                    format!("OEBPS/{i}.xhtml"),
+                    format!("<p>Item number {i}.</p>"),
+                )
+            })
+            .collect();
+        let mut entries = vec![
+            ("META-INF/container.xml", CONTAINER),
+            ("OEBPS/content.opf", opf.as_str()),
+        ];
+        entries.extend(bodies.iter().map(|(n, b)| (n.as_str(), b.as_str())));
+        write_epub(&epub, &entries);
+        let chapters = read_epub(&epub).unwrap();
+        assert_eq!(chapters.len(), MAX_CHAPTERS);
+        assert!(
+            chapters[MAX_CHAPTERS - 1]
+                .text
+                .contains(&format!("Item number {}.", count - 1))
+        );
+    }
+
+    #[test]
+    fn a_large_picture_does_not_refuse_the_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub = dir.path().join("pictures.epub");
+        let picture = "P".repeat(MAX_ZIP_ENTRY_BYTES as usize + 1);
+        write_epub(
+            &epub,
+            &[
+                ("META-INF/container.xml", CONTAINER),
+                (
+                    "OEBPS/content.opf",
+                    r#"<package><manifest><item id="p" href="big.jpg"/><item id="c1" href="ch1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+                ),
+                ("OEBPS/big.jpg", &picture),
+                ("OEBPS/ch1.xhtml", "<p>Text.</p>"),
+            ],
+        );
+        assert_eq!(read_epub(&epub).unwrap()[0].text, "Text.");
     }
 
     #[test]

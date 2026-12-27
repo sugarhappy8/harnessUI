@@ -47,7 +47,7 @@ use policy::{Action, CheckedPath, Risk, Scope, WriteKind, always_ask_reason};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::checkpoint::{Checkpoints, Prior};
+use crate::checkpoint::{self, Checkpoints, Prior};
 use crate::errors::{self, EditContext, Known, Missing, Pick};
 use crate::shorten::{self, Shown};
 use crate::skill_guard::{self, Reach};
@@ -612,6 +612,63 @@ impl FilesServer {
         }
     }
 
+    /// `delete_file` of the approved file: only while it is still what the card was about.
+    /// Its size does not matter: the content is hashed as it is read, and kept in memory
+    /// only when it is small enough for a copy.
+    async fn delete_file(
+        &self,
+        chat_id: i64,
+        path: PathBuf,
+        expected: Option<String>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> ToolOutput {
+        let (at, stop) = (path.clone(), cancel.clone());
+        let read =
+            tokio::task::spawn_blocking(move || hash_file(&at, checkpoint::MAX_FILE_BYTES, &stop))
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+        if cancel.is_cancelled() {
+            return ToolOutput::error("cancelled");
+        }
+        let (hash, bytes) = match read {
+            Ok((hash, bytes)) => (Some(hash), bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
+            Err(e) => return ToolOutput::error(format!("could not read the file: {e}")),
+        };
+        if hash != expected {
+            return ToolOutput::error(CHANGED_AFTER_PREVIEW);
+        }
+        let prior = match (&hash, &bytes) {
+            (None, _) => Prior::Absent,
+            (_, Some(b)) => Prior::Bytes(b),
+            (_, None) => Prior::TooLarge,
+        };
+        let pending = self.snapshot(chat_id, &path, prior);
+        let removed = self.disposal.dispose(&path);
+        let kept = self.disposal.keeps();
+        self.settle(pending, removed.is_ok(), None, kept);
+        match removed {
+            Ok(()) => {
+                self.forget(chat_id, &path.display().to_string());
+                ToolOutput::text(if kept {
+                    format!("Moved {} to the Trash.", path.display())
+                } else {
+                    format!("Deleted {}.", path.display())
+                })
+            }
+            Err(e) if kept => ToolOutput::error(format!(
+                "could not move {} to the Trash ({}), so it was not deleted. A command (run_command) can delete it for good.",
+                path.display(),
+                io_reason(&e)
+            )),
+            Err(e) => ToolOutput::error(format!(
+                "could not delete {}: {}",
+                path.display(),
+                io_reason(&e)
+            )),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn write_action(
         &self,
@@ -1087,7 +1144,13 @@ impl BuiltinServer for FilesServer {
                         "{said} is not a regular file, so delete_file leaves it alone."
                     ));
                 }
-                let hash = std::fs::read(&p).ok().map(|b| sha256_hex(&b));
+                let hash = tokio::task::spawn_blocking(move || {
+                    hash_file(&p, 0, &tokio_util::sync::CancellationToken::new())
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|(hash, _)| hash);
                 self.write_action(
                     tool,
                     &c,
@@ -1279,6 +1342,9 @@ impl BuiltinServer for FilesServer {
                         Err(e) => could_not_write(&e),
                     };
                 }
+                if tool == "delete_file" {
+                    return self.delete_file(chat_id, path, expected, ctx.cancel).await;
+                }
                 let current = match Self::current_bytes(&path) {
                     Ok(b) => b,
                     Err(e) => return ToolOutput::error(e),
@@ -1290,57 +1356,30 @@ impl BuiltinServer for FilesServer {
                     Some(b) => Prior::Bytes(b),
                     None => Prior::Absent,
                 };
-                if tool == "write_file" {
-                    let content = s(args, "content").unwrap_or_default();
-                    let pending = self.snapshot(chat_id, &path, prior);
-                    let written = write_atomic(&path, content.as_bytes());
-                    self.settle(
-                        pending,
-                        written.is_ok(),
-                        Some(sha256_hex(content.as_bytes())),
-                        false,
-                    );
-                    match written {
-                        Ok(()) => {
-                            // The model wrote every byte of it.
-                            self.remember(
-                                chat_id,
-                                &key,
-                                fingerprint(content.as_bytes(), content.len() as u64),
-                            );
-                            ToolOutput::text(format!(
-                                "Wrote {} ({} bytes).",
-                                path.display(),
-                                content.len()
-                            ))
-                        }
-                        Err(e) => could_not_write(&e),
-                    }
-                } else {
-                    let pending = self.snapshot(chat_id, &path, prior);
-                    let removed = self.disposal.dispose(&path);
-                    let kept = self.disposal.keeps();
-                    self.settle(pending, removed.is_ok(), None, kept);
-                    match removed {
-                        Ok(()) => {
-                            self.forget(chat_id, &key);
-                            ToolOutput::text(if kept {
-                                format!("Moved {} to the Trash.", path.display())
-                            } else {
-                                format!("Deleted {}.", path.display())
-                            })
-                        }
-                        Err(e) if kept => ToolOutput::error(format!(
-                            "could not move {} to the Trash ({}), so it was not deleted. A command (run_command) can delete it for good.",
+                let content = s(args, "content").unwrap_or_default();
+                let pending = self.snapshot(chat_id, &path, prior);
+                let written = write_atomic(&path, content.as_bytes());
+                self.settle(
+                    pending,
+                    written.is_ok(),
+                    Some(sha256_hex(content.as_bytes())),
+                    false,
+                );
+                match written {
+                    Ok(()) => {
+                        // The model wrote every byte of it.
+                        self.remember(
+                            chat_id,
+                            &key,
+                            fingerprint(content.as_bytes(), content.len() as u64),
+                        );
+                        ToolOutput::text(format!(
+                            "Wrote {} ({} bytes).",
                             path.display(),
-                            io_reason(&e)
-                        )),
-                        Err(e) => ToolOutput::error(format!(
-                            "could not delete {}: {}",
-                            path.display(),
-                            io_reason(&e)
-                        )),
+                            content.len()
+                        ))
                     }
+                    Err(e) => could_not_write(&e),
                 }
             }
             other => ToolOutput::error(format!("the files server has no tool named {other}")),
@@ -1348,11 +1387,73 @@ impl BuiltinServer for FilesServer {
     }
 }
 
-/// Writes through a temporary file in the same folder and renames it into place.
+/// The SHA-256 of a file read in pieces, and its bytes when there are at most `keep` of them.
+/// Stops with an error when `cancel` is cancelled.
+fn hash_file(
+    path: &Path,
+    keep: u64,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> std::io::Result<(String, Option<Vec<u8>>)> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut kept = Some(Vec::new());
+    let mut chunk = vec![0u8; 256 * 1024];
+    loop {
+        if cancel.is_cancelled() {
+            return Err(std::io::Error::other("cancelled"));
+        }
+        let n = match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        hasher.update(&chunk[..n]);
+        if let Some(bytes) = &mut kept {
+            if (bytes.len() + n) as u64 > keep {
+                kept = None;
+            } else {
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+        }
+    }
+    Ok((checkpoint::digest_hex(&hasher.finalize()), kept))
+}
+
+/// The permission bits of a file (Unix; nothing elsewhere).
+#[cfg_attr(not(unix), allow(unused_variables))]
+pub(crate) fn unix_mode(meta: &std::fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(meta.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+/// Writes through a temporary file in the same folder and renames it into place. A file that
+/// is replaced keeps its permissions (Unix).
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with_mode(path, bytes, None)
+}
+
+/// [`write_atomic`], giving the file these permissions (Unix) whether or not it exists.
+pub(crate) fn write_atomic_with_mode(
+    path: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let mode = mode.or_else(|| {
+        std::fs::metadata(path)
+            .ok()
+            .filter(|m| m.is_file())
+            .as_ref()
+            .and_then(unix_mode)
+    });
     let tmp = path.with_file_name(format!(
         ".{}.{}.tmp",
         path.file_name()
@@ -1360,14 +1461,33 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .unwrap_or_default(),
         std::process::id()
     ));
-    std::fs::write(&tmp, bytes)?;
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
+    let done = write_new(&tmp, bytes, mode).and_then(|()| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
+    done
+}
+
+/// Writes `bytes` to `tmp`. With a `mode`, nobody else can read the file until it has it: a
+/// private file stays private while it is written.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn write_new(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(tmp)?;
+        file.write_all(bytes)?;
+        // A drive without permissions (exFAT) refuses this; there is nothing to keep there.
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
+        return Ok(());
+    }
+    std::fs::write(tmp, bytes)
 }
 
 /// The app's own folders as written and as they resolve, for the walks of `list_dir` and
@@ -1537,6 +1657,16 @@ fn read_file(
     if total == 0 {
         return (ToolOutput::text("(empty file)"), Some(print));
     }
+    if offset > total && size > RAW_LIMIT {
+        return (
+            ToolOutput::error(format!(
+                "offset {offset} is past the part of {} that read_file reads: only the first 1 MiB of its {size} bytes, which holds {total} line{}. Use an offset from 1 to {total}; a command (run_command) can show later lines.",
+                path.display(),
+                if total == 1 { "" } else { "s" }
+            )),
+            None,
+        );
+    }
     if offset > total {
         return (
             ToolOutput::error(format!(
@@ -1676,6 +1806,7 @@ fn search(
         Box::new(move |l: &str| l.to_lowercase().contains(&q))
     };
     let mut files_seen = 0usize;
+    let mut limited = false;
     let mut matches: Vec<String> = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     let single = root.is_file();
@@ -1724,7 +1855,7 @@ fn search(
     if single {
         visit(root, &mut matches);
     }
-    while let Some(dir) = stack.pop() {
+    'walk: while let Some(dir) = stack.pop() {
         if cancel.is_cancelled() {
             return ToolOutput::error("cancelled");
         }
@@ -1753,17 +1884,32 @@ fn search(
             if glob.is_some_and(|g| !glob_match(g, &name)) {
                 continue;
             }
-            files_seen += 1;
-            if files_seen > MAX_SEARCH_FILES || cancel.is_cancelled() {
-                break;
+            if cancel.is_cancelled() {
+                return ToolOutput::error("cancelled");
             }
+            if files_seen == MAX_SEARCH_FILES {
+                limited = true;
+                break 'walk;
+            }
+            files_seen += 1;
             visit(&e.path(), &mut matches);
         }
     }
+    // Said with every result: text that was not found may be in the files not searched.
+    let unsearched = if limited {
+        format!(
+            "[Only the first {MAX_SEARCH_FILES} files were searched, and there are more. Search a subfolder, or use glob, to reach the others.]"
+        )
+    } else {
+        String::new()
+    };
     if matches.is_empty() {
-        return ToolOutput::text(format!(
-            "No matches for \"{query}\" ({files_seen} files searched)."
-        ));
+        let mut none = format!("No matches for \"{query}\" ({files_seen} files searched).");
+        if limited {
+            none.push('\n');
+            none.push_str(&unsearched);
+        }
+        return ToolOutput::text(none);
     }
     let total = matches.len();
     if offset >= total {
@@ -1788,8 +1934,10 @@ fn search(
         }
         (out, shown)
     };
+    let budget = budget.saturating_sub(unsearched.len());
     let (mut out, mut shown) = fit(budget);
     if offset + shown >= total {
+        out.push_str(&unsearched);
         return ToolOutput::text(out);
     }
     (out, shown) = fit(budget.saturating_sub(shorten::NOTE_ROOM));
@@ -1799,6 +1947,10 @@ fn search(
         offset + shown,
         offset + shown
     ));
+    if limited {
+        out.push('\n');
+        out.push_str(&unsearched);
+    }
     let before = stored_lines(&matches[..offset]);
     let lines = stored_lines(&matches[offset..offset + shown]);
     let note = Shown {
@@ -1832,6 +1984,160 @@ mod tests {
 
     fn args(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_changed_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let fs = FilesServer::default();
+        for (name, mode) in [("build.sh", 0o755), (".env", 0o600), ("locked", 0o444)] {
+            let p = root.join(name);
+            std::fs::write(&p, "one\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+            let path = p.display().to_string();
+            for (tool, a) in [
+                (
+                    "edit_file",
+                    json!({"path": path, "old_text": "one", "new_text": "two"}),
+                ),
+                ("write_file", json!({"path": path, "content": "three\n"})),
+            ] {
+                let (_, out) = run(&fs, &chat(&root), tool, a).await.unwrap();
+                assert!(!out.is_error, "{out:?}");
+                let now = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(now, mode, "{tool} {name}");
+            }
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), "three\n");
+        }
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder is in the way of the rename.
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        assert!(write_atomic(&dir.path().join("a"), b"x").is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// The disk fills up while the file is written (a limit on this process's file size
+    /// would end the test binary, so a device that is always full stands in for it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_write_that_runs_out_of_space_leaves_no_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join(format!(".a.{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink("/dev/full", &tmp).unwrap();
+        assert!(write_atomic(&dir.path().join("a"), b"x").is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// A file over the size kept for Undo is deleted without being held in memory, and one
+    /// that changed after the card is not.
+    #[tokio::test]
+    async fn large_files_can_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let cp = Checkpoints::new(root.join("cp"));
+        let fs = FilesServer::default().with_checkpoints(cp.clone());
+        let _turn = cp.begin_turn(1, 1);
+        cp.set_first_message(1, 2);
+        let big = root.join("model.bin");
+        // Sparse: it takes no room on the disk.
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(checkpoint::MAX_FILE_BYTES + 1)
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let (hash, kept) = hash_file(&big, checkpoint::MAX_FILE_BYTES, &cancel).unwrap();
+        assert!(kept.is_none() && hash.len() == 64);
+        let (_, out) = run(
+            &fs,
+            &chat(&root),
+            "delete_file",
+            json!({"path": big.display().to_string()}),
+        )
+        .await
+        .unwrap();
+        assert!(!out.is_error, "{out:?}");
+        assert!(!big.exists());
+        assert!(!cp.replies(1)[0].files[0].copy);
+
+        let small = root.join("small.txt");
+        std::fs::write(&small, "one").unwrap();
+        assert_eq!(
+            hash_file(&small, 3, &cancel).unwrap(),
+            (sha256_hex(b"one"), Some(b"one".to_vec()))
+        );
+        let a = args(json!({"path": small.display().to_string()}));
+        let Described::Action(action) = fs.describe("delete_file", &a, &chat(&root)).await else {
+            panic!("not described")
+        };
+        std::fs::write(&small, "two").unwrap();
+        let ctx = CallContext {
+            chat: chat(&root),
+            cancel: CancellationToken::new(),
+            progress: None,
+        };
+        let out = fs.call("delete_file", &a, &action, ctx).await;
+        assert!(out.is_error && small.exists(), "{out:?}");
+        cancel.cancel();
+        assert!(hash_file(&small, 3, &cancel).is_err());
+    }
+
+    #[test]
+    fn a_search_that_stops_at_the_limit_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        // One folder more than the limit fills, each with the last file of the walk in it.
+        for (folder, count) in [("a", MAX_SEARCH_FILES), ("b", 2), ("c", 2)] {
+            let d = dir.path().join(folder);
+            std::fs::create_dir_all(&d).unwrap();
+            for i in 0..count {
+                std::fs::File::create(d.join(i.to_string())).unwrap();
+            }
+        }
+        std::fs::write(dir.path().join("a/0"), "needle\n").unwrap();
+        let cancel = CancellationToken::new();
+        let find =
+            |q: &str| search(dir.path(), q, false, None, 0, 6000, &[], &cancel).joined_text();
+        let note = "[Only the first 20000 files were searched, and there are more. Search a subfolder, or use glob, to reach the others.]";
+        assert_eq!(
+            find("nowhere"),
+            format!("No matches for \"nowhere\" (20000 files searched).\n{note}")
+        );
+        let found = format!("a{}0:1: needle\n", std::path::MAIN_SEPARATOR);
+        assert_eq!(find("needle"), format!("{found}{note}"));
+        // Exactly at the limit nothing is left out.
+        std::fs::remove_dir_all(dir.path().join("b")).unwrap();
+        std::fs::remove_dir_all(dir.path().join("c")).unwrap();
+        assert_eq!(find("needle"), found);
+        assert_eq!(
+            find("nowhere"),
+            "No matches for \"nowhere\" (20000 files searched)."
+        );
+    }
+
+    #[test]
+    fn an_offset_past_the_part_that_is_read_does_not_give_the_files_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("big.log");
+        std::fs::write(&p, "0123456789\n".repeat(120_000)).unwrap();
+        let (out, _) = read_file(&p, 110_000, None, 6000);
+        let text = out.joined_text();
+        assert!(out.is_error && !text.contains("past the end"), "{text}");
+        assert!(
+            text.contains("only the first 1 MiB") && text.contains("run_command"),
+            "{text}"
+        );
+        std::fs::write(&p, "a\nb\n").unwrap();
+        let text = read_file(&p, 3, None, 6000).0.joined_text();
+        assert!(
+            text.contains("past the end") && text.contains("it has 2 lines"),
+            "{text}"
+        );
     }
 
     /// Skill folders are written only by the skills UI: the file tools refuse to create,

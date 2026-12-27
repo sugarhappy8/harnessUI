@@ -103,8 +103,13 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
     }
   }, []);
 
-  const stopSpeaking = useCallback(() => {
+  /** Lets the text on screen be read aloud once more: a new goal, or the voice back on. */
+  const forgetSpoken = useCallback(() => {
     lastSpokenKeyRef.current = "";
+  }, []);
+
+  /** Silence now. What was spoken stays known, so a reopened pill does not read it out again. */
+  const stopSpeaking = useCallback(() => {
     pendingRef.current = null;
     const active = inFlightRef.current;
     inFlightRef.current = null;
@@ -200,13 +205,14 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
   useEffect(() => {
     if (disabled) return;
     if (muted || !status.speakStatus) {
+      forgetSpoken();
       stopSpeaking();
       return;
     }
     const spec = speechSpec(status);
     if (!spec) {
       if (status.phase === "idle" || status.phase === "error") {
-        lastSpokenKeyRef.current = "";
+        forgetSpoken();
         stopSpeaking();
       }
       return;
@@ -215,7 +221,7 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
     if (key === lastSpokenKeyRef.current) return;
     lastSpokenKeyRef.current = key;
     enqueue(spec);
-  }, [disabled, enqueue, muted, status, stopSpeaking]);
+  }, [disabled, enqueue, forgetSpoken, muted, status, stopSpeaking]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -230,9 +236,10 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      forgetSpoken();
       stopSpeaking();
     };
-  }, [stopSpeaking]);
+  }, [forgetSpoken, stopSpeaking]);
 
-  return { speaking, muted, toggleMute, stopSpeaking };
+  return { speaking, muted, toggleMute, stopSpeaking, forgetSpoken };
 }

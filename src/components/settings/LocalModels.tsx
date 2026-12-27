@@ -3,7 +3,6 @@ import { RefreshCw } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type {
   BackendInfo,
-  EngineSpeedProgress,
   EngineSpeedReport,
   ErrorInfo,
   GpuUse,
@@ -33,10 +32,12 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { BackendDownloads } from "../BackendDownloads";
 import { Field, type Option } from "../ModelSettings";
+import { clearModelFitCache } from "../models/fitCache";
 import { ConfirmDialog } from "../studio/ConfirmDialog";
 import { SECONDARY_BUTTON } from "../studio/styles";
 import { SelectField } from "../ui/SelectField";
 import { SwitchField } from "../ui/SwitchField";
+import { startEngineSpeedRun, useEngineSpeedRun } from "./engineSpeedRun";
 import { SettingsCard } from "./SettingsPage";
 
 /** Fixed sizes offered for "How much it can remember" (besides Automatic). */
@@ -71,9 +72,11 @@ export function LocalModels() {
   const [error, setError] = useState<ErrorInfo | null>(null);
   // [0.6.0 D5.3b] Measure each engine (only shown when 2+ usable graphics engines exist).
   const [installed, setInstalled] = useState<InstalledModel[]>([]);
-  const [pickedPath, setPickedPath] = useState<string>("");
-  const [measuring, setMeasuring] = useState(false);
-  const [progress, setProgress] = useState<EngineSpeedProgress | null>(null);
+  const measured = useEngineSpeedRun((s) => s.path);
+  const measuring = measured !== null;
+  const progress = useEngineSpeedRun((s) => s.progress);
+  const speedError = useEngineSpeedRun((s) => s.error);
+  const [pickedPath, setPickedPath] = useState<string>(measured ?? "");
   const [report, setReport] = useState<EngineSpeedReport | null>(null);
   // [0.7.0 D3.5] Saved long-chat working memory on disk.
   const [chatMem, setChatMem] = useState<ipc.ChatMemoryStatus | null>(null);
@@ -144,37 +147,23 @@ export function LocalModels() {
     };
   }, [canCompareEngines, loadedModelPath]);
 
+  // The report of the test that ended is shown: also one that ended while this page was not open.
   useEffect(() => {
-    if (!measuring) return;
-    let alive = true;
-    let unlisten: (() => void) | undefined;
-    void ipc.onEngineSpeedProgress((p) => {
-      if (alive) setProgress(p);
-    }).then((fn) => {
-      if (alive) unlisten = fn;
-      else fn();
-    });
-    return () => {
-      alive = false;
-      unlisten?.();
+    const take = () => {
+      const { report: ended } = useEngineSpeedRun.getState();
+      if (!ended) return;
+      setReport(ended);
+      useEngineSpeedRun.setState({ report: null });
     };
-  }, [measuring]);
+    take();
+    return useEngineSpeedRun.subscribe(take);
+  }, []);
 
   async function runSpeedTest() {
     if (!pickedPath || measuring) return;
     setError(null);
     setReport(null);
-    setProgress(null);
-    setMeasuring(true);
-    try {
-      const next = await ipc.testEngineSpeeds(pickedPath);
-      setReport(next);
-    } catch (err) {
-      setError(toErrorInfo(err));
-    } finally {
-      setMeasuring(false);
-      setProgress(null);
-    }
+    await startEngineSpeedRun(pickedPath);
   }
 
   async function stopSpeedTest() {
@@ -193,11 +182,15 @@ export function LocalModels() {
     setSettings(next);
     try {
       await ipc.setLocalModelSettings(next);
+      clearModelFitCache();
     } catch (err) {
+      // Nothing was saved: the controls say what still is, unless changed again meanwhile.
+      setSettings((now) => (now === next ? settings : now));
       setError(toErrorInfo(err));
     }
   }
 
+  const problem = error ?? speedError;
   const deviceBackend =
     settings?.backend != null
       ? usable.find((b) => b.kind === settings.backend)
@@ -247,7 +240,15 @@ export function LocalModels() {
 
   return (
     <div className="space-y-5">
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {problem && (
+        <ErrorBanner
+          error={problem}
+          onDismiss={() => {
+            setError(null);
+            useEngineSpeedRun.setState({ error: null });
+          }}
+        />
+      )}
       <SettingsCard
         title="Defaults for all models"
         description="Every model uses these unless you change them in its own settings (the gear next to a model). A model that is loaded keeps its settings until it restarts."

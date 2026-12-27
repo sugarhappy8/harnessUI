@@ -1,4 +1,5 @@
 // [0.6.5 B14/C5] The "/" listbox shown above the message box.
+import { useEffect, useRef } from "react";
 import { Binary, FolderPlus, MessageSquareText, Paperclip, Plug, Sparkles, Terminal, Wrench } from "lucide-react";
 import type { ComposerActionRow } from "./composerActions";
 import { COMPOSER_ACTION_WORDS } from "../lib/words";
@@ -35,6 +36,11 @@ export function SlashMenu(props: {
   onChoose: (row: ComposerActionRow) => void;
   onHover: (index: number) => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  // The row the arrow keys reach is shown, also when it is outside the part of the list on screen.
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [props.active]);
   if (props.rows.length === 0) {
     return (
       <div
@@ -48,8 +54,12 @@ export function SlashMenu(props: {
 
   return (
     <ul
+      ref={list}
       id={props.id}
       role="listbox"
+      // Also on its scrollbar and its headings: the focus stays in the message box, whose losing it
+      // closes the list.
+      onMouseDown={(e) => e.preventDefault()}
       aria-label={COMPOSER_ACTION_WORDS.slashLabel}
       className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-float"
     >
@@ -72,8 +82,10 @@ export function SlashMenu(props: {
               role="option"
               aria-selected={selected}
               aria-describedby={descId}
-              onMouseDown={(e) => e.preventDefault()}
-              onMouseEnter={() => props.onHover(index)}
+              // Only a pointer that moved: rows that scroll under a still one are not chosen.
+              onMouseMove={(e) => {
+                if (e.movementX !== 0 || e.movementY !== 0) props.onHover(index);
+              }}
               onClick={() => props.onChoose(row)}
               className={`flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-sm ${
                 selected ? "bg-bg-muted" : "hover:bg-bg-subtle"

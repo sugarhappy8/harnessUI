@@ -110,6 +110,8 @@ export const CHAT_WORDS = {
       ? `The reply is waiting for your approval: ${what}. The question is at the end of the chat.`
       : `The reply is waiting for ${n} approvals. The newest is ${what}. The questions are at the end of the chat.`;
   },
+  /** The note's box on an approval card: only a refusal takes the note to the model. */
+  approvalNote: "Note for the model (optional, sent only if you deny it)",
   /** [R2-23] Read before each message's text, for a screen reader: who wrote it. [0.5.0 A5] Each
    *  is a level-2 heading, so the heading keys of a screen reader jump from message to message. */
   you: "You",
@@ -345,18 +347,18 @@ export const TOOL_CARD = {
   rawName: "Tool name",
   /**
    * Why a call failed, in one line for the closed card: the first line of its result that says
-   * something (an empty line and the app's "[Shortened: ...]" line do not). A command that
-   * stopped with an exit code says so, with the last line it printed. `null` when there is
-   * nothing to say.
+   * something (an empty line and the app's "[Shortened: ...]" and "[output beyond ...]" lines do
+   * not). A command that stopped with an exit code says so, with the last line it printed.
+   * `null` when there is nothing to say.
    */
   failureReason(text: string): string | null {
     const lines = text
       .split("\n")
       .map((l) => l.trim())
-      .filter((l) => l !== "" && !l.startsWith("[Shortened:"));
+      .filter((l) => l !== "" && !l.startsWith("[Shortened:") && !l.startsWith("[output beyond"));
     const first = lines[0];
     if (first === undefined) return null;
-    const exit = /^Exit code (\d+)/u.exec(first);
+    const exit = /^Exit code (-?\d+)/u.exec(first);
     let reason = first;
     if (exit) {
       const last = lines.length > 1 ? lines[lines.length - 1] : undefined;
@@ -998,10 +1000,33 @@ export const SCHEDULES = {
     missed: "Missed",
     skipped: "Skipped",
     interrupted: "Interrupted",
+    stopped: "Stopped",
+    failed: "Failed",
   },
+  /** Why a run did not happen, by the code the backend stores with it. */
+  reasons: {
+    busy: "another reply was running",
+    closed: "harnessUI was closed or the computer was asleep",
+    model_missing: "the model file is missing",
+  } as Record<string, string>,
+  skippedOther: "it could not start",
   approvalReason: "Started by a scheduled task — actions outside read-only access wait for your approval.",
   noModelYet: "Choose a model in this chat first before repeating it on a schedule.",
 } as const;
+
+/** How a scheduled run ended, and why when there are words for it. A run that was stopped, cut off
+ *  or failed is stored as "done" with a reason. */
+export function scheduleRunWords(run: { state: string; reason: string | null }): { state: string; why: string | null } {
+  const { states, reasons } = SCHEDULES;
+  const known = run.reason !== null && Object.hasOwn(reasons, run.reason) ? reasons[run.reason]! : null;
+  if (run.state === "done" && run.reason !== null) {
+    if (run.reason === "interrupted") return { state: states.interrupted, why: null };
+    if (run.reason === "stopped") return { state: states.stopped, why: null };
+    return { state: states.failed, why: known };
+  }
+  const state = Object.hasOwn(states, run.state) ? states[run.state as keyof typeof states] : run.state;
+  return { state, why: known ?? (run.state === "skipped" && run.reason !== null ? SCHEDULES.skippedOther : null) };
+}
 
 /** [0.7.0 C15] Quick ask floating box and Settings -> Quick ask. */
 export const QUICK_ASK = {
@@ -1009,7 +1034,11 @@ export const QUICK_ASK = {
   badge: "Quick ask",
   placeholder: "Ask a quick question…",
   includeCopied: "Include what I copied",
-  copiedChip: (chars: number) => `Using copied text (${chars.toLocaleString()} chars).`,
+  /** Only the first 20,000 characters are sent (MAX_COPIED_CHARS in quickask_cmd.rs). */
+  copiedChip: (chars: number) =>
+    chars > 20_000
+      ? `Using the first ${(20_000).toLocaleString()} of ${chars.toLocaleString()} copied characters.`
+      : `Using copied text (${chars.toLocaleString()} chars).`,
   startsWith: "Starts with:",
   noModel: "No local chat model is loaded right now.",
   openApp: "Open harnessUI",

@@ -365,7 +365,7 @@ impl Run<'_> {
             async move { tokio::join!(forward(stdout, sender.clone()), forward(stderr, sender)) };
         tokio::pin!(readers);
         let mut readers_done = false;
-        let mut parser = ProgressParser::new(1, 1);
+        let mut parser = ProgressParser::for_upscale();
         let mut tail = Tail::new(TAIL_LINES);
         let stall = tokio::time::sleep_until(deadline(self.limits.stall_after));
         tokio::pin!(stall);

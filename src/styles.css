@@ -835,8 +835,8 @@ body.overlay-body {
   transition: box-shadow 260ms ease, border-color 260ms ease, background-color 260ms ease;
 }
 
-.dark .hf-capsule,
-[data-theme="dark"] .hf-capsule {
+/* :where adds no weight: the state rules below must win over this one, as they win over the one above. */
+:where(.dark, [data-theme="dark"]) .hf-capsule {
   background: rgba(20, 22, 28, 0.86);
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow:
@@ -981,5 +981,7 @@ body.overlay-body {
   }
   .hf-ripple {
     opacity: 0.45;
+    /* The animation it does not run is what centred it on its point. */
+    transform: translate(-50%, -50%);
   }
 }

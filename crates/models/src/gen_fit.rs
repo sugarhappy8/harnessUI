@@ -24,6 +24,7 @@ use serde::Serialize;
 
 use crate::fit::{RAM_RESERVE_BYTES, Room, SPARE_BYTES, Target};
 use crate::gen_catalog::{GenEntry, GenKind, GenRole, MemoryPoint};
+use crate::sd::recipes::VideoRule;
 
 /// A picture's preset sides (its shorter side), for [`GenFitResult::suggestion`].
 pub const PICTURE_SIDES: [u32; 3] = [512, 768, 1024];
@@ -124,8 +125,9 @@ pub struct GenFitResult {
     pub not_for: Option<NotFor>,
     /// When the requested size does not run on the device (whole or one part at a time),
     /// the largest preset by pixel-frames that does: the preset sides at the requested shape
-    /// and, for a clip, the preset lengths, none above the requested size; judged in the
-    /// room after an unload when a chat model is loaded.
+    /// and, for a clip, the preset lengths (each brought down to a length the model makes),
+    /// none above the requested size; judged in the room after an unload when a chat model is
+    /// loaded.
     pub suggestion: Option<GenSize>,
 }
 
@@ -502,11 +504,18 @@ fn suggest(entry: &GenEntry, size: GenSize, backend: &str, place: Place) -> Opti
     if on_device(size) {
         return None;
     }
-    let (sides, lengths, longest): (&[u32], &[u32], u32) = if entry.kind == GenKind::Video {
+    let (sides, lengths, longest): (&[u32], Vec<u32>, u32) = if entry.kind == GenKind::Video {
         let most = entry.limits.max_frames.unwrap_or(u32::MAX);
-        (&VIDEO_SIDES, &VIDEO_FRAMES, size.frames.min(most))
+        let lengths = match entry.limits.video_rule() {
+            Some(rule) => VIDEO_FRAMES
+                .iter()
+                .filter_map(|&frames| on_rule(rule, frames))
+                .collect(),
+            None => VIDEO_FRAMES.to_vec(),
+        };
+        (&VIDEO_SIDES, lengths, size.frames.min(most))
     } else {
-        (&PICTURE_SIDES, &[1], 1)
+        (&PICTURE_SIDES, vec![1], 1)
     };
     let shape = shape_of(size);
     let max_side = entry.limits.max_side;
@@ -527,6 +536,13 @@ fn suggest(entry: &GenEntry, size: GenSize, backend: &str, place: Place) -> Opti
         })
         .filter(|&s| on_device(s))
         .max_by_key(|s| s.pixel_frames())
+}
+
+/// The most frames `rule` allows that are no more than `frames`; `None` when there are none.
+fn on_rule(rule: VideoRule, frames: u32) -> Option<u32> {
+    let step = rule.frame_step.max(1);
+    let n = frames.min(rule.max_frames).checked_sub(rule.frame_offset)? / step;
+    Some(n * step + rule.frame_offset).filter(|&f| f >= rule.min_frames.max(1))
 }
 
 /// The offered shape ([`SHAPES`]) nearest the size's own (a size is rounded to the model's
@@ -1451,6 +1467,38 @@ pub(crate) mod tests {
         assert_eq!(tokens(&wan22(), clip(832, 480, 49)), 26 * 15 * 13);
         // Wan 2.1 in 16-pixel patches.
         assert_eq!(tokens(&wan21(), clip(832, 480, 33)), 52 * 30 * 9);
+    }
+
+    /// A smaller size is offered at a length the model makes: MiniMax H3's clips are 17n + 5
+    /// frames, never the 121 or 81 of the presets.
+    #[test]
+    fn a_suggested_clip_has_a_length_the_model_makes() {
+        let h3 = generic(
+            "hyperflow-h3-flash-fl2va",
+            &[(GenRole::Diffusion, 9 * GB), (GenRole::Vae, GB)],
+        );
+        let rule = h3.limits.video_rule().unwrap();
+        for free in 10..24 {
+            let r = gen_fit(&h3, clip(1344, 768, 124), &gpu(free, 64), None);
+            if let Some(s) = r.suggestion {
+                assert_eq!((s.frames - 5) % 17, 0, "{free} GB: {s:?}");
+            }
+        }
+        let r = gen_fit(&h3, clip(1344, 768, 124), &gpu(16, 64), None);
+        assert_eq!(r.suggestion, Some(clip(832, 480, 107)));
+        assert_eq!(
+            VIDEO_FRAMES.map(|f| on_rule(rule, f)),
+            [Some(5), Some(22), Some(39), Some(73), Some(107)]
+        );
+        assert_eq!(on_rule(rule, 4), None);
+        // The presets are on the 4n + 1 and 8n + 1 rules already.
+        for e in [wan22(), generic("ltx23-dev", &[(GenRole::Diffusion, GB)])] {
+            let rule = e.limits.video_rule().unwrap();
+            assert_eq!(
+                VIDEO_FRAMES.map(|f| on_rule(rule, f)),
+                VIDEO_FRAMES.map(Some)
+            );
+        }
     }
 
     /// The shape and size helpers Studio's local runs share with the suggestion (ruling

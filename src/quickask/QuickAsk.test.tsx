@@ -54,6 +54,115 @@ describe("QuickAsk", () => {
     cleanup();
   });
 
+  it("reopening while an answer is written keeps it, its Stop button and the question", async () => {
+    let channel: { onmessage: (ev: unknown) => void } | null = null;
+    let finish!: (v: { chatId: number }) => void;
+    mockInvoke.mockImplementation((cmd: string, args?: { onEvent?: { onmessage: (ev: unknown) => void } }) => {
+      if (cmd !== "quickask_ask") return Promise.resolve(undefined);
+      channel = args?.onEvent ?? null;
+      return new Promise<{ chatId: number }>((res) => {
+        finish = res;
+      });
+    });
+
+    render(<QuickAsk />);
+    await waitFor(() => expect(listeners.has("quickask-opened")).toBe(true));
+    const box = screen.getByPlaceholderText(QUICK_ASK.placeholder);
+    fireEvent.change(box, { target: { value: "First question" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(channel).not.toBeNull());
+    act(() => channel?.onmessage({ type: "content", text: "Half an " }));
+
+    box.blur();
+    emitOpened({ includeCopied: false, modelReady: true, modelName: "Model B" });
+    expect(screen.getByRole("button", { name: QUICK_ASK.stop })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+
+    act(() => {
+      channel?.onmessage({ type: "content", text: "answer" });
+      finish({ chatId: 5 });
+    });
+    await waitFor(() => expect(screen.getByText(QUICK_ASK.continueInChat)).toBeTruthy());
+    expect(screen.getByTestId("markdown").textContent).toBe("Half an answer");
+
+    // With nothing running, the box opens empty.
+    emitOpened({ includeCopied: false, modelReady: true, modelName: "Model B" });
+    expect(screen.queryByTestId("markdown")).toBeNull();
+    expect((box as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("asks for what the first open said, which was sent before it listened, and takes the focus", async () => {
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "quickask_opened_state") {
+        return Promise.resolve({ includeCopied: true, modelReady: true, modelName: "Model A" });
+      }
+      if (cmd === "quickask_peek") return Promise.resolve({ chars: 5, preview: "hello" });
+      return Promise.resolve(undefined);
+    });
+    render(<QuickAsk />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByPlaceholderText(QUICK_ASK.placeholder)));
+    expect(await screen.findByText("Model A")).toBeTruthy();
+    expect(await screen.findByText(/hello/)).toBeTruthy();
+    cleanup();
+
+    mockInvoke.mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "quickask_opened_state" ? { includeCopied: false, modelReady: false, modelName: null } : undefined,
+      ),
+    );
+    render(<QuickAsk />);
+    expect(await screen.findByText(QUICK_ASK.noModel)).toBeTruthy();
+  });
+
+  it("an opening heard while it asks wins over the older state", async () => {
+    let state!: (v: unknown) => void;
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "quickask_opened_state" ? new Promise((res) => (state = res)) : Promise.resolve(undefined),
+    );
+    render(<QuickAsk />);
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("quickask_opened_state"));
+    emitOpened({ includeCopied: false, modelReady: true, modelName: "Newer" });
+    await act(async () => state({ includeCopied: false, modelReady: false, modelName: "Older" }));
+    expect(screen.getByText("Newer")).toBeTruthy();
+  });
+
+  it("leaves Enter and Escape to an input method that is composing", async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    render(<QuickAsk />);
+    const box = screen.getByPlaceholderText(QUICK_ASK.placeholder);
+    fireEvent.change(box, { target: { value: "にほ" } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(box, { key: "Escape", isComposing: true });
+    expect(mockInvoke).not.toHaveBeenCalledWith("quickask_ask", expect.anything());
+    expect(mockInvoke).not.toHaveBeenCalledWith("quickask_hide", expect.anything());
+
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("quickask_ask", expect.anything()));
+  });
+
+  it("says what to do next when asking fails", async () => {
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "quickask_ask"
+        ? Promise.reject({ code: "busy", message: "A reply is already being generated.", nextStep: "Wait for it to finish or press Stop." })
+        : Promise.resolve(undefined),
+    );
+    render(<QuickAsk />);
+    const box = screen.getByPlaceholderText(QUICK_ASK.placeholder);
+    fireEvent.change(box, { target: { value: "Hi" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "A reply is already being generated. Wait for it to finish or press Stop.",
+    );
+  });
+
+  it("says when only the start of the copied text is used", () => {
+    expect(QUICK_ASK.copiedChip(20_000)).toBe(`Using copied text (${(20_000).toLocaleString()} chars).`);
+    expect(QUICK_ASK.copiedChip(60_000)).toBe(
+      `Using the first ${(20_000).toLocaleString()} of ${(60_000).toLocaleString()} copied characters.`,
+    );
+  });
+
   it("ignores stale stream chunks/errors/completion after quickask-opened resets session", async () => {
     let firstChannel: { onmessage: (ev: unknown) => void } | null = null;
     let resolveFirst!: (v: { chatId: number }) => void;
@@ -84,7 +193,8 @@ describe("QuickAsk", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(firstChannel).not.toBeNull());
 
-    // Reopen mid-stream (cancels first generation token).
+    // The first turn ends, and the box is opened anew; its last events come only later.
+    await act(async () => resolveFirst({ chatId: 111 }));
     emitOpened({ includeCopied: false, modelReady: true, modelName: "Model B" });
 
     // Start second question.
@@ -93,11 +203,10 @@ describe("QuickAsk", () => {
     fireEvent.keyDown(box2, { key: "Enter" });
     await waitFor(() => expect(secondChannel).not.toBeNull());
 
-    // Stale first stream sends chunk, error, and resolves.
+    // Stale first stream sends chunk and error.
     act(() => {
       firstChannel?.onmessage({ type: "content", text: "STALE CHUNK" });
       firstChannel?.onmessage({ type: "finished", status: "error", message: "STALE ERROR" });
-      resolveFirst({ chatId: 111 });
     });
 
     // Active second stream sends its chunk and resolves.

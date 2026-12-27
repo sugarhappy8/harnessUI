@@ -1836,3 +1836,28 @@ describe("the line about tools a model's server turned down (0.5.0 A7)", () => {
   });
 });
 
+
+describe("Find in a long chat", () => {
+  afterEach(cleanup);
+
+  it("keeps the message it found on the page after it is closed, or its word matches nothing", () => {
+    const messages = Array.from({ length: 200 }, (_, i) =>
+      message(i + 1, i % 2 === 0 ? "user" : "assistant", i === 9 ? "the needle" : `text ${i + 1}`),
+    );
+    show(detail("remote:1:m", null, messages));
+    const found = () => document.querySelector('[data-message="10"]');
+    expect(found()).toBeNull();
+    act(() => void window.dispatchEvent(new Event("app:find-in-chat")));
+    const box = () => document.querySelector<HTMLInputElement>("[data-chat-find-bar] input")!;
+    fireEvent.change(box(), { target: { value: "needle" } });
+    expect(found()).not.toBeNull();
+    fireEvent.change(box(), { target: { value: "needles" } });
+    expect(found()).not.toBeNull();
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(document.querySelector("[data-chat-find-bar]")).toBeNull();
+    expect(found()).not.toBeNull();
+    // Another chat starts at its newest messages as before.
+    act(() => useApp.setState({ activeChatId: 2, detail: { ...detail("remote:1:m", null, messages), chat: { ...detail("remote:1:m", null, []).chat, id: 2 } } }));
+    expect(found()).toBeNull();
+  });
+});

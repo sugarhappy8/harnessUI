@@ -30,6 +30,10 @@ pub struct KeyPress {
 impl KeyPress {
     /// `keyDown` (or `rawKeyDown` when the key inserts no text) and `keyUp` parameters.
     pub fn events(&self) -> [Value; 2] {
+        self.events_on(cfg!(target_os = "macos"))
+    }
+
+    fn events_on(&self, mac: bool) -> [Value; 2] {
         let down_type = if self.text.is_some() {
             "keyDown"
         } else {
@@ -47,6 +51,9 @@ impl KeyPress {
             down["text"] = json!(text);
             down["unmodifiedText"] = json!(text);
         }
+        if mac && let Some(command) = self.mac_editing_command() {
+            down["commands"] = json!([command]);
+        }
         let up = json!({
             "type": "keyUp",
             "modifiers": self.modifiers,
@@ -56,6 +63,35 @@ impl KeyPress {
             "nativeVirtualKeyCode": self.vk,
         });
         [down, up]
+    }
+
+    /// The editing command macOS runs for this combination. There the system, not the
+    /// browser, turns these keys into commands, so a key sent over CDP has to name its own.
+    /// Control+a selects all as on the other systems, which is what the tool describes.
+    /// Never a clipboard command ([`Self::clipboard_command`]).
+    fn mac_editing_command(&self) -> Option<&'static str> {
+        let shift = self.modifiers & SHIFT != 0;
+        let command_key = matches!(self.modifiers & !SHIFT, CTRL | META);
+        let meta = self.modifiers & !SHIFT == META;
+        let alt = self.modifiers & !SHIFT == ALT;
+        Some(match (self.key.to_ascii_lowercase().as_str(), shift) {
+            ("a", false) if command_key => "selectAll",
+            ("z", false) if command_key => "undo",
+            ("z", true) if command_key => "redo",
+            ("arrowleft", false) if meta => "moveToLeftEndOfLine",
+            ("arrowleft", true) if meta => "moveToLeftEndOfLineAndModifySelection",
+            ("arrowright", false) if meta => "moveToRightEndOfLine",
+            ("arrowright", true) if meta => "moveToRightEndOfLineAndModifySelection",
+            ("arrowup", false) if meta => "moveToBeginningOfDocument",
+            ("arrowup", true) if meta => "moveToBeginningOfDocumentAndModifySelection",
+            ("arrowdown", false) if meta => "moveToEndOfDocument",
+            ("arrowdown", true) if meta => "moveToEndOfDocumentAndModifySelection",
+            ("arrowleft", false) if alt => "moveWordLeft",
+            ("arrowleft", true) if alt => "moveWordLeftAndModifySelection",
+            ("arrowright", false) if alt => "moveWordRight",
+            ("arrowright", true) if alt => "moveWordRightAndModifySelection",
+            _ => return None,
+        })
     }
 
     /// The base key name, for intent checks.
@@ -276,6 +312,37 @@ mod tests {
         assert!(parse_key("").is_err());
         assert!(parse_key("Hyper+a").unwrap_err().contains("modifier"));
         assert!(parse_key("Banana").unwrap_err().contains("Enter"));
+    }
+
+    #[test]
+    fn mac_editing_keys_name_their_command() {
+        for (combo, want) in [
+            ("Control+a", Some("selectAll")),
+            ("Meta+a", Some("selectAll")),
+            ("Cmd+z", Some("undo")),
+            ("Shift+Meta+z", Some("redo")),
+            ("Meta+ArrowLeft", Some("moveToLeftEndOfLine")),
+            (
+                "Alt+Shift+ArrowRight",
+                Some("moveWordRightAndModifySelection"),
+            ),
+            ("a", None),
+            ("Shift+a", None),
+            ("Alt+a", None),
+            ("Control+Meta+a", None),
+            ("ArrowLeft", None),
+            ("Meta+c", None),
+            ("Meta+v", None),
+            ("Meta+x", None),
+        ] {
+            let press = parse_key(combo).unwrap();
+            let [down, up] = press.events_on(true);
+            let named = down.get("commands").map(|c| c[0].as_str().unwrap());
+            assert_eq!(named, want, "{combo}");
+            assert!(up.get("commands").is_none());
+            // Elsewhere the browser finds the command itself.
+            assert!(press.events_on(false)[0].get("commands").is_none());
+        }
     }
 
     #[test]

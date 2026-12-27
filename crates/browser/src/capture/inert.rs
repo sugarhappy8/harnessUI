@@ -219,6 +219,7 @@ pub struct Inert {
 /// Cleans the tree, puts the policy first in the head and writes it out.
 fn finish(doc: &Document, files: &HashSet<String>, mode: QuirksMode) -> Result<String, String> {
     clean(doc, files);
+    keep_first_line_breaks(doc);
     let (html, head, _) = structure(doc)?;
     // Only the root element stays at the top (the doctype is written below).
     for child in doc.root().children() {
@@ -409,6 +410,38 @@ fn clean(doc: &Document, files: &HashSet<String>) {
                 }
             }
         }
+    }
+}
+
+/// Writes one more line break at the start of a `<pre>`, `<listing>` or `<textarea>` whose
+/// text begins with one. A parser drops the first line break there and the serialiser does
+/// not add it back, so without this each reading of the copy would lose one. Runs after
+/// [`clean`], which decides what comes first in them.
+fn keep_first_line_breaks(doc: &Document) {
+    let tree = &doc.tree;
+    let mut stack: Vec<NodeId> = vec![doc.root().id];
+    while let Some(id) = stack.pop() {
+        let node = NodeRef::new(id, tree);
+        let template = node
+            .query(|n| match &n.data {
+                NodeData::Element(e) => e.template_contents,
+                _ => None,
+            })
+            .flatten();
+        if ["pre", "listing", "textarea"]
+            .iter()
+            .any(|local| is_html(&node, local))
+            && node.first_child().is_some_and(|c| {
+                c.query(
+                |n| matches!(&n.data, NodeData::Text { contents } if contents.starts_with('\n')),
+            )
+            .unwrap_or(false)
+            })
+        {
+            node.prepend_child(&tree.new_text("\n"));
+        }
+        stack.extend(node.children().iter().map(|c| c.id));
+        stack.extend(template);
     }
 }
 
@@ -1013,6 +1046,28 @@ mod tests {
         assert!(!out.contains("a comment"), "{out}");
         assert!(out.contains("<textarea>&lt;script&gt;</textarea>"), "{out}");
         assert!(out.contains("kept text"), "{out}");
+    }
+
+    #[test]
+    fn text_that_begins_with_line_breaks_can_be_copied_and_keeps_them() {
+        // `inert` makes the copy and checks that cleaning it again changes nothing. The
+        // parser drops the first line break of each, as a browser does.
+        for tag in ["pre", "textarea", "listing"] {
+            for (written, breaks) in [("x", 0), ("\nx", 0), ("\n\nx", 1), ("\n\n\nx", 2)] {
+                let out = inert(&format!(
+                    "<!DOCTYPE html><body><{tag}>{written}</{tag}></body>"
+                ));
+                let (doc, _) = parse(&out);
+                assert_eq!(
+                    doc.select(tag).text().to_string(),
+                    format!("{}x", "\n".repeat(breaks)),
+                    "{tag} {written:?}: {out}"
+                );
+            }
+        }
+        // What came before the text is cleaned away, and in a template too.
+        inert("<!DOCTYPE html><body><pre><!-- art --><script>1</script>\n\nx</pre></body>");
+        inert("<!DOCTYPE html><body><template><pre>\n\n\nx</pre></template></body>");
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { SelectField } from "../ui/SelectField";
 import { Tip } from "../ui/Tip";
+import { patchEvalRun, startEvalRun, useEvalRuns } from "./evalRun";
 import {
   benchConfirm,
   useEndpointHost,
@@ -13,7 +14,6 @@ import {
   ProgressLine,
   RunConfirm,
   seconds,
-  useEvalProgress,
   useModelChoice,
 } from "./shared";
 import type { BenchRun, BenchSummary, BenchTaskInfo, BenchTotals, TaskResult } from "./types";
@@ -155,17 +155,15 @@ export function CompareTable(props: { a: BenchRun; b: BenchRun }) {
  * asked (after a confirmation), lists the saved runs, shows one, and compares two.
  */
 export function Benchmarks() {
-  const { options, value, setChosen } = useModelChoice();
+  const benchRun = useEvalRuns((s) => s.bench);
+  const running = benchRun.modelRef !== null;
+  const { options, value, setChosen } = useModelChoice(benchRun.modelRef);
   const [tasks, setTasks] = useState<BenchTaskInfo[]>([]);
   const [runs, setRuns] = useState<BenchSummary[]>([]);
   const [shown, setShown] = useState<BenchRun | null>(null);
   const [other, setOther] = useState<BenchRun | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [running, setRunning] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
-  const progress = useEvalProgress("bench", running);
-
-  const [reload, setReload] = useState(0);
   useEffect(() => {
     let alive = true;
     ipc
@@ -179,7 +177,20 @@ export function Benchmarks() {
     return () => {
       alive = false;
     };
-  }, [reload]);
+  }, [benchRun.ended]);
+
+  // The benchmark that ended is shown: also one that ended while this page was not open.
+  useEffect(() => {
+    const take = () => {
+      const { result } = useEvalRuns.getState().bench;
+      if (!result) return;
+      setShown(result);
+      setOther(null);
+      patchEvalRun("bench", { result: null });
+    };
+    take();
+    return useEvalRuns.subscribe(take);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -203,8 +214,11 @@ export function Benchmarks() {
     }
     try {
       const run = await ipc.getBenchRun(id);
-      if (which === "shown") setShown(run);
-      else setOther(run);
+      if (which === "shown") {
+        setShown(run);
+        // A run is never compared with itself.
+        setOther((o) => (o?.id === run.id ? null : o));
+      } else setOther(run);
     } catch (err) {
       setError(toErrorInfo(err));
     }
@@ -212,24 +226,15 @@ export function Benchmarks() {
 
   async function start() {
     if (!value) return;
-    setRunning(true);
     setError(null);
-    try {
-      const run = await ipc.startBenchmark(value);
-      setShown(run);
-      setOther(null);
-    } catch (err) {
-      setError(toErrorInfo(err));
-    } finally {
-      setRunning(false);
-      setReload((n) => n + 1);
-    }
+    await startEvalRun("bench", value);
   }
 
   const skipped = tasks.filter((t) => !t.runnable);
   const missing = [...new Set(skipped.map((t) => t.needs).filter(Boolean))];
   const label = options.find((o) => o.ref === value)?.label ?? "";
   const host = useEndpointHost(value);
+  const problem = error ?? benchRun.error;
   return (
     <section aria-label="Benchmarks" className="mt-6 space-y-3 border-t border-border pt-5">
       <div>
@@ -240,7 +245,15 @@ export function Benchmarks() {
           {missing.length > 0 && ` ${missing.join(" and ")} not found: ${skipped.length} tasks will be skipped.`}
         </p>
       </div>
-      {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {problem && (
+        <ErrorBanner
+          error={problem}
+          onDismiss={() => {
+            setError(null);
+            patchEvalRun("bench", { error: null });
+          }}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <ModelSelect id="bench-model" options={options} value={value} disabled={running} onChange={setChosen} />
         {running ? (
@@ -262,7 +275,7 @@ export function Benchmarks() {
           </button>
         )}
       </div>
-      {running && <ProgressLine progress={progress} idle="Starting the benchmark" />}
+      {running && <ProgressLine progress={benchRun.progress} idle="Starting the benchmark" />}
       {runs.length > 0 && (
         <div className="space-y-2 text-sm">
           <SelectField

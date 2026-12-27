@@ -84,6 +84,9 @@ function themeLabel(theme: ThemeChoice): string {
   }
 }
 
+/** The id of the row at `index`, for the search box to name the one selected. */
+const optionId = (index: number) => `command-palette-option-${index}`;
+
 function matches(item: PaletteItem, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
@@ -421,6 +424,8 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
   }, [filtered]);
 
   function onKeyDown(e: React.KeyboardEvent) {
+    // Enter that accepts an input method's word (229: WebKit ends the composition first).
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === "ArrowDown") {
       if (filtered.length === 0) return;
       e.preventDefault();
@@ -466,6 +471,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
               role="combobox"
               aria-expanded="true"
               aria-controls="command-palette-list"
+              aria-activedescendant={filtered.length > 0 ? optionId(clampedActive) : undefined}
               aria-label={COMMAND_PALETTE.placeholder}
               data-palette-input
               value={query}
@@ -519,11 +525,15 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
                       <button
                         key={item.id}
                         type="button"
+                        id={optionId(index)}
                         role="option"
                         aria-selected={selected}
                         data-palette-index={index}
                         data-palette-item={item.id}
-                        onMouseEnter={() => setActiveIndex(index)}
+                        // Only a pointer that moved: rows that move under a still one are not chosen.
+                        onMouseMove={(e) => {
+                          if (e.movementX !== 0 || e.movementY !== 0) setActiveIndex(index);
+                        }}
                         onClick={item.onSelect}
                         className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition-colors ${
                           selected ? "bg-accent/12 text-fg" : "text-fg hover:bg-bg-muted/70"

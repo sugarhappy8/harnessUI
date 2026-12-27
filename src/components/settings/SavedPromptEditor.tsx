@@ -50,7 +50,8 @@ export function SavedPromptEditor(props: {
       setModelRef(init?.modelRef ?? "");
       setSystemPrompt(init?.systemPrompt ?? "");
       setTools(init?.tools ? [...init.tools] : []);
-      setUseTools(Array.isArray(init?.tools) && init.tools.length > 0);
+      // An empty list is a choice too: all tools off, or only those of a server that is stopped.
+      setUseTools(Array.isArray(init?.tools));
       setError(null);
     }
   }

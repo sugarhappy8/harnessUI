@@ -839,6 +839,16 @@ describe("Composer", () => {
       await flush();
     });
 
+    it("Enter that confirms an input method's word starts nothing", async () => {
+      await show({ prefs: prefs({ lastModel: CLOUD_LAST }) });
+      typePrompt("a fox");
+      fireEvent.keyDown(promptBox(), { key: "Enter", isComposing: true });
+      // WebKit ends the word before its Enter: only the key code says so.
+      fireEvent.keyDown(promptBox(), { key: "Enter", keyCode: 229 });
+      await flush();
+      expect(api.studioStart).not.toHaveBeenCalled();
+    });
+
     it("holding Enter down starts one run, not one per key repeat", async () => {
       await show({ prefs: prefs({ lastModel: CLOUD_LAST }) });
       typePrompt("a lighthouse");

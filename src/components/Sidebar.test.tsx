@@ -36,6 +36,7 @@ const { Sidebar, SECTION_BUTTON } = await import("./Sidebar");
 const { ICON_BUTTON, SECONDARY_BUTTON } = await import("./studio/styles");
 const { useApp } = await import("../store/app");
 const { useStudio } = await import("../store/studio");
+const { useProjects } = await import("../store/projects");
 
 function status(patch: Partial<RuntimeStatus>): RuntimeStatus {
   return {
@@ -1276,5 +1277,88 @@ describe("older chats and the chat total", () => {
       },
     });
     expect(screen.getByText("Connecting to MacBook Air…")).toBeTruthy();
+  });
+});
+
+// A pinned chat of a project is in the list twice, and the rows of a project are outside the main list.
+describe("the chats of a project", () => {
+  const original = useApp.getState();
+  const now = Date.now();
+  afterEach(() => {
+    cleanup();
+    useProjects.setState({ projects: [], allChatsByProject: {} });
+    useApp.setState({ renameChat: original.renameChat, setChatPinned: original.setChatPinned });
+  });
+
+  function show(pinned: boolean, folded = false) {
+    useProjects.setState({
+      projects: [{ id: 1, name: "Book", folder: null, defaultModelRef: null, folded, chats: 1, libraryId: null }],
+      loaded: true,
+      allChatsByProject: {},
+    });
+    useStudio.setState({ view: "chat", live: {} });
+    useApp.setState({
+      runtime: null,
+      chats: [{ id: 5, title: "Chapter 1", updatedAt: now, snippet: null, projectId: 1, pinnedAt: pinned ? now : null }],
+      activeChatId: null,
+      search: "",
+      approvals: [],
+      generation: null,
+      runningTurn: null,
+      renameChat: vi.fn(async () => undefined),
+      setChatPinned: vi.fn(async (id: number, on: boolean) => {
+        useApp.setState({
+          chats: useApp.getState().chats.map((c) => (c.id === id ? { ...c, pinnedAt: on ? now : null } : c)),
+        });
+      }),
+    });
+    render(<Sidebar onOpenSettings={() => undefined} onOpenModels={() => undefined} />);
+  }
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[data-chat-row="5"]'));
+
+  it("a pinned one is renamed in the row that asked, and the focus goes back to that row", () => {
+    show(true);
+    expect(rows()).toHaveLength(2);
+    // Each of its two rows: in the project, then under Pinned.
+    for (const at of [0, 1]) {
+      fireEvent.click(screen.getAllByRole("button", { name: "Rename Chapter 1" })[at]!);
+      const box = screen.getByRole("textbox", { name: "Chat title" });
+      expect(document.activeElement).toBe(box);
+      fireEvent.keyDown(box, { key: "Escape" });
+      expect(document.activeElement).toBe(rows()[at]);
+    }
+  });
+
+  it("keeps the focus in the list after a rename in a project", async () => {
+    show(false);
+    fireEvent.click(screen.getByRole("button", { name: "Rename Chapter 1" }));
+    const box = screen.getByRole("textbox", { name: "Chat title" });
+    fireEvent.change(box, { target: { value: "Chapter one" } });
+    await act(async () => {
+      fireEvent.submit(box.closest("form") as HTMLFormElement);
+    });
+    expect(useApp.getState().renameChat).toHaveBeenCalledWith(5, "Chapter one");
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  it("keeps the focus when a chat is unpinned: its row in the project, or New chat when that is folded", async () => {
+    show(true);
+    const pins = screen.getAllByRole("button", { name: "Unpin Chapter 1" });
+    pins[1]!.focus();
+    await act(async () => {
+      fireEvent.click(pins[1]!);
+    });
+    expect(rows()).toHaveLength(1);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pin Chapter 1" }));
+    cleanup();
+
+    show(true, true);
+    const pin = screen.getByRole("button", { name: "Unpin Chapter 1" });
+    pin.focus();
+    await act(async () => {
+      fireEvent.click(pin);
+    });
+    expect(rows()).toHaveLength(0);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New chat" }));
   });
 });

@@ -442,12 +442,15 @@ fn remove_library_folder(conn: &mut Connection, folder_id: i64) -> Result<bool, 
         if !exists {
             return Ok(false);
         }
-        tx.execute(
+        let freed = tx.execute(
             "DELETE FROM library_chunks WHERE doc_id IN ( \
                 SELECT id FROM library_docs WHERE folder_id = ?1 \
             )",
             [folder_id],
         )?;
+        if freed > 0 {
+            retry_full_docs(&tx, folder_id)?;
+        }
         tx.execute("DELETE FROM library_folders WHERE id = ?1", [folder_id])?;
         tx.execute(
             "INSERT INTO library_chunks_fts(library_chunks_fts) VALUES('optimize')",
@@ -457,6 +460,19 @@ fn remove_library_folder(conn: &mut Connection, folder_id: i64) -> Result<bool, 
         checkpoint_wal_truncate(conn)?;
         Ok(true)
     })
+}
+
+/// Queues again the documents that did not fit in the library that `folder_id` is in, after
+/// passages were deleted from it.
+fn retry_full_docs(conn: &Connection, folder_id: i64) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE library_docs SET state = 'pending', reason = NULL, tries = 0 \
+         WHERE state = 'skipped' AND reason = 'full' AND folder_id IN ( \
+             SELECT id FROM library_folders WHERE library_id = \
+                 (SELECT library_id FROM library_folders WHERE id = ?1))",
+        [folder_id],
+    )?;
+    Ok(())
 }
 
 fn mark_folder_scanned(conn: &Connection, folder_id: i64, at_ms: i64) -> Result<(), StoreError> {
@@ -525,8 +541,10 @@ fn upsert_doc(
                 }
                 (doc_id, false)
             } else {
+                // A document the engine failed on is tried again at each scan.
                 let changed = old_size != size_i64
                     || old_mtime != mtime_ms
+                    || old_state == LibraryDocState::Failed
                     || old_reason == Some(LibrarySkipReason::OnlineOnly);
                 if changed {
                     tx.execute(
@@ -546,20 +564,42 @@ fn upsert_doc(
 }
 
 fn mark_doc(
-    conn: &Connection,
+    conn: &mut Connection,
     doc_id: i64,
     state: LibraryDocState,
     reason: Option<LibrarySkipReason>,
 ) -> Result<(), StoreError> {
-    let n = conn.execute(
-        "UPDATE library_docs SET state = ?1, reason = ?2 WHERE id = ?3",
-        params![state, reason, doc_id],
-    )?;
-    if n == 0 {
-        Err(StoreError::not_found("library document", doc_id))
-    } else {
+    // The file as it is now can't be read, so passages from an earlier version of it must not
+    // be found or cited. A file that is only online has not changed.
+    let outdated = match state {
+        LibraryDocState::Failed => true,
+        LibraryDocState::Skipped => reason != Some(LibrarySkipReason::OnlineOnly),
+        LibraryDocState::Pending | LibraryDocState::Ready => false,
+    };
+    with_secure_delete(conn, |conn| {
+        let tx = conn.transaction()?;
+        let folder_id: Option<i64> = tx
+            .query_row(
+                "UPDATE library_docs SET state = ?1, reason = ?2, \
+                 indexed_at = CASE WHEN ?3 THEN NULL ELSE indexed_at END \
+                 WHERE id = ?4 RETURNING folder_id",
+                params![state, reason, outdated, doc_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(folder_id) = folder_id else {
+            return Err(StoreError::not_found("library document", doc_id));
+        };
+        if outdated {
+            let freed = tx.execute("DELETE FROM library_chunks WHERE doc_id = ?1", [doc_id])?;
+            if freed > 0 {
+                // This document too, if it was `Full`: its own old passages took up the room.
+                retry_full_docs(&tx, folder_id)?;
+            }
+        }
+        tx.commit()?;
         Ok(())
-    }
+    })
 }
 
 fn bump_tries(conn: &Connection, doc_id: i64) -> Result<u32, StoreError> {
@@ -618,6 +658,7 @@ fn delete_missing_docs(
     conn: &mut Connection,
     folder_id: i64,
     under: &[String],
+    unlisted: &[String],
     seen: &[String],
 ) -> Result<usize, StoreError> {
     if under.is_empty() {
@@ -635,13 +676,19 @@ fn delete_missing_docs(
         let to_delete: Vec<i64> = existing
             .into_iter()
             .filter(|(_, rel)| {
-                under.iter().any(|dir| path_is_under(rel, dir)) && !seen_set.contains(rel.as_str())
+                under.iter().any(|dir| path_is_under(rel, dir))
+                    && !unlisted.iter().any(|dir| path_is_under(rel, dir))
+                    && !seen_set.contains(rel.as_str())
             })
             .map(|(id, _)| id)
             .collect();
+        let mut freed = 0;
         for doc_id in &to_delete {
-            tx.execute("DELETE FROM library_chunks WHERE doc_id = ?1", [doc_id])?;
+            freed += tx.execute("DELETE FROM library_chunks WHERE doc_id = ?1", [doc_id])?;
             tx.execute("DELETE FROM library_docs WHERE id = ?1", [doc_id])?;
+        }
+        if freed > 0 {
+            retry_full_docs(&tx, folder_id)?;
         }
         tx.commit()?;
         Ok(to_delete.len())
@@ -754,11 +801,14 @@ fn chunk_vectors(conn: &Connection, library_id: i64) -> Result<Vec<(i64, Vec<u8>
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The most words of a question that are searched for.
+const MAX_FTS_WORDS: usize = 32;
+
 fn fts_query_for_terms(terms: &str) -> Option<String> {
     let tokens: Vec<String> = terms
         .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
-        .take(16)
+        .take(MAX_FTS_WORDS)
         .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
         .collect();
     if tokens.is_empty() {
@@ -1083,7 +1133,9 @@ impl Store {
         .await
     }
 
-    /// Updates a document's state and optional reason.
+    /// Updates a document's state and optional reason. A document that failed or is skipped
+    /// (unless it is only online) loses its passages, which came from an earlier version of
+    /// the file. When that makes room, the library's `Full` documents become pending again.
     pub async fn mark_library_doc(
         &self,
         doc_id: i64,
@@ -1113,7 +1165,20 @@ impl Store {
         under: Vec<String>,
         seen: Vec<String>,
     ) -> Result<usize, StoreError> {
-        self.call(move |c| delete_missing_docs(c, folder_id, &under, &seen))
+        self.delete_missing_library_docs_except(folder_id, under, Vec::new(), seen)
+            .await
+    }
+
+    /// [`Store::delete_missing_library_docs`], keeping every document below an `unlisted`
+    /// directory: one that is there but could not be read, so its files are not known.
+    pub async fn delete_missing_library_docs_except(
+        &self,
+        folder_id: i64,
+        under: Vec<String>,
+        unlisted: Vec<String>,
+        seen: Vec<String>,
+    ) -> Result<usize, StoreError> {
+        self.call(move |c| delete_missing_docs(c, folder_id, &under, &unlisted, &seen))
             .await
     }
 
@@ -1446,5 +1511,203 @@ mod tests {
         assert_eq!(total, 2);
         let paths: Vec<&str> = rows.iter().map(|r| r.rel_path.as_str()).collect();
         assert_eq!(paths, vec!["a/keep.md", "b/unlisted.md"]);
+    }
+
+    async fn folder(store: &Store, path: &str) -> i64 {
+        store
+            .add_library_folder(DEFAULT_LIBRARY_ID, path.into())
+            .await
+            .expect("folder")
+            .id
+    }
+
+    /// Scans `rel` in `folder`, always with the same size and date.
+    async fn scan(store: &Store, folder: i64, rel: &str) -> (i64, bool) {
+        store
+            .upsert_library_doc(folder, rel.into(), LibraryDocKind::Txt, 1, 1, false)
+            .await
+            .expect("upsert")
+    }
+
+    /// Scans and indexes `rel` with the one passage `text`.
+    async fn index(store: &Store, folder: i64, rel: &str, text: &str) -> i64 {
+        let (doc, _) = scan(store, folder, rel).await;
+        let chunk = NewLibraryChunk {
+            ordinal: 0,
+            page: None,
+            text: text.into(),
+            vector: vec![1, 0, 0, 128, 63],
+        };
+        store
+            .replace_library_chunks(doc, vec![chunk], 1, 1)
+            .await
+            .expect("index");
+        doc
+    }
+
+    async fn state_of(
+        store: &Store,
+        doc: i64,
+    ) -> (LibraryDocState, Option<LibrarySkipReason>, Option<i64>) {
+        let (rows, _) = store
+            .list_library_files(DEFAULT_LIBRARY_ID, LibraryFileFilter::default(), 0, 200)
+            .await
+            .expect("list");
+        let row = rows.iter().find(|r| r.doc_id == doc).expect("the document");
+        (row.state, row.reason, row.indexed_at)
+    }
+
+    #[tokio::test]
+    async fn a_long_question_is_searched_for_up_to_32_of_its_words() {
+        let store = Store::open_in_memory().expect("open");
+        let f = folder(&store, "/tmp/docs").await;
+        index(&store, f, "a.txt", "the rental contract").await;
+        let question = |filler: usize| {
+            let words: Vec<String> = (0..filler).map(|i| format!("w{i}")).collect();
+            format!("{} contract", words.join(" "))
+        };
+        for (filler, hits) in [(31, 1), (32, 0)] {
+            let found = store
+                .library_fts_hits(DEFAULT_LIBRARY_ID, question(filler), 10)
+                .await
+                .expect("search");
+            assert_eq!(found.len(), hits, "{filler} words before it");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_document_is_tried_again_at_the_next_scan() {
+        let store = Store::open_in_memory().expect("open");
+        let f = folder(&store, "/tmp/docs").await;
+        let (doc, _) = scan(&store, f, "a.txt").await;
+        store.bump_library_doc_tries(doc).await.expect("try");
+        store
+            .mark_library_doc(doc, LibraryDocState::Failed, None)
+            .await
+            .expect("mark");
+        assert_eq!(scan(&store, f, "a.txt").await, (doc, true));
+        let pending = store.pending_library_docs(10).await.expect("pending");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].tries, 0);
+
+        // One that the file itself makes unreadable is not.
+        store
+            .mark_library_doc(
+                doc,
+                LibraryDocState::Skipped,
+                Some(LibrarySkipReason::Locked),
+            )
+            .await
+            .expect("mark");
+        assert_eq!(scan(&store, f, "a.txt").await, (doc, false));
+    }
+
+    #[tokio::test]
+    async fn documents_that_did_not_fit_are_tried_again_once_there_is_room() {
+        let store = Store::open_in_memory().expect("open");
+        let big = folder(&store, "/tmp/big").await;
+        let other = folder(&store, "/tmp/other").await;
+        index(&store, big, "big.txt", "big").await;
+        index(&store, other, "old.txt", "old").await;
+        let (doc, _) = scan(&store, other, "new.txt").await;
+        let mark_full = async |doc| {
+            store
+                .mark_library_doc(doc, LibraryDocState::Skipped, Some(LibrarySkipReason::Full))
+                .await
+                .expect("mark");
+        };
+        let full = (
+            LibraryDocState::Skipped,
+            Some(LibrarySkipReason::Full),
+            None,
+        );
+        let pending = (LibraryDocState::Pending, None, None);
+
+        mark_full(doc).await;
+        // Nothing left the library, so a scan does not read it again.
+        assert_eq!(scan(&store, other, "new.txt").await, (doc, false));
+        assert_eq!(state_of(&store, doc).await, full);
+
+        store.remove_library_folder(big).await.expect("remove");
+        assert_eq!(state_of(&store, doc).await, pending);
+
+        mark_full(doc).await;
+        store
+            .delete_missing_library_docs(other, vec![String::new()], vec!["new.txt".into()])
+            .await
+            .expect("delete missing");
+        assert_eq!(state_of(&store, doc).await, pending);
+
+        // A changed file that does not fit beside its own old passages: they go, and it is
+        // tried once more without them.
+        index(&store, other, "new.txt", "first version").await;
+        mark_full(doc).await;
+        assert_eq!(state_of(&store, doc).await, pending);
+        mark_full(doc).await;
+        assert_eq!(state_of(&store, doc).await, full);
+    }
+
+    #[tokio::test]
+    async fn a_document_that_can_no_longer_be_read_is_not_found_any_more() {
+        let store = Store::open_in_memory().expect("open");
+        let f = folder(&store, "/tmp/docs").await;
+        let hits = async || {
+            store
+                .library_fts_hits(DEFAULT_LIBRARY_ID, "quartz".into(), 10)
+                .await
+                .expect("search")
+                .len()
+        };
+        for (state, reason, found) in [
+            (
+                LibraryDocState::Skipped,
+                Some(LibrarySkipReason::OnlineOnly),
+                1,
+            ),
+            (LibraryDocState::Skipped, Some(LibrarySkipReason::Locked), 0),
+            (LibraryDocState::Failed, None, 0),
+        ] {
+            let doc = index(&store, f, "a.txt", "old quartz text").await;
+            assert_eq!(hits().await, 1);
+            store
+                .mark_library_doc(doc, state, reason)
+                .await
+                .expect("mark");
+            assert_eq!(hits().await, found, "{state:?} {reason:?}");
+            let (now, why, indexed_at) = state_of(&store, doc).await;
+            assert_eq!((now, why), (state, reason));
+            assert_eq!(indexed_at.is_some(), found == 1);
+        }
+        assert!(matches!(
+            store
+                .mark_library_doc(999, LibraryDocState::Failed, None)
+                .await,
+            Err(StoreError::NotFound { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn documents_below_a_folder_that_could_not_be_read_are_kept() {
+        let store = Store::open_in_memory().expect("open");
+        let f = folder(&store, "/tmp/docs").await;
+        for rel in ["work/a.txt", "work/deep/b.txt", "gone/c.txt", "d.txt"] {
+            scan(&store, f, rel).await;
+        }
+        let deleted = store
+            .delete_missing_library_docs_except(
+                f,
+                vec![String::new()],
+                vec!["work".into()],
+                vec!["d.txt".into()],
+            )
+            .await
+            .expect("delete missing");
+        assert_eq!(deleted, 1);
+        let (rows, _) = store
+            .list_library_files(DEFAULT_LIBRARY_ID, LibraryFileFilter::default(), 0, 50)
+            .await
+            .expect("list");
+        let paths: Vec<&str> = rows.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(paths, ["d.txt", "work/a.txt", "work/deep/b.txt"]);
     }
 }

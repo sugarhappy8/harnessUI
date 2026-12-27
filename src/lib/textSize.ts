@@ -21,6 +21,9 @@ export function loadTextSize(): TextSize {
 
 export function applyTextSize(pct: TextSize): void {
   document.documentElement.style.fontSize = `${pct}%`;
+  // The room there is for the chat list and the Panel is counted in rem (lib/layout.ts): what
+  // measures the window measures it again.
+  window.dispatchEvent(new Event("resize"));
   try {
     window.localStorage.setItem(STORAGE_KEY, String(pct));
   } catch {

@@ -253,9 +253,19 @@ pub fn lexical(
     })
 }
 
-/// `\\server\share\rest` → prefix `\\server\share`. Device namespaces (`\\?\`, `\\.\`)
-/// are always refused.
+/// `\\server\share\rest` → prefix `\\server\share`. `\\?\UNC\server\share\rest`, the form in
+/// which Windows reports a resolved path on a share (and in which a folder approved on one
+/// was stored), names the same place and reads the same. Every other device namespace
+/// (`\\?\`, `\\.\`) is always refused.
 fn lexical_unc(path: &str, flavor: Flavor) -> Result<LexicalPath, PathError> {
+    let plain;
+    let path = match path.strip_prefix("\\\\?\\UNC\\") {
+        Some(rest) => {
+            plain = format!("\\\\{rest}");
+            plain.as_str()
+        }
+        None => path,
+    };
     let parts: Vec<&str> = path.split(|c| flavor.is_sep(c)).collect();
     // parts: ["", "", server, share, rest...]
     let server = parts.get(2).copied().unwrap_or("");
@@ -314,7 +324,8 @@ impl Fs for RealFs {
         match std::fs::canonicalize(path) {
             Ok(p) => {
                 // On Windows std returns the \\?\ verbatim form; dunce strips it when it is
-                // safe to, and leaves \\?\UNC\ (remote) forms intact so they are refused.
+                // safe to, and leaves \\?\UNC\ (remote) forms intact. `lexical` reads those
+                // as the share they name, and `check` refuses a share that is not approved.
                 let p = dunce::simplified(&p).to_string_lossy().into_owned();
                 Ok(Some(p))
             }
@@ -423,6 +434,11 @@ impl PathSandbox {
                     .map_err(PathError::Io)?
                     .ok_or_else(|| PathError::Io("the folder does not exist".into()))?;
                 let canonical = lexical(&canon, None, flavor)?;
+                if canonical.is_unc() {
+                    // Approved as a local folder, but it leads to another computer now: only
+                    // a share approved as one may do that.
+                    return Err(PathError::RemoteResolution);
+                }
                 Ok(Root {
                     case: case_of(&canon),
                     lexical: lex,
@@ -962,6 +978,97 @@ pub(crate) mod tests {
         let c = sb.check("\\\\NAS\\Team\\doc.txt", None, &fs2).unwrap();
         assert_eq!(c.canonical, "\\\\nas\\team\\doc.txt");
         assert!(sb.check("\\\\other\\team\\doc.txt", None, &fs2).is_err());
+    }
+
+    /// A real Windows file system reports what lies on a share as `\\?\UNC\server\share\…`,
+    /// and that is also how the folder picker stored a folder approved there (also one
+    /// picked through a mapped drive).
+    #[test]
+    fn approved_share_is_usable_in_the_form_windows_reports() {
+        struct Verbatim;
+        impl Fs for Verbatim {
+            fn canonicalize(&self, path: &str) -> Result<Option<String>, String> {
+                let lower = path.to_lowercase();
+                Ok(if lower == r"\\nas\team\new.txt" {
+                    None
+                } else if lower == r"\\nas\team\out" {
+                    Some(r"\\?\UNC\other\share".into())
+                } else if lower == r"c:\p\net" || lower == r"c:\remote" {
+                    Some(r"\\?\UNC\evil\s".into())
+                } else {
+                    Some(match path.strip_prefix(r"\\") {
+                        Some(rest) => format!(r"\\?\UNC\{rest}"),
+                        None => path.to_string(),
+                    })
+                })
+            }
+            fn is_symlink(&self, _: &str) -> Option<bool> {
+                Some(false)
+            }
+        }
+        let build = |folder: &str| {
+            PathSandbox::new(
+                Flavor::Windows,
+                &[folder.to_string()],
+                &[],
+                &Verbatim,
+                &|_| CaseRule::Insensitive,
+            )
+        };
+        for approved in [r"\\nas\team", r"\\?\UNC\nas\team"] {
+            let (sb, skipped) = build(approved);
+            assert!(skipped.is_empty(), "{approved}: {skipped:?}");
+            for (path, base) in [
+                (r"\\NAS\Team\doc.txt", None),
+                (r"\\?\UNC\nas\team\doc.txt", None),
+                ("doc.txt", Some(approved)),
+            ] {
+                let c = sb.check(path, base, &Verbatim).unwrap();
+                assert_eq!(c.canonical, r"\\nas\team\doc.txt", "{approved} {path}");
+                assert!(c.exists);
+                assert!(sb.recheck(&c, &Verbatim).is_ok());
+            }
+            let c = sb.check(r"\\nas\team\new.txt", None, &Verbatim).unwrap();
+            assert_eq!(
+                (c.canonical.as_str(), c.exists),
+                (r"\\nas\team\new.txt", false)
+            );
+            // Another share is refused, by its text or where a link leads.
+            for path in [r"\\other\share\x", r"\\?\UNC\nas\other\x"] {
+                assert_eq!(
+                    sb.check(path, None, &Verbatim),
+                    Err(PathError::NetworkOrDevicePath)
+                );
+            }
+            assert_eq!(
+                sb.check(r"\\nas\team\out", None, &Verbatim),
+                Err(PathError::RemoteResolution)
+            );
+        }
+        // A local folder that leads to a share is still refused.
+        let (sb, _) = build(r"C:\p");
+        assert_eq!(
+            sb.check(r"C:\p\net", None, &Verbatim),
+            Err(PathError::RemoteResolution)
+        );
+        let (sb, skipped) = build(r"C:\remote");
+        assert!(sb.roots().is_empty());
+        assert_eq!(skipped[0].1, PathError::RemoteResolution);
+        // No other device form is read as a share.
+        for path in [
+            r"\\?\UNC\",
+            r"\\?\UNC\nas",
+            r"\\?\UNC\?\C:\x",
+            r"\\?\UNC\.\pipe\x",
+            r"\\?\UNC\\nas\team",
+            r"\\.\UNC\nas\team",
+        ] {
+            assert_eq!(
+                lexical(path, None, Flavor::Windows),
+                Err(PathError::NetworkOrDevicePath),
+                "{path}"
+            );
+        }
     }
 
     #[test]

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AudioLines, Boxes, Download, Mic, type LucideIcon } from "lucide-react";
+import { AudioLines, Boxes, Download, Mic, Play, type LucideIcon } from "lucide-react";
 import { useApprovalMode, type ApprovalModeName } from "../../lib/approvalMode";
 import type { MessageDto } from "../../lib/types";
-import { TALK } from "../../lib/words";
+import { DICTATE, TALK } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { useDictate } from "../../store/dictate";
 import { useDownloads } from "../../store/downloads";
@@ -418,18 +418,21 @@ function useKeepFocus() {
   return ref;
 }
 
-function GetButton(props: { need: TalkNeed }) {
+/** `again`: what it says for a download that stopped (*Resume*, *Try again*), which it goes on with. */
+function GetButton(props: { need: TalkNeed; again?: string }) {
   const ref = useKeepFocus();
+  const word = props.again ?? TALK.download;
+  const Icon = props.again === undefined ? Download : Play;
   return (
     <button
       ref={ref}
       type="button"
-      aria-label={`${TALK.download}: ${props.need.line}`}
+      aria-label={`${word}: ${props.need.line}`}
       onClick={() => void useTalk.getState().getNeed(props.need.need)}
       className={BUTTON}
     >
-      <Download size={14} aria-hidden />
-      {TALK.download}
+      <Icon size={14} aria-hidden />
+      {word}
     </button>
   );
 }
@@ -449,7 +452,8 @@ function SpeechNeed(props: { need: TalkNeed }) {
   );
 }
 
-/** A voice model: Download, then how far its download got. With none to suggest, Voice's Get
+/** A voice model: Download, then how far its download got, with *Resume* or *Try again* (and why)
+ *  when it paused or failed. With none to suggest, Voice's Get
  *  models (opening Voice ends Talk, as leaving the chat does). */
 function VoiceNeed(props: { need: TalkNeed }) {
   const { catalogId } = props.need;
@@ -469,8 +473,9 @@ function VoiceNeed(props: { need: TalkNeed }) {
   }
   if (download === null) return <GetButton need={props.need} />;
   const pct = download.bytesTotal > 0 ? Math.min(100, (download.bytesDone / download.bytesTotal) * 100) : 0;
+  const again = download.status === "paused" ? DICTATE.resume : download.status === "error" ? DICTATE.tryAgain : null;
   return (
-    <div className="flex basis-full items-center gap-2.5 pl-7 text-xs text-fg-muted">
+    <div className="flex basis-full flex-wrap items-center gap-2.5 pl-7 text-xs text-fg-muted">
       <div
         role="progressbar"
         aria-label={props.need.line}
@@ -482,6 +487,12 @@ function VoiceNeed(props: { need: TalkNeed }) {
         <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
       </div>
       <span className="min-w-0 tabular-nums">{progressWords(download)}</span>
+      {again !== null && <GetButton key={again} need={props.need} again={again} />}
+      {download.error && (
+        <p className="basis-full text-danger">
+          {download.error.message} {download.error.nextStep}
+        </p>
+      )}
     </div>
   );
 }

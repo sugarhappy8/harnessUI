@@ -8,25 +8,7 @@ import { ErrorBanner } from "../ErrorBanner";
 import { SwitchField } from "../ui/SwitchField";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { SettingsCard } from "./SettingsPage";
-
-const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
-
-function keyEventToAccelerator(e: KeyboardEvent): string | null {
-  if (MODIFIER_KEYS.has(e.key)) return null;
-  const mods: string[] = [];
-  if (e.ctrlKey) mods.push("Control");
-  if (e.altKey) mods.push("Alt");
-  if (e.shiftKey) mods.push("Shift");
-  if (e.metaKey) mods.push("Super");
-  if (mods.length === 0) return null;
-  const key =
-    e.key === " "
-      ? "Space"
-      : e.key.length === 1
-        ? e.key.toUpperCase()
-        : e.key;
-  return [...mods, key].join("+");
-}
+import { keyEventToAccelerator } from "./accelerator";
 
 export function QuickAskSettings() {
   const [settings, setSettings] = useState<QuickAskSettingsDto>({ shortcut: null, includeCopied: false });

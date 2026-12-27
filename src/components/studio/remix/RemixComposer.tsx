@@ -130,12 +130,12 @@ export function RemixComposer(props: {
     if (!chosen || busy) return;
     setBusy(true);
     try {
-      await generateShot(chosen);
-      props.onNotice(
-        mode === "image"
-          ? "Creating asset — it will appear in your Ingredients Bin when ready."
-          : "Generating shot — it will drop onto your SceneBuilder timeline when ready.",
-      );
+      const run = await generateShot(chosen);
+      // `null`: cancelled at its confirmation.
+      if (run === null) return;
+      const words = STUDIO_REMIX.composer;
+      if (mode === "image") props.onNotice(autoAddOutput ? words.startedAsset : words.startedAssetLoose);
+      else props.onNotice(autoAddOutput ? words.startedShot : words.startedShotLoose);
     } catch (e) {
       props.onError(e);
     } finally {
@@ -257,7 +257,7 @@ export function RemixComposer(props: {
               onClear={() => setDrivingAudio(null)}
             />
             <SlotTile
-              label="Portrait / Scene"
+              label={STUDIO_REMIX.composer.portrait}
               kind="image"
               item={startFrame}
               onFile={(f) => void pickSlotFile(f, "image", (r) => setStartFrame({ ...r, role: "startFrame" }))}

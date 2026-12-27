@@ -573,6 +573,128 @@ fn cut_off_text_calls_are_found() {
     );
 }
 
+/// The tool's name comes from the call, never from what its arguments hold.
+#[test]
+fn a_cut_off_call_is_named_after_its_tool() {
+    for (text, name) in [
+        (
+            "<tool_call><function=write_file><parameter=path>package.json</parameter><parameter=content>{\"name\": \"my-app\", ",
+            Some("write_file"),
+        ),
+        (
+            "<tool_call><function=write_file><parameter=content>{\"name\"",
+            Some("write_file"),
+        ),
+        (
+            "<function=write_file>{\"path\": \"a\", \"name\": \"my-app\", \"content\": \"x",
+            Some("write_file"),
+        ),
+        (
+            "<tool_call>write_file\n<arg_key>content</arg_key><arg_value>{\"name\": \"my-app\"",
+            Some("write_file"),
+        ),
+        (
+            "[TOOL_CALLS]write_file[ARGS]{\"name\": \"my-app\", \"content\": \"x",
+            Some("write_file"),
+        ),
+        (
+            "[TOOL_CALLS][{\"name\": \"write_file\", \"arguments\": {\"name\": \"my-app\"",
+            Some("write_file"),
+        ),
+        (
+            "<tool_call>{\"arguments\": {\"name\": \"my-app\", \"content\": \"x",
+            None,
+        ),
+        ("<tool_call>{\"name\": \"wri", None),
+    ] {
+        let cut = cut_off_call(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(cut.name.as_deref(), name, "{text}");
+    }
+}
+
+#[test]
+fn whole_calls_before_a_cut_off_one_are_kept_apart() {
+    let first = "<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"a\"}}</tool_call>";
+    let text = format!("On it.\n{first}\n<tool_call>{{\"name\":\"write_file\",\"argum");
+    let cut = cut_off_call(&text).unwrap();
+    assert_eq!(cut.name.as_deref(), Some("write_file"));
+    assert_eq!(cut.text_before, "On it.");
+    assert_eq!(cut.calls_before, first);
+    assert_eq!(
+        recover(&cut.calls_before).calls,
+        vec![valid("read_file", json!({"path": "a"}))]
+    );
+    // Prose between them: the first is not part of the run of calls at the end.
+    let text = format!("{first}\nand then\n<tool_call>{{\"name\":\"write_file\",\"argum");
+    let cut = cut_off_call(&text).unwrap();
+    assert_eq!(cut.text_before, format!("{first}\nand then"));
+    assert_eq!(cut.calls_before, "");
+}
+
+#[test]
+fn a_call_a_closed_connection_cut_is_told_from_one_only_missing_its_marker() {
+    for cut in [
+        "<tool_call><function=write_file><parameter=path>n.md</parameter><parameter=content>first half of the fi",
+        "<tool_call><function=write_file><parameter=path>n.md</parameter>",
+        "<tool_call>write_file<arg_key>path</arg_key><arg_value>n.md</arg_value>",
+        "<function=write_file><parameter=path>n.md</parameter><parameter=content>first",
+        "<tool_call>{\"name\": \"write_file\", \"arguments\": {\"path\": \"n",
+    ] {
+        let found = unfinished_call(cut).unwrap_or_else(|| panic!("{cut}"));
+        assert_eq!(found.name.as_deref(), Some("write_file"), "{cut}");
+    }
+    for whole in [
+        "<tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}",
+        "<tool_call><function=read_file><parameter=path>a</parameter></function>",
+        "<tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}</tool_call>",
+        "[TOOL_CALLS]read_file[ARGS]{\"path\": \"a\"}",
+        "Just an answer.",
+    ] {
+        assert_eq!(unfinished_call(whole), None, "{whole}");
+    }
+}
+
+/// Text for a parameter that takes only text (or null) stays text, however it looks.
+#[test]
+fn values_of_optional_text_parameters_stay_text() {
+    for schema in [
+        json!({"type": "string"}),
+        json!({"type": ["string", "null"]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "null"}], "default": null}),
+        json!({"oneOf": [{"type": "null"}, {"type": "string", "maxLength": 9}]}),
+    ] {
+        for raw in ["2024", "true", "{\"a\":1}", " x "] {
+            assert_eq!(
+                param_value(raw, Some(&schema)),
+                Value::String(raw.into()),
+                "{schema}"
+            );
+        }
+        let nullable = schema != json!({"type": "string"});
+        let null = if nullable { Value::Null } else { json!("null") };
+        assert_eq!(param_value("null", Some(&schema)), null, "{schema}");
+        let tool = ToolInfo {
+            name: "find".into(),
+            description: String::new(),
+            input_schema: json!({"type": "object", "properties": {"query": schema}}),
+            read_only_hint: None,
+            destructive_hint: None,
+        };
+        let call = parse_python_call("find.call(query=2024)", &[tool]).unwrap();
+        assert_eq!(call.arguments, json!({"query": "2024"}));
+    }
+    // A parameter that takes something else too is read as JSON.
+    for schema in [
+        json!({"type": ["integer", "string"]}),
+        json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}),
+        json!({"anyOf": [{"type": "string"}, {"$ref": "#/x"}]}),
+        json!({"type": "null"}),
+        json!({}),
+    ] {
+        assert_eq!(param_value("2024", Some(&schema)), json!(2024), "{schema}");
+    }
+}
+
 #[test]
 fn hostile_inputs_do_not_panic() {
     let long_braces = "{".repeat(20_000);
@@ -598,6 +720,7 @@ fn hostile_inputs_do_not_panic() {
         let _ = recover_tool_calls(input, &tools(), &context);
         let _ = strip_tool_markup(input);
         let _ = cut_off_call(input);
+        let _ = unfinished_call(input);
     }
 }
 
@@ -629,6 +752,7 @@ proptest::proptest! {
         let _ = recover_tool_calls(&text, &tools(), &context);
         let _ = strip_tool_markup(&text);
         let _ = cut_off_call(&text);
+        let _ = unfinished_call(&text);
     }
 }
 

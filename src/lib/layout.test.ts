@@ -1,6 +1,6 @@
 // Task WW4 (P-5): whether the chat list stays beside the Panel, from the window's width, and the
 // classes of the two that the numbers follow.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import sidebar from "../components/Sidebar.tsx?raw";
 import app from "../App.tsx?raw";
 import workbench from "../components/Workbench.tsx?raw";
@@ -12,7 +12,8 @@ import {
   listFitsWindow,
   MIN_CHAT_COLUMN,
   PANEL_COVERS_BELOW,
-  PANEL_COVERS_QUERY,
+  pageWidth,
+  panelCoversQuery,
   panelWidth,
   tooNarrowForList,
 } from "./layout";
@@ -69,10 +70,11 @@ describe("the Panel in a window too narrow for it and a 360 px column (E1.1)", (
     expect(PANEL_COVERS_BELOW).toBe(680);
     expect(panelWidth(PANEL_COVERS_BELOW)).toBe(320);
     expect(PANEL_COVERS_BELOW - panelWidth(PANEL_COVERS_BELOW)).toBe(MIN_CHAT_COLUMN);
-    // The same number as the class says it, in rem (a media query's rem is 16 px, whatever the
-    // root's size): 42.5rem.
-    expect(PANEL_COVERS_BELOW / 16).toBe(42.5);
-    expect(workbench).toContain("max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0");
+    // The Panel's classes follow `usePanelCovers`, not a media query of their own: its rem is 16 px
+    // whatever the Text size, so it covered the chat from a width where the larger text needed it.
+    expect(workbench).toContain("data-covers={covers || undefined}");
+    expect(workbench).toContain("data-covers:absolute data-covers:inset-0 data-covers:w-auto data-covers:min-w-0");
+    expect(workbench).not.toContain("max-[42.5rem]");
     // Beside the chat everywhere else: the size the classes above still say.
     expect(workbench).toContain("w-[min(46vw,44rem)] min-w-80");
   });
@@ -82,7 +84,7 @@ describe("the Panel in a window too narrow for it and a 360 px column (E1.1)", (
   // 0.01 ms transition (styles.css), and a `visibility` that comes back through a transition is
   // still hidden when Close gives the focus back, which then falls to the page.
   it("makes the chat under it inert from the same width: the query says 42.5rem too", () => {
-    expect(PANEL_COVERS_QUERY).toBe("(width < 42.5rem)");
+    expect(panelCoversQuery()).toBe("(width < 42.5rem)");
     expect(app).toContain("inert={chatCovered}");
     expect(app).not.toContain("max-[42.5rem]:invisible");
   });
@@ -109,5 +111,30 @@ describe("chat list fold width (B1.2)", () => {
     expect(listFitsWindow(799)).toBe(false);
     expect(listFitsWindow(800)).toBe(true);
     expect(listFitsWindow(1200)).toBe(true);
+  });
+});
+
+// The list and the Panel are sized in rem, and Settings → General → Text size makes a rem larger.
+describe("the room at a larger Text size", () => {
+  const wide = window.innerWidth;
+  afterEach(() => {
+    document.documentElement.style.fontSize = "";
+    window.innerWidth = wide;
+  });
+
+  it("measures a window at 150% as one zoomed to 150%", () => {
+    window.innerWidth = 1200;
+    expect(pageWidth()).toBe(1200);
+    expect(listFitsBesidePanel(pageWidth())).toBe(true);
+    document.documentElement.style.fontSize = "24px";
+    // The list is 384 px and the Panel 552: they would leave the chat 264.
+    expect(pageWidth()).toBe(800);
+    expect(listFitsBesidePanel(pageWidth())).toBe(false);
+  });
+
+  it("has the Panel cover the chat from the width where its larger 20rem no longer fits", () => {
+    document.documentElement.style.fontSize = "24px";
+    // 1020 px: 680 at 100%.
+    expect(panelCoversQuery()).toBe("(width < 63.75rem)");
   });
 });

@@ -69,6 +69,9 @@ export function BrowserSettings() {
   // Whether the last status showed an older build. When the next one does not and a browser is
   // installed, the new one has come in.
   const wasOld = useRef(false);
+  // The strict sites as last read, in the box's words: only a box that still says them follows a
+  // new read, so addresses typed and not saved yet outlive any other change on this page.
+  const strictRead = useRef("");
 
   const refresh = useCallback(() => {
     void ipc
@@ -78,7 +81,10 @@ export function BrowserSettings() {
         if (wasOld.current && !old && s.own.state === "installed") setUpdated(true);
         wasOld.current = old;
         setStatus(s);
-        setStrict(s.settings.strictSites.join("\n"));
+        const before = strictRead.current;
+        const now = s.settings.strictSites.join("\n");
+        strictRead.current = now;
+        setStrict((typed) => (typed === before ? now : typed));
       })
       .catch((e) => setError(toErrorInfo(e)));
   }, []);
@@ -161,6 +167,17 @@ export function BrowserSettings() {
   async function save(next: Settings) {
     try {
       await ipc.setBrowserSettings(next);
+      refresh();
+    } catch (e) {
+      setError(toErrorInfo(e));
+    }
+  }
+
+  async function saveStrict(settings: Settings) {
+    try {
+      await ipc.setBrowserSettings({ ...settings, strictSites: strict.split(/\s+/).filter(Boolean) });
+      // What the box says is saved: it shows the list as it was stored.
+      strictRead.current = strict;
       refresh();
     } catch (e) {
       setError(toErrorInfo(e));
@@ -405,7 +422,7 @@ export function BrowserSettings() {
         />
         <button
           type="button"
-          onClick={() => void save({ ...s, strictSites: strict.split(/\s+/).filter(Boolean) })}
+          onClick={() => void saveStrict(s)}
           className="rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted"
         >
           Save strict sites

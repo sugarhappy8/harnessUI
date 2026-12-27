@@ -1,4 +1,5 @@
 // [0.7.0 C10] Side-by-side answer comparison sheet for 2–3 models with blind mode and diff summary.
+import { useMemo } from "react";
 import { Dialog } from "radix-ui";
 import { Check, Eye, Scale, Sparkles, Square, X } from "lucide-react";
 import { COMPARE_ANSWERS } from "../lib/words";
@@ -32,7 +33,9 @@ export function CompareAnswers() {
   const askDifferences = useCompareAnswers((s) => s.askDifferences);
   const selectAnswer = useCompareAnswers((s) => s.useAnswer);
 
-  const modelOptions = useApp((s) => s.modelOptions);
+  const allOptions = useApp((s) => s.modelOptions);
+  // Not the models this version cannot open: they could only fail to load.
+  const modelOptions = useMemo(() => allOptions.filter((o) => !o.cantOpen), [allOptions]);
   const finishedCount = columns.filter((c) => c.messageId !== null && c.text.trim() !== "").length;
   const canAskDiff = !running && !diffRunning && finishedCount >= 2;
 
@@ -109,7 +112,7 @@ export function CompareAnswers() {
                         {COMPARE_ANSWERS.reveal}
                       </button>
                     )}
-                    {running ? (
+                    {running || diffRunning ? (
                       <button type="button" onClick={() => void stop()} className={`${SECONDARY_BUTTON} flex items-center gap-1.5`}>
                         <Square size={13} aria-hidden />
                         {COMPARE_ANSWERS.stop}

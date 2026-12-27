@@ -209,7 +209,10 @@ pub fn query_for(query: &str, library: Option<&Library>, named: Option<&str>) ->
             if !has_words(&asked, &plain_words(name)) {
                 add(name);
             }
-            if !names_a_version(query) {
+            // "React 19": a bare number counts right after the library's name.
+            if !names_a_version(query)
+                && crate::official::versions_after_name(query, name).is_empty()
+            {
                 add(&library.version_label());
             }
         }
@@ -516,6 +519,24 @@ mod tests {
         assert_eq!(
             query_for("array broadcasting", Some(&numpy), Some("numpy")),
             "array broadcasting numpy"
+        );
+    }
+
+    #[test]
+    fn a_major_version_after_the_name_is_a_version() {
+        let react = lib("react", "18.3.1", Ecosystem::Npm);
+        assert_eq!(
+            query_for("migrate to React 19", Some(&react), None),
+            "migrate to React 19"
+        );
+        // Any other number is not a version, and neither is a year.
+        assert_eq!(
+            query_for("3 ways to memoize in react", Some(&react), None),
+            "3 ways to memoize in react 18.3"
+        );
+        assert_eq!(
+            query_for("react 2024 hooks", Some(&react), None),
+            "react 2024 hooks 18.3"
         );
     }
 

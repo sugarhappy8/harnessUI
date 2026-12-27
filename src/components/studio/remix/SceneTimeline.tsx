@@ -56,8 +56,8 @@ export function SceneTimeline(props: {
     const [moved] = ids.splice(index, 1);
     ids.splice(target, 0, moved!);
     try {
+      // The shot selected stays selected, wherever it is now.
       await reorderClips(props.projectId, ids);
-      if (activeIndex === index) setActiveIndex(target);
     } catch (e) {
       props.onError(e);
     }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ComponentType } from "react";
+import { useLayoutEffect, useRef, type ComponentType, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { BookOpen, Layers, ListChecks, PanelsTopLeft, X } from "lucide-react";
 import { useApp, type WorkbenchTab } from "../store/app";
@@ -34,6 +34,20 @@ const TAB =
   "aria-selected:bg-surface aria-selected:font-medium aria-selected:text-fg aria-selected:shadow-soft " +
   "@max-md:px-2 " +
   FOCUS_RING;
+
+/** Arrow keys, Home and End move between the tabs, and a tab that gets the focus is shown, as the
+ *  chat list's section tabs do (Sidebar.tsx). Only the selected tab is in the Tab order. */
+function moveAmongTabs(e: KeyboardEvent<HTMLElement>) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+  const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const at = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  const to =
+    e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  tabs[to]?.focus();
+  tabs[to]?.click();
+}
 
 /** The panel beside the chat: what the model made, what it is working on, what it read
  *  and what it will be sent. Shown only while a chat is open. */
@@ -78,9 +92,11 @@ export function Workbench() {
     // chat's column, and must go under the panel, not over its tabs.
     // [0.5.0 E1.1] Under 42.5rem (680 px: its own 20rem and a 360 px column, PANEL_COVERS_BELOW in
     // lib/layout.ts) there is no room beside the chat: it covers the chat, and Close shows the chat
-    // again. That is a small window at a big zoom (720 px at 150% is 480), never one at 100%.
+    // again. That is a small window at a big zoom or Text size (720 px at 150% is 480), never one at
+    // 100%. `covers` and not a media query here, whose rem does not follow the Text size.
     <aside
-      className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface max-[42.5rem]:absolute max-[42.5rem]:inset-0 max-[42.5rem]:w-auto max-[42.5rem]:min-w-0"
+      data-covers={covers || undefined}
+      className="@container workbench-enter relative z-10 flex w-[min(46vw,44rem)] min-w-80 shrink-0 flex-col border-l border-border bg-surface data-covers:absolute data-covers:inset-0 data-covers:w-auto data-covers:min-w-0"
       aria-label="Workbench"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 @max-md:px-2">
@@ -91,6 +107,7 @@ export function Workbench() {
           className="flex min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-bg-muted p-0.5 text-fg-muted"
           role="tablist"
           aria-label="Workbench tabs"
+          onKeyDown={moveAmongTabs}
         >
           {TABS.map((t) => (
             <button
@@ -98,6 +115,7 @@ export function Workbench() {
               type="button"
               role="tab"
               aria-selected={t.id === current.id}
+              tabIndex={t.id === current.id ? 0 : -1}
               ref={t.id === current.id ? selectedTab : undefined}
               onClick={() => openWorkbench(t.id)}
               className={TAB}

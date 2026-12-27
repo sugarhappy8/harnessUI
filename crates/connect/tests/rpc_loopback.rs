@@ -232,6 +232,118 @@ async fn bytes_cross_the_tunnel_both_ways() {
     assert!(ended[0].bytes_in >= data.len() as u64);
 }
 
+async fn wait_for_end(host: &FakeHelper) -> Vec<RpcReport> {
+    for _ in 0..200 {
+        if !host.ended.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    host.ended.lock().unwrap().clone()
+}
+
+/// A session normally ends by closing the connection while `llama-server`'s sockets are open.
+#[tokio::test]
+async fn bytes_are_counted_while_a_stream_is_live_and_when_it_is_cut() {
+    let (port, _cut) = echo_server().await;
+    let (helper, borrower) = pair(true).await;
+    let host = Arc::new(FakeHelper::new(port));
+    helper.rpc_door().set_host(Some(host.clone()));
+    let conn = dial(&helper, &borrower).await.unwrap();
+    let tunnel = RpcTunnel::open(conn, ENGINE, HELLO).await.unwrap();
+    let mut tcp = TcpStream::connect(tunnel.local_addr()).await.unwrap();
+    let mut back = [0u8; 5000];
+    tcp.write_all(&[7u8; 5000]).await.unwrap();
+    tcp.read_exact(&mut back).await.unwrap();
+    assert_eq!(tunnel.bytes(), (5000, 5000));
+
+    tunnel.close();
+    let ended = wait_for_end(&host).await;
+    assert_eq!(ended.len(), 1);
+    assert_eq!((ended[0].bytes_in, ended[0].bytes_out), (5000, 5000));
+}
+
+#[tokio::test]
+async fn a_dead_memory_helper_ends_the_tunnel() {
+    // Nothing listens on the granted port: the helper died after the session began.
+    let port = {
+        let gone = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        gone.local_addr().unwrap().port()
+    };
+    let (helper, borrower) = pair(true).await;
+    let host = Arc::new(FakeHelper::new(port));
+    helper.rpc_door().set_host(Some(host.clone()));
+    let conn = dial(&helper, &borrower).await.unwrap();
+    let tunnel = RpcTunnel::open(conn, ENGINE, HELLO).await.unwrap();
+    let mut tcp = TcpStream::connect(tunnel.local_addr()).await.unwrap();
+    let _ = tcp.write_all(b"hello").await;
+    tokio::time::timeout(Duration::from_secs(10), tunnel.closed())
+        .await
+        .expect("the tunnel to a dead helper stayed open");
+    assert!(!tunnel.is_open());
+    assert_eq!(wait_for_end(&host).await.len(), 1);
+}
+
+#[tokio::test]
+async fn stopping_the_helper_closes_that_computers_tunnel() {
+    let (port, _cut) = echo_server().await;
+    let (helper, borrower) = pair(true).await;
+    let host = Arc::new(FakeHelper::new(port));
+    helper.rpc_door().set_host(Some(host.clone()));
+    let conn = dial(&helper, &borrower).await.unwrap();
+    let tunnel = RpcTunnel::open(conn, ENGINE, HELLO).await.unwrap();
+    helper.rpc_door().close_peer(&helper.device_id());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(tunnel.is_open());
+    helper.rpc_door().close_peer(&borrower.device_id());
+    tokio::time::timeout(Duration::from_secs(5), tunnel.closed())
+        .await
+        .expect("the tunnel stayed open");
+
+    let conn = dial(&helper, &borrower).await.unwrap();
+    let tunnel = RpcTunnel::open(conn, ENGINE, HELLO).await.unwrap();
+    helper.rpc_door().close_all_peers();
+    tokio::time::timeout(Duration::from_secs(5), tunnel.closed())
+        .await
+        .expect("the tunnel stayed open");
+}
+
+/// The borrower's app restarted: its old connection must not take the helper away from the new
+/// one when it finally ends.
+#[tokio::test]
+async fn an_older_connection_ending_does_not_end_the_newer_one() {
+    let (port, _cut) = echo_server().await;
+    let (helper, borrower) = pair(true).await;
+    let host = Arc::new(FakeHelper::new(port));
+    helper.rpc_door().set_host(Some(host.clone()));
+    let conn = dial(&helper, &borrower).await.unwrap();
+    let old = RpcTunnel::open(conn, ENGINE, HELLO).await.unwrap();
+    assert_eq!(round_trip(old.local_addr(), b"before").await, b"before");
+
+    let conn = dial(&helper, &borrower).await.unwrap();
+    let new = RpcTunnel::open(conn, ENGINE, HELLO).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), old.closed())
+        .await
+        .expect("the older connection was left open");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        host.ended.lock().unwrap().is_empty(),
+        "the helper was stopped under the newer connection"
+    );
+    assert_eq!(round_trip(new.local_addr(), b"after").await, b"after");
+
+    // A connection the helper refuses does not end it either.
+    *host.refuse.lock().unwrap() = Some(codes::BUSY.into());
+    new.shutdown().await;
+    let ended = wait_for_end(&host).await;
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].bytes_in, 11, "both connections count");
+    let conn = dial(&helper, &borrower).await.unwrap();
+    assert!(RpcTunnel::open(conn, ENGINE, HELLO).await.is_err());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(host.ended.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn an_unpaired_computer_cannot_borrow_memory() {
     let (port, _cut) = echo_server().await;

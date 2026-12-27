@@ -69,12 +69,13 @@ export function useEndpointHost(modelRef: string | null): string | null {
   }
 }
 
-/** The models a run can use: the loaded local model first, then the endpoints' models. */
-export function useModelChoice() {
+/** The models a run can use: the loaded local model first (one that is still loading, or failed to
+ *  load, cannot run), then the endpoints' models. `first`: the one chosen to begin with. */
+export function useModelChoice(first: string | null = null) {
   const runtime = useApp((s) => s.runtime);
   const [options, setOptions] = useState<ModelOption[]>([]);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const loaded = runtime?.modelPath ? `local:${runtime.modelPath}` : null;
+  const [chosen, setChosen] = useState<string | null>(first);
+  const loaded = runtime?.state === "ready" && runtime.modelPath ? `local:${runtime.modelPath}` : null;
   useEffect(() => {
     let alive = true;
     ipc
@@ -119,30 +120,6 @@ export function ModelSelect(props: {
       onChange={props.onChange}
     />
   );
-}
-
-/** The latest progress of a running check or benchmark. */
-export function useEvalProgress(kind: EvalProgress["kind"], running: boolean) {
-  const [progress, setProgress] = useState<EvalProgress | null>(null);
-  useEffect(() => {
-    if (!running) return;
-    let off: (() => void) | undefined;
-    let gone = false;
-    void ipc
-      .onEvalProgress((p) => {
-        if (p.kind === kind) setProgress(p);
-      })
-      .then((unlisten) => {
-        if (gone) unlisten();
-        else off = unlisten;
-      });
-    return () => {
-      gone = true;
-      off?.();
-      setProgress(null);
-    };
-  }, [kind, running]);
-  return running ? progress : null;
 }
 
 export function ProgressLine(props: { progress: EvalProgress | null; idle: string }) {

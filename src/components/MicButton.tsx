@@ -2,7 +2,11 @@ import { type Ref, type RefObject, useEffect, useRef } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
 import { isMac } from "../lib/shortcut";
 import { DICTATE } from "../lib/words";
+import { useApp } from "../store/app";
+import { draftOf, editDraftById, holdDraft, releaseDraft } from "../store/drafts";
 import { type DictateNotice, type DictateWhere, useDictate } from "../store/dictate";
+import { useVoice } from "../store/voice";
+import { chipsInText } from "./MentionPicker";
 import { BOX_CHIP, BOX_CHIP_ICON, BOX_CHIP_WORD } from "./chatStyles";
 import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
@@ -33,29 +37,73 @@ export function insertSpoken(value: string, start: number, end: number, words: s
 
 /** Puts `words` into `box` at its caret through `set` (the box's own state), then gives the
  *  box the keyboard back with the caret after them. */
-export function placeSpoken(box: HTMLTextAreaElement | null, words: string, set: (value: string) => void): void {
-  const value = box?.value ?? "";
-  const start = box?.selectionStart ?? value.length;
-  const end = box?.selectionEnd ?? value.length;
-  const next = insertSpoken(value, start, end, words);
+export function placeSpoken(box: HTMLTextAreaElement, words: string, set: (value: string) => void): void {
+  const next = insertSpoken(box.value, box.selectionStart, box.selectionEnd, words);
   set(next.value);
   requestAnimationFrame(() => {
-    if (!box) return;
     box.focus();
     box.setSelectionRange(next.caret, next.caret);
   });
 }
 
-/** What the box does with the words heard: puts them in, then says to check them. */
-function useDeliver(where: DictateWhere, box: RefObject<HTMLTextAreaElement | null>, set: (value: string) => void) {
-  const latest = useRef(set);
+/** The box shown now for each place, with what writes its text. The box a recording was started
+ *  in can be gone when its words come (the chat draws another one once it has messages). */
+const shownBoxes: Partial<Record<DictateWhere, { box: RefObject<HTMLTextAreaElement | null>; set: (value: string) => void }>> = {};
+
+/** Keeps `box` in `shownBoxes` while it is drawn. */
+function useShownBox(where: DictateWhere, box: RefObject<HTMLTextAreaElement | null>, set: (value: string) => void): void {
   useEffect(() => {
-    latest.current = set;
-  }, [set]);
-  return (text: string) => {
-    placeSpoken(box.current, text, (v) => latest.current(v));
-    useDictate.getState().say(where, DICTATE.checkIt);
-  };
+    const me = { box, set };
+    shownBoxes[where] = me;
+    return () => {
+      if (shownBoxes[where] === me) delete shownBoxes[where];
+    };
+  }, [where, box, set]);
+}
+
+/** The chat whose draft the chat box shows; `null` on the first screen. */
+const openChatId = () => useApp.getState().detail?.chat.id ?? null;
+
+/** Puts the words heard for `where` into its box, then says to check them. `spokenIn`: the box
+ *  they were spoken for, and `draftId` the chat draft it showed. Another chat may be open by now,
+ *  or no box be shown: then they go after what that draft (Voice's text) holds, and nothing
+ *  written is replaced. */
+function deliver(where: DictateWhere, spokenIn: HTMLTextAreaElement | null, draftId: number | null, words: string): void {
+  const inView = draftId === null || draftOf(openChatId()).id === draftId;
+  const shown = shownBoxes[where];
+  const box = shown?.box.current;
+  if (inView && shown && box) {
+    // A box that took the other's place, and nobody has been in yet, has no caret to go by.
+    if (box !== spokenIn && box !== document.activeElement) box.setSelectionRange(box.value.length, box.value.length);
+    placeSpoken(box, words, shown.set);
+  } else if (draftId !== null) {
+    editDraftById(draftId, (d) => {
+      const text = insertSpoken(d.text, d.text.length, d.text.length, words).value;
+      return { ...d, text, chips: chipsInText(d.chips, text) };
+    });
+  } else {
+    const { text, setText } = useVoice.getState();
+    setText(insertSpoken(text, text.length, text.length, words).value);
+  }
+  if (inView) useDictate.getState().say(where, DICTATE.checkIt);
+}
+
+/** Starts a recording for `where`. In the chat its words are for the draft written now: that one
+ *  is kept, even empty, until the recording is over. */
+function startSpeaking(where: DictateWhere): void {
+  const draftId = where === "chat" ? holdDraft(openChatId()) : null;
+  const spokenIn = shownBoxes[where]?.box.current ?? null;
+  void useDictate.getState().start(where, (words) => deliver(where, spokenIn, draftId, words));
+  if (draftId === null) return;
+  if (useDictate.getState().phase === "idle") {
+    releaseDraft(draftId);
+    return;
+  }
+  const stop = useDictate.subscribe((s) => {
+    if (s.phase !== "idle") return;
+    stop();
+    releaseDraft(draftId);
+  });
 }
 
 /** The microphone button. */
@@ -77,13 +125,23 @@ export function MicButton({
 }) {
   const phase = useDictate((s) => s.phase);
   const mine = useDictate((s) => s.where === where);
-  const deliver = useDeliver(where, box, setText);
   const status = useDictate((s) => s.status);
+  useShownBox(where, box, setText);
 
   // Knows on its first showing whether a speech model is here, so the first press is quick.
   useEffect(() => {
     if (useDictate.getState().status === null) void useDictate.getState().refresh();
   }, []);
+
+  // The box goes (another view, or another box in its place): the microphone does not listen on
+  // for it. What was said so far is turned into text and kept (`deliver`).
+  useEffect(
+    () => () => {
+      const store = useDictate.getState();
+      if (store.phase === "recording" && store.where === where) void store.finish();
+    },
+    [where],
+  );
 
   const recording = phase === "recording" && mine;
   const working = phase === "working" && mine;
@@ -95,7 +153,7 @@ export function MicButton({
   function press() {
     const store = useDictate.getState();
     if (recording) void store.finish();
-    else if (phase === "idle" && !disabled) void store.start(where, deliver);
+    else if (phase === "idle" && !disabled) startSpeaking(where);
   }
 
   const tipText = recording || working ? label : `${label} (${DICTATE.shortcut(isMac)})`;
@@ -200,11 +258,9 @@ export function useDictateKeys(
   /** No new recording now (see MicButton's `disabled`). */
   off = false,
 ): void {
-  const deliver = useDeliver(where, box, setText);
-  const latest = useRef(deliver);
+  useShownBox(where, box, setText);
   const isOff = useRef(off);
   useEffect(() => {
-    latest.current = deliver;
     isOff.current = off;
   });
   useEffect(() => {
@@ -230,7 +286,7 @@ export function useDictateKeys(
       e.preventDefault();
       if (e.repeat || store.phase !== "idle" || isOff.current) return;
       held = true;
-      void store.start(where, (text) => latest.current(text));
+      startSpeaking(where);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (held && (e.code === "Space" || e.key === " " || e.key === "Control" || e.key === "Meta" || e.key === "Shift")) finish();

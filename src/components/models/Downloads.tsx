@@ -39,10 +39,18 @@ export function Downloads() {
   useEffect(() => {
     let alive = true;
     let unlisten: (() => void) | undefined;
-    ipc
-      .listDownloads()
-      .then((g) => alive && setGroups(g))
-      .catch((err) => alive && setError(toErrorInfo(err)));
+    const read = () =>
+      ipc
+        .listDownloads()
+        .then((listed) => {
+          if (!alive) return;
+          // A group heard of while the list was on its way keeps what was heard: it is newer.
+          setGroups((heard) => [
+            ...heard.filter((h) => !listed.some((g) => g.id === h.id)),
+            ...listed.map((g) => heard.find((h) => h.id === g.id) ?? g),
+          ]);
+        })
+        .catch((err) => alive && setError(toErrorInfo(err)));
     void ipc
       .onDownloadProgress((g) => {
         setGroups((old) => {
@@ -56,6 +64,11 @@ export function Downloads() {
       .then((u) => {
         if (alive) unlisten = u;
         else u();
+      })
+      .catch(() => undefined)
+      // Asked once listening has started, so a download that ends in between is not missed.
+      .then(() => {
+        if (alive) void read();
       });
     return () => {
       alive = false;

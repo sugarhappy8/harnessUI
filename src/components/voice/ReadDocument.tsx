@@ -2,16 +2,45 @@ import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { BookOpen, FolderOutput, Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { confirmBox } from "../../lib/confirm";
-import { AUDIOBOOK_WORDS } from "../../lib/words";
+import { AUDIOBOOK_WORDS, VOICE } from "../../lib/words";
+import { toErrorInfo } from "../../store/app";
 import { useBooks } from "../../store/books";
-import { useVoice } from "../../store/voice";
+import { useVoice, voiceProblem, voicesUnsure, voiceToUse } from "../../store/voice";
 import { ErrorBanner } from "../ErrorBanner";
 import { BOX, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { CheckboxField } from "../ui/CheckboxField";
 import { SelectField } from "../ui/SelectField";
-import type { VoiceBook, VoiceBookPronunciation } from "./types";
+import type { VoiceBook, VoiceBookPronunciation, VoiceChoice, VoiceModel } from "./types";
+import { useDroppedFiles } from "./useDroppedFiles";
 
 const DEFAULT_MODEL_VALUE = "__default__";
+const MODELS_OWN_VOICE = "__default__";
+const DOCUMENT_KINDS = ["epub", "pdf", "txt", "md", "markdown"];
+
+/** Has `book` read with `picked`, or for *Default* with Settings' own model and voice (the first
+ *  installed model while Settings names none). A model that has no voice of its own gets one of
+ *  the person's: the one chosen in Voice, else their first. */
+async function chooseModel(book: VoiceBook, picked: VoiceModel | null) {
+  const { models, voices, prefs, voice: chosen, prepareModel } = useVoice.getState();
+  const installed = models?.installed ?? [];
+  let model = picked ?? installed.find((m) => m.id === prefs?.defaultModelId) ?? installed[0];
+  if (model === undefined) return;
+  const wanted: VoiceChoice = picked === null && prefs ? prefs.defaultVoice : { kind: "default" };
+  try {
+    // A model that clones and was never loaded may have no voice of its own: that is found first.
+    if (voicesUnsure(wanted, voices, model)) model = await prepareModel(model.id);
+  } catch (e) {
+    useBooks.setState({ error: toErrorInfo(e) });
+    return;
+  }
+  let voice = voiceToUse(wanted, voices, model);
+  if (voiceProblem(voice, voices, model) === "notCloning") voice = { kind: "default" };
+  else if (voiceProblem(voice, voices, model) === "pickVoice") {
+    if (voiceProblem(chosen, voices, model) === null) voice = chosen;
+    else if (voices[0]) voice = { kind: "own", voiceId: voices[0].id };
+  }
+  await useBooks.getState().update(book.id, { modelId: model.id, voice });
+}
 
 /** [0.7.0 C21] Full-page *Read a document* / Audiobooks view inside Voice. */
 export function ReadDocumentView() {
@@ -23,6 +52,8 @@ export function ReadDocumentView() {
   const notice = useBooks((s) => s.notice);
   const voiceModels = useVoice((s) => s.models);
   const installedModels = voiceModels?.installed ?? [];
+  const ownVoices = useVoice((s) => s.voices);
+  const gettingVoices = useVoice((s) => s.gettingVoices.length > 0);
 
   const [newFrom, setNewFrom] = useState("");
   const [newTo, setNewTo] = useState("");
@@ -31,13 +62,25 @@ export function ReadDocumentView() {
     if (!loaded) void useBooks.getState().load();
   }, [loaded]);
 
+  useDroppedFiles((paths) => {
+    if (useBooks.getState().busy) return;
+    const path = paths.find((p) => DOCUMENT_KINDS.includes(p.split(".").pop()!.toLowerCase())) ?? paths[0]!;
+    void useBooks.getState().open(path);
+  });
+
   const active: VoiceBook | null = books.find((b) => b.id === selectedId) ?? books[0] ?? null;
+  // None until one is chosen, or when the one chosen is not installed any more.
+  const activeModel = installedModels.find((m) => m.id === active?.modelId) ?? null;
+  // The book says its voice by name only; the person's voices have a name each.
+  const activeVoice = ownVoices.find((v) => v.name === active?.voiceLabel)?.id ?? null;
+  // Finished, but a chapter ticked since is still to be read.
+  const moreToRead = active?.state === "done" && active.chapters.some((c) => !c.skipped && c.state !== "done");
 
   async function openDocument() {
     const selected = await openDialog({
       multiple: false,
       directory: false,
-      filters: [{ name: "Documents", extensions: ["epub", "pdf", "txt", "md", "markdown"] }],
+      filters: [{ name: "Documents", extensions: DOCUMENT_KINDS }],
     });
     if (typeof selected === "string") {
       await useBooks.getState().open(selected);
@@ -108,7 +151,14 @@ export function ReadDocumentView() {
         </button>
       </div>
 
-      {error && <ErrorBanner error={error} onDismiss={() => useBooks.getState().dismissError()} />}
+      {error && (
+        <ErrorBanner
+          error={error}
+          onDismiss={() => useBooks.getState().dismissError()}
+          // The documents could not be read: the list under it says nothing until they are.
+          action={loaded ? undefined : { label: VOICE.tryAgain, onClick: () => void useBooks.getState().load() }}
+        />
+      )}
       {notice && (
         <p role="status" className="text-sm text-success">
           {AUDIOBOOK_WORDS.exported(Number(notice))}
@@ -162,7 +212,7 @@ export function ReadDocumentView() {
                       <Pause size={14} aria-hidden />
                       {AUDIOBOOK_WORDS.pause}
                     </button>
-                  ) : active.state === "paused" || active.state === "stopped" || active.state === "failed" ? (
+                  ) : active.state === "paused" || active.state === "stopped" || active.state === "failed" || moreToRead ? (
                     <button
                       type="button"
                       onClick={() => void useBooks.getState().resume(active.id)}
@@ -222,15 +272,36 @@ export function ReadDocumentView() {
                   <SelectField
                     id="book-model-select"
                     label="Voice model"
-                    value={active.modelId ?? DEFAULT_MODEL_VALUE}
+                    value={activeModel?.id ?? null}
+                    placeholder={AUDIOBOOK_WORDS.pickModel}
+                    disabled={gettingVoices}
                     options={[
                       { value: DEFAULT_MODEL_VALUE, label: "Default" },
                       ...installedModels.map((m) => ({ value: m.id, label: m.name })),
                     ]}
-                    onChange={(v) => {
-                      if (v !== DEFAULT_MODEL_VALUE) void useBooks.getState().update(active.id, { modelId: v });
-                    }}
+                    onChange={(v) => void chooseModel(active, installedModels.find((m) => m.id === v) ?? null)}
                   />
+                  {gettingVoices && (
+                    <p role="status" className="text-fg-muted">
+                      {VOICE.picker.getting}
+                    </p>
+                  )}
+                  {activeModel?.clones && ownVoices.length > 0 && (
+                    <SelectField
+                      label={AUDIOBOOK_WORDS.voice}
+                      value={activeVoice ?? (activeModel.voices?.length ? MODELS_OWN_VOICE : null)}
+                      placeholder={VOICE.picker.pick}
+                      options={[
+                        ...(activeModel.voices?.length ? [{ value: MODELS_OWN_VOICE, label: VOICE.picker.defaultVoice }] : []),
+                        ...ownVoices.map((v) => ({ value: v.id, label: v.name })),
+                      ]}
+                      onChange={(v) =>
+                        void useBooks.getState().update(active.id, {
+                          voice: v === MODELS_OWN_VOICE ? { kind: "default" } : { kind: "own", voiceId: v },
+                        })
+                      }
+                    />
+                  )}
                 </div>
               )}
 

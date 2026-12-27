@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ModelOption } from "../../lib/types";
-import type { BenchRun, ModelProfile, ProfileView } from "./types";
+import type { BenchRun, BenchSummary, EvalProgress, ModelProfile, ProfileView } from "./types";
 
 const ipcMock = vi.hoisted(() => ({
   listModelOptions: vi.fn<() => Promise<ModelOption[]>>(),
@@ -12,12 +12,12 @@ const ipcMock = vi.hoisted(() => ({
   forgetModelProfile: vi.fn<(key: string) => Promise<boolean>>(),
   startCapabilityCheck: vi.fn<(ref: string) => Promise<ModelProfile>>(),
   cancelEval: vi.fn<() => Promise<boolean>>(),
-  onEvalProgress: vi.fn(async () => () => undefined),
+  onEvalProgress: vi.fn<(h: (p: EvalProgress) => void) => Promise<() => void>>(async () => () => undefined),
   listBenchTasks: vi.fn(async () => [
     { name: "a", title: "A", kind: "python", needs: "Python", runnable: false },
     { name: "b", title: "B", kind: "docs", needs: null, runnable: true },
   ]),
-  listBenchRuns: vi.fn(async () => []),
+  listBenchRuns: vi.fn<() => Promise<BenchSummary[]>>(async () => []),
   getBenchRun: vi.fn<(id: string) => Promise<BenchRun>>(),
   startBenchmark: vi.fn<(ref: string) => Promise<BenchRun>>(),
 }));
@@ -273,7 +273,7 @@ describe("what the user is told before a run", () => {
     vi.clearAllMocks();
     ipcMock.listModelOptions.mockResolvedValue([]);
     ipcMock.getModelProfile.mockResolvedValue({ available: true, reason: null, label: "m.gguf (cpu)", key: "modelProfile:0123456789abcdef", profile: null });
-    useApp.setState({ runtime: { modelPath: "/models/m.gguf", modelName: "m.gguf" } as never });
+    useApp.setState({ runtime: { state: "ready", modelPath: "/models/m.gguf", modelName: "m.gguf" } as never });
     await act(async () => {
       render(<ModelCheck />);
     });
@@ -320,7 +320,7 @@ describe("model names with hidden and right-to-left characters", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ipcMock.listModelOptions.mockResolvedValue([]);
-    useApp.setState({ runtime: { modelPath: `/models/${ODD}`, modelName: ODD } as never });
+    useApp.setState({ runtime: { state: "ready", modelPath: `/models/${ODD}`, modelName: ODD } as never });
   });
   afterEach(() => {
     cleanup();
@@ -368,5 +368,141 @@ describe("model names with hidden and right-to-left characters", () => {
     expect(model.textContent).toBe(`${SHOWN} (loaded)`);
     // Only the option's value (the model's reference, never shown) keeps the name as it is.
     expect(document.body.textContent).not.toMatch(/[\u202E\u200B]/);
+  });
+});
+
+describe("a run that outlives its Settings page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ipcMock.listModelOptions.mockResolvedValue([MODEL]);
+    ipcMock.listBenchRuns.mockResolvedValue([]);
+    ipcMock.getModelProfile.mockResolvedValue({ available: true, reason: null, label: "fake-model", key: "modelProfile:0123456789abcdef", profile: null });
+    ipcMock.cancelEval.mockResolvedValue(true);
+  });
+  afterEach(cleanup);
+  const open = (page: React.ReactElement) =>
+    act(async () => {
+      render(page);
+    });
+  async function begin(ask: string, start: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: ask }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, CONFIRM_INPUT_DELAY_MS + 50));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: start }));
+    });
+  }
+
+  it("a benchmark still shows its progress and End, and then its result, when the page is opened again", async () => {
+    let tell: (p: EvalProgress) => void = () => undefined;
+    const stop = vi.fn();
+    ipcMock.onEvalProgress.mockImplementationOnce(async (h) => {
+      tell = h;
+      return stop;
+    });
+    let end: (r: BenchRun) => void = () => undefined;
+    ipcMock.startBenchmark.mockImplementationOnce(() => new Promise((resolve) => (end = resolve)));
+    await open(<Benchmarks />);
+    await begin("Run the benchmark", "Start the benchmark");
+    cleanup();
+    act(() => tell({ kind: "bench", done: 2, total: 11, current: "Fix the parser" }));
+    await open(<Benchmarks />);
+    expect(screen.getByRole("status").textContent).toBe("Fix the parser (3 of 11)");
+    expect(screen.queryByRole("button", { name: "Run the benchmark" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "End the benchmark" }));
+    });
+    expect(ipcMock.cancelEval).toHaveBeenCalledTimes(1);
+    // It ends while the page is closed: its result is there when the page is opened, once.
+    cleanup();
+    await act(async () => end(run("20261112-100000-aaaa", ["passed"])));
+    expect(stop).toHaveBeenCalled();
+    await open(<Benchmarks />);
+    expect(screen.getByRole("table", { name: "Benchmark results" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run the benchmark" })).toBeTruthy();
+    cleanup();
+    await open(<Benchmarks />);
+    expect(screen.queryByRole("table", { name: "Benchmark results" })).toBeNull();
+  });
+
+  it("a model check can still be ended, and says why it failed", async () => {
+    let fail: (e: unknown) => void = () => undefined;
+    ipcMock.startCapabilityCheck.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    await open(<ModelCheck />);
+    await begin("Check this model", "Start the check");
+    cleanup();
+    await open(<ModelCheck />);
+    expect(screen.getByRole("button", { name: "End the check" })).toBeTruthy();
+    const reads = ipcMock.getModelProfile.mock.calls.length;
+    await act(async () => fail({ code: "eval_stopped", message: "The check was stopped.", nextStep: "", details: "" }));
+    expect(screen.getByRole("alert").textContent).toContain("The check was stopped.");
+    expect(screen.getByRole("button", { name: "Check this model" })).toBeTruthy();
+    // What is saved is read again.
+    expect(ipcMock.getModelProfile.mock.calls.length).toBe(reads + 1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("the local model while it loads", () => {
+  afterEach(() => {
+    cleanup();
+    act(() => useApp.setState({ runtime: null }));
+  });
+
+  it("cannot be checked until it is ready, and can be then", async () => {
+    vi.clearAllMocks();
+    ipcMock.listModelOptions.mockResolvedValue([]);
+    ipcMock.getModelProfile.mockResolvedValue({ available: true, reason: null, label: "m.gguf (cpu)", key: "modelProfile:0123456789abcdef", profile: null });
+    const at = (state: string) =>
+      act(async () => useApp.setState({ runtime: { state, backend: "cpu", modelPath: "/models/m.gguf", modelName: "m.gguf" } as never }));
+    await at("starting");
+    await act(async () => {
+      render(<ModelCheck />);
+    });
+    const check = () => screen.getByRole("button", { name: "Check this model" }) as HTMLButtonElement;
+    expect(check().disabled).toBe(true);
+    expect(ipcMock.getModelProfile).not.toHaveBeenCalled();
+    await at("ready");
+    expect(ipcMock.getModelProfile).toHaveBeenCalledWith("local:/models/m.gguf");
+    expect(check().disabled).toBe(false);
+    // One that failed to load is not listed as loaded.
+    await at("failed");
+    expect(document.body.textContent).not.toContain("(loaded)");
+    expect(check().disabled).toBe(true);
+  });
+});
+
+describe("comparing two runs", () => {
+  afterEach(cleanup);
+
+  it("never compares a run with itself", async () => {
+    vi.clearAllMocks();
+    const a = run("20261112-100000-aaaa", ["passed"]);
+    const b = run("20261112-110000-bbbb", ["failed"]);
+    ipcMock.listModelOptions.mockResolvedValue([MODEL]);
+    ipcMock.listBenchRuns.mockResolvedValue([a, b].map((r) => ({ id: r.id, startedAt: r.startedAt, model: r.model, cancelled: false, totals: r.totals })));
+    ipcMock.getBenchRun.mockImplementation(async (id) => (id === a.id ? a : b));
+    await act(async () => {
+      render(<Benchmarks />);
+    });
+    const choose = async (field: string, id: string) => {
+      fireEvent.pointerDown(screen.getByRole("combobox", { name: field }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+      await act(async () => {
+        fireEvent.click(document.querySelector(`[role="option"][data-value="${id}"]`)!);
+      });
+    };
+    await choose("Run", a.id);
+    await choose("Compare with", b.id);
+    expect(screen.getByRole("table", { name: "Benchmark comparison" })).toBeTruthy();
+    await choose("Run", b.id);
+    expect(screen.queryByRole("table", { name: "Benchmark comparison" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Benchmark results" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Compare with" }).getAttribute("data-value")).toBe("__none__");
   });
 });

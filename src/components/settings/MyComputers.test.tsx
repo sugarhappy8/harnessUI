@@ -123,6 +123,33 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
     expect(setRelayMock).toHaveBeenCalledWith({ kind: "n0", region: "euc1" });
   });
 
+  it("shows_the_saved_relay_when_the_page_opens", () => {
+    useConnect.setState({
+      status: makeStatus({
+        relayNoticeSeen: true,
+        relay: { kind: "own", region: null, url: "https://relay.example.com", state: "ready", failure: null },
+      }),
+    });
+    const { unmount } = render(<MyComputers />);
+    expect((screen.getByRole("radio", { name: CONNECT.relayKindOwn }) as HTMLInputElement).getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByLabelText(CONNECT.relayUrlLabel) as HTMLInputElement).value).toBe("https://relay.example.com");
+    unmount();
+
+    useConnect.setState({
+      status: makeStatus({
+        relayNoticeSeen: true,
+        relay: { kind: "n0", region: "euc1", url: null, state: "ready", failure: null },
+      }),
+    });
+    render(<MyComputers />);
+    expect(screen.getByRole("combobox", { name: CONNECT.relayRegionLabel }).textContent).toContain(CONNECT.relayRegionEuc1);
+  });
+
+  it("names_only_controls_that_are_on_the_page", () => {
+    expect(CONNECT.pairGuideStep2).toContain(CONNECT.pairButton);
+    expect(CONNECT.splitFallback("Desk", "notAllowed")).toContain(CONNECT.canUseMine);
+  });
+
   it("this_computers_id_copies_in_full", async () => {
     render(<MyComputers />);
     const copyBtn = screen.getByRole("button", { name: CONNECT.copy });

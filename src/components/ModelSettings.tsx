@@ -59,6 +59,7 @@ import { FINE_AUTO, FineControl, fineIsAuto, hasCustomPlacement } from "./FineCo
 import { visiblePath } from "./FolderChip";
 import { OffloadPicture } from "./OffloadPicture";
 import { CantOpenBox } from "./models/CantOpen";
+import { clearModelFitCache } from "./models/fitCache";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { Tip } from "./ui/Tip";
@@ -302,7 +303,8 @@ export function ModelSettings(props: {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [path, draftKey, savedKey]);
+    // `info` too: read again while there are unsaved choices, their answer is out of date with it.
+  }, [path, draftKey, savedKey, info]);
   // What the controls show: the facts for the choices on screen when known, else the saved ones.
   const previewNow = info && dirty && preview && preview.key === draftKey ? preview.info : null;
   const facts = previewNow ?? info;
@@ -412,6 +414,7 @@ export function ModelSettings(props: {
   function took(next: ModelLoadInfo) {
     setInfo(next);
     setDraft(next.overrides);
+    clearModelFitCache();
     onSaved?.(next);
   }
 
@@ -473,7 +476,15 @@ export function ModelSettings(props: {
       if (!info || info.modelId == null) return;
       await ipc.forgetUnreadableSpeedupFile(info.modelId);
       const refreshed = await ipc.modelLoadInfo(path);
-      took(refreshed);
+      if (dirty) {
+        // Unsaved choices stay; their preview was read with the old speed-up state.
+        setInfo(refreshed);
+        setPreview(null);
+        clearModelFitCache();
+        onSaved?.(refreshed);
+      } else {
+        took(refreshed);
+      }
       if (loaded && toggleOn(refreshed.overrides.fasterReplies, refreshed.defaults.fasterReplies)) {
         const state = useApp.getState();
         void reloadModel(state.runtime, false).catch((err) => state.showError(toErrorInfo(err)));

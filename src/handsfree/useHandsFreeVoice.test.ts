@@ -5,6 +5,14 @@ import type { VadEvent } from "../lib/talk/vad";
 import * as ipc from "../lib/ipc";
 import { useHandsFreeVoice } from "./useHandsFreeVoice";
 
+const tauriListeners = new Map<string, (e: { payload: unknown }) => void>();
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, cb: (e: { payload: unknown }) => void) => {
+    tauriListeners.set(name, cb);
+    return () => tauriListeners.delete(name);
+  }),
+}));
+
 vi.mock("../lib/ipc", async () => {
   const actual = await vi.importActual<typeof import("../lib/ipc")>("../lib/ipc");
   return {
@@ -87,6 +95,87 @@ describe("useHandsFreeVoice", () => {
     await waitFor(() => expect(ipc.handsfreeVoiceCommit).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(result.current.transcribing).toBe(false));
     expect(onTranscript).not.toHaveBeenCalled();
+  });
+
+  /** Listens with a microphone the test speaks for; every utterance goes to the batch request. */
+  async function listening(embedded = true) {
+    let emitVad!: (e: VadEvent) => void;
+    setListenerFactory(async (onEvent) => {
+      emitVad = onEvent;
+      return { setStrict: vi.fn(), pauseHearing: vi.fn(), close: vi.fn() };
+    });
+    vi.mocked(ipc.handsfreeVoiceStart).mockResolvedValue(undefined);
+    vi.mocked(ipc.handsfreeVoiceCommit).mockResolvedValue("");
+    const onTranscript = vi.fn();
+    const onError = vi.fn();
+    const { result } = renderHook(() => useHandsFreeVoice({ embedded, onTranscript, onError }));
+    await act(() => result.current.startListening());
+    const say = () =>
+      act(() => {
+        emitVad({ type: "start" });
+        emitVad({ type: "end", audio: new Int16Array(16_000) });
+      });
+    return { result, say, emit: (e: VadEvent) => act(() => emitVad(e)), onTranscript, onError };
+  }
+
+  it("throws away words still being written down when listening is stopped", async () => {
+    let answer!: (text: string) => void;
+    vi.mocked(ipc.handsfreeVoiceTranscribe).mockImplementationOnce(() => new Promise((res) => (answer = res)));
+    const { result, say, onTranscript, onError } = await listening();
+    say();
+    await waitFor(() => expect(ipc.handsfreeVoiceTranscribe).toHaveBeenCalledTimes(1));
+
+    act(() => result.current.stopListening());
+    // The next session is under way when the old words come.
+    await act(() => result.current.startListening());
+    await act(async () => answer("stop"));
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(result.current.listening).toBe(true);
+  });
+
+  it("closes a live session that only opened after listening was stopped", async () => {
+    let opened!: () => void;
+    const { result, say } = await listening();
+    vi.mocked(ipc.handsfreeVoiceStart).mockImplementationOnce(() => new Promise((res) => (opened = () => res())));
+    say();
+    act(() => result.current.stopListening());
+    await act(async () => opened());
+    expect(ipc.handsfreeVoiceCancel).toHaveBeenCalledTimes(1);
+    expect(ipc.handsfreeVoiceCommit).not.toHaveBeenCalled();
+    expect(ipc.handsfreeVoiceTranscribe).not.toHaveBeenCalled();
+  });
+
+  it("listens on without an error after a sound with no words, and still shows real failures", async () => {
+    vi.mocked(ipc.handsfreeVoiceTranscribe).mockRejectedValueOnce({
+      code: "dictate_nothing_heard",
+      message: "I couldn't hear any words.",
+    });
+    const { result, say, onError } = await listening();
+    say();
+    await waitFor(() => expect(ipc.handsfreeVoiceTranscribe).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.transcribing).toBe(false));
+    expect(onError).not.toHaveBeenCalled();
+    expect(result.current.listening).toBe(true);
+
+    vi.mocked(ipc.handsfreeVoiceTranscribe).mockRejectedValueOnce({ code: "dictate_failed", message: "It broke." });
+    say();
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("It broke."));
+  });
+
+  it("adds up the live words, and keeps all of them when no transcript comes", async () => {
+    vi.mocked(ipc.handsfreeVoiceTranscribe).mockRejectedValueOnce(new Error("engine gone"));
+    const { result, emit, onTranscript, onError } = await listening(false);
+    emit({ type: "start" });
+    const id = vi.mocked(ipc.handsfreeVoiceStart).mock.calls[0]![0];
+    const delta = (text: string) => act(() => tauriListeners.get("dictate-live-delta")!({ payload: { id, text } }));
+    delta("Open my ");
+    delta("calendar.");
+    expect(result.current.liveWords).toBe("Open my calendar.");
+
+    emit({ type: "end", audio: new Int16Array(16_000) });
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledWith("Open my calendar."));
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it("pauses hearing immediately while TTS speaks and resumes after the 400ms echo tail", async () => {

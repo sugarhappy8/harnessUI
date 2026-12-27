@@ -18,7 +18,7 @@ import {
 import { toErrorInfo, useApp } from "../../store/app";
 import { switchModel } from "../../store/modelChange";
 import { useRemix } from "../../store/remix";
-import { listedModel, useStudio, type StudioState } from "../../store/studio";
+import { isUpscaleRun, listedModel, useStudio, type StudioState } from "../../store/studio";
 import * as api from "./api";
 import { COST_TONE_CLASS, costTone, formatUsd } from "./cost";
 import { etaText, timeWords } from "./eta";
@@ -409,7 +409,7 @@ export function RunCard(props: { run: Run }) {
     window.dispatchEvent(new Event("app:focus-studio-prompt"));
   };
 
-  const isUpscale = run.params.mode === "upscale";
+  const isUpscale = isUpscaleRun(run);
   const upscaleScale = typeof run.params.scale === "number" ? run.params.scale : 2;
   const settings = isUpscale
     ? MAKE_BIGGER.runLine(run.modelLabel, upscaleScale)
@@ -479,10 +479,13 @@ export function RunCard(props: { run: Run }) {
           {local && ended ? STUDIO_CARD.runAgain : STUDIO_CARD.again}
         </button>
       )}
-      <button type="button" className={actionClass} onClick={reuse}>
-        <ArrowDownToLine size={14} aria-hidden />
-        {STUDIO_CARD.reuse}
-      </button>
+      {/* A Make bigger run was made by an upscaler, from no prompt or settings of the composer's. */}
+      {!isUpscale && (
+        <button type="button" className={actionClass} onClick={reuse}>
+          <ArrowDownToLine size={14} aria-hidden />
+          {STUDIO_CARD.reuse}
+        </button>
+      )}
       {forChat && (
         <button
           type="button"

@@ -13,6 +13,8 @@ import { HANDS_FREE } from "../lib/words";
 
 const SAMPLE_RATE = 16_000;
 const ECHO_TAIL_MS = 400;
+/** The backend's answer to a sound with no words in it (a cough, a door): no failure. */
+const NOTHING_HEARD = "dictate_nothing_heard";
 
 function int16ToBytes(pcm: Int16Array): number[] {
   const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
@@ -38,6 +40,10 @@ function errorMessage(err: unknown): string {
   return String(err || HANDS_FREE.micAccessFailed);
 }
 
+function isNothingHeard(err: unknown): boolean {
+  return !!err && typeof err === "object" && (err as { code?: unknown }).code === NOTHING_HEARD;
+}
+
 interface LiveUtterance {
   id: string;
   ready: Promise<boolean>;
@@ -49,7 +55,6 @@ interface LiveUtterance {
 export interface UseHandsFreeVoiceOptions {
   deviceId?: string | null;
   onTranscript: (text: string) => void | Promise<void>;
-  onPartial?: (text: string) => void;
   onError?: (msg: string) => void;
   embedded?: boolean;
 }
@@ -190,9 +195,9 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
       if (!mounted) return;
       const cur = liveRef.current;
       if (cur && e.payload.id === cur.id) {
-        liveWordsRef.current = e.payload.text;
-        setLiveWords(e.payload.text);
-        optsRef.current.onPartial?.(e.payload.text);
+        // Each event carries only the words that are new.
+        liveWordsRef.current += e.payload.text;
+        setLiveWords(liveWordsRef.current);
       }
     });
     return () => {
@@ -203,6 +208,10 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
 
   const finalizeUtterance = useCallback(
     async (audio: Int16Array) => {
+      // Stop, closing the pill or another microphone ends the session: words still being written
+      // down then are thrown away, and the state belongs to the next session.
+      const gen = sessionGenRef.current;
+      const ended = () => !aliveRef.current || sessionGenRef.current !== gen;
       const live = liveRef.current;
       liveRef.current = null;
       const startedStrict = utteranceStartStrictRef.current;
@@ -221,6 +230,10 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
         if (live) {
           live.ended = true;
           const ok = await live.ready;
+          if (ended()) {
+            if (ok) void ipc.handsfreeVoiceCancel(live.id).catch(() => undefined);
+            return;
+          }
           if (ok && !live.failed && !live.cancelled) {
             text = (await ipc.handsfreeVoiceCommit(live.id)).trim();
           }
@@ -228,18 +241,19 @@ export function useHandsFreeVoice(opts: UseHandsFreeVoiceOptions) {
       } catch {
         text = "";
       }
+      if (ended()) return;
 
       if (!text && audio.length > 0) {
         try {
           text = (await ipc.handsfreeVoiceTranscribe(id, int16ToBytes(audio))).trim();
         } catch (err) {
-          if (!fallbackPartial.trim() && aliveRef.current) {
+          if (!fallbackPartial.trim() && !ended() && !isNothingHeard(err)) {
             optsRef.current.onError?.(errorMessage(err));
           }
         }
       }
 
-      if (!aliveRef.current) return;
+      if (ended()) return;
       const candidate = text || fallbackPartial;
       const cleaned = cleanWords(candidate);
       setTranscribing(false);

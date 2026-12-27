@@ -22,4 +22,11 @@ describe("findSentenceRange", () => {
     div.textContent = "Hello world.";
     expect(findSentenceRange(div, "Not in message")).toBeNull();
   });
+
+  it("finds the very sentence after a Turkish capital İ, whose lower case is longer", () => {
+    const div = document.createElement("div");
+    div.textContent = "Dün İstanbul ve İzmir. Bugün hava güzel.";
+    expect(findSentenceRange(div, "Bugün hava güzel.")?.toString()).toBe("Bugün hava güzel.");
+    expect(findSentenceRange(div, "dün İSTANBUL ve İzmir.")?.toString()).toBe("Dün İstanbul ve İzmir.");
+  });
 });

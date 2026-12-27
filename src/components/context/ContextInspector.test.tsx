@@ -189,6 +189,30 @@ describe("ContextInspector", () => {
     expect(apiMock.inspectContext).toHaveBeenCalledTimes(6);
   });
 
+  it("reads again when the chat gets another model or system prompt, and when a model has loaded", async () => {
+    const chat = { id: 7, modelRef: "local:/a.gguf", systemPrompt: null };
+    const runtime = { state: "idle", modelPath: null, nCtx: null, progress: null };
+    const set = (c: object, r: object) =>
+      act(async () => useApp.setState({ detail: { chat: c, messages: [] } as never, runtime: r as never }));
+    await set(chat, runtime);
+    await show(view());
+    expect(apiMock.inspectContext).toHaveBeenCalledTimes(1);
+    const other = { ...chat, modelRef: "local:/b.gguf" };
+    await set(other, runtime);
+    expect(apiMock.inspectContext).toHaveBeenCalledTimes(2);
+    const starting = { ...runtime, state: "starting", modelPath: "/b.gguf" };
+    await set(other, starting);
+    expect(apiMock.inspectContext).toHaveBeenCalledTimes(3);
+    // Not for each step of the load.
+    await set(other, { ...starting, progress: 0.5 });
+    expect(apiMock.inspectContext).toHaveBeenCalledTimes(3);
+    await set(other, { ...starting, state: "ready", nCtx: 4096 });
+    expect(apiMock.inspectContext).toHaveBeenCalledTimes(4);
+    await set({ ...other, systemPrompt: "Be brief." }, { ...starting, state: "ready", nCtx: 4096 });
+    expect(apiMock.inspectContext).toHaveBeenCalledTimes(5);
+    useApp.setState({ runtime: null });
+  });
+
   // [0.0.6 WP3b] The loop's newer stage: a summary written when the model could remember
   // more is rewritten shorter before the next request (src-tauri/src/context_cmd.rs).
   it("shows the stage that rewrites a summary too long for this model's memory, as plain text", async () => {

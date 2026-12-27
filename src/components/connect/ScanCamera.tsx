@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import * as ipc from "../../lib/ipc";
 import { CONNECT } from "../../lib/words";
+import { FOCUS_RING } from "../ui/styles";
 
-type CameraState = "starting" | "live" | "noCamera" | "denied" | "newer";
+type CameraState = "starting" | "live" | "noCamera" | "denied" | "failed" | "ended" | "newer";
 
 const SCAN_INTERVAL_MS = 200; // 5 fps (well within backend's 8 fps cap)
 const MAX_W = 640;
 const MAX_H = 480;
+/** The backend reads frames for five minutes after `connect_scan_begin` (SCAN_PERMISSION_SECS) and
+ *  refuses every later one: the camera goes off just before that, and says so. */
+const SCAN_WINDOW_MS = 295_000;
 
 /**
  * Live camera preview for scanning a pairing QR picture (CN1.11a, CN1.11b).
@@ -21,6 +25,7 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const onDecodedRef = useRef(onDecoded);
   const [cameraState, setCameraState] = useState<CameraState>("starting");
+  const [run, setRun] = useState(0);
 
   useEffect(() => {
     onDecodedRef.current = onDecoded;
@@ -30,6 +35,9 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
     let alive = true;
     let stream: MediaStream | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let ending: ReturnType<typeof setTimeout> | null = null;
+    // Sent once per begin: a second end could overtake the begin of the run that follows.
+    let opened = false;
     let busy = false;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -38,6 +46,10 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
       if (timer !== null) {
         clearInterval(timer);
         timer = null;
+      }
+      if (ending !== null) {
+        clearTimeout(ending);
+        ending = null;
       }
       if (stream) {
         for (const track of stream.getTracks()) {
@@ -52,7 +64,10 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
       if (videoRef.current) {
         videoRef.current.srcObject = null;
       }
-      void ipc.connectScanEnd().catch(() => undefined);
+      if (opened) {
+        opened = false;
+        void ipc.connectScanEnd().catch(() => undefined);
+      }
     };
 
     const start = async () => {
@@ -65,15 +80,19 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
         return;
       }
 
+      opened = true;
       try {
         await ipc.connectScanBegin();
       } catch {
         // Proceed to let getUserMedia fail cleanly if unavailable
       }
+      // Again: stopped while that ran, the end sent then may have come before the begin.
+      opened = true;
       if (!alive) {
         stopEverything();
         return;
       }
+      const openedAt = Date.now();
 
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -86,13 +105,19 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
         });
       } catch (err) {
         if (!alive) return;
-        const name = err instanceof Error ? err.name : "";
+        const name = (err as { name?: string } | null)?.name;
         if (name === "NotFoundError" || name === "DevicesNotFoundError") {
           setCameraState("noCamera");
-        } else {
+        } else if (
+          name === "NotAllowedError" ||
+          name === "SecurityError" ||
+          name === "PermissionDeniedError"
+        ) {
           setCameraState("denied");
+        } else {
+          setCameraState("failed");
         }
-        void ipc.connectScanEnd().catch(() => undefined);
+        stopEverything();
         return;
       }
 
@@ -107,6 +132,14 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
         void Promise.resolve(video.play()).catch(() => undefined);
       }
       setCameraState("live");
+
+      ending = setTimeout(
+        () => {
+          stopEverything();
+          setCameraState("ended");
+        },
+        Math.max(0, SCAN_WINDOW_MS - (Date.now() - openedAt)),
+      );
 
       timer = setInterval(() => {
         if (!alive || busy || !ctx || !videoRef.current) return;
@@ -133,7 +166,8 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
         void ipc
           .connectScanFrame(buf)
           .then((res) => {
-            if (!alive) return;
+            // A frame still in flight when the camera went off says nothing any more.
+            if (!alive || timer === null) return;
             if (res.newer) {
               setCameraState("newer");
               return;
@@ -157,7 +191,7 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
       alive = false;
       stopEverything();
     };
-  }, []);
+  }, [run]);
 
   return (
     <div className="space-y-3" data-connect-scan>
@@ -169,6 +203,20 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
         <p className="rounded-lg border border-border bg-bg-muted/60 px-3 py-4 text-sm text-fg-muted">
           {CONNECT.cameraDenied}
         </p>
+      ) : cameraState === "failed" || cameraState === "ended" ? (
+        <div className="space-y-3 rounded-lg border border-border bg-bg-muted/60 px-3 py-4 text-sm text-fg-muted">
+          <p role="status">{cameraState === "failed" ? CONNECT.cameraFailed : CONNECT.scanEnded}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setCameraState("starting");
+              setRun((n) => n + 1);
+            }}
+            className={`inline-flex items-center rounded-lg border border-border px-3 py-1.5 text-sm text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+          >
+            {CONNECT.scanAgain}
+          </button>
+        </div>
       ) : (
         <div className="flex flex-col items-center gap-2">
           <div className="relative h-[240px] w-[320px] max-w-full overflow-hidden rounded-xl border border-border bg-black">

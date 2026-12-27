@@ -1,12 +1,16 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowDownToLine, FileAudio, Loader2, MessageSquare, RotateCcw, Square } from "lucide-react";
 import type { TranscriptFormat } from "../../lib/dictate/types";
+import { confirmBox } from "../../lib/confirm";
 import { TRANSCRIBE_WORDS } from "../../lib/words";
+import { useApp } from "../../store/app";
 import { editDraft } from "../../store/drafts";
 import { useStudio } from "../../store/studio";
 import { useTranscribe } from "../../store/transcribe";
 import { ErrorBanner } from "../ErrorBanner";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { isAudio, KINDS, notReadWhy } from "./MakeVoice";
+import { useDroppedFiles } from "./useDroppedFiles";
 
 function formatStamp(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
@@ -27,6 +31,22 @@ function defaultSaveName(filePath: string | null, ext: TranscriptFormat): string
   return `${base}.${ext}`;
 }
 
+/** Whether the transcript on screen may go: saved, or the person said so. */
+async function mayDiscard(): Promise<boolean> {
+  return !useTranscribe.getState().unsaved || (await confirmBox(TRANSCRIBE_WORDS.confirmDiscard));
+}
+
+/** Transcribes `path` in place of what is on screen. */
+async function transcribe(path: string) {
+  if (useTranscribe.getState().working || !(await mayDiscard())) return;
+  // Another recording may have been started while the question was open.
+  if (!useTranscribe.getState().working) await useTranscribe.getState().start(path);
+}
+
+async function startOver() {
+  if (await mayDiscard()) useTranscribe.getState().clear();
+}
+
 /** [0.7.0 C12] Full-page *Transcribe a recording* view inside Voice. */
 export function TranscribeView() {
   const filePath = useTranscribe((s) => s.filePath);
@@ -42,12 +62,19 @@ export function TranscribeView() {
     const selected = await openDialog({
       multiple: false,
       directory: false,
-      filters: [{ name: "Audio", extensions: ["mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "webm"] }],
+      filters: [{ name: "Audio", extensions: KINDS }],
     });
     if (typeof selected === "string") {
-      await useTranscribe.getState().start(selected);
+      await transcribe(selected);
     }
   }
+
+  useDroppedFiles((paths) => {
+    if (useTranscribe.getState().working) return;
+    const path = paths.find(isAudio);
+    if (path !== undefined) void transcribe(path);
+    else useTranscribe.setState({ error: { code: "bad_audio", message: notReadWhy(paths[0]!), nextStep: "", details: "" } });
+  });
 
   async function saveAs(format: TranscriptFormat) {
     const path = await saveDialog({
@@ -59,9 +86,13 @@ export function TranscribeView() {
     }
   }
 
-  function summariseInChat() {
+  async function summariseInChat() {
     if (!text.trim()) return;
-    editDraft(null, (d) => ({ ...d, text: TRANSCRIBE_WORDS.summarisePrompt(text) }));
+    const prompt = TRANSCRIBE_WORDS.summarisePrompt(text);
+    // On the first screen, for a chat of its own: that is where the draft is, so it is shown. What
+    // was written there already stays.
+    await useApp.getState().openChat(null);
+    editDraft(null, (d) => ({ ...d, text: d.text.trim() === "" ? prompt : `${d.text.trimEnd()}\n\n${prompt}` }));
     useStudio.getState().showChat();
     requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-input")));
   }
@@ -93,7 +124,7 @@ export function TranscribeView() {
           {!working && (hasTranscript || filePath) && (
             <button
               type="button"
-              onClick={() => useTranscribe.getState().clear()}
+              onClick={() => void startOver()}
               className={`${SECONDARY_BUTTON} inline-flex items-center gap-1.5`}
             >
               <RotateCcw size={14} aria-hidden />
@@ -142,7 +173,7 @@ export function TranscribeView() {
                 <ArrowDownToLine size={13} aria-hidden />
                 {TRANSCRIBE_WORDS.saveVtt}
               </button>
-              <button type="button" disabled={working} onClick={summariseInChat} className={`${PRIMARY_BUTTON} inline-flex items-center gap-1.5`}>
+              <button type="button" disabled={working} onClick={() => void summariseInChat()} className={`${PRIMARY_BUTTON} inline-flex items-center gap-1.5`}>
                 <MessageSquare size={13} aria-hidden />
                 {TRANSCRIBE_WORDS.summariseInChat}
               </button>

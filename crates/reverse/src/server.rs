@@ -187,6 +187,7 @@ impl ReverseServer {
     fn build(installer: Installer) -> Arc<Self> {
         let layout = installer.layout().clone();
         let platform = installer.platform();
+        installer.forget_stale_downloads();
         let installer = Arc::new(installer);
         let process = Arc::new(ReaProcess::new(layout.clone(), platform));
         process.set_installer(installer.clone());
@@ -293,6 +294,20 @@ impl ReverseServer {
             self.first_start.store(true, Ordering::SeqCst);
         }
         self.process.restart(reason).await;
+        if matches!(
+            reason,
+            RestartReason::Updated | RestartReason::DecompilerChanged
+        ) {
+            // An update leaves the version rea ran with until now.
+            self.process.retire_old_versions().await;
+        }
+    }
+
+    /// [`Self::restart`], returning while rea is held: no chat's call can start rea until the
+    /// guard is dropped. For a removal, whose files rea must not open meanwhile.
+    pub async fn restart_and_hold(&self, reason: RestartReason) -> ReaGuard {
+        self.restart(reason).await;
+        self.process.stop_and_hold(STOP_GRACE).await
     }
 
     /// What this computer offers right now.
@@ -784,6 +799,10 @@ impl ReverseServer {
                 }
                 let name = shown_name(&target.canonical, self.path_flavor());
                 let line = format!("rea is reading {name} with {}…", decompiler.label());
+                // Nobody holds a file from here until rea has answered. The caller may stop
+                // waiting (the agent loop drops a stopped call's future) while rea still
+                // opens the file: the file open before must not count as open then.
+                self.session().open_failed(chat, guard.generation());
                 let result = self
                     .forward(&mut guard, t, payload.args.clone(), ctx, line)
                     .await;
@@ -1161,7 +1180,11 @@ impl BuiltinServer for ReverseServer {
         // something is installed in it.
         let masker = Masker::for_layout(&self.layout, self.platform);
         let mut cleaned = results::clean_with(output, &masker, self.platform, &notes);
-        if let Some(hint) = crate::guide::coach_note(tool, &cleaned) {
+        let decompiler = self
+            .session()
+            .binding_of(ctx.chat.chat_id)
+            .map(|b| b.view.decompiler);
+        if let Some(hint) = crate::guide::coach_note(tool, &cleaned, decompiler) {
             cleaned.content.push(mcp_host::Content::Text { text: hint });
         }
         cleaned

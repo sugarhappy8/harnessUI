@@ -37,7 +37,7 @@ import { FOCUS_RING } from "../ui/styles";
 import * as api from "./api";
 import { BrowserLink, modelPage } from "./BrowserLink";
 import { LocalNotice } from "./LocalNotice";
-import { DownloadState, pickNewModelAndFocus, useShownDownload } from "./DownloadState";
+import { DownloadState, isRunning, pickNewModelAndFocus, useShownDownload } from "./DownloadState";
 import { middleCut, unitCount } from "./middleCut";
 import { useRoom } from "./useRoom";
 import { Licences, nameOf, PlanParts, Section, verdict, warningsFor } from "./PlanParts";
@@ -532,6 +532,8 @@ function ByHandSetup(props: { repo: LocalRepo; file: string; local: LocalModels;
       },
       (e: unknown) => {
         if (mine !== asked.current) return;
+        // The type shown is the one Download sends: the plan shown's.
+        setRecipe(made?.choice.recipe ?? null);
         setProblem(toErrorInfo(e));
         setPlanning(false);
       },
@@ -1117,19 +1119,29 @@ function UpscalerRow(props: { repo: LocalRepo; file: RepoFileView; run(action: (
   const { repo, file: f } = props;
   const nameId = useId();
   const downloadUpscaler = useStudio((s) => s.downloadUpscaler);
-  const installed = useStudio((s) => s.upscalers.some((u) => u.id === `hf:${repo.repo}:${f.path}`));
+  const upscalerId = `hf:${repo.repo}:${f.path}`;
+  // Only the installed list says it is here: a finished download stays listed after its file is deleted.
+  const installed = useStudio((s) => s.upscalers.some((u) => u.id === upscalerId));
   const [starting, setStarting] = useState(false);
+  // By its id, as two files of one name may be in different folders; by its name where the
+  // backend does not say the id.
+  const label = nameOf(f.path).replace(/\.[^.]+$/, "");
   const group = useDownloads(
-    (s) => s.groups.find((g) => g.repo === repo.repo && g.label === nameOf(f.path).replace(/\.[^.]+$/, "") && g.status !== "cancelled") ?? null,
+    (s) =>
+      s.groups.find(
+        (g) =>
+          isRunning(g) &&
+          (g.upscalerId !== undefined ? g.upscalerId === upscalerId : g.repo === repo.repo && g.label === label),
+      ) ?? null,
   );
   return (
     <li className="flex items-center gap-3 px-3 py-2.5">
       <FileWords file={f} nameId={nameId} />
-      {group && group.status !== "done" ? (
+      {group ? (
         <div className="w-52 shrink-0">
           <DownloadState group={group} name={visiblePath(nameOf(f.path))} />
         </div>
-      ) : installed || group?.status === "done" ? (
+      ) : installed ? (
         <span className="inline-flex shrink-0 items-center gap-1 text-sm text-success">
           <CircleCheck size={14} aria-hidden />
           {MODEL_DETAIL.installed}
@@ -1213,15 +1225,17 @@ function LoraRow(props: { repo: LocalRepo; file: RepoFileView; run(action: () =>
   const downloadLora = useStudio((s) => s.downloadLora);
   const [starting, setStarting] = useState(false);
   const loraId = `hf:${repo.repo}:${f.path}`;
-  const group = useDownloads((s) => s.groups.find((g) => g.loraId === loraId && g.status !== "cancelled") ?? null);
+  // Only the installed list says it is here: a finished download stays listed after its file is deleted.
+  const installed = useStudio((s) => s.loras.some((l) => l.id === loraId));
+  const group = useDownloads((s) => s.groups.find((g) => g.loraId === loraId && isRunning(g)) ?? null);
   return (
     <li className="flex items-center gap-3 px-3 py-2.5">
       <FileWords file={f} nameId={nameId} />
-      {group && group.status !== "done" ? (
+      {group ? (
         <div className="w-52 shrink-0">
           <DownloadState group={group} name={visiblePath(nameOf(f.path))} />
         </div>
-      ) : group ? (
+      ) : installed ? (
         <span className="inline-flex shrink-0 items-center gap-1 text-sm text-success">
           <CircleCheck size={14} aria-hidden />
           {MODEL_DETAIL.installed}

@@ -64,13 +64,12 @@ pub struct CommandFacts {
 }
 
 /// Programs that delete or empty files, beyond [`DELETES`]. That list also decides what a
-/// grant can cover in Ask mode, so it stays as it is.
+/// grant can cover in Ask mode, so it stays as it is. PowerShell's `clc` and `cli` are in
+/// [`text_commands::CLEAR_ALIASES`].
 const MORE_DELETES: &[&str] = &[
     "truncate",
     "clear-content",
-    "clc",
     "clear-item",
-    "cli",
     "clear-recyclebin",
     "rimraf",
     "deltree",
@@ -366,11 +365,39 @@ pub fn installs_packages(name: &str, args: &[String]) -> bool {
                 "yarn" => YARN_VALUE_FLAGS,
                 _ => BUN_VALUE_FLAGS,
             };
-            let Some((_, sub)) = first_subcommand(args, flags, false) else {
-                return false;
+            let Some((at, sub)) = first_subcommand(args, flags, false) else {
+                // `yarn` on its own is `yarn install`.
+                return name == "yarn"
+                    && !args
+                        .iter()
+                        .any(|a| matches!(a.as_str(), "--version" | "-v" | "--help" | "-h"));
             };
             matches!(sub, "install" | "i" | "add" | "ci")
-                || (matches!(name, "pnpm" | "yarn") && sub == "dlx")
+                || match name {
+                    "npm" => {
+                        matches!(
+                            sub,
+                            "update"
+                                | "up"
+                                | "upgrade"
+                                | "exec"
+                                | "x"
+                                | "install-test"
+                                | "it"
+                                | "install-ci-test"
+                                | "cit"
+                        ) || (matches!(sub, "create" | "init")
+                            // `npm init vite` downloads what it runs; `npm init -y` only
+                            // writes package.json.
+                            && first_subcommand(&args[at + 1..], flags, false).is_some())
+                    }
+                    "pnpm" => matches!(
+                        sub,
+                        "dlx" | "update" | "up" | "upgrade" | "create" | "install-test" | "it"
+                    ),
+                    "yarn" => matches!(sub, "dlx" | "up" | "upgrade" | "create"),
+                    _ => matches!(sub, "update" | "upgrade" | "x" | "create" | "init"),
+                }
         }
         "pipx" => first_subcommand(args, PIPX_VALUE_FLAGS, false)
             .is_some_and(|(_, s)| matches!(s, "install" | "run")),
@@ -378,10 +405,14 @@ pub fn installs_packages(name: &str, args: &[String]) -> bool {
             let Some((idx, sub)) = first_subcommand(args, UV_VALUE_FLAGS, false) else {
                 return false;
             };
-            sub == "add"
-                || (sub == "pip"
-                    && first_subcommand(&args[idx + 1..], UV_VALUE_FLAGS, false)
-                        .is_some_and(|(_, s)| s == "install"))
+            let next =
+                || first_subcommand(&args[idx + 1..], UV_VALUE_FLAGS, false).map(|(_, next)| next);
+            match sub {
+                "add" | "sync" | "lock" => true,
+                "pip" => next() == Some("install"),
+                "tool" => matches!(next(), Some("install" | "run")),
+                _ => false,
+            }
         }
         "cargo" => first_subcommand(args, CARGO_VALUE_FLAGS, true)
             .is_some_and(|(_, s)| matches!(s, "install" | "fetch")),
@@ -488,7 +519,7 @@ pub fn command_facts(shell: Shell, line: &str, strict: &Parsed) -> CommandFacts 
     match parsed {
         Parsed::Plain(commands) => {
             for command in commands {
-                simple(command, &mut found);
+                simple(shell, command, &mut found);
             }
             if let [only] = commands.as_slice()
                 && program_name(&only.program) == "out-file"
@@ -503,12 +534,22 @@ pub fn command_facts(shell: Shell, line: &str, strict: &Parsed) -> CommandFacts 
         }
         Parsed::Complex { reason } => {
             found.opaque = true;
-            hides = could_not_be_read(reason) || may_hide_or_reach(shell, line);
+            // A program told to run a command of its own hides it here too.
+            let mut runs_one = false;
+            if shell == Shell::Posix {
+                for command in crate::command::posix_commands(line) {
+                    if own_command::runs_one(&program_name(&command.program), &command.args) {
+                        runs_one = true;
+                        found.note(KeepAsking::Hidden, || runs_its_own(&command.program));
+                    }
+                }
+            }
+            hides = runs_one || could_not_be_read(reason) || may_hide_or_reach(shell, line);
         }
     }
     if found.opaque {
         // Rule 3: the text is all there is to go by.
-        scan(line, &mut found);
+        scan(shell, line, &mut found);
     }
     if hides {
         // Rule 8: it may reach the network.
@@ -528,8 +569,12 @@ pub fn command_facts(shell: Shell, line: &str, strict: &Parsed) -> CommandFacts 
     found.finish()
 }
 
+fn runs_its_own(program: &str) -> String {
+    format!("{program} is told to run another command, which this line does not show")
+}
+
 /// One simple command of literal words.
-fn simple(command: &SimpleCommand, found: &mut Found) {
+fn simple(shell: Shell, command: &SimpleCommand, found: &mut Found) {
     let name = program_name(&command.program);
     let name = name.as_str();
     let program = &command.program;
@@ -548,7 +593,9 @@ fn simple(command: &SimpleCommand, found: &mut Found) {
         found.internet = true;
     }
     // Rules 1 and 2: the program itself.
-    if DELETES.contains(&name) || MORE_DELETES.contains(&name) {
+    let clears = shell == Shell::PowerShell
+        && text_commands::CLEAR_ALIASES.contains(&program.to_ascii_lowercase().as_str());
+    if DELETES.contains(&name) || MORE_DELETES.contains(&name) || clears {
         found.note(KeepAsking::Delete, || format!("{program} deletes files"));
         return;
     }
@@ -604,9 +651,7 @@ fn simple(command: &SimpleCommand, found: &mut Found) {
     // shows them: it hides what it runs.
     if own_command::runs_one(name, &command.args) {
         found.opaque = true;
-        found.note(KeepAsking::Hidden, || {
-            format!("{program} is told to run another command, which this line does not show")
-        });
+        found.note(KeepAsking::Hidden, || runs_its_own(program));
         return;
     }
     // A web server started from the command line listens on the network.
@@ -676,11 +721,11 @@ fn simple(command: &SimpleCommand, found: &mut Found) {
         return;
     }
     // A delete, publish or network word handed to this program as an argument of its own.
-    for arg in &args {
+    for (arg, exact) in args.iter().zip(&command.args) {
         if arg.contains(char::is_whitespace) {
             // Several words in one argument: a command or code for the program to run
             // (`ssh host "rm -rf x"`, `forfiles /c "cmd /c del @path"`).
-            scan(arg, found);
+            scan(shell, exact, found);
             if arg
                 .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
                 .any(|word| NETWORK_PROGRAMS.contains(&strip_extension(word)))
@@ -780,13 +825,15 @@ fn git(command: &SimpleCommand, args: &[String], found: &mut Found) {
     let mut i = 0;
     while i < command.args.len() {
         let a = command.args[i].as_str();
-        if a == "-c"
-            || (a.starts_with("-c") && a.len() > 2)
-            || a.starts_with("--config-env")
-            || a.starts_with("--exec-path")
-        {
+        if a.starts_with("-c") || a.starts_with("--config-env") || a.starts_with("--exec-path") {
+            // What the subcommand itself does still counts (`git -c x=y restore .`).
             found.opaque = true;
-            return;
+            i += if matches!(a, "-c" | "--config-env") {
+                2
+            } else {
+                1
+            };
+            continue;
         }
         if a == "-C" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" {
             i += 2;
@@ -920,7 +967,8 @@ fn git(command: &SimpleCommand, args: &[String], found: &mut Found) {
 }
 
 /// `git checkout <commit> <path>...`: more than one name and no option that makes a
-/// branch. It overwrites the files with the commit's version.
+/// branch. It overwrites the files with the commit's version. A single name counts when it
+/// looks like a file: git takes it for one unless a branch or commit is called that.
 fn checks_out_files(rest: &[String]) -> bool {
     let makes_a_branch = rest.iter().any(|a| {
         matches!(
@@ -928,7 +976,47 @@ fn checks_out_files(rest: &[String]) -> bool {
             "-b" | "-B" | "--orphan" | "-t" | "--track" | "--detach" | "-d"
         )
     });
-    !makes_a_branch && rest.iter().filter(|a| !a.starts_with('-')).count() >= 2
+    let mut names = rest.iter().filter(|a| !a.starts_with('-'));
+    !makes_a_branch
+        && match (names.next(), names.next()) {
+            (Some(only), None) => looks_like_a_file(only),
+            (first, _) => first.is_some(),
+        }
+}
+
+/// Whether the only name given to `git checkout` is a file or folder, not a branch, tag or
+/// commit: `./x`, `../x`, `src/`, a pattern (`*.rs`, `:/`), or a last part with an ending
+/// that starts with a letter (`src/main.rs`, `.env`). `v1.0`, `release/1.2`, `2.x`,
+/// `v2.0.rc1` and `main...topic` are not files.
+fn looks_like_a_file(name: &str) -> bool {
+    let name = name.replace('\\', "/");
+    if ["./", "../", ":"]
+        .iter()
+        .any(|start| name.starts_with(start))
+        || name == ".."
+        || name.ends_with('/')
+        || name.contains(['*', '?', '['])
+    {
+        return true;
+    }
+    if name.contains("..") {
+        return false;
+    }
+    let last = name.rsplit('/').next().unwrap_or(&name);
+    let Some((stem, ending)) = last.rsplit_once('.') else {
+        return false;
+    };
+    let version = stem
+        .strip_prefix('v')
+        .unwrap_or(stem)
+        .starts_with(|c: char| c.is_ascii_digit());
+    let of_a_version = matches!(
+        ending.trim_end_matches(|c: char| c.is_ascii_digit()),
+        "rc" | "alpha" | "beta" | "dev" | "pre"
+    );
+    ending.starts_with(|c: char| c.is_ascii_alphabetic())
+        && ending != "x"
+        && !(version && of_a_version)
 }
 
 /// `git restore` that touches the index only (`--staged` or `-S` without `--worktree`).
@@ -989,7 +1077,7 @@ fn strip_extension(token: &str) -> &str {
 /// word boundaries: a word is a run of letters, digits, `_`, `-` and `.`, so `Remove-Item`
 /// and `mkfs.ext4` are one word each and `removed`, `Format-Table` and `rmdir-test` do
 /// not match `remove`, `format` and `rmdir`.
-fn scan(line: &str, found: &mut Found) {
+fn scan(shell: Shell, line: &str, found: &mut Found) {
     scan_text(&line.to_lowercase(), found);
     // Quotes and escapes inside a word do not change what runs (`r''m`, `r\m`, `d^el`,
     // PowerShell's backtick): the same words are looked for with them taken away.
@@ -999,6 +1087,8 @@ fn scan(line: &str, found: &mut Found) {
         .filter(|c| !matches!(c, '\'' | '"' | '\\' | '`' | '^'))
         .collect();
     scan_text(&unquoted, found);
+    // Commands that destroy by what they are given, not by a word of their own.
+    text_commands::note(shell, line, found);
     if let Some(why) = empties_a_file(line) {
         found.note(KeepAsking::Delete, || why.into());
     }
@@ -1381,9 +1471,11 @@ fn scan_text(lower: &str, found: &mut Found) {
                 format!("the command contains \"{token}\", which deletes")
             });
         }
+        // `format` is an ordinary word too (`npm run format`): it counts where a program
+        // stands ([`text_commands`]).
         if !method
             && (ELEVATION.contains(&word)
-                || SYSTEM.contains(&word)
+                || (SYSTEM.contains(&word) && word != "format")
                 || MORE_SYSTEM.contains(&word)
                 || word.starts_with("mkfs"))
         {
@@ -1546,6 +1638,7 @@ pub fn external(destructive_hint: Option<bool>, user_always_ask: bool) -> Option
 }
 
 mod own_command;
+mod text_commands;
 
 #[cfg(test)]
 mod internet_tests {
@@ -1583,6 +1676,30 @@ mod internet_tests {
             "go install example.com/cmd@latest",
             "gem install bundler",
             "brew install jq",
+            "yarn",
+            "yarn --frozen-lockfile",
+            "yarn --cwd app",
+            "yarn up react",
+            "yarn upgrade",
+            "yarn create vite",
+            "npm update",
+            "npm up lodash",
+            "npm upgrade",
+            "npm install-test",
+            "npm exec cowsay hi",
+            "npm x cowsay hi",
+            "npm create vite@latest app",
+            "npm init vite@latest app",
+            "pnpm update",
+            "pnpm up",
+            "pnpm create vite",
+            "bun update",
+            "bun x cowsay hi",
+            "bun create vite app",
+            "uv sync",
+            "uv lock",
+            "uv tool install ruff",
+            "uv tool run ruff check",
         ] {
             let v = classify(Shell::Posix, line);
             assert!(v.internet, "expected internet=true for {line:?}");
@@ -1599,6 +1716,18 @@ mod internet_tests {
             "npm -w pkg test",
             "cargo +nightly test",
             "npm run install",
+            "npm run update",
+            "npm init -y",
+            "yarn --version",
+            "yarn -v",
+            "yarn --help",
+            "yarn test",
+            "yarn run upgrade",
+            "pnpm exec vitest",
+            "bun run update",
+            "uv run pytest",
+            "uv tool list",
+            "uv pip list",
         ] {
             let v = classify(Shell::Posix, line);
             assert!(!v.internet, "expected internet=false for {line:?}");

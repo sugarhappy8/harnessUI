@@ -150,7 +150,7 @@ export function ApprovalCard(props: {
       </pre>
       {showNote && (
         <label className="mt-3 block text-meta">
-          Note for the model (optional)
+          {CHAT_WORDS.approvalNote}
           <textarea
             ref={noteRef}
             value={note}

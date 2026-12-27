@@ -13,7 +13,8 @@ import {
   User,
 } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
-import { useRemix } from "../../../store/remix";
+import { toErrorInfo } from "../../../store/app";
+import { clipText, useRemix } from "../../../store/remix";
 import { readImage } from "../../Composer";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
@@ -50,7 +51,7 @@ function defaultRoleFor(kind: RemixIngredientKind): RemixIngredientRole {
 function stemOf(fileName: string): string {
   const dot = fileName.lastIndexOf(".");
   const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-  return stem.trim().slice(0, 48) || "Asset";
+  return clipText(stem.trim(), 48) || "Asset";
 }
 
 /** Left-hand Ingredients Bin for a Remix project: upload, pull from gallery, filter by role,
@@ -78,8 +79,9 @@ export function IngredientsBin(props: {
   async function handleFiles(files: File[]) {
     if (files.length === 0) return;
     setUploading(true);
-    try {
-      for (const file of files) {
+    const failed: { name: string; error: unknown }[] = [];
+    for (const file of files) {
+      try {
         const lower = file.name.toLowerCase();
         const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov)$/i.test(lower);
         const isAudio = file.type.startsWith("audio/") || /\.(wav|mp3|ogg|flac|m4a)$/i.test(lower);
@@ -108,12 +110,24 @@ export function IngredientsBin(props: {
           refSha256,
           mime,
         });
+      } catch (error) {
+        // The files after it are still added.
+        failed.push({ name: file.name, error });
       }
-    } catch (e) {
-      props.onError(e);
-    } finally {
-      setUploading(false);
     }
+    setUploading(false);
+    if (failed.length === 0) return;
+    const words = STUDIO_REMIX.ingredients;
+    const info = failed.map(({ name, error }) => ({
+      name,
+      why: error instanceof Error && !("code" in error) ? { message: error.message, nextStep: "", details: "" } : toErrorInfo(error),
+    }));
+    props.onError({
+      code: "remix_upload",
+      message: words.notAdded(info.map(({ name, why }) => `${name}: ${why.message}`)),
+      nextStep: failed.length < files.length ? words.notAddedNext : (info[0]?.why.nextStep ?? ""),
+      details: info.map(({ why }) => why.details).filter(Boolean).join("\n"),
+    });
   }
 
   async function handleGalleryPick(run: Run, output: Output) {
@@ -126,7 +140,7 @@ export function IngredientsBin(props: {
       await addIngredient({
         kind,
         role: defaultRoleFor(kind),
-        name: run.prompt.trim().slice(0, 36) || (isVideo ? "Motion clip" : "Studio asset"),
+        name: clipText(run.prompt.trim(), 36) || (isVideo ? "Motion clip" : "Studio asset"),
         refSha256: ref.sha256,
         mime: ref.mime,
         outputId: output.id,

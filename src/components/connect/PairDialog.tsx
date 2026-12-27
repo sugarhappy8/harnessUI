@@ -21,6 +21,31 @@ type JoinTab = "scan" | "type" | "paste";
 
 const QR_TEXT_MAX = 311;
 
+/** Refusals after which the backend has closed the window whose code is on screen. A `wrong` or
+ *  `used` try leaves it open. */
+const WINDOW_ENDED: readonly ConnectPairReason[] = [
+  "expired",
+  "declined",
+  "tooManyTries",
+  "keychain",
+  "tooManyComputers",
+];
+
+/** These also reach the host when a computer drops off before it proved it knows the code, which
+ *  leaves the window open: they end it only once this computer was asked to accept the pairing. */
+const WINDOW_ENDED_ONCE_ASKED: readonly ConnectPairReason[] = ["timedOut", "unreachable"];
+
+/** The host's own words where the usual ones would blame the other computer. */
+function hostRefusalWords(
+  reason: ConnectPairReason,
+  name: string | null | undefined,
+  hostAsked: boolean,
+): string {
+  if (reason === "declined") return CONNECT.hostDeclined;
+  if (reason === "timedOut" && hostAsked) return CONNECT.hostTimedOut;
+  return pairRefusalWords(reason, name);
+}
+
 export function pairRefusalWords(
   reason: ConnectPairReason | null | undefined,
   name?: string | null,
@@ -76,6 +101,7 @@ export function PairDialog() {
   const closeDialog = useConnect((s) => s.closePairDialog);
   const pushResult = useConnect((s) => s.pairResult);
   const clearPairResult = useConnect((s) => s.clearPairResult);
+  const hostAsking = useConnect((s) => s.pairRequest !== null);
 
   const [mode, setMode] = useState<Mode>("choose");
   const [joinTab, setJoinTab] = useState<JoinTab>("scan");
@@ -95,11 +121,26 @@ export function PairDialog() {
   const [lastQrText, setLastQrText] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
   const [localResult, setLocalResult] = useState<PairResultDto | null>(null);
+  /** A code was read: the camera stays off until the user asks for it, or it would read the same
+   *  code again at once and wipe the answer. */
+  const [scanPaused, setScanPaused] = useState(false);
+  /** The code on screen got as far as the question whether to pair. */
+  const [hostAsked, setHostAsked] = useState(false);
+  if (hostAsking && !hostAsked) setHostAsked(true);
+
+  /** The pairing window and the pairing attempt this dialog waits for; null after it closed. */
+  const showing = useRef<symbol | null>(null);
+  const joining = useRef<symbol | null>(null);
 
   const copyCodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyIdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeResult = localResult ?? pushResult;
+  const hostRefusal = activeResult && !activeResult.ok ? (activeResult.reason ?? null) : null;
+  const windowEnded =
+    hostRefusal !== null &&
+    (WINDOW_ENDED.includes(hostRefusal) ||
+      (hostAsked && WINDOW_ENDED_ONCE_ASKED.includes(hostRefusal)));
   const expired = windowData !== null && nowSec >= windowData.expiresAt;
   const showOwnRelayReminder = status?.relay?.kind === "own" && Boolean(status?.thisId);
 
@@ -118,11 +159,16 @@ export function PairDialog() {
   }, [open, mode, windowData]);
 
   const handleClose = useCallback(() => {
-    if (mode === "show" && windowData) {
+    // Also before the code arrived, and while the other computer decides about this one.
+    if (mode === "show" || pairing) {
       void ipc.connectPairCancel().catch(() => undefined);
     }
+    showing.current = null;
+    joining.current = null;
     setMode("choose");
     setJoinTab("scan");
+    setScanPaused(false);
+    setHostAsked(false);
     setWindowData(null);
     setWindowError(null);
     setCodeCopied(false);
@@ -137,9 +183,13 @@ export function PairDialog() {
     setLocalResult(null);
     clearPairResult();
     closeDialog();
-  }, [mode, windowData, clearPairResult, closeDialog]);
+  }, [mode, pairing, clearPairResult, closeDialog]);
 
   const openShowWindow = useCallback(async () => {
+    const mine = Symbol();
+    showing.current = mine;
+    setWindowData(null);
+    setHostAsked(false);
     setWindowError(null);
     setLocalResult(null);
     setCodeCopied(false);
@@ -147,9 +197,15 @@ export function PairDialog() {
     setMode("show");
     try {
       const dto = await ipc.connectPairOpen();
+      if (showing.current !== mine) {
+        // Closed meanwhile: nothing shows this code. (A newer window has already replaced it.)
+        if (showing.current === null) void ipc.connectPairCancel().catch(() => undefined);
+        return;
+      }
       setNowSec(Math.floor(Date.now() / 1000));
       setWindowData(dto);
     } catch (err) {
+      if (showing.current !== mine) return;
       const code = (err as { code?: string })?.code as ConnectPairReason | undefined;
       setWindowError(pairRefusalWords(code ?? "tooManyCodes"));
     }
@@ -177,12 +233,15 @@ export function PairDialog() {
     clearPairResult();
     setMode("join");
     setJoinTab("scan");
+    setScanPaused(false);
   }, [clearPairResult]);
 
   const switchJoinTab = useCallback(
     (tab: JoinTab) => {
       setJoinTab(tab);
+      setScanPaused(false);
       setLocalResult(null);
+      clearPairResult();
       setPasteInput("");
       setPasteError(null);
       setLastQrText(null);
@@ -190,7 +249,7 @@ export function PairDialog() {
         void refreshNearby();
       }
     },
-    [refreshNearby],
+    [refreshNearby, clearPairResult],
   );
 
   const handleCopyWindowText = useCallback(async () => {
@@ -218,21 +277,37 @@ export function PairDialog() {
     }
   }, [status?.thisId]);
 
-  const handleQrDecoded = useCallback(async (text: string) => {
-    const trimmed = text.trim();
-    setLastQrText(trimmed);
-    setPairing(true);
-    setLocalResult(null);
-    setPasteError(null);
-    try {
-      const res = await ipc.connectPairWithQr(trimmed);
+  /** Runs one pairing attempt from a clean slate; its answer counts only while the dialog that
+   *  started it is still open. */
+  const runPairing = useCallback(
+    async (attempt: () => Promise<PairResultDto>) => {
+      const mine = Symbol();
+      joining.current = mine;
+      setPairing(true);
+      setLocalResult(null);
+      clearPairResult();
+      let res: PairResultDto;
+      try {
+        res = await attempt();
+      } catch {
+        res = { ok: false, reason: "unreachable" };
+      }
+      if (joining.current !== mine) return;
       setLocalResult(res);
-    } catch {
-      setLocalResult({ ok: false, reason: "unreachable" });
-    } finally {
       setPairing(false);
-    }
-  }, []);
+    },
+    [clearPairResult],
+  );
+
+  const handleQrDecoded = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      setLastQrText(trimmed);
+      setPasteError(null);
+      await runPairing(() => ipc.connectPairWithQr(trimmed));
+    },
+    [runPairing],
+  );
 
   const handleSubmitPaste = useCallback(async () => {
     const trimmed = pasteInput.trim();
@@ -251,33 +326,19 @@ export function PairDialog() {
     if (!codeRelay || !text) return;
     const args = relayArgsFromUrl(codeRelay);
     if (!args) return;
-    setPairing(true);
-    setLocalResult(null);
-    try {
+    await runPairing(async () => {
       await setRelay(args);
-      const res = await ipc.connectPairWithQr(text);
-      setLocalResult(res);
-    } catch {
-      setLocalResult({ ok: false, reason: "unreachable" });
-    } finally {
-      setPairing(false);
-    }
-  }, [activeResult?.relay, lastQrText, setRelay]);
+      // Closed while the relay was set: the pairing must not start any more (nobody reads this).
+      if (joining.current === null) return { ok: false };
+      return ipc.connectPairWithQr(text);
+    });
+  }, [activeResult?.relay, lastQrText, setRelay, runPairing]);
 
   const handleSubmitCode = useCallback(async () => {
     const digits = codeInput.replace(/[^0-9]/g, "");
     if (!selectedId || digits.length !== 6) return;
-    setPairing(true);
-    setLocalResult(null);
-    try {
-      const res = await ipc.connectPairWithCode(selectedId, codeInput);
-      setLocalResult(res);
-    } catch {
-      setLocalResult({ ok: false, reason: "unreachable" });
-    } finally {
-      setPairing(false);
-    }
-  }, [selectedId, codeInput]);
+    await runPairing(() => ipc.connectPairWithCode(selectedId, codeInput));
+  }, [selectedId, codeInput, runPairing]);
 
   const digitCount = codeInput.replace(/[^0-9]/g, "").length;
   const selectedName = nearby.find((c) => c.id === selectedId)?.name ?? "the other computer";
@@ -375,6 +436,19 @@ export function PairDialog() {
                   <p role="alert" className="text-sm text-danger">
                     {windowError}
                   </p>
+                ) : windowEnded && hostRefusal ? (
+                  <div className="space-y-3" data-pair-window-ended>
+                    <p role="alert" className="text-sm text-danger">
+                      {hostRefusalWords(hostRefusal, activeResult?.name, hostAsked)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void openShowWindow()}
+                      className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+                    >
+                      {CONNECT.showNewCode}
+                    </button>
+                  </div>
                 ) : windowData ? (
                   <div
                     data-pair-show-layout
@@ -500,8 +574,26 @@ export function PairDialog() {
                       </button>
                     </div>
 
-                    {joinTab === "scan" ? (
-                      <ScanCamera onDecoded={(text) => void handleQrDecoded(text)} />
+                    {joinTab === "scan" && scanPaused ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalResult(null);
+                          clearPairResult();
+                          setScanPaused(false);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-bg-muted ${FOCUS_RING}`}
+                      >
+                        <Camera size={14} aria-hidden />
+                        {CONNECT.scanAgain}
+                      </button>
+                    ) : joinTab === "scan" ? (
+                      <ScanCamera
+                        onDecoded={(text) => {
+                          setScanPaused(true);
+                          void handleQrDecoded(text);
+                        }}
+                      />
                     ) : joinTab === "type" ? (
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
@@ -627,7 +719,10 @@ export function PairDialog() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setLocalResult(null)}
+                            onClick={() => {
+                              setLocalResult(null);
+                              clearPairResult();
+                            }}
                             className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs text-fg hover:bg-bg-muted"
                           >
                             {CONNECT.cancel}

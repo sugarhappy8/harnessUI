@@ -5,12 +5,12 @@ import { formatBytes } from "../../lib/format";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { STUDIO_DOWNLOADS, VOICE, VOICE_D8, VOICE_POLISH } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
-import { playbackEnded, playbackStarted, useVoice } from "../../store/voice";
+import { playbackEnded, playbackStarted, useVoice, voiceProblem, voicesUnsure } from "../../store/voice";
 import { DownloadState, isRunning } from "../studio/DownloadState";
 import { LicenceBadge } from "../studio/ModelCard";
 import { MODEL_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
-import type { SuggestedVoiceModel, VoiceDownloadGroup } from "./types";
+import type { SuggestedVoiceModel, Voice, VoiceChoice, VoiceDownloadGroup, VoiceModel } from "./types";
 
 // The suggested voice models as cards (0.3.0 Task W1, design 6.1 and 6.3), drawn as Get models'
 // cards in Studio are (studio/ModelCard.tsx): the model's name and where it comes from, what it
@@ -72,6 +72,15 @@ const SAMPLE_ACTION = `${SECONDARY_BUTTON} inline-flex items-center gap-1.5 text
 let refusedStart: ErrorInfo | null = null;
 let sampleSeq = 0;
 
+/** The voice a sample of `model` is spoken in: the model's own, else (a model that clones and has
+ *  none) one of the person's: the one chosen in Voice, or their first. `null` with none of either. */
+function sampleVoice(model: VoiceModel | null, chosen: VoiceChoice, voices: readonly Voice[]): VoiceChoice | null {
+  const own: VoiceChoice = { kind: "default" };
+  if (model === null || voiceProblem(own, voices, model) === null) return own;
+  if (voiceProblem(chosen, voices, model) === null) return chosen;
+  return voices[0] ? { kind: "own", voiceId: voices[0].id } : null;
+}
+
 /** One suggested model. */
 function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean }) {
   const { model } = props;
@@ -87,6 +96,9 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
   const installedId = model.installedId;
   // The model Voice speaks with now: *Use it* would do what has happened already.
   const inUse = useVoice((s) => installedId !== null && s.modelId === installedId);
+  const installed = useVoice((s) => s.models?.installed.find((m) => m.id === installedId) ?? null);
+  // Nothing to hear from a model with no voice of its own while the person has made none.
+  const canSample = useVoice((s) => installedId !== null && sampleVoice(installed, s.voice, s.voices) !== null);
 
   const haltSample = useCallback(() => {
     if (sampleReq.current !== null) {
@@ -128,7 +140,13 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
     setSampleState("loading");
     let myAudio: HTMLAudioElement | null = null;
     try {
-      const bytes = await useVoice.getState().speak(reqId, VOICE_POLISH.sampleSentence, installedId, { kind: "default" });
+      // A model that clones and was never loaded may have no voice of its own: that is found first.
+      const { voice: chosen, voices, prepareModel } = useVoice.getState();
+      const unsure = installed !== null && voicesUnsure({ kind: "default" }, voices, installed);
+      const model = unsure ? await prepareModel(installedId) : installed;
+      if (sampleReq.current !== reqId) return;
+      const voice = sampleVoice(model, chosen, voices) ?? { kind: "default" };
+      const bytes = await useVoice.getState().speak(reqId, VOICE_POLISH.sampleSentence, installedId, voice);
       if (sampleReq.current !== reqId) return;
       sampleReq.current = null;
       const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
@@ -145,8 +163,10 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
     } catch (e) {
       const isAbort = e instanceof Error && e.name === "AbortError";
       const stillMine = myAudio !== null ? sampleAudio.current === myAudio : sampleReq.current === reqId;
+      // Stopped, or asked again since: what plays or is on its way now is not this one's to stop.
+      if (!stillMine) return;
       stopSample();
-      if (stillMine && !isAbort) useVoice.getState().fail(e);
+      if (!isAbort) useVoice.getState().fail(e);
     }
   }
 
@@ -220,7 +240,7 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
               )}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              {installedId !== null && (
+              {canSample && (
                 <button type="button" className={SAMPLE_ACTION} onClick={() => void toggleSample()}>
                   {sampleState === "loading" ? (
                     <Loader2 size={13} aria-hidden className="animate-spin" />

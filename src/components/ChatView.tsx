@@ -239,6 +239,9 @@ export function ChatView(
     findOpen && activeMatchPos >= 0
       ? Math.max(0, messages.length - RECENT_MESSAGES - activeMatchPos)
       : 0;
+  // What Find showed stays: closing it, or a word with no match, must not take away the message
+  // the reader was brought to.
+  if (findExtra > extra && findChatKey === chatKey) setEarlier({ chatId: chatKey, count: findExtra });
   const hidden = Math.max(0, messages.length - RECENT_MESSAGES - Math.max(extra, findExtra));
   const shown = messages.slice(hidden);
   const openFind = useCallback(() => {
@@ -424,6 +427,19 @@ export function ChatView(
     runtime.unloadReason?.kind === "idle" &&
     !cantOpen &&
     !switching;
+  /** Loads the chat's model again for a message that waits, and answers whether it is loaded (or
+   *  loading) now. A load refused at once (the file was moved) never changes the runtime's state,
+   *  so the message box has only this answer to go by. The app is asked, since its last status
+   *  event may come after the load's own answer. */
+  const wakeModel = async (ref: string): Promise<boolean> => {
+    await pickModel(ref);
+    try {
+      useApp.getState().setRuntime(await ipc.runtimeStatus());
+    } catch {
+      // The status last heard is used.
+    }
+    return isLoadedNow(useApp.getState().runtime, ref.slice("local:".length));
+  };
   let disabledReason: string | null = null;
   // [0.4.0 A3] A model that is loading holds Send back instead of refusing it: the message
   // waits in the box and goes out when the model is ready (Composer).
@@ -1031,7 +1047,7 @@ export function ChatView(
               holdReason={holdReason}
               talkChatFix={talkChatFix}
               idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
-              onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
+              onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => wakeModel(modelRef) : null}
               picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
               chatId={detail?.chat.id ?? null}
               onSend={async (t, images, documents, mentions, mcpItems) => {
@@ -1378,7 +1394,7 @@ export function ChatView(
           holdReason={holdReason}
           talkChatFix={talkChatFix}
           idleUnloadHint={idleUnloaded && disabledReason === null ? IDLE_UNLOAD_WORDS.composerIdleHint : null}
-          onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => void pickModel(modelRef) : null}
+          onWakeBeforeSend={idleUnloaded && disabledReason === null && modelRef ? () => wakeModel(modelRef) : null}
           picturesReason={readsNoPictures ? COMPOSER_WORDS.cantReadPictures : null}
           chatId={detail?.chat.id ?? null}
           onSend={(t, images, documents, mentions, mcpItems) =>
@@ -1388,6 +1404,8 @@ export function ChatView(
         />
       )}
       <SystemPromptDialog
+        // One per chat: when another chat is opened under it, it never saves this one's text there.
+        key={detail?.chat.id ?? "none"}
         open={promptOpen}
         initial={detail?.chat.systemPrompt ?? ""}
         onOpenChange={setPromptOpen}

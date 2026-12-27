@@ -60,6 +60,9 @@ pub const MEDIA_UNWATCHED_SECS: u64 = 600;
 
 /// RPC: how long the borrower waits for the helper's answer to its hello.
 pub const RPC_HELLO_TIMEOUT_SECS: u64 = 30;
+/// RPC: how long a split model's connection may be off the home network before it is closed
+/// (long enough for a path change to settle).
+pub const RPC_ROUTE_GRACE_SECS: u64 = 2;
 /// RPC: longest llama.cpp engine tag accepted in a hello (`b12977`).
 pub const RPC_ENGINE_TAG_MAX: usize = 64;
 /// RPC: default disk budget for the helper's weight cache (OD-11l, 16 GiB).

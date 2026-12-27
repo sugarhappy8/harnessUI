@@ -319,6 +319,22 @@ fn parse_entry(name: &str, value: &Value) -> Result<ServerConfig, ConfigError> {
                 Some(_) => return Err(invalid("\"args\" must be a list of strings".into())),
             };
             let env = string_map(obj.get("env"), "env", &invalid)?;
+            for (key, value) in &env {
+                if let Some(reference) = foreign_reference(value, false) {
+                    return Err(invalid(unknown_reference(
+                        &format!("the environment variable \"{key}\""),
+                        &reference,
+                    )));
+                }
+            }
+            for (i, arg) in args.iter().enumerate() {
+                if let Some(reference) = foreign_argument_reference(arg, &env) {
+                    return Err(invalid(unknown_reference(
+                        &format!("argument {}", i + 1),
+                        &reference,
+                    )));
+                }
+            }
             for key in env.keys() {
                 if key.is_empty() || key.contains('=') || key.contains('\0') {
                     return Err(invalid(format!(
@@ -350,9 +366,18 @@ fn parse_entry(name: &str, value: &Value) -> Result<ServerConfig, ConfigError> {
             let Some(Value::String(url)) = url else {
                 return Err(invalid("a remote server needs \"url\" as a string".into()));
             };
+            if let Some(reference) = foreign_reference(url, true) {
+                return Err(invalid(unknown_reference("\"url\"", &reference)));
+            }
             validate_url(url).map_err(invalid)?;
             let headers = string_map(obj.get("headers"), "headers", &invalid)?;
             for (header, value) in &headers {
+                if let Some(reference) = foreign_reference(value, true) {
+                    return Err(invalid(unknown_reference(
+                        &format!("the header \"{header}\""),
+                        &reference,
+                    )));
+                }
                 validate_header(header, value).map_err(invalid)?;
             }
             Ok(if matches!(want, Want::Sse) {
@@ -368,6 +393,56 @@ fn parse_entry(name: &str, value: &Value) -> Result<ServerConfig, ConfigError> {
             })
         }
     }
+}
+
+/// The first `${...}` in `text` that another app would fill in on its own: VS Code's
+/// `${input:id}`, VS Code's and Cursor's `${env:NAME}`, and Claude Code's `${NAME}` and
+/// `${NAME:-default}`. This app fills in only `${secret:...}`, so the server would get the
+/// reference itself in place of a token. `any_case` also takes a `${name}` with lowercase
+/// letters; without it only names written like environment variables count, since an
+/// environment value can hold a template of the server's own.
+fn foreign_reference(text: &str, any_case: bool) -> Option<String> {
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        let after = &rest[start + 2..];
+        let end = after.find('}')?;
+        let inner = &after[..end];
+        let name = inner.split_once(":-").map_or(inner, |(name, _)| name);
+        let is_variable =
+            is_env_name(name) && (any_case || !name.bytes().any(|b| b.is_ascii_lowercase()));
+        if inner.starts_with("input:") || inner.starts_with("env:") || is_variable {
+            return Some(format!("${{{inner}}}"));
+        }
+        rest = &after[end + 1..];
+    }
+    None
+}
+
+/// [`foreign_reference`] for an argument. Shells expand `${NAME}` in their scripts, and
+/// `mcp-remote` in its `--header` values, from the environment the config gives them, so
+/// it counts only when it is the whole argument (or the whole value of `--flag=`) and
+/// `env` does not set it.
+fn foreign_argument_reference(arg: &str, env: &BTreeMap<String, String>) -> Option<String> {
+    if let Some(at) = arg.find("${input:") {
+        return foreign_reference(&arg[at..], true);
+    }
+    let value = match arg.split_once('=') {
+        Some((flag, value)) if flag.starts_with('-') => value,
+        _ => arg,
+    };
+    let inner = value.strip_prefix("${")?.strip_suffix('}')?;
+    let name = inner.split_once(":-").map_or(inner, |(name, _)| name);
+    (!inner.contains('}') && !env.contains_key(name))
+        .then(|| foreign_reference(value, true))
+        .flatten()
+}
+
+fn unknown_reference(place: &str, reference: &str) -> String {
+    format!(
+        "{} uses {}, which only the app this config was written for can fill in; replace it with the real value",
+        policy::sanitize::one_line(place, 80),
+        policy::sanitize::one_line(reference, 60)
+    )
 }
 
 /// A JSON string, number or boolean as text.
@@ -489,10 +564,7 @@ fn strip_jsonc(text: &str) -> String {
                 i += 2;
             }
             ',' => {
-                let mut j = i + 1;
-                while j < chars.len() && chars[j].is_whitespace() {
-                    j += 1;
-                }
+                let j = skip_blanks(&chars, i + 1);
                 if !matches!(chars.get(j), Some('}') | Some(']')) {
                     out.push(c);
                 }
@@ -505,6 +577,29 @@ fn strip_jsonc(text: &str) -> String {
         }
     }
     out
+}
+
+/// The index of the first character from `i` on that is neither whitespace nor part of a
+/// comment.
+fn skip_blanks(chars: &[char], mut i: usize) -> usize {
+    loop {
+        match (chars.get(i), chars.get(i + 1)) {
+            (Some(c), _) if c.is_whitespace() => i += 1,
+            (Some('/'), Some('/')) => {
+                while chars.get(i).is_some_and(|c| *c != '\n') {
+                    i += 1;
+                }
+            }
+            (Some('/'), Some('*')) => {
+                i += 2;
+                while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                    i += 1;
+                }
+                i += 2;
+            }
+            _ => return i,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1115,6 +1210,99 @@ mod tests {
             panic!()
         };
         assert_eq!(args, &vec!["http://x//y".to_owned(), "/* no */".to_owned()]);
+    }
+
+    #[test]
+    fn a_comment_after_a_trailing_comma_is_accepted() {
+        let json = r#"{
+          "servers": {
+            "git": {
+              "command": "uvx",
+              "args": ["-y", "pkg", // the package
+              ],
+              "env": {"A": "b", /* one */ /* two
+                */ }, // the environment
+            }, // disabled for now
+          }
+        }"#;
+        let entries = parse_config(json).unwrap();
+        let ServerConfig::Stdio { args, env, .. } = &entries[0].config else {
+            panic!("stdio expected")
+        };
+        assert_eq!(args, &["-y", "pkg"]);
+        assert_eq!(env.get("A").map(String::as_str), Some("b"));
+        // A comma before another value stays, with a comment in between.
+        assert_eq!(strip_jsonc("[1, // one\n 2, /* two */ 3]"), "[1, \n 2,  3]");
+        assert_eq!(strip_jsonc("[1, /* open"), "[1, ");
+    }
+
+    #[test]
+    fn references_only_another_app_fills_in_are_refused_by_name() {
+        let refused = |entry: &str| match parse_config(&format!("{{\"s\": {entry}}}")) {
+            Err(ConfigError::InvalidEntry { server, reason }) => {
+                assert_eq!(server, "s");
+                assert!(
+                    reason.contains("replace it with the real value"),
+                    "{reason}"
+                );
+                reason
+            }
+            other => panic!("not refused: {entry}: {other:?}"),
+        };
+        for (entry, place, reference) in [
+            (
+                r#"{"url": "https://x.example/mcp", "headers": {"Authorization": "Bearer ${input:github_pat}"}}"#,
+                "Authorization",
+                "${input:github_pat}",
+            ),
+            (
+                r#"{"url": "https://x.example/mcp", "headers": {"Authorization": "Bearer ${api_token}"}}"#,
+                "Authorization",
+                "${api_token}",
+            ),
+            (
+                r#"{"url": "https://${env:HOST_NAME}/mcp"}"#,
+                "url",
+                "${env:HOST_NAME}",
+            ),
+            (
+                r#"{"command": "npx", "env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}}"#,
+                "GITHUB_TOKEN",
+                "${GITHUB_TOKEN}",
+            ),
+            (
+                r#"{"command": "npx", "env": {"DB": "${secret:db}@${DB_HOST:-localhost}"}}"#,
+                "DB",
+                "${DB_HOST:-localhost}",
+            ),
+            (
+                r#"{"command": "npx", "args": ["--key", "--token=${TOKEN}"]}"#,
+                "argument 2",
+                "${TOKEN}",
+            ),
+            (
+                r#"{"command": "npx", "args": ["key:${input:k}"]}"#,
+                "argument 1",
+                "${input:k}",
+            ),
+        ] {
+            let reason = refused(entry);
+            assert!(reason.contains(place), "{reason}");
+            assert!(reason.contains(reference), "{reason}");
+        }
+        for entry in [
+            // This app's own placeholders.
+            r#"{"url": "https://x.example/${secret:p}", "headers": {"Authorization": "Bearer ${secret:t}"}}"#,
+            // Filled in by the program itself: a shell, or mcp-remote from its env.
+            r#"{"command": "sh", "args": ["-c", "exec server --home ${HOME}"]}"#,
+            r#"{"command": "npx", "args": ["mcp-remote", "https://x.example/mcp", "--header", "Authorization:${AUTH_HEADER}"], "env": {"AUTH_HEADER": "Bearer x"}}"#,
+            r#"{"command": "npx", "args": ["--header", "${AUTH_HEADER}"], "env": {"AUTH_HEADER": "Bearer x"}}"#,
+            // A template of the server's own.
+            r#"{"command": "npx", "env": {"FORMAT": "${level}: ${message}", "PRICE": "$5"}}"#,
+        ] {
+            let json = format!("{{\"s\": {entry}}}");
+            assert!(parse_config(&json).is_ok(), "{:?}", parse_config(&json));
+        }
     }
 
     #[test]

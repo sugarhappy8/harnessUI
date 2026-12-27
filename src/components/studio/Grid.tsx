@@ -42,7 +42,7 @@ function whenOf(since: number | null | undefined): When {
 
 /** Whether a run reported since the gallery was read belongs in it: of the kind shown, made
  *  since the date chosen, its prompt holding the search. */
-function matches(run: Run, filter: RunsFilter): boolean {
+export function matches(run: Run, filter: RunsFilter): boolean {
   const text = filter.text?.trim().toLowerCase() ?? "";
   return (
     (!filter.kind || run.kind === filter.kind) &&

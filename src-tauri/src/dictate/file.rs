@@ -158,9 +158,9 @@ pub async fn transcribe_file(
             },
         );
         match res {
-            Ok(total_s) => {
+            Ok(read) => {
                 flush_ready(&mut buf, &mut cursor_samples, true)?;
-                Ok(total_s)
+                Ok(read.seconds)
             }
             Err(voice::decode::StreamDecodeError::Stop(err)) => Err(err),
             Err(voice::decode::StreamDecodeError::Decode(e)) => Err(map_decode_error(e)),

@@ -87,8 +87,26 @@ export function QuickAsk() {
 
   useEffect(() => {
     let alive = true;
+    let opened = false;
+    const focusBox = () => requestAnimationFrame(() => inputRef.current?.focus());
+    const applyDefaults = (p: QuickAskOpenedPayload) => {
+      setModelReady(p.modelReady);
+      setModelName(p.modelName);
+      setIncludeCopied(p.includeCopied);
+      if (p.includeCopied) {
+        void refreshClipboard();
+      } else {
+        setCopied(null);
+      }
+    };
     const unlistenPromise = listen<QuickAskOpenedPayload>("quickask-opened", (e) => {
       if (!alive) return;
+      opened = true;
+      // An answer still being written stays, with its Stop button.
+      if (runningRef.current) {
+        focusBox();
+        return;
+      }
       runTokenRef.current += 1;
       clipTokenRef.current += 1;
       const p = e.payload;
@@ -99,18 +117,27 @@ export function QuickAsk() {
       setRunning(false);
       setCopiedAnswer(false);
       window.clearTimeout(copiedTimerRef.current);
-      setModelReady(p.modelReady);
-      setModelName(p.modelName);
-      setIncludeCopied(p.includeCopied);
-      if (p.includeCopied) {
-        void refreshClipboard();
-      } else {
-        setCopied(null);
-      }
-      requestAnimationFrame(() => inputRef.current?.focus());
+      applyDefaults(p);
+      focusBox();
     });
 
+    // The box is made on its first use, and its first `quickask-opened` is sent before this page
+    // listens: it takes the focus by itself and asks for what that event said.
+    focusBox();
+    void (async () => {
+      try {
+        await unlistenPromise;
+        if (!alive || opened) return;
+        const p = await invoke<QuickAskOpenedPayload | undefined>("quickask_opened_state");
+        if (alive && !opened && p) applyDefaults(p);
+      } catch {
+        // The box still works with its own defaults.
+      }
+    })();
+
     const onKeyDown = (ev: KeyboardEvent) => {
+      // Escape that drops an unfinished word of an input method is not for the box.
+      if (ev.isComposing || ev.keyCode === 229) return;
       if (ev.key === "Escape") {
         ev.preventDefault();
         if (runningRef.current) {
@@ -264,6 +291,8 @@ export function QuickAsk() {
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
+                // Enter that takes an input method's word does not send.
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                   if (chatIdRef.current !== null && !runningRef.current) {
                     e.preventDefault();
@@ -324,7 +353,7 @@ export function QuickAsk() {
 
           {error && (
             <p role="alert" className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
-              {error.message}
+              {error.nextStep ? `${error.message} ${error.nextStep}` : error.message}
             </p>
           )}
 

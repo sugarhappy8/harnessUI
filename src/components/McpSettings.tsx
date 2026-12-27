@@ -189,7 +189,14 @@ function ServerRow(props: {
               onChange={(checked) => act(() => ipc.setMcpServerEnabled(s.name, checked))()}
             />
             <Tip content="Restart">
-              <button type="button" aria-label="Restart" onClick={act(() => ipc.restartMcpServer(s.name))}>
+              {/* A server that is switched off has nothing running to restart. */}
+              <button
+                type="button"
+                aria-label="Restart"
+                disabled={!s.enabled}
+                onClick={act(() => ipc.restartMcpServer(s.name))}
+                className="disabled:opacity-40"
+              >
                 <RotateCw size={14} aria-hidden />
               </button>
             </Tip>

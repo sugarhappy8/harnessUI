@@ -690,9 +690,14 @@ function HuggingFace() {
   }
 
   async function clearToken() {
-    await ipc.hubClearToken();
-    setSaved(false);
-    setAccount(null);
+    setError(null);
+    try {
+      await ipc.hubClearToken();
+      setSaved(false);
+      setAccount(null);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
   }
 
   async function saveMirror() {
@@ -893,6 +898,19 @@ function SettingsBody(props: {
   onQuery: (q: string) => void;
 }) {
   const [section, setSection] = useState<SettingsSection>(props.initial);
+  const { onQuery } = props;
+  // A page's link to another page (Voice's and Studio's "see all" on the disk). The app opens
+  // Settings on that page, which changes nothing when Settings was last opened on it: the page
+  // is shown here then, with the whole list, as when it opens.
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const asked: unknown = (event as CustomEvent<unknown>).detail;
+      setSection(typeof asked === "string" && isSettingsSection(asked) ? asked : "general");
+      onQuery("");
+    };
+    window.addEventListener("app:open-settings", onOpen);
+    return () => window.removeEventListener("app:open-settings", onOpen);
+  }, [onQuery]);
   const tablistId = useId();
   const matches = useMemo(() => matchSections(props.query), [props.query]);
   const matchSet = useMemo(() => new Set<SettingsSection>(matches), [matches]);
@@ -1084,29 +1102,32 @@ export function SettingsDialog(props: {
     queryRef.current = value;
     setQueryState({ key: initial, value });
   };
+  // However it was closed (its button, Escape, or a page's link that leaves Settings), it opens
+  // again with the whole list.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) setQueryState({ key: initial, value: "" });
+  }
 
   // A page that opens Studio (Settings → Studio's Get models) leaves Settings: Studio is
-  // shown under it.
+  // shown under it. So does one that opens Voice, Models or a chat.
   useEffect(() => {
     if (!open) return;
     const close = () => onOpenChange(false);
     window.addEventListener("app:open-studio", close);
+    window.addEventListener("app:open-voice", close);
     window.addEventListener("app:open-models", close);
     window.addEventListener("app:open-chat", close);
     return () => {
       window.removeEventListener("app:open-studio", close);
+      window.removeEventListener("app:open-voice", close);
       window.removeEventListener("app:open-models", close);
       window.removeEventListener("app:open-chat", close);
     };
   }, [open, onOpenChange]);
   return (
-    <Dialog.Root
-      open={props.open}
-      onOpenChange={(next) => {
-        if (!next) setQuery("");
-        props.onOpenChange(next);
-      }}
-    >
+    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content

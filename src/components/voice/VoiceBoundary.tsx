@@ -10,13 +10,14 @@ import { useStudio } from "../../store/studio";
 import { useVoice } from "../../store/voice";
 import { CRASH } from "../../lib/words";
 
-/** Voice's clips again: Get models, the repository page open in it and every dialog closed
+/** Voice's clips again: Get models and every other full view (Transcribe, Read a document), the repository page open in it and every dialog closed
  *  (Task WW3, R3-25: a crash drawn by Make a voice, Your voices or Add a model file is left as
  *  well). (What Get models reads later, its search and the repositories it opened, is dropped
  *  here too once it is kept in the store.) */
 export function backToVoiceHome(): void {
   useVoice.setState({
     getModelsOpen: false,
+    fullView: null,
     makeVoiceOpen: false,
     voicesOpen: false,
     addFilesOpen: false,
@@ -29,11 +30,12 @@ export function backToVoiceHome(): void {
 export function VoiceBoundary(props: { children: ReactNode }) {
   const view = useStudio((s) => s.view);
   const getModelsOpen = useVoice((s) => s.getModelsOpen);
+  const fullView = useVoice((s) => s.fullView);
   return (
     <PanelBoundary
       where="voice"
       fill
-      resetKeys={[view, getModelsOpen]}
+      resetKeys={[view, getModelsOpen, fullView]}
       onReset={(cause: ResetCause) => {
         // Try again keeps the place; anything else the person did while the notice showed
         // (back to the chat, to Studio) starts Voice from its clips.

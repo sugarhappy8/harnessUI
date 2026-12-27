@@ -425,6 +425,20 @@ describe("RunCard", () => {
       expect(useStudio.getState().drafts.image).toMatchObject({ prompt: RUN.prompt, values: RUN.params, model: RUN.model });
     });
 
+    it("a Make bigger card's Again makes it bigger again, and it has no Reuse", async () => {
+      const bigger = run({
+        runsOn: "local",
+        providerId: null,
+        params: { mode: "upscale", scale: 2, sourceOutput: "o9", sourceName: "fox.png", upscaler: "hf:o/up:2x.pth" },
+      });
+      vi.mocked(api.studioUpscale).mockResolvedValue({ ...bigger, id: "again", status: "queued", outputs: [] });
+      await show(bigger);
+      noButton("Reuse");
+      await click(button(/^(Again|Run again)$/));
+      expect(api.studioUpscale).toHaveBeenCalledWith("o9", 2, "hf:o/up:2x.pth");
+      expect(api.studioStart).not.toHaveBeenCalled();
+    });
+
     it("Reuse says why when the run's model is gone", async () => {
       await show(run());
       await click(button("Reuse"));

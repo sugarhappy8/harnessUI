@@ -23,17 +23,16 @@ pub const MAX_RESULT_BYTES: usize = 1024 * 1024;
 /// Structured content larger than this is not attached to the tool card.
 const MAX_UI_BYTES: usize = 64 * 1024;
 
-/// Converts an MCP tool result. See the module documentation.
-/// Whether `data` decodes as standard base64 (whitespace and padding allowed).
+/// Whether `data` decodes as standard base64 (padded, without whitespace).
 fn is_base64(data: &str) -> bool {
     use base64::Engine;
-    let compact: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    !compact.is_empty()
+    !data.is_empty()
         && base64::engine::general_purpose::STANDARD
-            .decode(compact.as_bytes())
+            .decode(data.as_bytes())
             .is_ok()
 }
 
+/// Converts an MCP tool result. See the module documentation.
 pub(crate) fn map_call_result(result: CallToolResult) -> ToolOutput {
     let mut budget = Budget::new(MAX_RESULT_BYTES);
     let mut content: Vec<Content> = Vec::new();
@@ -47,6 +46,10 @@ pub(crate) fn map_call_result(result: CallToolResult) -> ToolOutput {
             }
             ContentBlock::Image(image) => {
                 let mime = image.mime_type.trim().to_ascii_lowercase();
+                // Some servers wrap base64 at 76 characters (MIME style). Everything after
+                // this expects it in one piece, so the line breaks go here.
+                let mut data = image.data;
+                data.retain(|c| !c.is_ascii_whitespace());
                 if !mime.starts_with("image/") || mime.len() > 100 {
                     push_stub(
                         &mut content,
@@ -56,14 +59,14 @@ pub(crate) fn map_call_result(result: CallToolResult) -> ToolOutput {
                             policy::sanitize::one_line(&image.mime_type, 40)
                         ),
                     );
-                } else if !budget.fits(image.data.len()) {
+                } else if !budget.fits(data.len()) {
                     budget.truncated = true;
                     push_stub(
                         &mut content,
                         &mut budget,
                         format!("[image ({mime}) left out: it exceeds the 1 MiB result limit]"),
                     );
-                } else if !is_base64(&image.data) {
+                } else if !is_base64(&data) {
                     // A malformed image would make the next model request fail.
                     push_stub(
                         &mut content,
@@ -71,10 +74,10 @@ pub(crate) fn map_call_result(result: CallToolResult) -> ToolOutput {
                         format!("[an image ({mime}) with invalid base64 data was left out]"),
                     );
                 } else {
-                    budget.spend(image.data.len());
+                    budget.spend(data.len());
                     content.push(Content::Image {
                         mime,
-                        data_base64: image.data,
+                        data_base64: data,
                     });
                 }
             }
@@ -239,6 +242,27 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn line_breaks_in_image_data_are_removed() {
+        let out = map_call_result(CallToolResult::success(vec![ContentBlock::image(
+            "aGVs\r\nbG8g\nd29y bGQ=\n",
+            "image/png",
+        )]));
+        assert_eq!(
+            out.content,
+            vec![Content::Image {
+                mime: "image/png".into(),
+                data_base64: "aGVsbG8gd29ybGQ=".into()
+            }]
+        );
+        // Only whitespace is not a picture.
+        let empty = map_call_result(CallToolResult::success(vec![ContentBlock::image(
+            " \n",
+            "image/png",
+        )]));
+        assert!(empty.joined_text().contains("invalid base64 data"));
     }
 
     #[test]

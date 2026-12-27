@@ -8,6 +8,7 @@
 //!   never run unless the developer tools are installed (a bare command name is looked up
 //!   past them, so a Homebrew install later in `PATH` still works). A missing `npx`/`node`,
 //!   `uvx`/`uv`/`python` or `docker` is reported as the runtime the user must install.
+//!   A `PATH` in the config's own `env` is searched before all of these.
 //! - **Windows shims:** a resolved `.cmd`/`.bat` runs through `cmd.exe` with the strict
 //!   quoting of [`crate::winquote`].
 //! - **Environment:** the runtime crate's minimal allowlist plus the app's extra names,
@@ -24,6 +25,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use process_wrap::tokio::ChildWrapper;
@@ -121,7 +123,7 @@ pub(crate) fn prepare(
         env_values.insert(key.clone(), secrets::resolve(value, resolver)?);
     }
     let cwd = working_folder(cwd, opts)?;
-    let search = lookup_path(opts);
+    let search = search_path(&env_values, lookup_path(opts));
     let program = resolve_command(command, &search, &cwd)?;
     let env = build_env(opts, &search, &env_values);
     let mut spec = SpawnSpec::new(program.clone(), cwd)
@@ -238,6 +240,17 @@ pub(crate) fn lookup_path(opts: &HostOptions) -> OsString {
     extend_with_tool_folders(base, env_value(opts, "HOME").as_deref())
 }
 
+/// `base` with the folders of the config's own `PATH`, if it has one, searched first: a
+/// server set up for one Node or Python version names it there, and its process gets that
+/// `PATH` too ([`build_env`]).
+fn search_path(config_env: &BTreeMap<String, String>, base: OsString) -> OsString {
+    let Some(own) = lookup(config_env, "PATH").filter(|p| !p.is_empty()) else {
+        return base;
+    };
+    let entries = std::env::split_paths(own).chain(std::env::split_paths(&base));
+    std::env::join_paths(entries).unwrap_or(base)
+}
+
 /// macOS: appends the folders package managers install into, when missing. Apps started
 /// from Finder get a minimal `PATH`, and a login shell may not set all of these.
 fn extend_with_tool_folders(base: OsString, home: Option<&str>) -> OsString {
@@ -268,12 +281,20 @@ fn resolve_command(command: &str, search: &OsStr, cwd: &Path) -> Result<PathBuf,
     // configured working folder; the current directory of the app is never searched.
     if !as_path.is_absolute() && as_path.components().count() > 1 {
         let joined = cwd.join(as_path);
-        if joined.is_file() {
-            return Ok(joined);
-        }
-        return Err(HostError::CommandNotFound {
-            command: command.to_owned(),
-        });
+        // Windows: tries the extensions in `PATHEXT`, so `.venv/Scripts/python` finds
+        // python.exe and `node_modules/.bin/server` finds server.cmd rather than the
+        // shell script next to it.
+        let found = joined
+            .to_str()
+            .and_then(|path| runtime::spawn::resolve_program(path, None));
+        // A file that is not executable is kept, so starting it says what is wrong.
+        return match found {
+            Some(path) => Ok(path),
+            None if joined.is_file() => Ok(joined),
+            None => Err(HostError::CommandNotFound {
+                command: command.to_owned(),
+            }),
+        };
     }
     let search = (!search.is_empty()).then_some(search);
     match runtime::spawn::resolve_program(command, search) {
@@ -382,37 +403,42 @@ pub fn alternative_to_stub(command: &str, search: &OsStr) -> Option<PathBuf> {
 }
 
 /// Whether Apple's command line tools (or Xcode) are installed: the tools folder exists,
-/// or `xcode-select -p` succeeds and names a folder that holds git. Checked once. macOS
-/// only: it runs `/usr/bin/xcode-select`.
+/// or `xcode-select -p` succeeds and names a folder that holds git. A yes is remembered; a
+/// no is checked again, so installing the tools takes effect without restarting the app.
+/// macOS only: it runs `/usr/bin/xcode-select`.
 pub async fn developer_tools_installed() -> bool {
-    static INSTALLED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-    *INSTALLED
-        .get_or_init(|| async {
-            if Path::new("/Library/Developer/CommandLineTools/usr/bin/git").is_file() {
-                return true;
-            }
-            let spec = SpawnSpec::new("/usr/bin/xcode-select", "/")
-                .arg("-p")
-                .stdout(StdioMode::Piped)
-                .stderr(StdioMode::Null);
-            let Ok(mut child) = runtime::spawn::spawn(spec) else {
-                return false;
-            };
-            let mut output = String::new();
-            if let Some(mut stdout) = child.take_stdout() {
-                use tokio::io::AsyncReadExt;
-                let mut limited = (&mut stdout).take(4096);
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(5),
-                    limited.read_to_string(&mut output),
-                )
-                .await;
-            }
-            let status = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-            let ok = matches!(status, Ok(Ok(s)) if s.success());
-            ok && Path::new(output.trim()).join("usr/bin/git").is_file()
-        })
-        .await
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if INSTALLED.load(Ordering::Relaxed) {
+        return true;
+    }
+    let installed = look_for_developer_tools().await;
+    if installed {
+        INSTALLED.store(true, Ordering::Relaxed);
+    }
+    installed
+}
+
+async fn look_for_developer_tools() -> bool {
+    if Path::new("/Library/Developer/CommandLineTools/usr/bin/git").is_file() {
+        return true;
+    }
+    let spec = SpawnSpec::new("/usr/bin/xcode-select", "/")
+        .arg("-p")
+        .stdout(StdioMode::Piped)
+        .stderr(StdioMode::Null);
+    let Ok(mut child) = runtime::spawn::spawn(spec) else {
+        return false;
+    };
+    let mut output = String::new();
+    if let Some(mut stdout) = child.take_stdout() {
+        use tokio::io::AsyncReadExt;
+        let mut limited = (&mut stdout).take(4096);
+        let _ =
+            tokio::time::timeout(Duration::from_secs(5), limited.read_to_string(&mut output)).await;
+    }
+    let status = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+    let ok = matches!(status, Ok(Ok(s)) if s.success());
+    ok && Path::new(output.trim()).join("usr/bin/git").is_file()
 }
 
 // ---------------------------------------------------------------------------------------
@@ -792,6 +818,78 @@ mod tests {
             prepare("bin/other", &[], &empty, dir.path().to_str(), &opts),
             Err(HostError::CommandNotFound { .. })
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_command_that_is_not_executable_is_left_to_the_spawn_to_explain() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        let file = dir.path().join("bin/server");
+        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        let opts = opts_with(&[("PATH", "/nonexistent-dir")]);
+        let prepared = prepare(
+            "bin/server",
+            &[],
+            &BTreeMap::new(),
+            dir.path().to_str(),
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(prepared.program, file);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_relative_command_gets_its_windows_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        // npm writes a shell script and a .cmd shim side by side.
+        std::fs::write(dir.path().join("bin").join("server"), "#!/bin/sh\n").unwrap();
+        std::fs::write(dir.path().join("bin").join("server.cmd"), "@echo off\r\n").unwrap();
+        let program =
+            resolve_command("bin/server", OsStr::new("C:\\nonexistent"), dir.path()).unwrap();
+        assert!(
+            program
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with("server.cmd"),
+            "{program:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_in_the_servers_own_env_is_searched_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let program_in = |dir: &Path, name: &str| {
+            let exe = dir.join(name);
+            std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            exe
+        };
+        let captured = tempfile::tempdir().unwrap();
+        let own = tempfile::tempdir().unwrap();
+        program_in(captured.path(), "both");
+        let only_captured = program_in(captured.path(), "captured-only");
+        let from_own = program_in(own.path(), "both");
+        let opts = opts_with(&[("PATH", captured.path().to_str().unwrap())]);
+        let own_path = own.path().to_str().unwrap().to_owned();
+        let env = BTreeMap::from([("PATH".to_owned(), own_path.clone())]);
+        let prepared = prepare("both", &[], &env, None, &opts).unwrap();
+        assert_eq!(prepared.program, from_own);
+        // The captured PATH is still searched after it.
+        let prepared = prepare("captured-only", &[], &env, None, &opts).unwrap();
+        assert_eq!(prepared.program, only_captured);
+        // The child gets the PATH the config asked for.
+        let child_path = prepared
+            .spec
+            .env
+            .resolve_from(Vec::<(OsString, OsString)>::new())
+            .into_iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| v);
+        assert_eq!(child_path, Some(OsString::from(own_path)));
     }
 
     #[test]

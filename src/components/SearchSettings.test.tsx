@@ -195,4 +195,26 @@ describe("SearchSettings", () => {
     expect(screen.getByText("The SearXNG address must start with http:// or https://.")).toBeTruthy();
     expect(checked("SearXNG")).toBe("true");
   });
+  it("keeps SearXNG chosen and its typed address when another setting changes", async () => {
+    await show();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /SearXNG/ }));
+    });
+    const address = () => screen.getByLabelText(/Address of your SearXNG instance/) as HTMLInputElement;
+    fireEvent.change(address(), { target: { value: "http://127.0.0.1:8888" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("switch", { name: /Match results to the library versions/ }));
+    });
+    expect(apiMock.setSearchSettings).toHaveBeenLastCalledWith({
+      provider: "duckduckgo",
+      searxngUrl: "",
+      pages: 4,
+      versionMatching: false,
+    });
+    expect(checked("SearXNG")).toBe("true");
+    expect(address().value).toBe("http://127.0.0.1:8888");
+    expect(screen.getByText("Enter the address to switch to SearXNG.")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: /Match results/ }).getAttribute("aria-checked")).toBe("false");
+  });
+
 });

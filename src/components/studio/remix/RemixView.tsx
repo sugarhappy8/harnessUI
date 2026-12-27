@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   BookOpen,
@@ -14,7 +14,7 @@ import type { ErrorInfo } from "../../../lib/types";
 import { STUDIO_REMIX } from "../../../lib/words";
 import { toErrorInfo, useApp } from "../../../store/app";
 import { editDraft } from "../../../store/drafts";
-import { buildRemixPlanPrompt, useActiveRemixProject, useRemix } from "../../../store/remix";
+import { buildRemixPlanPrompt, clipText, useActiveRemixProject, useRemix } from "../../../store/remix";
 import { useStudio } from "../../../store/studio";
 import { ErrorBanner } from "../../ErrorBanner";
 import { CheckboxField } from "../../ui/CheckboxField";
@@ -23,6 +23,7 @@ import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { ConfirmRun } from "../ConfirmRun";
 import { BOX, CARD_BUTTON, SECONDARY_BUTTON } from "../styles";
 import type { Output, RemixAspectRatio, Run } from "../types";
 import { GalleryPickerDialog } from "./GalleryPickerDialog";
@@ -36,8 +37,7 @@ const RATIOS: readonly RemixAspectRatio[] = ["16:9", "9:16", "1:1", "4:3", "21:9
 /** Studio Remix (0.8.0): Google Flow-style multi-shot filmmaking & remix workbench. */
 export function RemixView() {
   const projects = useRemix((s) => s.projects);
-  const loaded = useRemix((s) => s.loaded);
-  const load = useRemix((s) => s.load);
+  const ensureActiveProject = useRemix((s) => s.ensureActiveProject);
   const selectProject = useRemix((s) => s.selectProject);
   const createProject = useRemix((s) => s.createProject);
   const updateProject = useRemix((s) => s.updateProject);
@@ -47,6 +47,9 @@ export function RemixView() {
   const setIncludeBible = useRemix((s) => s.setIncludeBible);
   const trackedRuns = useRemix((s) => s.trackedRuns);
   const syncCompletedRuns = useRemix((s) => s.syncCompletedRuns);
+  const dismissRunError = useRemix((s) => s.dismissRunError);
+  const confirming = useRemix((s) => s.confirming);
+  const answerConfirm = useRemix((s) => s.answerConfirm);
   const active = useActiveRemixProject();
   const live = useStudio((s) => s.live);
 
@@ -62,6 +65,8 @@ export function RemixView() {
   }
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  // A project being made: a second press of Create meanwhile makes no other.
+  const savingProject = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [galleryClipOpen, setGalleryClipOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -70,23 +75,15 @@ export function RemixView() {
 
   // Load persisted Remix projects on first open; auto-seed a default project if none exists.
   useEffect(() => {
-    if (loaded || !ipc.isTauri()) return;
-    let cancelled = false;
-    load()
-      .then(async () => {
-        if (cancelled) return;
-        const st = useRemix.getState();
-        if (st.loaded && st.projects.length === 0) {
-          await st.createProject(STUDIO_REMIX.defaultProjectName, "", "16:9");
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) fail(e);
-      });
+    if (!ipc.isTauri()) return;
+    let gone = false;
+    ensureActiveProject().catch((e) => {
+      if (!gone) fail(e);
+    });
     return () => {
-      cancelled = true;
+      gone = true;
     };
-  }, [loaded, load]);
+  }, [ensureActiveProject]);
 
   // Auto-attach completed Remix runs to timeline or Ingredients Bin.
   useEffect(() => {
@@ -113,15 +110,21 @@ export function RemixView() {
         r.status !== "interrupted",
     );
 
+  // Shots that were not made, or not added, each said until it is dismissed.
+  const shotError = Object.entries(trackedRuns).find(([, info]) => info.error);
+
   async function handleCreateProject() {
     const trimmed = newName.trim();
-    if (!trimmed) return;
+    if (!trimmed || savingProject.current) return;
+    savingProject.current = true;
     try {
       await createProject(trimmed, "", active?.project.aspectRatio ?? "16:9");
       setNewName("");
       setCreating(false);
     } catch (e) {
       fail(e);
+    } finally {
+      savingProject.current = false;
     }
   }
 
@@ -139,7 +142,8 @@ export function RemixView() {
     if (!active) return;
     const planText = buildRemixPlanPrompt(active);
     const chatId = useApp.getState().activeChatId;
-    editDraft(chatId, (d) => ({ ...d, text: planText }));
+    // Under what is already written there, never in its place.
+    editDraft(chatId, (d) => ({ ...d, text: d.text.trim() === "" ? planText : `${d.text}\n\n${planText}` }));
     useStudio.getState().showChat();
   }
 
@@ -159,13 +163,13 @@ export function RemixView() {
   }
 
   async function handleAddGalleryClip(run: Run, output: Output) {
-    if (!active) return;
     try {
+      const full = await ensureActiveProject();
       await addClip({
-        projectId: active.project.id,
+        projectId: full.project.id,
         runId: run.id,
         outputId: output.id,
-        label: run.prompt.trim().slice(0, 48) || `Shot ${active.clips.length + 1}`,
+        label: clipText(run.prompt.trim(), 48) || `Shot ${full.clips.length + 1}`,
         notes: run.prompt.trim(),
       });
     } catch (e) {
@@ -348,6 +352,11 @@ export function RemixView() {
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
         </div>
       )}
+      {shotError?.[1].error && (
+        <div className="px-4 pt-3">
+          <ErrorBanner error={shotError[1].error} onDismiss={() => dismissRunError(shotError[0])} />
+        </div>
+      )}
       {notice && (
         <div
           role="status"
@@ -390,6 +399,14 @@ export function RemixView() {
         onOpenChange={setGalleryClipOpen}
         allowedKinds={["video"]}
         onPick={(run, output) => void handleAddGalleryClip(run, output)}
+      />
+
+      <ConfirmRun
+        open={confirming !== null}
+        tab={confirming?.request.kind ?? "video"}
+        press={confirming}
+        onCancel={() => answerConfirm(null)}
+        onConfirm={(dontAskVideos) => answerConfirm({ dontAskVideos })}
       />
 
       {active && (

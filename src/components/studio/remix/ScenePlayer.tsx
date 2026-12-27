@@ -11,7 +11,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
-import { useRemix } from "../../../store/remix";
+import { clipText, useRemix } from "../../../store/remix";
 import { useStudio } from "../../../store/studio";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
@@ -133,7 +133,7 @@ export function ScenePlayer(props: {
     return "";
   });
   const hasOutput = Boolean(clipOutputId);
-  const { url } = useOutputUrl(clipOutputId, false, clipMime, hasOutput);
+  const { url, error: readError } = useOutputUrl(clipOutputId, false, clipMime, hasOutput);
   const { url: posterUrl } = useOutputUrl(clipOutputId, true, "image/jpeg", hasOutput);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -142,6 +142,15 @@ export function ScenePlayer(props: {
   const [progress, setProgress] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const advancePending = useRef(false);
+
+  // Another shot starts from its beginning, however it was chosen.
+  const [seenClipId, setSeenClipId] = useState(clipId);
+  if (seenClipId !== clipId) {
+    setSeenClipId(clipId);
+    setProgress(0);
+  }
+  // A shot that cannot be read ends the playing: there is nothing to pause.
+  if (readError && playing) setPlaying(false);
 
   useEffect(() => {
     playingRef.current = playing;
@@ -168,11 +177,11 @@ export function ScenePlayer(props: {
 
   function togglePlay() {
     const v = videoRef.current;
-    if (!v || !clip) return;
     if (playing) {
-      v.pause();
+      // Also while the shot is still being read.
+      v?.pause();
       setPlaying(false);
-    } else {
+    } else if (v && clip) {
       advancePending.current = false;
       const startSec = Math.max(0, clip.trimStartMs / 1000);
       if (v.ended || (clip.trimEndMs !== null && v.currentTime >= clip.trimEndMs / 1000)) {
@@ -188,7 +197,6 @@ export function ScenePlayer(props: {
     if (safeIndex + 1 < props.clips.length) {
       advancePending.current = true;
       setActiveIndex(safeIndex + 1);
-      setProgress(0);
     } else {
       advancePending.current = false;
       setPlaying(false);
@@ -219,7 +227,7 @@ export function ScenePlayer(props: {
         await addIngredient({
           kind: "image",
           role: "location",
-          name: `${clip.label || `Shot ${safeIndex + 1}`} frame`.slice(0, 48),
+          name: clipText(`${clip.label || `Shot ${safeIndex + 1}`} frame`, 48),
           refSha256: stored.sha256,
           mime: stored.mime,
         });
@@ -281,6 +289,12 @@ export function ScenePlayer(props: {
             onEnded={advanceToNext}
             className="max-h-full w-full object-contain"
           />
+        ) : readError ? (
+          <div role="alert" className="flex max-w-md flex-col items-center gap-1 px-4 text-center text-xs text-fg-muted">
+            <Clapperboard size={24} aria-hidden />
+            <span className="font-medium text-fg">{readError.message}</span>
+            <span>{STUDIO_REMIX.player.cannotShow}</span>
+          </div>
         ) : (
           <div className="flex flex-col items-center gap-2 text-fg-muted">
             <Clapperboard size={24} aria-hidden />
@@ -309,10 +323,7 @@ export function ScenePlayer(props: {
               key={c.id}
               type="button"
               aria-label={`Jump to shot ${idx + 1}`}
-              onClick={() => {
-                setActiveIndex(idx);
-                setProgress(0);
-              }}
+              onClick={() => setActiveIndex(idx)}
               className={`group relative h-2 flex-1 overflow-hidden rounded-full bg-bg-muted ${FOCUS_RING}`}
             >
               <span

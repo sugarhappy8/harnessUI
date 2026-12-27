@@ -419,22 +419,38 @@ impl ConnectNode {
         for old in active.drain(..) {
             let _ = announcer.unregister(&old);
         }
+        self.blinded_lookup
+            .set_own_addrs(advertisable_addrs.to_vec());
         if !sharing {
             return;
         }
         let port = self.local_port();
         let epoch = epoch_for(self.clock.now_unix_secs());
         for (_, pair_key) in allowed_pair_keys {
-            let rec = AnnouncementRecord::blinded(
-                pair_key,
-                epoch,
-                port,
-                advertisable_addrs,
-                self.allow_loopback_announce,
-            );
-            let name = rec.instance_name.clone();
-            if announcer.register(rec).is_ok() {
-                active.push(name);
+            // This computer's own name, and the name shared with the peer, which is the only one
+            // older versions look for.
+            let records = [
+                AnnouncementRecord::blinded_for_device(
+                    pair_key,
+                    epoch,
+                    &self.device_id,
+                    port,
+                    advertisable_addrs,
+                    self.allow_loopback_announce,
+                ),
+                AnnouncementRecord::blinded(
+                    pair_key,
+                    epoch,
+                    port,
+                    advertisable_addrs,
+                    self.allow_loopback_announce,
+                ),
+            ];
+            for rec in records {
+                let name = rec.instance_name.clone();
+                if announcer.register(rec).is_ok() {
+                    active.push(name);
+                }
             }
         }
     }

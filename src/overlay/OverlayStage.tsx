@@ -45,7 +45,7 @@ function AnnotationItem({ item, guide }: { item: OverlayAnnotation; guide: boole
         {item.label && (
           <div
             className={
-              "absolute left-1/2 z-10 max-w-xs -translate-x-1/2 whitespace-nowrap rounded-full border border-border bg-surface/95 px-3 py-1.5 text-xs font-medium text-fg shadow-lg backdrop-blur-md " +
+              "absolute left-1/2 z-10 w-max max-w-xs -translate-x-1/2 rounded-2xl border border-border bg-surface/95 px-3 py-1.5 text-center text-xs font-medium break-words text-fg shadow-lg backdrop-blur-md " +
               (placeBelow ? "top-full mt-2.5" : "bottom-full mb-2.5")
             }
           >
@@ -98,8 +98,12 @@ function AnnotationItem({ item, guide }: { item: OverlayAnnotation; guide: boole
       </div>
       {item.label && (
         <div
-          className="pointer-events-none fixed max-w-xs -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-border bg-surface/95 px-3 py-1.5 text-xs font-medium text-fg shadow-lg backdrop-blur-md"
-          style={{ left: `${labelLeft}%`, top: `${labelTop}%` }}
+          className={
+            "pointer-events-none fixed w-max max-w-xs -translate-x-1/2 rounded-2xl border border-border bg-surface/95 px-3 py-1.5 text-center text-xs font-medium break-words text-fg shadow-lg backdrop-blur-md " +
+            (placeBelow ? "" : "-translate-y-full")
+          }
+          // Half a line's box off its middle: more lines grow away from the target.
+          style={{ left: `${labelLeft}%`, top: `calc(${labelTop}% ${placeBelow ? "-" : "+"} 0.875rem)` }}
         >
           {item.step != null && guide && (
             <span className="mr-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-xs font-semibold text-accent-fg">

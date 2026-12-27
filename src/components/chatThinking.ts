@@ -29,19 +29,25 @@ export function thinkingLevelWord(key: ThinkingMenuKey, lowForOff: boolean): str
   }
 }
 
+/** Draws the chat again with its new choice, unless another chat was opened meanwhile. */
+async function reopen(chatId: number): Promise<void> {
+  const { activeChatId, openChat } = useApp.getState();
+  if (activeChatId === chatId) await openChat(chatId);
+}
+
 export function setThinking(chatId: number, next: boolean): void {
-  const { openChat, showError } = useApp.getState();
+  const { showError } = useApp.getState();
   void ipc
     .setChatThinking(chatId, next)
-    .then(() => openChat(chatId))
+    .then(() => reopen(chatId))
     .catch((e) => showError(toErrorInfo(e)));
 }
 
 export function setThinkingLevel(chatId: number, level: ChatThinkingLevel): void {
-  const { openChat, showError } = useApp.getState();
+  const { showError } = useApp.getState();
   void ipc
     .setChatThinkingLevel(chatId, level)
-    .then(() => openChat(chatId))
+    .then(() => reopen(chatId))
     .catch((e) => showError(toErrorInfo(e)));
 }
 

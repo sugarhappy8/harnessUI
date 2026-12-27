@@ -59,7 +59,11 @@ export function ProjectList(props: {
           const expanded = Boolean(expandedIds[p.id]);
           const shown = expanded ? sorted : sorted.slice(0, INITIAL_VISIBLE_CHATS);
           const totalCount = Math.max(p.chats, sorted.length);
-          const hasMore = totalCount > INITIAL_VISIBLE_CHATS;
+          // The main list holds only the newest chats: an older one of this project is read with
+          // Show all, which is offered while any of them is missing.
+          const missing = !allLoaded && sorted.length < p.chats;
+          const showsAll = expanded && !missing;
+          const hasMore = missing || totalCount > INITIAL_VISIBLE_CHATS;
           const displayName = visiblePath(p.name);
 
           return (
@@ -123,7 +127,7 @@ export function ProjectList(props: {
                 </div>
               </div>
 
-              {!p.folded && shown.length > 0 && (
+              {!p.folded && totalCount > 0 && (
                 <ul className="mt-0.5 ml-1.5 space-y-0.5 border-l border-border/60 pl-1" data-project-chats={p.id}>
                   {shown.map((c) => props.renderChatRow(c))}
                   {hasMore && (
@@ -131,13 +135,13 @@ export function ProjectList(props: {
                       <button
                         type="button"
                         onClick={() =>
-                          expanded
+                          showsAll
                             ? setExpandedIds((prev) => ({ ...prev, [p.id]: false }))
                             : handleShowAll(p, sorted.length)
                         }
                         className={`w-full rounded-lg px-2.5 py-1 text-left text-xs text-fg-muted hover:bg-bg-muted/70 hover:text-fg ${FOCUS_RING}`}
                       >
-                        {expanded ? PROJECT_WORDS.showLess : PROJECT_WORDS.showAll(totalCount)}
+                        {showsAll ? PROJECT_WORDS.showLess : PROJECT_WORDS.showAll(totalCount)}
                       </button>
                     </li>
                   )}

@@ -29,9 +29,10 @@ import { followStudio, useStudio } from "./store/studio";
 import { followVoice, useVoice } from "./store/voice";
 import { useHandsFree } from "./store/handsfree";
 import * as ipc from "./lib/ipc";
-import { listFitsBesidePanel, listFitsWindow, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
+import { listFitsBesidePanel, listFitsWindow, pageWidth, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
 import { usePanelCovers } from "./lib/usePanelCovers";
 import { listenInEffect } from "./lib/listen";
+import { isMacNow } from "./lib/shortcut";
 
 /** Puts the cursor in Studio's prompt once Studio is shown (the next frame): the chat's message
  *  box it may have been in is hidden now, and the focus would fall to the page. */
@@ -55,7 +56,7 @@ function panelShownNow(): boolean {
  *  with no Panel on screen, "alone". */
 function makeRoomForList(): "alone" | "beside" | "closed" {
   if (!panelShownNow()) return "alone";
-  if (listFitsBesidePanel(window.innerWidth)) return "beside";
+  if (listFitsBesidePanel(pageWidth())) return "beside";
   useApp.getState().closeWorkbench();
   return "closed";
 }
@@ -76,8 +77,8 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   // [0.5.0 B1.2] A window under 800 px starts with the chat list folded and folds a list the app
   // placed when resized narrower (covering E1.1's 616 px threshold too).
-  const [sidebarOpen, setSidebarOpen] = useState(() => listFitsWindow(window.innerWidth));
-  const [foldedForWidth, setFoldedForWidth] = useState(() => !listFitsWindow(window.innerWidth));
+  const [sidebarOpen, setSidebarOpen] = useState(() => listFitsWindow(pageWidth()));
+  const [foldedForWidth, setFoldedForWidth] = useState(() => !listFitsWindow(pageWidth()));
   const [shownByPerson, setShownByPerson] = useState(false);
   const [shownWhenFolded, setShownWhenFolded] = useState(false);
   // Whether the list shows, for the key and event handlers (they keep the first drawing's
@@ -123,9 +124,9 @@ export default function App() {
   // [0.5.0 B21.1] Whether the window can hold both the chat list and the Panel beside a 360 px
   // column. Kept current by its own resize listener so Show chats can warn when the Panel will
   // close to make room (the existing resize effect below returns early while the list is folded).
-  const [listBeside, setListBeside] = useState(() => listFitsBesidePanel(window.innerWidth));
+  const [listBeside, setListBeside] = useState(() => listFitsBesidePanel(pageWidth()));
   useEffect(() => {
-    const onResize = () => setListBeside(listFitsBesidePanel(window.innerWidth));
+    const onResize = () => setListBeside(listFitsBesidePanel(pageWidth()));
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -140,14 +141,14 @@ export default function App() {
   }
   if (panelShown !== panelWas) {
     setPanelWas(panelShown);
-    if (panelShown && sidebarOpen && !movedBesidePanel && !listFitsBesidePanel(window.innerWidth)) {
+    if (panelShown && sidebarOpen && !movedBesidePanel && !listFitsBesidePanel(pageWidth())) {
       setSidebarOpen(false);
       setFoldedForPanel(true);
       setShownWhenFolded(shownByPerson);
       setShownByPerson(false);
     } else if (!panelShown && foldedForPanel) {
       setFoldedForPanel(false);
-      if (listFitsWindow(window.innerWidth) || shownWhenFolded) {
+      if (listFitsWindow(pageWidth()) || shownWhenFolded) {
         setSidebarOpen(true);
         setShownWhenFolded(false);
       } else {
@@ -162,7 +163,7 @@ export default function App() {
   // a window made narrow while the chat was hidden (no resize is measured then), at once, before
   // the squeezed chat is painted; a list the app placed was folded as the Panel showed (above).
   useLayoutEffect(() => {
-    if (panelShown && sidebarOpen && movedBesidePanel && !listFitsBesidePanel(window.innerWidth)) {
+    if (panelShown && sidebarOpen && movedBesidePanel && !listFitsBesidePanel(pageWidth())) {
       useApp.getState().closeWorkbench();
     }
   }, [panelShown, sidebarOpen, movedBesidePanel]);
@@ -177,7 +178,7 @@ export default function App() {
     const onResize = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (listFitsBesidePanel(window.innerWidth)) return;
+        if (listFitsBesidePanel(pageWidth())) return;
         if (movedBesidePanel) {
           useApp.getState().closeWorkbench();
           focusInputIfLost();
@@ -205,7 +206,7 @@ export default function App() {
     const onResize = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        const fits = listFitsWindow(window.innerWidth);
+        const fits = listFitsWindow(pageWidth());
         if (panelShown) {
           if (fits && foldedForWidth) {
             setFoldedForWidth(false);
@@ -236,7 +237,7 @@ export default function App() {
   const [chatWas, setChatWas] = useState(activeChatId);
   if (activeChatId !== chatWas) {
     setChatWas(activeChatId);
-    if (activeChatId !== null && tooNarrowForList(window.innerWidth) && sidebarOpen) {
+    if (activeChatId !== null && tooNarrowForList(pageWidth()) && sidebarOpen) {
       setSidebarOpen(false);
       setShownByPerson(false);
       setFoldedForWidth(true);
@@ -341,8 +342,14 @@ export default function App() {
     const stopOpen = listenInEffect(() =>
       ipc.onOpenChat((chatId) => {
         useStudio.getState().showChat();
-        void useApp.getState().refreshChats();
-        void useApp.getState().openChat(chatId);
+        // A dialog left open would cover the chat that was asked for.
+        setSettingsOpen(false);
+        setModelsOpen(false);
+        setPaletteOpen(false);
+        setShortcutsOpen(false);
+        const { refreshChats: refresh, openChat, showError: say } = useApp.getState();
+        refresh().catch((e: unknown) => say(toErrorInfo(e)));
+        openChat(chatId).catch((e: unknown) => say(toErrorInfo(e)));
       }),
     );
     const stopSched = listenInEffect(() =>
@@ -445,7 +452,8 @@ export default function App() {
       // A key something on screen already took: Esc that closed a dialog (Radix prevents its
       // default but lets it reach the window) or a popup, never also the reply being written.
       if (event.defaultPrevented) return;
-      const mod = event.metaKey || event.ctrlKey;
+      // On a Mac only ⌘: Control+N, P, F, B and K move and cut in its text boxes.
+      const mod = isMacNow() ? event.metaKey && !event.ctrlKey : event.metaKey || event.ctrlKey;
       if (mod && event.key === ",") {
         event.preventDefault();
         setSettingsTab(undefined);

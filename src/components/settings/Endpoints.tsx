@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Cloud, Pencil, Plus, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as ipc from "../../lib/ipc";
@@ -95,8 +95,9 @@ export function Endpoints() {
   const [status, setStatus] = useState<Record<number, string>>({});
   const [error, setError] = useState<ErrorInfo | null>(null);
   const refreshModelOptions = useApp((s) => s.refreshModelOptions);
-  const activeChatId = useApp((s) => s.activeChatId);
-  const openChat = useApp((s) => s.openChat);
+  // A save on its way: a second press of Save would add the new endpoint twice.
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -128,8 +129,11 @@ export function Endpoints() {
   }
 
   async function save() {
-    if (!form) return;
+    if (!form || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setError(null);
+    let id: number;
     try {
       const saved = await ipc.saveProvider({
         id: form.id,
@@ -142,11 +146,35 @@ export function Endpoints() {
         contextLength: form.contextLength,
       });
       setForm(null);
+      id = saved.id;
+    } catch (err) {
+      setError(toErrorInfo(err));
+      // A key the keychain refused leaves the rest of the endpoint saved: the list shows it.
       await load();
-      // Lists its models for the model picker at once, and says whether the key works.
-      await test(saved.id);
-      // The open chat's "Cloud" mark and Thinking switch follow the edited endpoint.
-      if (activeChatId != null && openChat) await openChat(activeChatId);
+      return;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+    await load();
+    try {
+      // The open chat's "Cloud" mark and Thinking switch follow the edited endpoint. Before the
+      // test below, which can last until the network gives up: another chat may be open by then.
+      const { activeChatId, openChat } = useApp.getState();
+      if (activeChatId != null) await openChat(activeChatId);
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
+    // Lists its models for the model picker at once, and says whether the key works.
+    await test(id);
+  }
+
+  async function remove(id: number) {
+    setError(null);
+    try {
+      await ipc.deleteProvider(id);
+      await load();
+      await refreshModelOptions();
     } catch (err) {
       setError(toErrorInfo(err));
     }
@@ -270,7 +298,7 @@ export function Endpoints() {
                     <button
                       type="button"
                       aria-label={`Remove ${p.name}`}
-                      onClick={() => void ipc.deleteProvider(p.id).then(load).then(refreshModelOptions)}
+                      onClick={() => void remove(p.id)}
                       className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-danger"
                     >
                       <Trash2 size={14} aria-hidden />
@@ -390,7 +418,7 @@ export function Endpoints() {
               >
                 Cancel
               </button>
-              <button type="submit" className="btn-primary rounded-md px-3.5 py-1 font-medium">
+              <button type="submit" disabled={saving} className="btn-primary rounded-md px-3.5 py-1 font-medium disabled:opacity-50">
                 Save
               </button>
             </div>

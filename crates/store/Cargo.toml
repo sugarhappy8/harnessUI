@@ -10,7 +10,8 @@ publish.workspace = true
 
 [dependencies]
 # fallible_uint: u64 columns (sizes, token counts, durations) convert with a range check.
-rusqlite = { workspace = true, features = ["fallible_uint"] }
+# functions: the `contains_ci` SQL function (LIKE folds the case of ASCII letters only).
+rusqlite = { workspace = true, features = ["fallible_uint", "functions"] }
 keyring-core = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 serde = { workspace = true }

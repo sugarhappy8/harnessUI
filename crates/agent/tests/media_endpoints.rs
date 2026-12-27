@@ -503,7 +503,11 @@ async fn a_body_over_the_cap_is_refused_and_its_file_removed() {
     for reply in [stated, streamed] {
         let server = MockServer::start(move |_| reply.clone()).await;
         let dir = tempfile::tempdir().unwrap();
-        let media = openrouter(&server);
+        // Small pictures, so that the two asked for do not need more than the usual cap.
+        let media = openrouter(&server).with_limits(MediaLimits {
+            picture_cap: 1024,
+            ..quick()
+        });
         assert!(matches!(
             media.start(&req(), dir.path()).await,
             Err(MediaError::Local(LocalIo::TooLarge(65_536)))

@@ -52,11 +52,15 @@ function settingsWords(model: MediaModel | null, params: Values, kind: MediaKind
 export function ConfirmRun(props: {
   open: boolean;
   tab: StudioTab;
+  /** The press to ask about, when it is not Studio's own `pending` (a Remix shot). */
+  press?: { request: StartRequest; estimate: Estimate } | null;
   onCancel(): void;
   onConfirm(dontAskVideos: boolean): void;
 }) {
-  const pending = useStudio((s) => s.pending);
-  const estimate = useStudio((s) => s.pendingEstimate);
+  const studioPending = useStudio((s) => s.pending);
+  const studioEstimate = useStudio((s) => s.pendingEstimate);
+  const pending = props.press ? props.press.request : studioPending;
+  const estimate = props.press ? props.press.estimate : studioEstimate;
   const local = useStudio((s) => s.local);
   const endpoints = useStudio((s) => s.endpoints);
   const shown = props.open && pending !== null && estimate !== null;

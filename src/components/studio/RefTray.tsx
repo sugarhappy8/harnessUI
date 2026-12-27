@@ -4,7 +4,7 @@ import { AudioLines, Check, ChevronDown, Film, Image as ImageIcon, ImagePlus, X 
 import * as ipc from "../../lib/ipc";
 import { STUDIO_COMPOSER, STUDIO_REFS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
-import { draftModel, pictureRoles, placeRef, useStudio, type StudioTab } from "../../store/studio";
+import { draftModel, placeRef, stillRoles, useStudio, type StudioTab } from "../../store/studio";
 import { readImage } from "../Composer";
 import { FOCUS_RING } from "../ui/styles";
 import * as api from "./api";
@@ -19,11 +19,10 @@ import type { RefItem, RefRole } from "./types";
 // Remove button and, when the model takes more than one role, its role chip; a picture of any
 // other role shows in its own zone (InputZones.tsx, which shares the adding and dropping here).
 // A picture past the model's limit is refused before it is kept. A picture dropped from the
-// file manager comes through the webview's own drop where it carries files (macOS, Linux) and
-// through Tauri's native drop on Windows, where the window keeps Tauri's drag-and-drop and the
-// webview's drop has no files (`useNativePictureDrops`, which hands the tray or input zone under
-// the drop the number of files dropped: the backend keeps them from the paths it recorded,
-// `studio_add_dropped`).
+// file manager comes through Tauri's native drop, as the window keeps Tauri's drag-and-drop and
+// the webview's own drop has no files then (`useNativePictureDrops`, which hands the tray or input
+// zone under the drop the number of files dropped: the backend keeps them from the paths it
+// recorded, `studio_add_dropped`); a webview's own drop that does carry files is taken as it is.
 
 /** The picture types the file chooser offers (`readImage` checks each file again). */
 export const PICTURE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
@@ -79,9 +78,15 @@ export function fromMediaFiles(files: File[], kind: "video" | "audio"): Source[]
   });
 }
 
-/** The first `count` files of the native drop just made, as pictures to add. */
-export function fromDrop(count: number): Source[] {
-  return Array.from({ length: count }, (_, index) => () => api.studioAddDropped(index, null));
+/** The first `count` files of the native drop just made, to add as `role` (`null`: the first of the
+ *  model's roles with room). For a zone of video or audio clips (`media`) the backend is told the
+ *  role, so it can read the file as one; anything else it kept is refused. */
+export function fromDrop(count: number, role: RefRole | null = null, media: "image" | "video" | "audio" = "image"): Source[] {
+  return Array.from({ length: count }, (_, index) => async () => {
+    const kept = await api.studioAddDropped(index, role);
+    if (media !== "image" && !kept.mime.startsWith(`${media}/`)) throw new Error(STUDIO_REFS.notMedia[media]);
+    return kept;
+  });
 }
 
 /**
@@ -137,8 +142,8 @@ export function useAdding(tab: StudioTab) {
   return { add, addAsync, error, setError };
 }
 
-/** When the webview's own drop last carried files (ms since the epoch): on macOS and Linux
- *  Tauri's native drop comes with it, and must not add the same pictures again. */
+/** When the webview's own drop last carried files (ms since the epoch): should Tauri's native
+ *  drop come with it, it must not add the same pictures again. */
 let htmlDropAt = 0;
 
 /** The handlers that take files dropped on an element (the webview's own drop). */
@@ -188,7 +193,7 @@ function zoneAt(x: number, y: number): HTMLElement | null {
 /**
  * While `active` (Studio is shown): each native drop of files on the tray, an input zone or the
  * composer goes to that zone, which adds the files as it adds a picture dropped on it. A
- * moment later, so a drop the webview's own drop already took (macOS, Linux) is not added
+ * moment later, so a drop the webview's own drop already took is not added
  * twice. Outside the app it does nothing.
  */
 export function useNativePictureDrops(active: boolean) {
@@ -358,7 +363,7 @@ export function RefTray(props: { tab: StudioTab }) {
   const { add, error, setError } = useAdding(tab);
   const fileInput = useRef<HTMLInputElement>(null);
   const tray = useRef<HTMLDivElement>(null);
-  const roles = pictureRoles(model);
+  const roles = stillRoles(model);
   const takesReferences = roles.some((r) => r.role === "reference");
   // The strip's pictures, with where each is in the draft; the other roles have their zones.
   const strip = refs.flatMap((item, index) => ((item.role ?? "reference") === "reference" ? [{ item, index }] : []));
@@ -370,7 +375,7 @@ export function RefTray(props: { tab: StudioTab }) {
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest("[data-studio-view]")) return;
-      if (pictureRoles(draftModel(useStudio.getState(), tab)).length === 0) return;
+      if (stillRoles(draftModel(useStudio.getState(), tab)).length === 0) return;
       const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
       if (files.length === 0) return;
       e.preventDefault();

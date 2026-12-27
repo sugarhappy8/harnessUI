@@ -471,6 +471,8 @@ export const STUDIO_REFS = {
   /** An input zone with its file, which another replaces. */
   change: (label: string, media: "image" | "video" | "audio" = "image") =>
     `${label}: change the ${media === "video" ? "video" : media === "audio" ? "audio" : "picture"}`,
+  /** A file dropped on a zone of video or audio clips that is neither. */
+  notMedia: { video: "That file is not a video.", audio: "That file is not a sound file." },
   /** The most references of `role` the model takes (`null`: of any role, together). */
   takes(max: number, role: RefRole | null): string {
     const [one, many] = PICTURE_NOUNS[role ?? "reference"];
@@ -758,6 +760,16 @@ export const STUDIO_CHAT_LINK = {
   noModel: "There is no picture model yet: open Studio to get one.",
 } as const;
 
+/** The card in a chat for a picture, video or voice clip the model made, when there is nothing
+ *  left to show: it was deleted since, or could not be read. */
+export const MEDIA_CARD = {
+  pictureGone: "This picture is no longer in Studio.",
+  videoGone: "This video is no longer in Studio.",
+  clipGone: "This voice clip is no longer in Voice.",
+  pictureUnread: "This picture could not be read from Studio.",
+  videoUnread: "This video could not be read from Studio.",
+  clipUnread: "This voice clip could not be read from Voice.",
+} as const;
 
 /** A result's name in Studio's gallery: "picture 2 of 4" among a run's results, "video" alone. */
 function resultName(kind: MediaKind, n: number, of: number): string {
@@ -1053,6 +1065,7 @@ export const MASK_PAINTER = {
   bottom: "Bottom",
   pixels: (n: number) => `${n} px`,
   tooBig: "The picture would be too big for this model.",
+  unreadable: "This picture could not be opened. Close this, then add the picture again.",
   extendFoot: "The new edges are painted in the mask, so only they change.",
 } as const;
 
@@ -1107,12 +1120,20 @@ export const STUDIO_REMIX = {
   planInChat: "Plan in Chat",
   exportScene: "Export scene",
   exporting: "Exporting…",
+  /** A shot that ended without a result; `why` is the run's own reason, when it has one. */
+  shotNotMade: (label: string, why: string | null) => `“${label}” was not made.${why ? ` ${why}` : ""}`,
+  shotNotMadeNext: "Try again, or pick another model.",
+  shotNotAdded: (label: string) => `“${label}” is finished, but could not be added to this project.`,
+  shotNotAddedNext: "It is in Studio's gallery: add it from there.",
   exportedTo: (count: number, dir: string) =>
     `Exported ${count === 1 ? "1 clip" : `${count} clips`} and storyboard.json to ${dir}`,
   ingredients: {
     title: "Ingredients",
     subtitle: "Click to activate in your shot",
-    empty: "Drop characters, locations, props, motion clips, or audio here — or pick from your Studio gallery.",
+    empty: "Upload characters, locations, props, motion clips, or audio — or pick from your Studio gallery.",
+    /** Files that were not added, each with why ("a.mov: That file is empty."). */
+    notAdded: (files: string[]) => `Not added: ${files.join(" ")}`,
+    notAddedNext: "The other files were added.",
     upload: "Upload",
     fromGallery: "From gallery",
     all: "All",
@@ -1204,6 +1225,8 @@ export const STUDIO_REMIX = {
     capturedAsStart: "Frame set as Start Frame",
     mute: "Mute playback",
     unmute: "Unmute playback",
+    /** Under why a shot cannot be shown here. */
+    cannotShow: "Remove it from the scene, or put another clip in its place.",
     shotCounter: (idx: number, total: number) => `Shot ${idx} of ${total}`,
   },
   timeline: {
@@ -1235,6 +1258,11 @@ export const STUDIO_REMIX = {
     endFrame: "End frame",
     motionVideo: "Motion video",
     drivingAudio: "Driving audio",
+    portrait: "Portrait / Scene",
+    /** Why a shot was not sent: what is in it that the model does not take, or has no room for. */
+    cannotUse: (model: string, names: string[]) => `${model} cannot use ${names.join(", ")} in this shot.`,
+    noRoom: (takes: string, names: string[]) => `${takes} There is no room for ${names.join(", ")}.`,
+    takeOut: "Take it out of the shot, or pick another model.",
     model: "Model",
     noMatchingModel: "No model installed for this mode yet",
     getRecommended: "Get recommended model",
@@ -1243,6 +1271,10 @@ export const STUDIO_REMIX = {
     generate: "Generate shot",
     generating: "Generating…",
     generateAsset: "Create asset",
+    startedShot: "Generating shot — it will drop onto your SceneBuilder timeline when ready.",
+    startedAsset: "Creating asset — it will appear in your Ingredients Bin when ready.",
+    startedShotLoose: "Generating shot — it will be in Studio's gallery when ready.",
+    startedAssetLoose: "Creating asset — it will be in Studio's gallery when ready.",
   },
   addToRemix: "Add to Remix",
   addedToRemix: "Added to Remix",
@@ -1251,6 +1283,7 @@ export const STUDIO_REMIX = {
     pictures: "Pictures",
     videos: "Videos",
     empty: "No matching items in your Studio gallery yet.",
+    retry: "Try again",
     close: "Done",
   },
 } as const;

@@ -105,7 +105,8 @@ function Bar(props: { used: number; of: number; mark?: number }) {
 
 /** Exactly what the next request of the chat would contain, section by section, with
  *  token estimates, the total against the model's context and what would be left out
- *  next. Read again when the chat, its tools, its pins or its task change, or a turn ends. */
+ *  next. Read again when the chat, its model, its tools, its pins or its task change, a model is
+ *  loaded or unloaded, or a turn ends. */
 export function ContextInspector(props: { chatId: number }) {
   const { chatId } = props;
   const [view, setView] = useState<ContextView | null>(null);
@@ -117,6 +118,12 @@ export function ContextInspector(props: { chatId: number }) {
   const lastMessage = useApp((s) => {
     const m = s.detail?.chat.id === chatId ? s.detail.messages : undefined;
     return m && m.length > 0 ? m[m.length - 1]!.id : null;
+  });
+  // The chat's model and system prompt, and what is loaded with how much room.
+  const setup = useApp((s) => {
+    const chat = s.detail?.chat.id === chatId ? s.detail.chat : null;
+    const rt = s.runtime;
+    return JSON.stringify([chat?.modelRef, chat?.systemPrompt, rt?.state, rt?.modelPath, rt?.nCtx]);
   });
 
   // Read the view; a newer read wins over an older one.
@@ -134,7 +141,7 @@ export function ContextInspector(props: { chatId: number }) {
         if (seq === latest.current) setError(toErrorInfo(err).message);
       },
     );
-  }, [chatId, running, lastMessage, version]);
+  }, [chatId, running, lastMessage, setup, version]);
 
   // What else changes the next request.
   useEffect(() => {

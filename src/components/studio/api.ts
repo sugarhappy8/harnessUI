@@ -322,12 +322,13 @@ export function onImportProgress(handler: (p: ImportProgress) => void): Promise<
   return listen<ImportProgress>("studio-import-progress", (e) => handler(e.payload));
 }
 /** Files dropped on the window (Tauri's native drop): how many, and where, in CSS pixels from
- *  the webview's top left corner. */
+ *  the webview's top left corner. Windows gives the place in the screen's pixels; macOS (AppKit)
+ *  and Linux (GTK) give it in points already, whatever Tauri's type for it says. */
 export async function onNativeDrop(handler: (count: number, at: { x: number; y: number }) => void): Promise<UnlistenFn> {
   const { getCurrentWebview } = await import("@tauri-apps/api/webview");
   return getCurrentWebview().onDragDropEvent((e) => {
     if (e.payload.type !== "drop") return;
-    const scale = window.devicePixelRatio || 1;
+    const scale = /Windows/.test(navigator.userAgent) ? window.devicePixelRatio || 1 : 1;
     handler(e.payload.paths.length, { x: e.payload.position.x / scale, y: e.payload.position.y / scale });
   });
 }

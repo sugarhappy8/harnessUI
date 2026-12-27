@@ -416,14 +416,36 @@ fn is_overflow_message(lower: &str) -> bool {
 }
 
 fn prompt_tokens_in(lower: &str) -> Option<u32> {
-    [
-        "request (",
-        "requested ",
-        "resulted in ",
-        "prompt is too long: ",
+    requested_prompt_tokens(lower).or_else(|| {
+        [
+            "request (",
+            "your request has ",
+            "resulted in ",
+            "prompt is too long: ",
+        ]
+        .iter()
+        .find_map(|marker| number_after(lower, marker))
+    })
+}
+
+/// The prompt in "you requested 9000 tokens (5000 in the messages, 4000 in the completion)"
+/// (OpenAI, vLLM) and "you requested about 9000 tokens (5000 of text input, 4000 in the
+/// output)" (OpenRouter): what was requested without the part for the reply. The whole number
+/// when the message does not say how much of it is the reply.
+fn requested_prompt_tokens(lower: &str) -> Option<u32> {
+    let after = &lower[lower.find("requested ")? + "requested ".len()..];
+    let after = after.strip_prefix("about ").unwrap_or(after);
+    let total = number_after(after, "")?;
+    let reply = [
+        " in the completion",
+        " for the completion",
+        " in the output",
     ]
     .iter()
-    .find_map(|marker| number_after(lower, marker))
+    .find_map(|marker| number_before(after, marker))
+    .unwrap_or(0);
+    // A reply as large as the whole request says nothing about the prompt.
+    total.checked_sub(reply).filter(|prompt| *prompt > 0)
 }
 
 fn context_size_in(lower: &str) -> Option<u32> {
@@ -435,6 +457,13 @@ fn context_size_in(lower: &str) -> Option<u32> {
     ]
     .iter()
     .find_map(|marker| number_after(lower, marker))
+}
+
+/// The integer right before the first occurrence of `marker`, if any.
+fn number_before(text: &str, marker: &str) -> Option<u32> {
+    let before = &text[..text.find(marker)?];
+    let digits = before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    before[digits..].parse().ok()
 }
 
 /// The integer right after the first occurrence of `marker`, if any.
@@ -519,6 +548,47 @@ mod tests {
                 n_ctx: Some(4096)
             }
         );
+    }
+
+    /// A server that says how much of the request was the reply: only the rest is the prompt.
+    #[test]
+    fn overflow_numbers_leave_the_reply_out_of_the_prompt() {
+        for (message, prompt) in [
+            (
+                "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens (5000 in the messages, 4000 in the completion). Please reduce the length of the messages or completion.",
+                Some(5_000),
+            ),
+            (
+                "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens (4500 in the messages, 500 in the functions, and 4000 in the completion).",
+                Some(5_000),
+            ),
+            (
+                "This model's maximum context length is 8192 tokens, however you requested 9000 tokens (5000 in your prompt; 4000 for the completion).",
+                Some(5_000),
+            ),
+            (
+                "This endpoint's maximum context length is 8192 tokens. However, you requested about 9000 tokens (5000 of text input, 4000 in the output).",
+                Some(5_000),
+            ),
+            (
+                "'max_tokens' is too large: 4000. This model's maximum context length is 8192 tokens and your request has 5000 input tokens (4000 > 8192 - 5000).",
+                Some(5_000),
+            ),
+            (
+                "This model's maximum context length is 8192 tokens. However, you requested many tokens.",
+                None,
+            ),
+        ] {
+            let body = serde_json::json!({"error": {"message": message, "code": 400}}).to_string();
+            assert_eq!(
+                error_from_body(Some(400), body.as_bytes(), ""),
+                ProviderError::ContextOverflow {
+                    n_prompt_tokens: prompt,
+                    n_ctx: Some(8192)
+                },
+                "{message}"
+            );
+        }
     }
 
     #[test]

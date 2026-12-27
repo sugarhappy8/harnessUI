@@ -460,3 +460,35 @@ describe("BrowserSettings: an out-of-date downloaded browser", () => {
     expect(screen.getByRole("status").textContent).toContain("Saved sign-ins were cleared.");
   });
 });
+
+describe("BrowserSettings: strict sites not saved yet", () => {
+  const box = () => screen.getByLabelText("Strict sites", { selector: "textarea" }) as HTMLTextAreaElement;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    statusNow = status();
+    statusNow.settings.strictSites = ["https://bank.example"];
+    ipcMock.browserStatus.mockImplementation(async () => ({ ...statusNow, settings: { ...statusNow.settings } }));
+    ipcMock.setBrowserSettings.mockImplementation((async (next: BrowserStatus["settings"]) => {
+      statusNow = { ...statusNow, settings: next };
+    }) as never);
+  });
+  afterEach(cleanup);
+
+  it("stay in the box when something else on the page changes, and are shown as stored once saved", async () => {
+    await show();
+    expect(box().value).toBe("https://bank.example");
+    fireEvent.change(box(), { target: { value: "https://bank.example https://mail.example" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("switch", { name: /Allow pages on private networks/ }));
+    });
+    expect(ipcMock.setBrowserSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowPrivateNetworks: true, strictSites: ["https://bank.example"] }),
+    );
+    expect(box().value).toBe("https://bank.example https://mail.example");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save strict sites" }));
+    });
+    expect(statusNow.settings.strictSites).toEqual(["https://bank.example", "https://mail.example"]);
+    expect(box().value).toBe("https://bank.example\nhttps://mail.example");
+  });
+});

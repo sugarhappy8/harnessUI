@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Tooltip } from "radix-ui";
 import { MASK_PAINTER } from "../../lib/words";
 import { useStudio } from "../../store/studio";
@@ -167,5 +167,59 @@ describe("InputZones (C8.2 / C8.4)", () => {
     const refusal = await uploadPromise;
     expect(refusal).toBeNull();
     expect(useStudio.getState().drafts.image.refs.find((r) => r.role === "source")?.sha256).toBe(newSha);
+  });
+
+  it("strokes of a mask painted a second time are kept with it", async () => {
+    const mocked = await import("./api");
+    const source = { sha256: "a".repeat(64), mime: "image/png", sizeBytes: 512, role: "source" as const };
+    const oldMask = { sha256: "d".repeat(64), mime: "image/png", sizeBytes: 64, role: "mask" as const };
+    const stroke = { tool: "brush" as const, size: 40, soft: 8, points: [{ x: 5, y: 5 }] };
+    useStudio.setState((s) => ({
+      drafts: {
+        ...s.drafts,
+        image: {
+          ...s.drafts.image,
+          target: "thisComputer",
+          model: INPAINT_MODEL.id,
+          refs: [source, oldMask],
+          maskStrokes: { sourceSha256: source.sha256, strokes: [stroke], inverted: false },
+        },
+      },
+      local: {
+        installed: [{ id: INPAINT_MODEL.id, name: "FLUX Fill", kind: "image", needsSetup: false, model: INPAINT_MODEL }],
+        recommended: [],
+        notHere: [],
+        loras: [],
+      } as never,
+    }));
+    const urls = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = vi.fn(() => "blob:source");
+    URL.revokeObjectURL = vi.fn();
+    try {
+      render(
+        <Tooltip.Provider>
+          <InputZones tab="image" model={INPAINT_MODEL} />
+        </Tooltip.Provider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: MASK_PAINTER.open }));
+      const img = await waitFor(() => {
+        const found = screen.getByRole("dialog").querySelector("img");
+        if (!found) throw new Error("no picture yet");
+        return found;
+      });
+      Object.defineProperty(img, "naturalWidth", { value: 64 });
+      Object.defineProperty(img, "naturalHeight", { value: 64 });
+      fireEvent.load(img);
+      fireEvent.click(screen.getByRole("button", { name: MASK_PAINTER.done }));
+      await waitFor(() => expect(mocked.studioAddRef).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(useStudio.getState().drafts.image.refs.find((r) => r.role === "mask")?.sha256).toBe("b".repeat(64)),
+      );
+      await waitFor(() => expect(useStudio.getState().drafts.image.maskStrokes?.strokes).toEqual([stroke]));
+    } finally {
+      cleanup();
+      URL.createObjectURL = urls.create;
+      URL.revokeObjectURL = urls.revoke;
+    }
   });
 });

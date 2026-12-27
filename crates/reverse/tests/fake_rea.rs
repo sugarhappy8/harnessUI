@@ -332,6 +332,9 @@ mod calls {
             }),
             ("a_changed_tool_is_switched_off", || Box::pin(changed())),
             ("stop_during_a_slow_step", || Box::pin(stop())),
+            ("a_stopped_open_leaves_no_file_open", || {
+                Box::pin(dropped_open())
+            }),
             ("the_three_approval_modes", || Box::pin(modes())),
             ("close_after_an_idle_stop_needs_no_rea", || {
                 Box::pin(close_after_stop())
@@ -1532,6 +1535,41 @@ mod calls {
         assert_eq!(p.tools_called(), ["open_binary", "procedure_pseudo_code"]);
     }
 
+    /// The agent loop drops a stopped call's future while rea may still finish opening the new
+    /// file: the file open before no longer counts as open, so the next step is refused
+    /// instead of reading the new file in its name.
+    async fn dropped_open() {
+        let p = Pack::new(false).await;
+        let a = p.chat(1, &[&p.files]);
+        p.ok("open_binary", open_args("hello-linux-x64"), &a).await;
+        let other = open_args("hello-win-x64.exe");
+        let action = p.action("open_binary", other.clone(), &a).await;
+        p.clear_record();
+        p.configure(json!({"delay_ms": {"open_binary": 1500}}));
+        let c = ctx(&a);
+        let cancel = c.cancel.clone();
+        {
+            let mut call = std::pin::pin!(p.call_with("open_binary", other, &action, c));
+            // rea has the new file, then Stop, then the caller stops waiting.
+            let started = Instant::now();
+            while p.calls().is_empty() && started.elapsed() < Duration::from_secs(20) {
+                let _ = tokio::time::timeout(Duration::from_millis(20), &mut call).await;
+            }
+            assert_eq!(p.tools_called(), ["open_binary"]);
+            cancel.cancel();
+        }
+        p.configure(json!({}));
+        assert_eq!(
+            p.invalid("procedure_pseudo_code", json!({"procedure": "main"}), &a)
+                .await,
+            m::NO_FILE_OPEN
+        );
+        // Opened again, it works.
+        p.ok("open_binary", open_args("hello-linux-x64"), &a).await;
+        p.ok("procedure_pseudo_code", json!({"procedure": "main"}), &a)
+            .await;
+    }
+
     /// Ask first, Allow all and Full access (D12): the policy decision for the actions this
     /// server describes, and the call that follows; Full access reaches files outside the
     /// approved folders but never the app's own; switching Full access off before the call
@@ -2265,12 +2303,34 @@ mod calls {
         let ids = results::evidence_ids(&listed);
         assert!(!ids.is_empty(), "{}", listed.joined_text());
         // The summary is a receipt; its parent (the list itself) is what views page through.
-        let receipt: Value = serde_json::from_str(&listed.joined_text()).expect("rea's JSON");
+        let first_json = |text: &str| -> Value {
+            serde_json::Deserializer::from_str(text)
+                .into_iter()
+                .next()
+                .expect("a JSON value")
+                .expect("valid JSON")
+        };
+        // The app's own hint follows rea's JSON.
+        let receipt = first_json(&listed.joined_text());
         let parent = receipt["parameters"]["parent_evidence_id"]
             .as_str()
             .expect("the list's id")
             .to_string();
         assert!(ids.contains(&parent), "{ids:?}");
+        assert_eq!(results::parent_evidence_id(&listed), Some(parent.clone()));
+        // The call the app's own hint gives (after rea's JSON) reads the first page.
+        let text = listed.joined_text();
+        let (_, hint) = text.split_once("[rea guide]").expect("the hint");
+        let at = hint.find('{').expect("the arguments");
+        let args = first_json(&hint[at..]);
+        assert_eq!(args["source"]["evidence_id"], json!(parent), "{hint}");
+        let page = call("inspect_analysis_view", args, a.clone()).await;
+        assert!(!page.is_error);
+        assert!(
+            page.joined_text().contains("\"main\""),
+            "{}",
+            page.joined_text()
+        );
         let pseudo = call(
             "procedure_pseudo_code",
             json!({"procedure": "main"}),

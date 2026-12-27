@@ -48,8 +48,19 @@ function actionInstruction(action: SelectionAction): string {
   }
 }
 
+/** Where `offset` of the text box's text is in `source`. The box writes every line ending as one
+ *  `\n`, so in a text with Windows line endings its offsets fall behind by one for each line. */
+function offsetInSource(source: string, offset: number): number {
+  let at = 0;
+  for (let seen = 0; seen < offset && at < source.length; seen++) {
+    at += source[at] === "\r" && source[at + 1] === "\n" ? 2 : 1;
+  }
+  return at;
+}
+
 /**
- * Builds the chat message asking the model to edit only the selected range of `artifact`.
+ * Builds the chat message asking the model to edit only the selected range of `artifact`
+ * (`range` as the text box that shows `source` counts it).
  * Quotes the text in a fence longer than any run of backticks inside it; when the selected
  * text appears more than once in `source`, adds the 1-based starting line and asks the model
  * to include surrounding context in `old_text` (because `update_artifact` refuses ambiguous
@@ -61,13 +72,14 @@ export function selectionEditMessage(
   range: TextRange,
   action: SelectionAction,
 ): string {
-  const selected = source.slice(range.start, range.end);
+  const start = offsetInSource(source, range.start);
+  const selected = source.slice(start, offsetInSource(source, range.end));
   const first = source.indexOf(selected);
   const notUnique = selected.length > 0 && first !== -1 && source.indexOf(selected, first + 1) !== -1;
   const fence = backtickFence(selected);
   const lines: string[] = [ARTIFACT_EDIT.message.header(artifact.title, artifact.id)];
   if (notUnique) {
-    const startLine = source.slice(0, range.start).split("\n").length;
+    const startLine = source.slice(0, start).split("\n").length;
     lines.push(ARTIFACT_EDIT.message.lineNotUnique(startLine));
   }
   lines.push(`${fence}\n${selected}\n${fence}`);

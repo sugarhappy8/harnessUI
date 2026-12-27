@@ -4,7 +4,7 @@ import { CalendarClock, ChevronDown, ChevronRight, ExternalLink, Pause, Pencil, 
 import * as ipc from "../../lib/ipc";
 import { listenInEffect } from "../../lib/listen";
 import type { ErrorInfo, ScheduleRule, ScheduleRun, ScheduleSummary } from "../../lib/types";
-import { SCHEDULES } from "../../lib/words";
+import { SCHEDULES, scheduleRunWords } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ConfirmDialog } from "../studio/ConfirmDialog";
@@ -21,16 +21,25 @@ function describeRule(rule: ScheduleRule): string {
   return `Every ${day} at ${time}`;
 }
 
+function describeRun(run: ScheduleRun): string {
+  const { state, why } = scheduleRunWords(run);
+  return `${run.dueAt.replace("T", " ")} · ${state}${why ? ` (${why})` : ""}`;
+}
+
 export function ScheduleSettings() {
   const [items, setItems] = useState<ScheduleSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  // Apart from `error`: a list read again clears only its own failure, not why a task did not run.
+  const [loadError, setLoadError] = useState<ErrorInfo | null>(null);
   const [editing, setEditing] = useState<ScheduleSummary | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ScheduleSummary | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [openHistoryId, setOpenHistoryId] = useState<number | null>(null);
   const [runsById, setRunsById] = useState<Record<number, ScheduleRun[]>>({});
   const historySeqRef = useRef(0);
+  /** `openHistoryId`, for the refresh a changed schedule starts. */
+  const openHistoryRef = useRef<number | null>(null);
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -40,17 +49,33 @@ export function ScheduleSettings() {
     };
   }, []);
 
+  const loadRuns = useCallback(async (id: number) => {
+    const seq = ++historySeqRef.current;
+    try {
+      const runs = await ipc.scheduleRuns(id, 20);
+      if (aliveRef.current && seq === historySeqRef.current) {
+        setRunsById((prev) => ({ ...prev, [id]: runs }));
+      }
+    } catch (err) {
+      if (aliveRef.current && seq === historySeqRef.current) {
+        setLoadError(toErrorInfo(err));
+      }
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const list = await ipc.schedulesList();
       setItems(list);
-      setError(null);
+      setLoadError(null);
+      const open = openHistoryRef.current;
+      if (open !== null && list.some((s) => s.id === open)) void loadRuns(open);
     } catch (err) {
-      setError(toErrorInfo(err));
+      setLoadError(toErrorInfo(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadRuns]);
 
   useEffect(() => {
     let active = true;
@@ -59,10 +84,10 @@ export function ScheduleSettings() {
       .then((list) => {
         if (!active) return;
         setItems(list);
-        setError(null);
+        setLoadError(null);
       })
       .catch((err) => {
-        if (active) setError(toErrorInfo(err));
+        if (active) setLoadError(toErrorInfo(err));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -84,22 +109,15 @@ export function ScheduleSettings() {
   }, [refresh]);
 
   async function toggleHistory(id: number) {
-    const seq = ++historySeqRef.current;
     if (openHistoryId === id) {
+      historySeqRef.current += 1;
+      openHistoryRef.current = null;
       setOpenHistoryId(null);
       return;
     }
+    openHistoryRef.current = id;
     setOpenHistoryId(id);
-    try {
-      const runs = await ipc.scheduleRuns(id, 20);
-      if (aliveRef.current && seq === historySeqRef.current) {
-        setRunsById((prev) => ({ ...prev, [id]: runs }));
-      }
-    } catch (err) {
-      if (aliveRef.current && seq === historySeqRef.current) {
-        setError(toErrorInfo(err));
-      }
-    }
+    await loadRuns(id);
   }
 
   async function runNow(id: number) {
@@ -158,6 +176,7 @@ export function ScheduleSettings() {
   return (
     <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
+      {loadError && <ErrorBanner error={loadError} onDismiss={() => setLoadError(null)} />}
 
       <SettingsCard
         title="Scheduled tasks"
@@ -174,7 +193,7 @@ export function ScheduleSettings() {
             {items.map((s) => {
               const busy = busyId === s.id;
               const expanded = openHistoryId === s.id;
-              const runs = runsById[s.id] ?? [];
+              const runs = runsById[s.id];
               return (
                 <li key={s.id} className="space-y-2 rounded-xl border border-border bg-surface p-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -250,7 +269,7 @@ export function ScheduleSettings() {
                   <div className="flex items-center gap-2">
                     {s.lastRun && (
                       <span>
-                        {SCHEDULES.lastRun}: {SCHEDULES.states[s.lastRun.state] ?? s.lastRun.state} ({s.lastRun.dueAt.replace("T", " ")})
+                        {SCHEDULES.lastRun}: {scheduleRunWords(s.lastRun).state} ({s.lastRun.dueAt.replace("T", " ")})
                       </span>
                     )}
                     {s.lastRun?.chatId != null && (
@@ -276,16 +295,13 @@ export function ScheduleSettings() {
 
                 {expanded && (
                   <div className="border-t border-border/70 pt-2 text-xs">
-                    {runs.length === 0 ? (
+                    {runs === undefined ? null : runs.length === 0 ? (
                       <p className="text-fg-muted">{SCHEDULES.noRuns}</p>
                     ) : (
                       <ul className="space-y-1">
                         {runs.map((r) => (
                           <li key={r.id} className="flex items-center justify-between gap-2 text-fg-muted">
-                            <span>
-                              {r.dueAt.replace("T", " ")} · {SCHEDULES.states[r.state] ?? r.state}
-                              {r.reason ? ` (${r.reason})` : ""}
-                            </span>
+                            <span>{describeRun(r)}</span>
                             {r.chatId != null && (
                               <button
                                 type="button"

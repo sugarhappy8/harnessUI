@@ -55,6 +55,15 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
     setAsked(null);
   }
 
+  // A search handed over by the model menu fills Browse once: when Browse is left (another tab, or
+  // the dialog closed) it is spent, so coming back does not search for it again.
+  const browsing = props.open && tab === "browse";
+  const [wasBrowsing, setWasBrowsing] = useState(browsing);
+  if (browsing !== wasBrowsing) {
+    setWasBrowsing(browsing);
+    if (!browsing) setBrowseSeed(null);
+  }
+
   // [0.0.7 P2] "Learn more" after a load without the image file opens the dialog on Installed:
   // the event's detail names the tab (or `{ tab, query }` to pre-fill Browse search).
   useEffect(() => {

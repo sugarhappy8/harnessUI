@@ -87,14 +87,17 @@ impl Guard {
                 .fetch_max(id, std::sync::atomic::Ordering::SeqCst);
             s.capture = Some(log);
         }
-        b.set_capture_checks(true).await;
-        b.watch_capture(tab).await;
-        Self {
+        // Made before the first wait: a Stop while the checks are switched on drops it,
+        // which switches them off again.
+        let guard = Self {
             b: b.clone(),
             session: session.to_string(),
             id,
             done: false,
-        }
+        };
+        b.set_capture_checks(true).await;
+        b.watch_capture(tab).await;
+        guard
     }
 
     fn take_capture(&self) -> Option<CaptureLog> {
@@ -109,7 +112,9 @@ impl Guard {
     async fn finish(mut self) {
         self.done = true;
         let log = self.take_capture();
-        restore(&self.b, &self.session, log, self.id).await;
+        let (b, session, id) = (self.b.clone(), self.session.clone(), self.id);
+        // On a task of its own, so a Stop while this waits does not leave it half done.
+        let _ = tokio::spawn(async move { restore(&b, &session, log, id).await }).await;
     }
 }
 
@@ -322,14 +327,20 @@ async fn quiet(b: &Browser, calm: Duration, max: Duration) {
     }
 }
 
+/// Notes the animations running now. `inner_at` is where the page stands when it scrolls
+/// inside one element: the window itself then stays at 0.
 async fn snapshot(
     b: &Browser,
     session: &str,
     world: i64,
     log: &mut anim::AnimationLog,
     when: &str,
+    inner_at: Option<u64>,
 ) {
-    if let Ok(v) = call_fn(b, session, world, ANIMATIONS_JS, json!({"max": 300}), CMD).await {
+    if let Ok(mut v) = call_fn(b, session, world, ANIMATIONS_JS, json!({"max": 300}), CMD).await {
+        if let (Some(at), Some(o)) = (inner_at, v.as_object_mut()) {
+            o.insert("y".into(), json!(at));
+        }
         log.add_snapshot(&v, when);
     }
 }
@@ -378,7 +389,7 @@ async fn scroll_through(
         let (at, height, screen, scrolls_inside) = scroll_to(b, session, world, y).await?;
         inner |= scrolls_inside;
         tokio::time::sleep(pause).await;
-        snapshot(b, session, world, log, label).await;
+        snapshot(b, session, world, log, label, scrolls_inside.then_some(at)).await;
         if at + screen + 2 >= height {
             break;
         }
@@ -685,7 +696,7 @@ async fn work(
     .await;
 
     let mut anims = anim::AnimationLog::default();
-    snapshot(b, session, world, &mut anims, "at the top").await;
+    snapshot(b, session, world, &mut anims, "at the top", None).await;
     let mut inner_scroll = false;
     if plan.scroll {
         progress("Scrolling through the page so late pictures and scroll effects load".into());
@@ -704,7 +715,7 @@ async fn work(
         scroll_to(b, session, world, 0).await?;
         tokio::time::sleep(Duration::from_millis(600)).await;
         quiet(b, Duration::from_millis(400), Duration::from_secs(3)).await;
-        snapshot(b, session, world, &mut anims, "back at the top").await;
+        snapshot(b, session, world, &mut anims, "back at the top", None).await;
     }
     if inner_scroll {
         notes.push("The page scrolls inside one element, so its full-page screenshots show only the first screen.".into());
@@ -852,6 +863,7 @@ async fn work(
             world,
             &mut anims,
             &format!("{width} px wide, at the top"),
+            None,
         )
         .await;
         take_shots(
@@ -1036,9 +1048,13 @@ async fn work(
             continue;
         };
         if kind == Kind::Animation {
-            if ext != "json" || !assets::is_lottie(&bytes) {
-                // Data the page fetched, not part of its look: not kept, not listed.
+            if ext != "lottie" && (ext != "json" || !assets::is_lottie(&bytes)) {
+                // Data the page fetched, not part of its look: not kept, not listed. A file
+                // that calls itself an animation is.
                 budget.give_back(bytes.len() as u64);
+                if names::extension_of_url(e.final_url()).as_deref() == Some("lottie") {
+                    skipped.push((label, SkipReason::NotKept.words(&plan.caps)));
+                }
                 continue;
             }
             lottie_files += 1;
@@ -1164,7 +1180,7 @@ async fn work(
             file_name,
             &[css::BOM, rewritten.as_bytes()].concat(),
         )?;
-        facts.push((rel.clone(), css::facts(&sheet.text, &sheet.base)));
+        facts.push((rel.clone(), css::facts(&text, &sheet.base)));
         if let Some(i) = sheet.index {
             style_paths.insert(i, rel);
         }
@@ -1941,6 +1957,78 @@ mod tests {
             ..ok
         };
         assert!(usable(&v6, &checked, &policy).is_err());
+    }
+
+    struct NoOne;
+
+    #[async_trait::async_trait]
+    impl crate::approval::NavigationApprover for NoOne {
+        async fn approve(
+            &self,
+            _: i64,
+            _: crate::approval::HeldNavigation,
+            _: CancellationToken,
+        ) -> bool {
+            false
+        }
+    }
+
+    type Sent = tokio::sync::mpsc::UnboundedReceiver<String>;
+    type Reply = tokio::sync::mpsc::UnboundedSender<String>;
+
+    fn fake_browser() -> (Arc<Browser>, Sent, Reply) {
+        let (outgoing, sent) = tokio::sync::mpsc::unbounded_channel();
+        let (reply, incoming) = tokio::sync::mpsc::unbounded_channel();
+        let transport = crate::transport::Transport { outgoing, incoming };
+        (Browser::for_tests(transport, Arc::new(NoOne)), sent, reply)
+    }
+
+    /// The method of the next command; answered when `answer`.
+    async fn next(sent: &mut Sent, reply: &Reply, answer: bool) -> String {
+        let text = tokio::time::timeout(Duration::from_secs(10), sent.recv())
+            .await
+            .expect("a command")
+            .unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        if answer {
+            reply
+                .send(json!({"id": v["id"], "result": {}}).to_string())
+                .unwrap();
+        }
+        v["method"].as_str().unwrap().to_string()
+    }
+
+    /// Every step that takes the tab out of capture mode is sent.
+    async fn restored(b: &Browser, sent: &mut Sent, reply: &Reply) {
+        while next(sent, reply, true).await != "Network.setBypassServiceWorker" {}
+        assert_eq!(next(sent, reply, true).await, "Network.enable");
+        assert!(b.lock().capture.is_none());
+        assert!(!b.checks_every_request());
+    }
+
+    #[tokio::test]
+    async fn a_stop_while_the_capture_starts_takes_the_browser_out_of_it() {
+        let (b, mut sent, reply) = fake_browser();
+        tokio::select! {
+            _ = Guard::start(&b, "S", "T") => panic!("the browser did not answer yet"),
+            method = next(&mut sent, &reply, false) => assert_eq!(method, "Target.getTargets"),
+        }
+        restored(&b, &mut sent, &reply).await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_while_the_capture_ends_does_not_leave_it_half_done() {
+        let (b, mut sent, reply) = fake_browser();
+        let (guard, _) = tokio::join!(Guard::start(&b, "S", "T"), next(&mut sent, &reply, true));
+        assert!(b.checks_every_request());
+        tokio::select! {
+            _ = guard.finish() => panic!("the browser did not answer yet"),
+            method = next(&mut sent, &reply, false) => {
+                assert_eq!(method, "Emulation.clearDeviceMetricsOverride");
+            }
+        }
+        reply.send(r#"{"id":2,"result":{}}"#.into()).unwrap();
+        restored(&b, &mut sent, &reply).await;
     }
 
     #[test]

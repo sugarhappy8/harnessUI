@@ -426,4 +426,49 @@ describe("Models → Downloads", () => {
     });
     expect(apiMock.studioLocalModels).not.toHaveBeenCalled();
   });
+  it("keeps what a download said while the list was still being read", async () => {
+    const group: DownloadGroup = {
+      id: "d1",
+      repo: "someone/model-GGUF",
+      label: "model.gguf",
+      fileCount: 1,
+      bytesDone: 0,
+      bytesTotal: 1_000,
+      status: "downloading",
+      error: null,
+      bytesPerSecond: null,
+      unverified: false,
+    };
+    let tell: (g: DownloadGroup) => void = () => undefined;
+    ipcMock.onDownloadProgress.mockImplementationOnce((async (f: (g: DownloadGroup) => void) => {
+      tell = f;
+      return () => undefined;
+    }) as never);
+    let answer: (g: DownloadGroup[]) => void = () => undefined;
+    ipcMock.listDownloads.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => {
+      render(<Downloads />);
+    });
+    await act(async () => tell({ ...group, status: "done", bytesDone: 1_000 }));
+    await act(async () => answer([group, { ...group, id: "d2", label: "other.gguf" }]));
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(within(rows[0]!).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
+    expect(within(rows[1]!).getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("reads the list only once it listens, so a download that ends in between is not missed", async () => {
+    let listening: () => void = () => undefined;
+    ipcMock.onDownloadProgress.mockImplementationOnce(
+      () => new Promise((resolve) => (listening = () => resolve(() => undefined))),
+    );
+    ipcMock.listDownloads.mockReset().mockResolvedValue([]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    expect(ipcMock.listDownloads).not.toHaveBeenCalled();
+    await act(async () => listening());
+    expect(ipcMock.listDownloads).toHaveBeenCalledTimes(1);
+  });
 });

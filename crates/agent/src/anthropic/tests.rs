@@ -1179,6 +1179,57 @@ fn a_finished_reply_that_thought_is_kept_under_its_text() {
     assert_eq!(replay.lock().unwrap().len(), 0);
 }
 
+/// The API refuses a request with a text block of only white space, also one it wrote itself.
+#[test]
+fn blank_text_blocks_are_not_sent_back() {
+    let stream = |second: &str| {
+        [
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"\n\n"}}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"Look.","signature":"sig-0"}}"#,
+            second,
+            r#"{"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{"city":"Paris"}}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ]
+        .iter()
+        .map(|data| format!("event: x\ndata: {data}\n\n"))
+        .collect::<String>()
+    };
+    let call = json!({"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {"city": "Paris"}});
+    let find = |stream: &str, text: &str| {
+        let replay = Arc::new(Mutex::new(ThinkingReplay::default()));
+        assert_eq!(decode(stream, Some(replay.clone())).1, None);
+        let key = ReplayKey {
+            prefix: 7,
+            reply: reply_hash(
+                text,
+                [("toolu_1", "get_weather", &json!({"city": "Paris"}))],
+            ),
+        };
+        replay.lock().unwrap().find(&key).cloned()
+    };
+    // Found under the whole text the chat stores, without the blank block.
+    let with_text = stream(
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"text","text":"Let me check."}}"#,
+    );
+    assert_eq!(
+        find(&with_text, "\n\nLet me check."),
+        Some(vec![
+            thought("Look.", "sig-0"),
+            json!({"type": "text", "text": "Let me check."}),
+            call.clone(),
+        ])
+    );
+    // A reply whose whole text is blank is stored without text, and found that way.
+    let blank = stream(
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"text","text":" "}}"#,
+    );
+    assert_eq!(
+        find(&blank, ""),
+        Some(vec![thought("Look.", "sig-0"), call])
+    );
+}
+
 #[test]
 fn a_cut_stream_is_unfinished_and_not_kept() {
     let replay = Arc::new(Mutex::new(ThinkingReplay::default()));
@@ -1651,21 +1702,21 @@ fn a_level_maps_to_a_thinking_budget() {
     ] {
         let mut req = simple("claude-sonnet-4-5");
         req.thinking = Some(true);
-        req.max_tokens = Some(32_000);
+        req.max_tokens = Some(40_000);
         req.thinking_level = Some(level);
         let sent = body(&req, &facts, None);
         assert_eq!(sent["thinking"]["type"], json!("enabled"));
         assert_eq!(sent["thinking"]["budget_tokens"], json!(expected));
         assert!(sent.get("output_config").is_none());
     }
-    // Clamped to max_tokens - 1 when max_tokens is smaller than the level's tokens.
+    // At most half of max_tokens, so thinking never takes the room for the answer.
     let mut small = simple("claude-sonnet-4-5");
     small.thinking = Some(true);
     small.max_tokens = Some(8_000);
     small.thinking_level = Some(ThinkingLimit::Long);
     assert_eq!(
         body(&small, &facts, None)["thinking"]["budget_tokens"],
-        json!(7_999)
+        json!(4_000)
     );
 
     // No level keeps today's half of max_tokens.

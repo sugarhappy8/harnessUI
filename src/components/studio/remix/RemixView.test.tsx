@@ -1,8 +1,9 @@
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Tooltip } from "radix-ui";
 import { useApp } from "../../../store/app";
-import { draftOf, useDrafts } from "../../../store/drafts";
+import { draftOf, editDraft, useDrafts } from "../../../store/drafts";
 import {
   buildRemixPlanPrompt,
   composeRemixPrompt,
@@ -632,5 +633,132 @@ describe("RemixView workbench", () => {
 
     await useRemix.getState().syncCompletedRuns({ "run-bad": doneRun });
     expect(vi.mocked(api.studioRemixAddClip)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("RemixView's fixes", () => {
+  const view = () =>
+    render(
+      <StrictMode>
+        <Tooltip.Provider>
+          <RemixView />
+        </Tooltip.Provider>
+      </StrictMode>,
+    );
+  const doneRun = (id: string, prompt: string): Run =>
+    ({
+      id,
+      kind: "video",
+      status: "done",
+      prompt,
+      outputs: [{ id: `out-${id}`, runId: id, idx: 0, mime: "video/webm", hasThumb: true }],
+    }) as unknown as Run;
+  /** The project loaded, with nothing in it. */
+  async function loadedView(proj = makeProject({ ingredients: [], clips: [] })) {
+    vi.mocked(api.studioRemixListProjects).mockResolvedValue([proj]);
+    view();
+    await screen.findByRole("button", { name: "Plan in Chat" });
+  }
+
+  it("the first project is made on the first visit, once", async () => {
+    vi.mocked(api.studioRemixListProjects).mockResolvedValue([]);
+    vi.mocked(api.studioRemixCreateProject).mockResolvedValue(makeProject());
+    view();
+    await screen.findByText("@Maya");
+    expect(api.studioRemixCreateProject).toHaveBeenCalledTimes(1);
+    expect(api.studioRemixCreateProject).toHaveBeenCalledWith("Untitled Film", "", "16:9");
+  });
+
+  it("Plan in Chat goes under what is already written in the chat", async () => {
+    const chatId = useApp.getState().activeChatId;
+    editDraft(chatId, (d) => ({ ...d, text: "my long message" }));
+    await loadedView();
+    fireEvent.click(screen.getByRole("button", { name: "Plan in Chat" }));
+    expect(draftOf(chatId).text).toMatch(/^my long message\n\nHelp me plan/);
+  });
+
+  it("Create pressed twice makes one project", async () => {
+    await loadedView();
+    let made: (p: RemixProjectFull) => void = () => undefined;
+    vi.mocked(api.studioRemixCreateProject).mockImplementation(() => new Promise((resolve) => (made = resolve)));
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    const name = screen.getByRole("textbox", { name: "New project" });
+    fireEvent.change(name, { target: { value: "Twice" } });
+    fireEvent.submit(name.closest("form")!);
+    fireEvent.submit(name.closest("form")!);
+    expect(api.studioRemixCreateProject).toHaveBeenCalledTimes(1);
+    await act(async () => made({ ...makeProject(), project: { ...makeProject().project, id: "p2" } }));
+  });
+
+  it("a shot that failed says why, until it is dismissed", async () => {
+    useRemix.setState({ trackedRuns: { r1: { projectId: "proj-1", addAs: "clip", label: "Neon chase", added: false } } });
+    useStudio.setState({
+      live: {
+        r1: { ...doneRun("r1", "x"), status: "failed", outputs: [], error: { code: "oom", message: "Out of memory.", nextStep: "", details: "", charged: null, requestId: null, company: "local", stage: null } },
+      },
+    });
+    await loadedView();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("“Neon chase” was not made. Out of memory.");
+    fireEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("a cloud shot that needs confirming opens the confirmation, and is sent from it; the notice follows auto-add", async () => {
+    const veo = makeVideoModel("google/veo-3.1", "Veo 3.1", ["reference"]);
+    useStudio.setState({
+      endpoints: [
+        { providerId: 1, name: "OpenRouter", company: "openrouter", host: "openrouter.ai", cloud: true, hasKey: true, fetchedAt: 1, models: [veo] },
+      ],
+    });
+    useRemix.setState({ prompt: "a river", autoAddOutput: false });
+    await loadedView();
+    vi.mocked(api.studioStart)
+      .mockRejectedValueOnce({ code: "studio_needs_confirmation", message: "Confirm", nextStep: "", details: "" })
+      .mockResolvedValueOnce({ ...doneRun("r9", "a river"), seq: 1, status: "queued", outputs: [] });
+    vi.mocked(api.studioEstimate).mockResolvedValue({
+      usd: 1.5,
+      reasons: ["video"],
+      confirmAtUsd: 1,
+      limit: { limitUsd: 10, spentTodayUsd: 0, pendingUsd: 0, wouldPass: true, refusal: null, reserveUsd: 5 },
+      invalid: [],
+      eta: null,
+      local: null,
+      confirmToken: "tok",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate shot" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("$1.50");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make video" }));
+    await screen.findByText("Generating shot — it will be in Studio's gallery when ready.");
+    expect(api.studioStart).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: expect.stringContaining("a river") }), true, "tok");
+  });
+
+  it("the gallery picker says when it cannot be read, reads it again, and loads older runs", async () => {
+    await loadedView();
+    vi.mocked(api.studioRuns)
+      .mockRejectedValueOnce({ code: "db", message: "The gallery could not be read.", nextStep: "", details: "" })
+      .mockResolvedValueOnce({ runs: [doneRun("new", "newer")], next: { createdAt: 5, id: "new" } })
+      .mockResolvedValueOnce({ runs: [doneRun("old", "older")], next: null });
+    fireEvent.click(screen.getAllByRole("button", { name: "Add clip from gallery" })[0]!);
+    await screen.findByText("The gallery could not be read.");
+    expect(screen.queryByText(/No matching items/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("newer");
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText("older");
+    expect(api.studioRuns).toHaveBeenLastCalledWith({ kind: "video" }, { createdAt: 5, id: "new" }, 40);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("one bad file of several is named, and the others are still added", async () => {
+    await loadedView();
+    vi.mocked(api.studioAddMediaRef).mockResolvedValue({ sha256: "c".repeat(64), mime: "video/mp4", sizeBytes: 3, role: null });
+    vi.mocked(api.studioRemixAddIngredient).mockImplementation(async (i) => ({ ...i, id: i.name, outputId: null, createdAt: 1 }));
+    const files = [new File(["abc"], "one.mp4"), new File([], "empty.mp4"), new File(["abc"], "three.mp4")];
+    fireEvent.change(document.querySelector('[data-remix-ingredients] input[type="file"]')!, { target: { files } });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("empty.mp4: Media clips must be between 1 byte and 100 MB.");
+    expect(useRemix.getState().projects[0]?.ingredients.map((i) => i.name)).toEqual(["one", "three"]);
   });
 });

@@ -1,6 +1,7 @@
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { HandsFreePill } from "./HandsFreePill";
+import handsfreePage from "../../handsfree.html?raw";
 import type { HandsFreeStatus } from "../lib/types";
 import * as ipc from "../lib/ipc";
 import { setListenerFactory } from "../lib/talk/listener";
@@ -327,6 +328,85 @@ describe("HandsFreePill", () => {
     await waitFor(() => expect(tauriListeners.has("handsfree-closed")).toBe(true));
     tauriListeners.get("handsfree-closed")?.({ payload: null });
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  });
+
+  it("draws its page on a see-through body", () => {
+    // The unlayered `body` rule of styles.css beats a Tailwind utility; `body.overlay-body` does not lose.
+    expect(handsfreePage).toMatch(/<body class="overlay-body">/);
+  });
+
+  it("dismissing a local error leaves the running task alone", async () => {
+    vi.mocked(ipc.handsfreeConfirmAction).mockRejectedValue("Could not answer");
+    render(
+      <HandsFreePill
+        initialStatus={{
+          ...readyStatus,
+          phase: "confirming",
+          pendingConfirmation: {
+            id: "c1",
+            summary: "Type",
+            reason: "Asks first.",
+            targetApp: "Terminal",
+            actionKind: "type",
+          },
+        }}
+        embedded
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    expect(await screen.findByText("Could not answer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Could not answer")).toBeNull();
+    expect(ipc.handsfreeStop).not.toHaveBeenCalled();
+  });
+
+  it("dismissing a failed run clears it", () => {
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue(readyStatus);
+    render(<HandsFreePill initialStatus={{ ...readyStatus, phase: "error", error: "Broke" }} embedded />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a run when the pill is closed on it", async () => {
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue(readyStatus);
+    render(<HandsFreePill initialStatus={{ ...readyStatus, phase: "guiding", caption: "Here" }} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close Hands free" }));
+    });
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+    expect(ipc.handsfreeClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads again whether a vision model is loaded when it gets the focus back", async () => {
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue({ ...readyStatus, supportsVision: false });
+    render(<HandsFreePill />);
+    expect(await screen.findByText("Needs a vision model")).toBeTruthy();
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(readyStatus);
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText("Needs a vision model")).toBeNull());
+  });
+
+  it("shows live words without writing them over what was typed", async () => {
+    let emitVad!: (e: VadEvent) => void;
+    setListenerFactory(async (onEvent) => {
+      emitVad = onEvent;
+      return { setStrict: vi.fn(), pauseHearing: vi.fn(), close: vi.fn() };
+    });
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(readyStatus);
+    render(<HandsFreePill />);
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop listening" })).toBeTruthy());
+    act(() => emitVad({ type: "start" }));
+    const id = vi.mocked(ipc.handsfreeVoiceStart).mock.calls[0]![0];
+    act(() => tauriListeners.get("dictate-live-delta")!({ payload: { id, text: "open the" } }));
+    const box = screen.getByRole<HTMLInputElement>("textbox");
+    expect(box.placeholder).toBe("open the");
+    expect(box.value).toBe("");
+
+    act(() => emitVad({ type: "cancel" }));
+    expect(box.placeholder).not.toBe("open the");
+    expect(box.value).toBe("");
+    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
   });
 
   it("shows physical microphones beyond index 4 even when 4 loopback devices exist", async () => {

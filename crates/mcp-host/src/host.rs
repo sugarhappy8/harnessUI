@@ -164,7 +164,8 @@ pub struct ServerStatus {
     pub stderr_tail: Vec<String>,
     /// Number of registered tools.
     pub tool_count: usize,
-    /// A call was cancelled; the server's process is being replaced on next use.
+    /// The server's process or connection is being replaced on next use (after a cancelled
+    /// call, or when a remote connection ended).
     pub restart_on_next_use: bool,
     /// The process id of a running stdio server (on Unix also its process group), for
     /// diagnostics.
@@ -319,11 +320,27 @@ struct ExternalStatus {
     protocol: Option<String>,
     lifecycle: Option<Lifecycle>,
     remembered: Option<Lifecycle>,
+    /// The connection is to be replaced on next use: a cancelled call left a process in an
+    /// unknown state, or a remote server's connection ended or its sign-in was refused.
     restart_pending: bool,
+    /// The remote server refused a request's sign-in, so the next connection asks for a
+    /// renewed OAuth token even if the stored one has not expired yet.
+    token_refused: bool,
     generation: u64,
 }
 
 impl External {
+    /// Whether the config sends its own `Authorization` header; no OAuth sign-in is used
+    /// then, so signing in cannot help.
+    fn has_own_authorization(&self) -> bool {
+        match &self.config {
+            ServerConfig::Http { headers, .. } | ServerConfig::LegacySse { headers, .. } => headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(http::header::AUTHORIZATION.as_str())),
+            ServerConfig::Stdio { .. } => false,
+        }
+    }
+
     fn status(&self) -> std::sync::MutexGuard<'_, ExternalStatus> {
         self.status.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -481,6 +498,7 @@ impl Host {
                 lifecycle: None,
                 remembered,
                 restart_pending: false,
+                token_refused: false,
                 generation: 0,
             }),
             slot: tokio::sync::Mutex::new(None),
@@ -721,6 +739,8 @@ impl Host {
     /// abandoned (rmcp sends the cancel notification) and, for a stdio server, its process
     /// tree is killed [`KILL_AFTER_CANCEL`] later and the server restarted on next use,
     /// because a cancelled call returns nothing and the server's state is unknown (4.2).
+    /// A remote server that refuses the call's sign-in (an access token that expired) is
+    /// reconnected with a renewed one and the call sent once more: it was not run.
     /// Failures of every kind come back as error results the model can read.
     pub async fn call(
         &self,
@@ -768,61 +788,127 @@ impl Host {
         {
             return ToolOutput::error(format!("invalid arguments: {}", problems.join("; ")));
         }
-        // Waiting for the connection can take as long as a start-up (a restart after an
-        // earlier cancel, or one the user started), so Stop must end this wait too (4.2).
-        // Starts run in their own task and are not cut short by giving up here.
-        let found_connection = tokio::select! {
-            biased;
-            _ = ctx.cancel.cancelled() => return cancelled_output(),
-            found = self.connection_for_call(ext) => found,
-        };
-        let (connection, generation) = match found_connection {
-            Ok(found) => found,
-            Err(error) => {
-                return ToolOutput::error(format!("{} is not available: {error}", ext.name));
-            }
-        };
-        let params =
-            CallToolRequestParams::new(found.original.clone()).with_arguments(args.clone());
-        let timeout = self.inner.opts.call_timeout;
-        let outcome = {
-            let _call = connection
-                .shared
-                .begin_call(ctx.progress.clone().map(OnProgress::Show));
-            tokio::select! {
+        let mut resent = false;
+        loop {
+            // Waiting for the connection can take as long as a start-up (a restart after an
+            // earlier cancel, or one the user started), so Stop must end this wait too (4.2).
+            // Starts run in their own task and are not cut short by giving up here.
+            let found_connection = tokio::select! {
                 biased;
-                _ = ctx.cancel.cancelled() => Outcome::Cancelled,
-                result = tokio::time::timeout(timeout, connection.service.call_tool(params)) => match result {
-                    Ok(Ok(result)) => Outcome::Done(result),
-                    Ok(Err(error)) => Outcome::Failed(error),
-                    Err(_) => Outcome::TimedOut,
-                },
-            }
-        };
-        match outcome {
-            Outcome::Done(result) => map_call_result(result),
-            Outcome::Failed(error) => {
-                if connection::is_connection_lost(&error) && connection.process.is_none() {
-                    self.set_failed(ext, "the connection to the server was lost".into());
+                _ = ctx.cancel.cancelled() => return cancelled_output(),
+                found = self.connection_for_call(ext) => found,
+            };
+            let (connection, generation) = match found_connection {
+                Ok(found) => found,
+                Err(error) => {
+                    return ToolOutput::error(format!("{} is not available: {error}", ext.name));
                 }
-                ToolOutput::error(format!(
-                    "{} could not run {}: {}",
-                    ext.name,
-                    found.original,
-                    connection::describe_service_error(&error)
-                ))
+            };
+            let params =
+                CallToolRequestParams::new(found.original.clone()).with_arguments(args.clone());
+            let timeout = self.inner.opts.call_timeout;
+            let outcome = {
+                let _call = connection
+                    .shared
+                    .begin_call(ctx.progress.clone().map(OnProgress::Show));
+                tokio::select! {
+                    biased;
+                    _ = ctx.cancel.cancelled() => Outcome::Cancelled,
+                    result = tokio::time::timeout(timeout, connection.service.call_tool(params)) => match result {
+                        Ok(Ok(result)) => Outcome::Done(result),
+                        Ok(Err(error)) => Outcome::Failed(error),
+                        Err(_) => Outcome::TimedOut,
+                    },
+                }
+            };
+            return match outcome {
+                Outcome::Done(result) => map_call_result(result),
+                Outcome::Failed(error) => {
+                    if self.after_failed_request(ext, &connection, generation, &error, resent) {
+                        resent = true;
+                        continue;
+                    }
+                    ToolOutput::error(format!(
+                        "{} could not run {}: {}",
+                        ext.name,
+                        found.original,
+                        connection::describe_service_error(&error)
+                    ))
+                }
+                Outcome::Cancelled => {
+                    self.retire_after_cancel(ext, &connection, generation);
+                    cancelled_output()
+                }
+                Outcome::TimedOut => {
+                    self.retire_after_cancel(ext, &connection, generation);
+                    ToolOutput::error(format!(
+                        "the tool did not finish within {} seconds and was stopped",
+                        timeout.as_secs()
+                    ))
+                }
+            };
+        }
+    }
+
+    /// After a request to an external server failed: decides what that means for a remote
+    /// server's connection, and returns whether to send the request again on the next one.
+    /// (A process that ended is noticed by its exit watcher instead.)
+    ///
+    /// One failed HTTP request, such as HTTP 429 or 503 or a network drop, says nothing
+    /// about the next, so the server stays Ready. When the connection itself has ended it is
+    /// replaced on next use. When the sign-in was refused the request was not run: the first
+    /// time (`resent` is false) the server is reconnected with a renewed token; after that
+    /// the user has to sign in.
+    fn after_failed_request(
+        &self,
+        ext: &Arc<External>,
+        connection: &Connection,
+        generation: u64,
+        error: &rmcp::ServiceError,
+        resent: bool,
+    ) -> bool {
+        if connection.process.is_some() {
+            return false;
+        }
+        let refused = connection::is_authorization_required(error) && !ext.has_own_authorization();
+        if !refused && !connection::remote_connection_closed(error) {
+            return false;
+        }
+        let changed = {
+            let mut status = ext.status();
+            // Restarted meanwhile: the error is about the old connection.
+            let current =
+                status.generation == generation && matches!(status.state, ServerState::Ready);
+            if current && refused && resent {
+                status.state = ServerState::NeedsSignIn;
+            } else if current {
+                status.restart_pending = true;
+                status.token_refused |= refused;
             }
-            Outcome::Cancelled => {
-                self.retire_after_cancel(ext, &connection, generation);
-                cancelled_output()
+            current
+        };
+        if changed {
+            self.inner.emit(HostEvent::StatusChanged {
+                server: ext.name.clone(),
+            });
+        }
+        refused && !resent
+    }
+
+    /// [`Self::after_failed_request`] for a request sent on [`Self::external_connection`].
+    pub(crate) fn reconnect_and_resend(
+        &self,
+        server: &str,
+        connection: &Connection,
+        generation: u64,
+        error: &rmcp::ServiceError,
+        resent: bool,
+    ) -> bool {
+        match self.server_slot(server) {
+            Some(ServerSlot::External(ext)) => {
+                self.after_failed_request(&ext, connection, generation, error, resent)
             }
-            Outcome::TimedOut => {
-                self.retire_after_cancel(ext, &connection, generation);
-                ToolOutput::error(format!(
-                    "the tool did not finish within {} seconds and was stopped",
-                    timeout.as_secs()
-                ))
-            }
+            Some(ServerSlot::Builtin { .. }) | None => false,
         }
     }
 
@@ -861,7 +947,7 @@ impl Host {
     }
 
     /// The live connection for a call and the start it belongs to, restarting the server
-    /// first if a cancelled call left it marked.
+    /// first if an earlier call left it marked.
     async fn connection_for_call(
         &self,
         ext: &Arc<External>,
@@ -915,12 +1001,13 @@ impl Host {
         out
     }
 
-    /// One external server's live connection, restarting it first if a cancelled call left
-    /// it pending restart (0.6.5 C5.4a). Built-in or unknown server names are refused.
+    /// One external server's live connection and the start it belongs to, restarting it
+    /// first if an earlier call left it pending restart (0.6.5 C5.4a). Built-in or unknown
+    /// server names are refused.
     pub(crate) async fn external_connection(
         &self,
         server: &str,
-    ) -> Result<Arc<Connection>, HostError> {
+    ) -> Result<(Arc<Connection>, u64), HostError> {
         let ext = {
             let reg = self.inner.registry();
             match reg.servers.get(server) {
@@ -930,12 +1017,11 @@ impl Host {
                 }
             }
         };
-        let (conn, _) = self.connection_for_call(&ext).await?;
-        Ok(conn)
+        self.connection_for_call(&ext).await
     }
 
     /// Connects (or reconnects) an external server and registers its tools. With
-    /// `only_if_pending`, does nothing unless a cancelled call marked it for restart (so
+    /// `only_if_pending`, does nothing unless an earlier call marked it for restart (so
     /// concurrent calls restart it once).
     ///
     /// The work runs in its own task: a caller that stops waiting (a call the user
@@ -964,8 +1050,10 @@ impl Host {
         }
         if let Some(old) = slot.take() {
             if ext.status().restart_pending {
-                old.kill_now();
+                // A remote connection is only let go: another call may still be waiting for
+                // its answer on it, and it ends when the last one is done.
                 if let Some(process) = &old.process {
+                    old.kill_now();
                     let _ = process.wait_exit(Duration::from_secs(2)).await;
                 }
             } else {
@@ -1049,11 +1137,13 @@ impl Host {
             stdio::check_developer_tools(prepared).await?;
         }
         // [0.7.0 C19] Attach stored OAuth bearer token when no static Authorization header is set.
+        // A token the server refused is renewed first, whatever its expiry says.
+        let renew = std::mem::take(&mut ext.status().token_refused);
         let mut attached_oauth = false;
         if let Target::Http { url, headers, .. } = &mut target
             && !headers.contains_key(&http::header::AUTHORIZATION)
             && let Some(provider) = &opts.oauth_token_provider
-            && let Some(token) = provider.bearer_for(&ext.name, url, false).await
+            && let Some(token) = provider.bearer_for(&ext.name, url, renew).await
             && let Ok(val) = http::HeaderValue::from_str(&format!("Bearer {token}"))
         {
             headers.insert(http::header::AUTHORIZATION, val);
@@ -1071,6 +1161,7 @@ impl Host {
         // [0.7.0 C19 M5] On 401 with an OAuth token, refresh once and retry once.
         if matches!(connected, Err(HostError::AuthRequired))
             && attached_oauth
+            && !renew
             && let Target::Http { url, headers, .. } = &mut target
             && let Some(provider) = &opts.oauth_token_provider
             && let Some(fresh) = provider.bearer_for(&ext.name, url, true).await
@@ -1088,9 +1179,12 @@ impl Host {
         }
         let connection = match connected {
             Ok(connection) => connection,
-            Err(HostError::AuthRequired) => return Err(HostError::AuthRequired),
-            Err(_) if matches!(ext.config, ServerConfig::LegacySse { .. }) => {
-                return Err(HostError::LegacySseUnsupported);
+            // Signing in would not help: the configured header is always sent instead.
+            Err(HostError::AuthRequired) if ext.has_own_authorization() => {
+                return Err(HostError::Connect(
+                    "the server did not accept the Authorization header in this server's configuration"
+                        .into(),
+                ));
             }
             Err(error) => return Err(error),
         };
@@ -1125,6 +1219,7 @@ impl Host {
                     client,
                     url: crate::http::resolve_url(url, resolver)?,
                     headers: crate::http::resolve_headers(headers, resolver)?,
+                    legacy_sse: matches!(ext.config, ServerConfig::LegacySse { .. }),
                 })
             }
         }
@@ -1676,6 +1771,7 @@ mod tests {
                 lifecycle: None,
                 remembered: None,
                 restart_pending: false,
+                token_refused: false,
                 generation: 1,
             }),
             slot: tokio::sync::Mutex::new(None),
@@ -1790,6 +1886,7 @@ mod tests {
                 lifecycle: None,
                 remembered: None,
                 restart_pending: false,
+                token_refused: false,
                 generation: 1,
             }),
             slot: tokio::sync::Mutex::new(None),
@@ -1941,6 +2038,7 @@ mod tests {
                 lifecycle: None,
                 remembered: None,
                 restart_pending: false,
+                token_refused: false,
                 generation: 1,
             }),
             slot: tokio::sync::Mutex::new(None),

@@ -85,11 +85,6 @@ const ROW_ACTIONS =
  *  the whole row. Three 28px icon buttons (Pin, Rename, Delete) take 5.25rem (`pr-21`). */
 const ROW_ACTIONS_ROOM = "group-hover:pr-21 group-focus-within:pr-21 [@media(hover:none)]:pr-21";
 
-/** A chat's own button in the chat list `list`. */
-function rowButton(list: HTMLElement | null, chatId: number): HTMLElement | null {
-  return list?.querySelector<HTMLElement>(`[data-chat-row="${chatId}"]`) ?? null;
-}
-
 /** [0.8.5] Compact 1-click launcher for the floating Hands Free pill with live active dot. */
 function HandsFreeLaunchButton(props: { onError: (e: unknown) => void }) {
   const status = useHandsFree((s) => s.status);
@@ -226,7 +221,9 @@ export function Sidebar(props: {
   const activeDownloads = useDownloads(
     (s) => s.groups.filter((g) => g.status === "downloading" || g.status === "verifying").length,
   );
-  const [editing, setEditing] = useState<number | null>(null);
+  // The row whose title is being changed, by its key: a pinned chat of a project is in the list
+  // twice, and two boxes would take the focus from each other and close.
+  const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -238,7 +235,14 @@ export function Sidebar(props: {
 
   // Where the focus goes when a title's box or a deleted chat's row goes away, so that it never
   // falls to the page (the next Tab would start again from the top of the window).
+  const navRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  /** The first match of `selector` among the chats: in the main list, else in a project. */
+  function inChats(selector: string): HTMLElement | null {
+    return listRef.current?.querySelector<HTMLElement>(selector) ?? navRef.current?.querySelector<HTMLElement>(selector) ?? null;
+  }
+  /** A chat's own button. */
+  const rowButton = (chatId: number) => inChats(`[data-chat-row="${chatId}"]`);
   const newChatRef = useRef<HTMLButtonElement>(null);
   // [0.6.5 B13.4] Keep focus on a chat's Pin/Unpin button when pinning moves the row to/from Pinned.
   const focusPinId = useRef<number | null>(null);
@@ -246,7 +250,10 @@ export function Sidebar(props: {
     if (focusPinId.current === null) return;
     const id = focusPinId.current;
     focusPinId.current = null;
-    listRef.current?.querySelector<HTMLElement>(`[data-chat-pin="${id}"]`)?.focus();
+    const pin = inChats(`[data-chat-pin="${id}"]`);
+    if (pin) pin.focus();
+    // Unpinned, a chat of a folded project is in no list.
+    else if (!document.activeElement || document.activeElement === document.body) newChatRef.current?.focus();
   }, [chats]);
   // [0.6.5 E2.5] Show the upgrade-copies line in the delete dialog only when upgrade copies exist.
   useEffect(() => {
@@ -266,14 +273,14 @@ export function Sidebar(props: {
   // its chat. One started with a double click on the title is the mouse's, and one ended by a
   // click elsewhere leaves the focus where that click put it.
   const renameFromButton = useRef(false);
-  const backToRow = useRef<number | null>(null);
-  function endRename(chatId: number) {
-    if (renameFromButton.current) backToRow.current = chatId;
+  const backToRow = useRef<string | null>(null);
+  function endRename(rowKey: string) {
+    if (renameFromButton.current) backToRow.current = rowKey;
     setEditing(null);
   }
   useEffect(() => {
     if (editing !== null || backToRow.current === null) return;
-    rowButton(listRef.current, backToRow.current)?.focus();
+    inChats(`[data-row-key="${backToRow.current}"]`)?.focus();
     backToRow.current = null;
   }, [editing]);
   // The Delete button that asked, and what has the focus after Delete in the question: a chat's
@@ -298,7 +305,7 @@ export function Sidebar(props: {
       // Only when the focus fell to the page: a person who went elsewhere meanwhile stays there.
       const onPage = !document.activeElement || document.activeElement === document.body;
       const next = chats[chatsDrawn.current] ?? chats[chats.length - 1];
-      if (onPage && next) rowButton(listRef.current, next.id)?.focus();
+      if (onPage && next) rowButton(next.id)?.focus();
     }
     chatsDrawn.current = chats.length;
   });
@@ -337,16 +344,17 @@ export function Sidebar(props: {
     // the Studio button is.
     const current = c.id === activeChatId && !studioShown && !voiceShown;
     const pinned = c.pinnedAt != null;
+    const rowKey = `${keyPrefix}${c.id}`;
     const searchProjectName = searching && c.projectId != null ? projectNames.get(c.projectId) : undefined;
     return (
-      <li key={`${keyPrefix}${c.id}`} className="group">
-        {editing === c.id ? (
+      <li key={rowKey} className="group">
+        {editing === rowKey ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
               const title = draft.trim();
               if (title) renameChat(c.id, title).catch(fail);
-              endRename(c.id);
+              endRename(rowKey);
             }}
           >
             <input
@@ -360,7 +368,7 @@ export function Sidebar(props: {
                 // Esc here cancels the rename only. Marked as taken, as a dialog's
                 // is, so the window's Esc leaves the reply being written alone.
                 e.preventDefault();
-                endRename(c.id);
+                endRename(rowKey);
               }}
               className="w-full rounded-md border border-accent bg-bg px-2 py-1.5 text-sm"
             />
@@ -379,13 +387,14 @@ export function Sidebar(props: {
             <button
               type="button"
               data-chat-row={c.id}
+              data-row-key={rowKey}
               onClick={() => {
                 showChat();
                 openChat(c.id).catch(fail);
               }}
               onDoubleClick={() => {
                 renameFromButton.current = false;
-                setEditing(c.id);
+                setEditing(rowKey);
                 setDraft(c.title);
               }}
               className={`min-w-0 flex-1 px-2.5 py-1.5 text-left ${actionsRoom}`}
@@ -459,7 +468,7 @@ export function Sidebar(props: {
                 className={ICON_BUTTON}
                 onClick={() => {
                   renameFromButton.current = true;
-                  setEditing(c.id);
+                  setEditing(rowKey);
                   setDraft(c.title);
                 }}
               >
@@ -651,6 +660,7 @@ export function Sidebar(props: {
         </label>
       </div>
       <nav
+        ref={navRef}
         className="mt-2 flex-1 overflow-y-auto px-2"
         // Room at the end for the update box that floats over the foot of the list, so the
         // last chats can be scrolled above it (UpdateBox.tsx).
@@ -723,7 +733,7 @@ export function Sidebar(props: {
               const next = afterDelete.current;
               afterDelete.current = undefined;
               const to =
-                next === undefined ? deleteAsked.current : next === null ? null : rowButton(listRef.current, next);
+                next === undefined ? deleteAsked.current : next === null ? null : rowButton(next);
               (to ?? newChatRef.current)?.focus();
             }}
           >

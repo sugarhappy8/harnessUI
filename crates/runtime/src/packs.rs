@@ -365,11 +365,15 @@ async fn fetch(
         });
     }
     let path = dest.to_path_buf();
-    let sha = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+    let token = cancel.clone();
+    let sha = tokio::task::spawn_blocking(move || -> Result<String, PackError> {
         let mut file = std::fs::File::open(path)?;
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 1 << 20];
         loop {
+            if token.is_cancelled() {
+                return Err(PackError::Cancelled);
+            }
             let n = file.read(&mut buf)?;
             if n == 0 {
                 break;
@@ -400,12 +404,14 @@ pub(crate) fn glob_match(pattern: &str, name: &str) -> bool {
 }
 
 /// Unpacks `archive` into `out`, flattening one shared top-level folder, refusing entries
-/// that would escape `out`, and keeping only `keep` names unless `keep_all`.
+/// that would escape `out`, and keeping only `keep` names unless `keep_all`. Stops with
+/// [`PackError::Cancelled`] soon after `cancel` fires, also in the middle of a large file.
 pub fn unpack_zip(
     archive: &Path,
     out: &Path,
     keep: &[String],
     keep_all: bool,
+    cancel: &CancellationToken,
 ) -> Result<usize, PackError> {
     let name = archive
         .file_name()
@@ -433,6 +439,7 @@ pub fn unpack_zip(
             })
     });
     let mut written = 0;
+    let mut buf = vec![0u8; 1 << 20];
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| bad(e.to_string()))?;
         let Some(rel) = entry.enclosed_name() else {
@@ -468,7 +475,16 @@ pub fn unpack_zip(
             std::fs::create_dir_all(parent)?;
         }
         let mut f = std::fs::File::create(&target)?;
-        std::io::copy(&mut entry, &mut f)?;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(PackError::Cancelled);
+            }
+            let n = entry.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            f.write_all(&buf[..n])?;
+        }
         f.flush()?;
         written += 1;
     }
@@ -543,6 +559,9 @@ pub async fn install(
 /// `<root>/.tmp-<dir>`, copies the VC++ files, writes `.complete`, renames to
 /// `<root>/<dir>`. No platform check: the caller makes it.
 ///
+/// `cancel` stops it at any point before that rename. An install that ends early for any
+/// reason leaves no unpacked files behind, only the downloads, so it can resume.
+///
 /// A folder already at `<root>/<dir>` is replaced only once the new one is complete, so
 /// whether to install at all is the caller's decision too.
 pub async fn install_files(
@@ -578,7 +597,31 @@ pub async fn install_files(
 
     let tmp = root.join(format!(".tmp-{}", spec.dir));
     let _ = tokio::fs::remove_dir_all(&tmp).await;
-    tokio::fs::create_dir_all(&tmp).await?;
+    if let Err(e) = unpack_into_place(spec, &downloads, &tmp, &final_dir, cancel).await {
+        // Not left on a disk that may be full; the next attempt unpacks from the start.
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        return Err(e);
+    }
+    for f in spec.files {
+        let _ = tokio::fs::remove_file(downloads.join(part_name(f))).await;
+    }
+    if let Err(e) = remove_leftovers(spec.files, spec.dir, root).await {
+        tracing::warn!(pack = %spec.id, "could not remove an older build's leftovers: {e}");
+    }
+    tracing::info!(pack = %spec.id, "pack installed");
+    Ok(final_dir)
+}
+
+/// Unpacks `spec`'s downloaded archives into `tmp`, adds the VC++ files and the marker, and
+/// renames `tmp` to `final_dir`. The caller removes `tmp` when it fails.
+async fn unpack_into_place(
+    spec: &InstallSpec<'_>,
+    downloads: &Path,
+    tmp: &Path,
+    final_dir: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), PackError> {
+    tokio::fs::create_dir_all(tmp).await?;
     let keep = spec.keep.to_vec();
     let keep_all = spec.keep_all;
     let archives: Vec<PathBuf> = spec
@@ -586,11 +629,12 @@ pub async fn install_files(
         .iter()
         .map(|f| downloads.join(part_name(f)))
         .collect();
-    let tmp2 = tmp.clone();
+    let out = tmp.to_path_buf();
+    let token = cancel.clone();
     let count = tokio::task::spawn_blocking(move || -> Result<usize, PackError> {
         let mut n = 0;
         for a in &archives {
-            n += unpack_zip(a, &tmp2, &keep, keep_all)?;
+            n += unpack_zip(a, &out, &keep, keep_all, &token)?;
         }
         Ok(n)
     })
@@ -618,13 +662,74 @@ pub async fn install_files(
         "files": spec.files.iter().map(|f| &f.sha256).collect::<Vec<_>>(),
     });
     tokio::fs::write(tmp.join(PACK_COMPLETE_MARKER), marker.to_string()).await?;
-    let _ = tokio::fs::remove_dir_all(&final_dir).await;
-    tokio::fs::rename(&tmp, &final_dir).await?;
-    for f in spec.files {
-        let _ = tokio::fs::remove_file(downloads.join(part_name(f))).await;
+    if cancel.is_cancelled() {
+        return Err(PackError::Cancelled);
     }
-    tracing::info!(pack = %spec.id, "pack installed");
-    Ok(final_dir)
+    let _ = tokio::fs::remove_dir_all(final_dir).await;
+    tokio::fs::rename(tmp, final_dir).await?;
+    Ok(())
+}
+
+/// What unfinished installs of the pack's older builds left under `root`, where nothing looks
+/// again once the lock names a newer build: their partial downloads, and their staging folders
+/// (`.tmp-cuda-b12110`). `files` and `dir` are the pack's as the lock names them now; its own
+/// download and staging folder, and other packs', are never among them.
+fn older_leftovers(files: &[PackFile], dir: &str, root: &Path) -> Vec<PathBuf> {
+    let entries = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry))
+    };
+    // The build is what follows the last dash of a pack's folder name.
+    let staging = dir
+        .rsplit_once('-')
+        .map(|(pack, _build)| format!(".tmp-{pack}-"));
+    let current = format!(".tmp-{dir}");
+    let folders = entries(root).filter_map(|(name, entry)| {
+        let ours = staging.as_ref().is_some_and(|s| name.starts_with(s))
+            && name != current
+            && entry.file_type().is_ok_and(|t| t.is_dir());
+        ours.then(|| entry.path())
+    });
+    let parts = entries(&downloads_dir(root)).filter_map(|(name, entry)| {
+        let archive = archive_of_part(&name)?;
+        let ours = files.iter().all(|f| part_name(f) != name)
+            && files
+                .iter()
+                .any(|f| archive_words(&f.name) == archive_words(archive))
+            && entry.file_type().is_ok_and(|t| t.is_file());
+        ours.then(|| entry.path())
+    });
+    folders.chain(parts).collect()
+}
+
+/// The archive name in a [`part_name`]: `x.zip` of `x.zip.0123456789abcdef.part`.
+fn archive_of_part(name: &str) -> Option<&str> {
+    let (archive, hash) = name.strip_suffix(".part")?.rsplit_once('.')?;
+    (!hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(archive)
+}
+
+/// The words of an archive's name without its build, commit and version numbers, which are
+/// the same from build to build: `llama`, `bin`, `win`, `cuda`, `zip` of
+/// `llama-b12977-bin-win-cuda-13.5-x64.zip`.
+fn archive_words(name: &str) -> Vec<&str> {
+    name.split(['-', '.', '_'])
+        .filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphabetic()))
+        .collect()
+}
+
+/// Removes [`older_leftovers`].
+async fn remove_leftovers(files: &[PackFile], dir: &str, root: &Path) -> Result<(), PackError> {
+    for path in older_leftovers(files, dir, root) {
+        if path.is_dir() {
+            tokio::fs::remove_dir_all(&path).await?;
+        } else {
+            tokio::fs::remove_file(&path).await?;
+        }
+    }
+    Ok(())
 }
 
 /// A folder of this pack from an older build.
@@ -664,12 +769,20 @@ pub fn older_builds(pack: &PackSpec, packs_dir: &Path) -> Vec<OlderBuild> {
         .collect()
 }
 
-/// Bytes the older builds of `pack` take on disk.
+/// Bytes the older builds of `pack` take on disk, with what their unfinished downloads left.
 pub fn older_bytes(pack: &PackSpec, packs_dir: &Path) -> u64 {
-    older_builds(pack, packs_dir)
+    let builds: u64 = older_builds(pack, packs_dir)
         .iter()
         .map(|o| folder_bytes(&o.dir, 8))
-        .sum()
+        .sum();
+    let leftovers: u64 = older_leftovers(&pack.files, &pack.dir, packs_dir)
+        .iter()
+        .map(|path| match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() => meta.len(),
+            _ => folder_bytes(path, 8),
+        })
+        .sum();
+    builds + leftovers
 }
 
 /// The size of the files under `dir`, `depth` folders deep (a symbolic link is not followed).
@@ -687,12 +800,13 @@ fn folder_bytes(dir: &Path, depth: u32) -> u64 {
         .sum()
 }
 
-/// Removes the older builds of `pack`, and nothing else: the build that works stays.
+/// Removes the older builds of `pack`, with what their unfinished downloads left, and nothing
+/// else: the build that works stays.
 pub async fn remove_older(pack: &PackSpec, packs_dir: &Path) -> Result<(), PackError> {
     for older in older_builds(pack, packs_dir) {
         tokio::fs::remove_dir_all(&older.dir).await?;
     }
-    Ok(())
+    remove_leftovers(&pack.files, &pack.dir, packs_dir).await
 }
 
 /// Removes an installed pack, its older builds ([`older_builds`]) and any partial download.
@@ -825,7 +939,10 @@ mod tests {
             "ggml-cuda.dll".to_string(),
             "cudart64_*.dll".to_string(),
         ];
-        assert_eq!(unpack_zip(&z, &out, &keep, false).unwrap(), 3);
+        assert_eq!(
+            unpack_zip(&z, &out, &keep, false, &CancellationToken::new()).unwrap(),
+            3
+        );
         assert!(out.join("llama-server.exe").is_file());
         assert!(out.join("cudart64_13.dll").is_file());
         assert!(!out.join("llama-rpc-server.exe").exists());
@@ -844,7 +961,10 @@ mod tests {
         );
         let out = dir.path().join("out");
         std::fs::create_dir_all(&out).unwrap();
-        assert_eq!(unpack_zip(&z, &out, &[], true).unwrap(), 2);
+        assert_eq!(
+            unpack_zip(&z, &out, &[], true, &CancellationToken::new()).unwrap(),
+            2
+        );
         assert!(out.join("rocblas/library/k.dat").is_file());
     }
 
@@ -855,7 +975,16 @@ mod tests {
         make_zip(&z, &[("../escape.dll", b"x")]);
         let out = dir.path().join("out");
         std::fs::create_dir_all(&out).unwrap();
-        assert!(unpack_zip(&z, &out, &["*".to_string()], true).is_err());
+        assert!(
+            unpack_zip(
+                &z,
+                &out,
+                &["*".to_string()],
+                true,
+                &CancellationToken::new()
+            )
+            .is_err()
+        );
         assert!(!dir.path().join("escape.dll").exists());
     }
 
@@ -963,6 +1092,53 @@ mod tests {
         assert!(!root.join("sd-1247").exists());
     }
 
+    /// Cancel works to the end: while the archive is checked, while it is unpacked (what
+    /// `progress` reports as `unpacking`), and it leaves nothing but the download.
+    #[tokio::test]
+    async fn cancel_while_unpacking_installs_nothing_and_keeps_the_download() {
+        let f = sd_pack_fixture(None);
+        let root = f.root.as_path();
+        let cancel = CancellationToken::new();
+        let on_progress = |p: PackProgress| {
+            if p.unpacking {
+                cancel.cancel();
+            }
+        };
+        let err = install_files(&sd_spec(&f), root, &cancel, &on_progress)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PackError::Cancelled), "{err}");
+        assert!(!root.join("sd-1247").exists());
+        assert!(!root.join(".tmp-sd-1247").exists());
+        let part = downloads_dir(root).join(part_name(&f.files[0]));
+        assert!(part.is_file());
+
+        // Cancelled before: the check of the finished download stops as well, and a cancelled
+        // check never throws the download away.
+        let http = client(net::Reason::StudioOnThisComputer).unwrap();
+        let err = fetch(&http, &f.files[0], &part, ALLOWED_HOSTS, &cancel, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PackError::Cancelled), "{err}");
+        assert!(part.is_file());
+    }
+
+    #[tokio::test]
+    async fn a_failed_unpack_leaves_no_staging_folder() {
+        let f = sd_pack_fixture(None);
+        let root = f.root.as_path();
+        let mut spec = sd_spec(&f);
+        let keep = ["nothing-has-this-name".to_string()];
+        spec.keep = &keep;
+        let err = install_files(&spec, root, &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PackError::Archive { .. }), "{err}");
+        assert!(!root.join(".tmp-sd-1247").exists());
+        // The finished download stays, so trying again does not fetch it again.
+        assert!(downloads_dir(root).join(part_name(&f.files[0])).is_file());
+    }
+
     #[test]
     fn state_from_disk() {
         let dir = tempfile::tempdir().unwrap();
@@ -1058,6 +1234,73 @@ mod tests {
         assert!(!dir.path().join("cuda-b12110").exists());
         assert!(!dir.path().join(&cuda.dir).exists());
         assert!(dir.path().join("rocm-b1372").exists());
+    }
+
+    /// An unfinished download of an older pin is named after the old archive and hash, and its
+    /// staging folder after the old build: nothing but this ever looks at them again.
+    #[tokio::test]
+    async fn an_older_pins_unfinished_download_is_counted_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let lock = crate::llama::lock::embedded();
+        let cuda = lock.packs.iter().find(|p| p.id == "cuda").unwrap();
+        let rocm = lock.packs.iter().find(|p| p.id == "rocm").unwrap();
+        let downloads = downloads_dir(root);
+        std::fs::create_dir_all(&downloads).unwrap();
+        let part = |name: &str, bytes: usize| {
+            let path = downloads.join(name);
+            std::fs::write(&path, vec![0u8; bytes]).unwrap();
+            path
+        };
+        let stale = [
+            part(
+                "llama-b12110-bin-win-cuda-13.4-x64.zip.0123456789abcdef.part",
+                500,
+            ),
+            part(
+                "cudart-llama-bin-win-cuda-13.4-x64.zip.fedcba9876543210.part",
+                40,
+            ),
+        ];
+        let kept = [
+            part(&part_name(&cuda.files[0]), 1),
+            part(&part_name(&rocm.files[0]), 1),
+            part(
+                "llama-b1372-windows-rocm-gfx120X-x64.zip.0123456789abcdef.part",
+                1,
+            ),
+            part("notes.txt", 1),
+        ];
+        leftover(root, ".tmp-cuda-b12110", false, 7);
+        leftover(root, &format!(".tmp-{}", cuda.dir), false, 100);
+        leftover(root, ".tmp-rocm-b1372", false, 100);
+
+        assert_eq!(older_bytes(cuda, root), 547);
+        remove_older(cuda, root).await.unwrap();
+        assert!(stale.iter().all(|p| !p.exists()));
+        assert!(!root.join(".tmp-cuda-b12110").exists());
+        assert!(kept.iter().all(|p| p.exists()));
+        assert!(root.join(format!(".tmp-{}", cuda.dir)).exists());
+        assert!(root.join(".tmp-rocm-b1372").exists());
+        assert_eq!(older_bytes(cuda, root), 0);
+    }
+
+    /// Installing the newer build takes what an unfinished older one left (the Studio engine's
+    /// folder is not named after its pack's id).
+    #[tokio::test]
+    async fn an_install_removes_an_older_pins_unfinished_download() {
+        let f = sd_pack_fixture(None);
+        let root = f.root.as_path();
+        let stale = downloads_dir(root)
+            .join("sd-master-532d2c1-bin-win-vulkan-x64.zip.0123456789abcdef.part");
+        std::fs::write(&stale, b"half").unwrap();
+        leftover(root, ".tmp-sd-1106", false, 5);
+        install_files(&sd_spec(&f), root, &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
+        assert!(!stale.exists());
+        assert!(!root.join(".tmp-sd-1106").exists());
+        assert!(root.join("sd-1247").is_dir());
     }
 
     #[test]

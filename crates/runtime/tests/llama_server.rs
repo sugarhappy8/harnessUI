@@ -292,8 +292,10 @@ async fn a_broken_model_file_is_classified() {
                 exit_code,
                 stderr_tail,
                 image_file_loading,
+                speedup_file_loading,
             } => {
                 assert!(!image_file_loading);
+                assert!(!speedup_file_loading);
                 assert_eq!(
                     *failure,
                     LoadFailure::ModelFileInvalid,

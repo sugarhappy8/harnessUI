@@ -39,6 +39,12 @@ describe("tool names and approval words (0.4.0 A2)", () => {
     expect(TOOL_CARD.failureReason("Exit code 1 (0.4 s)")).toBe("Stopped with exit code 1");
     expect(TOOL_CARD.failureReason("\n  No such file: a.txt  \nmore text")).toBe("No such file: a.txt");
     expect(TOOL_CARD.failureReason("[Shortened: 3 of 9 lines]\nIt broke")).toBe("It broke");
+    expect(TOOL_CARD.failureReason("Exit code -1073741819 (0.3 s)\nloading plugin.dll")).toBe(
+      "Stopped with exit code -1073741819: loading plugin.dll",
+    );
+    expect(TOOL_CARD.failureReason("Exit code 1 (9.0 s)\nerror: it broke\n[output beyond 1 MiB was not kept]")).toBe(
+      "Stopped with exit code 1: error: it broke",
+    );
     const long = TOOL_CARD.failureReason("x".repeat(500)) ?? "";
     expect(long.length).toBe(160);
     expect(long.endsWith("…")).toBe(true);

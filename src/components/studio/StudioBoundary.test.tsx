@@ -108,3 +108,28 @@ it("leaving Studio from the sidebar and coming back draws Studio again", async (
   expect(screen.queryByRole("alert")).toBeNull();
   expect(useStudio.getState().localView).toBe(false);
 });
+
+it("Back to Studio leaves Remix, whatever stopped it", async () => {
+  await showLocal(LOCAL, { open: false });
+  cleanup();
+  function Broken() {
+    if (useStudio((s) => s.remixView)) throw new Error("Remix could not be drawn");
+    return <p>results</p>;
+  }
+  await act(async () => {
+    render(
+      <UiProviders>
+        <StudioBoundary>
+          <Broken />
+        </StudioBoundary>
+      </UiProviders>,
+    );
+  });
+  await act(async () => useStudio.getState().showRemix(true));
+  expect(screen.getByRole("alert", { name: "Studio couldn't be shown." })).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back to Studio" })));
+  await flush();
+  expect(screen.queryByRole("alert")).toBeNull();
+  screen.getByText("results");
+  expect(useStudio.getState().remixView).toBe(false);
+});

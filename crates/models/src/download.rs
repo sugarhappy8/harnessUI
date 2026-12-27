@@ -24,8 +24,16 @@ use tokio_util::sync::CancellationToken;
 
 use crate::hf::{HfClient, HfError, validate_repo_id, validate_repo_path};
 
-/// Attempts per file before giving up on network errors.
+/// Attempts in a row that add nothing to the file before giving up on network errors.
 const MAX_ATTEMPTS: u32 = 6;
+
+/// The unit of the wait before another attempt ([`download_file_checked`] doubles it each
+/// time).
+const RETRY_UNIT: Duration = if cfg!(test) {
+    Duration::from_millis(1)
+} else {
+    Duration::from_secs(1)
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
@@ -117,6 +125,19 @@ pub fn resumable_bytes(dest: &Path, spec: &FileSpec) -> u64 {
         .map(|m| m.len())
         .unwrap_or(0)
         .min(spec.size)
+}
+
+/// Whether a failed attempt may work a moment later: a dropped connection, or a server error
+/// that passes (500, 502, 503, 504).
+fn is_temporary(e: &HfError) -> bool {
+    matches!(
+        e,
+        HfError::Network(_)
+            | HfError::Http {
+                status: 500 | 502 | 503 | 504,
+                ..
+            }
+    )
 }
 
 fn meta_of(spec: &FileSpec) -> PartMeta {
@@ -270,14 +291,26 @@ pub async fn download_file_checked(
     }
     tokio::fs::write(&meta_path, serde_json::to_vec(&meta).unwrap_or_default()).await?;
 
+    // Only attempts in a row that add nothing count towards the limit: a large file over a
+    // connection that keeps dropping goes on as long as it grows. `furthest` never goes back,
+    // so a server that starts the file again each time cannot keep it going for ever.
     let mut attempt = 0;
+    let mut furthest = resumable_bytes(dest, spec);
     loop {
         attempt += 1;
         match fetch_once(client, spec, &part, cancel, progress).await {
             Ok(()) => break,
-            Err(DownloadError::Hub(HfError::Network(e))) if attempt < MAX_ATTEMPTS => {
+            Err(DownloadError::Hub(e)) if is_temporary(&e) => {
+                let have = resumable_bytes(dest, spec);
+                if have > furthest {
+                    furthest = have;
+                    attempt = 1;
+                }
+                if attempt >= MAX_ATTEMPTS {
+                    return Err(e.into());
+                }
                 tracing::warn!(attempt, "download interrupted, retrying: {e}");
-                let wait = Duration::from_secs(2u64.pow(attempt.min(5)));
+                let wait = RETRY_UNIT * 2u32.pow(attempt.min(5));
                 tokio::select! {
                     _ = cancel.cancelled() => return Err(DownloadError::Cancelled),
                     _ = tokio::time::sleep(wait) => {}
@@ -615,6 +648,134 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         // The second request continued from the cut, not from zero.
         assert!(seen.lock().unwrap().contains(&123_456));
+    }
+
+    /// A server for one file: each request for the bytes gets at most `most(n)` of them (`n`
+    /// counts these requests from 0) before the connection closes, and each question where
+    /// the file is gets a 503 while `busy(n)` says so (`n` counts these from 0).
+    async fn flaky_server(
+        body: Vec<u8>,
+        most: impl Fn(usize) -> usize + Send + Sync + 'static,
+        busy: impl Fn(usize) -> bool + Send + Sync + 'static,
+    ) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (s, a) = (sent.clone(), asked.clone());
+        let url = crate::sd::testing::serve(move |line, headers| {
+            if line.starts_with("HEAD") {
+                if busy(a.fetch_add(1, Ordering::SeqCst)) {
+                    return b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_vec();
+                }
+                return format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+            }
+            let start: usize = headers
+                .iter()
+                .find_map(|h| {
+                    h.to_ascii_lowercase()
+                        .strip_prefix("range: bytes=")?
+                        .trim_end_matches('-')
+                        .parse()
+                        .ok()
+                })
+                .unwrap_or(0);
+            let rest = &body[start..];
+            let mut out = format!(
+                "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {start}-{}/{}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len() - 1,
+                body.len(),
+                rest.len()
+            )
+            .into_bytes();
+            let n = s.fetch_add(1, Ordering::SeqCst);
+            out.extend_from_slice(&rest[..rest.len().min(most(n))]);
+            out
+        })
+        .await;
+        (url, sent, asked)
+    }
+
+    /// Only attempts in a row that add nothing use up the limit: a download that grows with
+    /// each attempt goes on however often the connection drops, and one that has stopped
+    /// growing gives up, keeping what it has.
+    #[tokio::test]
+    async fn dropped_connections_only_count_while_the_file_does_not_grow() {
+        let b = body(100_000);
+        let (url, sent, _) = flaky_server(b.clone(), |_| 10_000, |_| false).await;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("m.gguf");
+        let s = spec(&b, Some(sha_of(&b)));
+        download_file(
+            &HfClient::for_test(&url),
+            &s,
+            &dest,
+            &CancellationToken::new(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b);
+        assert_eq!(sent.load(Ordering::SeqCst), 10);
+
+        let most = |n| if n == 0 { 10_000 } else { 0 };
+        let (url, sent, _) = flaky_server(b.clone(), most, |_| false).await;
+        let dest = dir.path().join("stuck.gguf");
+        let err = download_file(
+            &HfClient::for_test(&url),
+            &s,
+            &dest,
+            &CancellationToken::new(),
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, DownloadError::Hub(HfError::Network(_))),
+            "{err:?}"
+        );
+        assert_eq!(sent.load(Ordering::SeqCst), MAX_ATTEMPTS as usize);
+        assert_eq!(resumable_bytes(&dest, &s), 10_000);
+    }
+
+    /// A server error that passes is tried again as a dropped connection is, up to the limit.
+    #[tokio::test]
+    async fn a_passing_server_error_is_tried_again() {
+        let b = body(20_000);
+        let s = spec(&b, Some(sha_of(&b)));
+        let dir = tempfile::tempdir().unwrap();
+        let (url, _, asked) = flaky_server(b.clone(), |_| usize::MAX, |n| n < 2).await;
+        let dest = dir.path().join("m.gguf");
+        download_file(
+            &HfClient::for_test(&url),
+            &s,
+            &dest,
+            &CancellationToken::new(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b);
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+
+        let (url, sent, asked) = flaky_server(b.clone(), |_| usize::MAX, |_| true).await;
+        let err = download_file(
+            &HfClient::for_test(&url),
+            &s,
+            &dir.path().join("busy.gguf"),
+            &CancellationToken::new(),
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, DownloadError::Hub(HfError::Http { status: 503, .. })),
+            "{err:?}"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), MAX_ATTEMPTS as usize);
+        assert_eq!(sent.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

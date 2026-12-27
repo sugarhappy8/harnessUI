@@ -53,18 +53,20 @@ export function ComputerSettings() {
   const [askingRemote, setAskingRemote] = useState(false);
   const [testingRound, setTestingRound] = useState<number | null>(null);
   const [testResult, setTestResult] = useState<ClickTestSummary | null>(null);
-  const cancelTestRef = useRef(false);
+  // The click test running now: a new one, Cancel, another model and leaving the page each count
+  // up, and a run that is no longer the current one stops and says nothing.
+  const testRun = useRef(0);
   // Asked each time it is drawn, through the app's one Mac check (src/lib/shortcut.ts).
   const mac = isMacNow();
 
   useEffect(() => {
     return () => {
-      cancelTestRef.current = true;
+      testRun.current += 1;
     };
   }, [model]);
 
   function handleModelChange(next: string | null) {
-    cancelTestRef.current = true;
+    testRun.current += 1;
     setAskingRemote(false);
     setTestingRound(null);
     setTestResult(null);
@@ -115,7 +117,8 @@ export function ComputerSettings() {
 
   async function runClickTest(confirmedRemote: boolean) {
     if (!model) return;
-    cancelTestRef.current = false;
+    const run = ++testRun.current;
+    const current = () => run === testRun.current;
     setAskingRemote(false);
     setTestResult(null);
     setError(null);
@@ -128,10 +131,10 @@ export function ComputerSettings() {
     let answered = 0;
     try {
       for (let r = 1; r <= CLICK_TEST_ROUNDS; r++) {
-        if (cancelTestRef.current) return;
+        if (!current()) return;
         setTestingRound(r);
         const res = await ipc.testClicks(model, r, confirmedRemote);
-        if (cancelTestRef.current) return;
+        if (!current()) return;
         if (res.answered) {
           answered += 1;
           if (res.hits.pixels) hits.pixels += 1;
@@ -142,9 +145,9 @@ export function ComputerSettings() {
       }
       setTestResult({ answered, hits });
     } catch (e) {
-      if (!cancelTestRef.current) setError(toErrorInfo(e));
+      if (current()) setError(toErrorInfo(e));
     } finally {
-      setTestingRound(null);
+      if (current()) setTestingRound(null);
     }
   }
 
@@ -159,7 +162,7 @@ export function ComputerSettings() {
   }
 
   function cancelClickTest() {
-    cancelTestRef.current = true;
+    testRun.current += 1;
     setAskingRemote(false);
     setTestingRound(null);
   }

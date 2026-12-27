@@ -122,10 +122,13 @@ async fn start_site(handler: Handler) -> Site {
                 let r = handler(&method, &path, &body);
                 let reason = if r.status == 200 { "OK" } else { "Found" };
                 let mut out = format!(
-                    "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n",
+                    "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n",
                     r.status,
                     r.body.len()
                 );
+                if !r.headers.iter().any(|(k, _)| k == "Cache-Control") {
+                    out.push_str("Cache-Control: no-store\r\n");
+                }
                 for (k, v) in &r.headers {
                     out.push_str(&format!("{k}: {v}\r\n"));
                 }
@@ -2255,5 +2258,606 @@ async fn a_page_whose_real_address_is_private_is_not_read() {
         .await;
     assert!(ok_text.contains("SAFE-PAGE-OK"), "{ok_text}");
 
+    h.server.shutdown().await;
+}
+
+// ----- web components, fields and labels -------------------------------------------------
+
+const COMPONENTS: &str = r#"<title>Parts</title><body style="margin:0">
+<style>body > * { position: absolute; left: 10px; width: 200px; height: 30px }</style>
+<x-button id="save" style="top:0">Save</x-button>
+<x-closed id="closed" style="top:50px">Keep</x-closed>
+<shop-button id="shop" role="button" style="top:100px"></shop-button>
+<x-button id="order" style="top:150px">Place order</x-button>
+<x-panel id="panel" aria-label="Panel" role="group" style="top:200px"></x-panel>
+<x-button id="under" style="top:250px">Below</x-button>
+<div style="top:250px;background:#eee">cover</div>
+<x-wrap id="wrap" style="top:350px">Delete it</x-wrap>
+<p id="log" style="top:300px;width:600px">log:</p>
+<script>
+const part = (name, mode, html) => customElements.define(name, class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode}).innerHTML = html; }
+});
+const css = 'style="display:block;width:200px;height:30px;padding:0"';
+part('x-button', 'open', `<button type="button" ${css}><b><slot></slot></b></button>`);
+part('x-closed', 'closed', `<button type="button" ${css}><slot></slot></button>`);
+part('shop-button', 'open', `<span ${css}>Pay now</span>`);
+part('x-wrap', 'open', `<div role="group" aria-label="Wrap" ${css}><button type="button" ${css}><slot></slot></button></div>`);
+part('x-panel', 'open', `<button type="button" ${css}>Delete account</button>`);
+for (const id of ['save', 'closed', 'shop', 'order', 'panel', 'under', 'wrap']) {
+  document.getElementById(id).addEventListener('click', () => { document.getElementById('log').textContent += ' ' + id; });
+}
+</script></body>"#;
+
+/// `closest` and `contains` stop at a shadow root: a component's button was refused as
+/// covered by its own label, and a click on its text was judged as plain text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn buttons_of_web_components_are_clickable_and_judged_as_buttons() {
+    if !have_browser() {
+        return;
+    }
+    use policy::KeepAsking::{Destroy, Publish};
+    let mut pages = HashMap::new();
+    pages.insert("/", COMPONENTS.to_string());
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    let snap = h
+        .ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    for name in ["Save", "Keep"] {
+        let r = ref_of(&snap, &format!("button \"{name}\""));
+        let (action, out) = h.run("browser_click", json!({"ref": r})).await;
+        assert_eq!(action.risk, policy::Risk::Normal, "{name}");
+        assert!(
+            action.summary.contains(name) || name == "Keep",
+            "{}",
+            action.summary
+        );
+        assert!(!out.is_error, "{name}: {}", out.joined_text());
+    }
+    let shop = ref_of(&snap, "button \"Pay now\"");
+    let (action, out) = h.run("browser_click", json!({"ref": shop})).await;
+    assert_eq!(action.risk, policy::Risk::AlwaysAsk, "{}", action.preview);
+    assert_eq!(action.keep_asking, Some(Publish));
+    assert!(!out.is_error, "{}", out.joined_text());
+
+    // Clicks at a point: the hit is the text inside, the card is about the button.
+    h.ok("browser_screenshot", json!({})).await;
+    for (y, words, keep) in [
+        (115, "button \"Pay now\"", Some(Publish)),
+        (165, "button \"Place order\"", Some(Publish)),
+        (215, "button \"Delete account\"", Some(Destroy)),
+    ] {
+        let a = h.describe("browser_click", json!({"x": 40, "y": y})).await;
+        assert_eq!(a.risk, policy::Risk::AlwaysAsk, "{words}: {}", a.preview);
+        assert_eq!(a.keep_asking, keep, "{words}: {}", a.preview);
+        assert!(a.preview.contains(words), "{words}: {}", a.preview);
+    }
+    // The text's own reference (what browser_find lists) is judged as its button too.
+    let found = h
+        .ok("browser_find", json!({"query": "text Place order"}))
+        .await;
+    let text = ref_of(&found, "text \"Place order\"");
+    let a = h.describe("browser_click", json!({"ref": text})).await;
+    assert_eq!(a.keep_asking, Some(Publish), "{}", a.preview);
+
+    // An element around a component's button is not that button: the click would press it
+    // without its label having been judged.
+    let found = h.ok("browser_find", json!({"query": "group panel"})).await;
+    let panel = ref_of(&found, "group \"Panel\"");
+    let found = h.ok("browser_find", json!({"query": "group wrap"})).await;
+    let wrap = ref_of(&found, "group \"Wrap\"");
+    for r in [panel, wrap] {
+        let (action, out) = h.run("browser_click", json!({"ref": r})).await;
+        assert_eq!(action.risk, policy::Risk::Normal, "{}", action.preview);
+        assert!(out.is_error, "{}", out.joined_text());
+    }
+    // One that really is covered is still refused.
+    let under = ref_of(&snap, "button \"Below\"");
+    let (_, out) = h.run("browser_click", json!({"ref": under})).await;
+    assert!(
+        out.is_error && out.joined_text().contains("covers"),
+        "{}",
+        out.joined_text()
+    );
+    let text = h.ok("browser_read_text", json!({})).await;
+    assert!(text.contains("log: save closed shop\n"), "{text}");
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn labels_never_show_what_a_field_holds_and_aria_disabled_still_asks() {
+    if !have_browser() {
+        return;
+    }
+    use policy::KeepAsking::Publish;
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/",
+        r#"<title>Labels</title>
+        <input type="password" name="pw" value="hunter2">
+        <label>Town <input id="town" value="Springfield"></label>
+        <button aria-disabled="true">Place order</button>
+        <button disabled>Buy now</button>
+        <form method="post" action="/submit"><button aria-disabled="true">Go</button></form>
+        <input type="button" value="Pay now">
+        <svg width="100" height="40"><a href="/region/3"><text x="5" y="20">Region three</text></a></svg>"#
+            .to_string(),
+    );
+    pages.insert("/region/3", "<title>R3</title><h1>third</h1>".to_string());
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    let snap = h
+        .ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    let password = snap
+        .lines()
+        .find(|l| l.contains("textbox") && !l.contains("Town"))
+        .unwrap();
+    let password = ref_of(password, "textbox");
+    let (action, out) = h.run("browser_click", json!({"ref": password})).await;
+    for text in [&action.summary, &action.preview, &out.joined_text()] {
+        assert!(!text.contains("hunter2"), "{text}");
+    }
+    assert!(
+        action.summary.contains("field \"pw\""),
+        "{}",
+        action.summary
+    );
+    let town = ref_of(&snap, "textbox \"Town\"");
+    let typed = h
+        .ok(
+            "browser_type",
+            json!({"ref": town, "text": " North", "clear": false}),
+        )
+        .await;
+    assert!(typed.contains("the field \"Town\""), "{typed}");
+    // Without `clear`, the text comes after what the field held.
+    let after = h.ok("browser_snapshot", json!({})).await;
+    assert!(after.contains("[value=\"Springfield North\"]"), "{after}");
+
+    // `aria-disabled` is only a word: the click works, so it is judged.
+    let order = ref_of(&snap, "button \"Place order\"");
+    let a = h.describe("browser_click", json!({"ref": order})).await;
+    assert_eq!(
+        (a.risk, a.keep_asking),
+        (policy::Risk::AlwaysAsk, Some(Publish))
+    );
+    let go = ref_of(&snap, "button \"Go\"");
+    let a = h.describe("browser_click", json!({"ref": go})).await;
+    assert_eq!(a.risk, policy::Risk::AlwaysAsk);
+    let pay = ref_of(&snap, "button \"Pay now\"");
+    let a = h.describe("browser_click", json!({"ref": pay})).await;
+    assert_eq!(
+        a.keep_asking,
+        Some(Publish),
+        "a button's value is its label"
+    );
+    // A control the browser itself disabled does nothing.
+    if let Some(line) = snap
+        .lines()
+        .find(|l| l.contains("Buy now") && l.contains("[ref="))
+    {
+        let a = h
+            .describe("browser_click", json!({"ref": ref_of(line, "Buy now")}))
+            .await;
+        assert_eq!(a.keep_asking, None);
+    }
+
+    // An SVG link's address is an object in the page.
+    let region = ref_of(&snap, "link \"Region three\"");
+    let (action, out) = h.run("browser_click", json!({"ref": region})).await;
+    assert!(
+        action.preview.contains(&site.url("/region/3")),
+        "{}",
+        action.preview
+    );
+    assert!(out.joined_text().contains("third"), "{}", out.joined_text());
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dates_lists_and_appended_text_reach_the_page() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/",
+        r#"<title>Booking</title>
+        <input type="date" id="d" aria-label="Day" value="2026-01-01"><input type="time" id="t" aria-label="Hour">
+        <input type="month" id="m" aria-label="Month"><input type="week" id="w" aria-label="Week">
+        <input type="datetime-local" id="l" aria-label="Both"><input type="date" id="r" aria-label="Fixed" readonly>
+        <select id="s" aria-label="Ship"><option value="">Choose</option><option value="">Other</option></select>
+        <input type="email" id="e" aria-label="Mail" value="ada@a"><textarea id="a" aria-label="Notes">one</textarea>
+        <div id="c" contenteditable="true" aria-label="Chat">two</div>
+        <pre id="out">none</pre>
+        <script>
+        let events = 0;
+        const show = () => { events++; document.getElementById('out').textContent = 'now=' + [...'dtmwlsea'].map(i => { const e = document.getElementById(i); return i === 's' ? e.selectedIndex : e.value; }).join('|') + '|' + document.getElementById('c').textContent; };
+        addEventListener('input', show); addEventListener('change', show);
+        </script>"#
+            .to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    let snap = h
+        .ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    // By role as well where the name is a part of another line.
+    let find = |name: &str| ref_of(&snap, &format!(" \"{name}\""));
+    let filled = h
+        .ok(
+            "browser_fill_form",
+            json!({"fields": [
+                {"ref": find("Day"), "value": "2027-01-15"},
+                {"ref": find("Hour"), "value": "14:30"},
+                {"ref": find("Month"), "value": "2027-02"},
+                {"ref": find("Week"), "value": "2027-W03"},
+                {"ref": find("Both"), "value": "2027-01-15T09:05"},
+                {"ref": find("Ship"), "value": "Other"},
+            ]}),
+        )
+        .await;
+    assert!(filled.contains("Filled 6 field(s)"), "{filled}");
+    for (name, text) in [("Mail", ".example"), ("Notes", " more"), ("Chat", " three")] {
+        h.ok(
+            "browser_type",
+            json!({"ref": find(name), "text": text, "clear": false}),
+        )
+        .await;
+    }
+    let text = h.ok("browser_read_text", json!({})).await;
+    assert!(
+        text.contains("now=2027-01-15|14:30|2027-02|2027-W03|2027-01-15T09:05|1|ada@a.example|one more|two three"),
+        "{text}"
+    );
+
+    // A value the field does not take is an error, and what it held stays.
+    let (_, out) = h
+        .run(
+            "browser_type",
+            json!({"ref": find("Day"), "text": "15/01/2027"}),
+        )
+        .await;
+    assert!(
+        out.is_error && out.joined_text().contains("YYYY-MM-DD"),
+        "{}",
+        out.joined_text()
+    );
+    let (_, out) = h
+        .run(
+            "browser_type",
+            json!({"ref": find("Fixed"), "text": "2027-01-15"}),
+        )
+        .await;
+    assert!(out.is_error, "{}", out.joined_text());
+    h.ok("browser_type", json!({"ref": find("Hour"), "text": ""}))
+        .await;
+    let text = h.ok("browser_read_text", json!({})).await;
+    assert!(text.contains("now=2027-01-15||2027-02|"), "{text}");
+    h.server.shutdown().await;
+}
+
+/// The press goes to the box drawn beside the hidden input, so the input itself never sees a
+/// `mousedown`: the click was repeated, which unticked it, and reported as failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_styled_checkbox_in_a_cross_site_frame_is_clicked_once() {
+    if !have_browser() {
+        return;
+    }
+    let mut b_pages = HashMap::new();
+    b_pages.insert(
+        "/frame",
+        r#"<title>Inner</title><body style="margin:0">
+        <label style="position:absolute;left:10px;top:10px"><input type="checkbox" aria-label="Agree" style="opacity:0;position:absolute;left:0;top:0;width:30px;height:30px;margin:0"><span style="position:relative;display:block;width:30px;height:30px;background:#ccc"></span></label>
+        <p id="n" style="position:absolute;top:60px">changes:</p>
+        <script>document.querySelector('input').addEventListener('change', (e) => { document.getElementById('n').textContent += ' ' + e.target.checked; });</script></body>"#
+            .to_string(),
+    );
+    let b = start_site(routes(b_pages)).await;
+    let mut a_pages = HashMap::new();
+    let extra = "<iframe srcdoc=\"x\" style=\"width:20px;height:20px\"></iframe>".repeat(11);
+    a_pages.insert(
+        "/",
+        format!(
+            "<title>Outer</title><iframe src=\"http://frame.test:{}/frame\" style=\"width:300px;height:200px;border:0\"></iframe>",
+            b.port
+        ),
+    );
+    a_pages.insert("/many", format!("<title>Many</title>{extra}"));
+    let a = start_site(routes(a_pages)).await;
+    let h = harness_with(
+        &[a.port, b.port],
+        Answer::Deny,
+        ConnectionMode::Pipe,
+        cross_site,
+    );
+    let snap = h.ok("browser_navigate", json!({"url": a.url("/")})).await;
+    assert_eq!(h.server.frame_sessions().await, 1, "{snap}");
+    assert!(!snap.contains("were not read"), "{snap}");
+    let agree = ref_of(&snap, "checkbox \"Agree\"");
+    h.ok(
+        "browser_fill_form",
+        json!({"fields": [{"ref": agree, "value": "true"}]}),
+    )
+    .await;
+    let snap = h.ok("browser_snapshot", json!({"full": true})).await;
+    assert!(snap.contains("changes: true\""), "{snap}");
+
+    // Frames past the first ten are not read; both tools say so.
+    let snap = h
+        .ok("browser_navigate", json!({"url": a.url("/many")}))
+        .await;
+    assert!(
+        snap.contains("[1 more embedded frame(s) on this page were not read"),
+        "{snap}"
+    );
+    let found = h.ok("browser_find", json!({"query": "missing"})).await;
+    assert!(
+        found.contains("Nothing on") && found.contains("[1 more embedded frame(s)"),
+        "{found}"
+    );
+    h.server.shutdown().await;
+}
+
+/// Pages the browser may keep when it leaves them (its back/forward cache).
+fn keepable(pages: Handler) -> Handler {
+    Arc::new(move |method, path, body| {
+        let mut r = pages(method, path, body);
+        r.headers.push(("Cache-Control".into(), "no-cache".into()));
+        r
+    })
+}
+
+/// The first snapshot of the page that shows `what`.
+async fn snapshot_with(h: &Harness, what: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        let snap = h.ok("browser_snapshot", json!({})).await;
+        if snap.contains(what) {
+            return snap;
+        }
+        assert!(Instant::now() < deadline, "no {what:?} in:\n{snap}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fill_that_stops_halfway_still_counts_as_typing_and_says_what_it_filled() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/",
+        r#"<title>Steps</title>
+        <input aria-label="First"><input aria-label="Second">
+        <select aria-label="Country"><option>Norway</option></select>
+        <button type=button>Next</button>"#
+            .to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    let snap = h
+        .ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    let next = json!({"ref": ref_of(&snap, "button \"Next\"")});
+    let action = h.describe("browser_click", next.clone()).await;
+    assert_eq!(action.risk, policy::Risk::Normal, "nothing was typed yet");
+
+    let (first, second) = (ref_of(&snap, "\"First\""), ref_of(&snap, "\"Second\""));
+    let country = ref_of(&snap, "\"Country\"");
+    let (_, out) = h
+        .run(
+            "browser_fill_form",
+            json!({"fields": [
+                {"ref": first, "value": "Ada"},
+                {"ref": second, "value": "Lovelace"},
+                {"ref": country, "value": "Atlantis"},
+            ]}),
+        )
+        .await;
+    let text = out.joined_text();
+    assert!(out.is_error && text.contains("no option"), "{text}");
+    assert!(
+        text.contains(&format!("{first}: typed 3")) && text.contains(&format!("{second}: typed 8")),
+        "the fields that were filled are named:\n{text}"
+    );
+    // D8: the page holds what the agent typed, so a button asks.
+    let action = h.describe("browser_click", next).await;
+    assert_eq!(action.risk, policy::Risk::AlwaysAsk, "{}", action.preview);
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fill_reports_what_a_checkbox_or_radio_really_became() {
+    if !have_browser() {
+        return;
+    }
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/",
+        r#"<title>Boxes</title>
+        <input type=radio name=size aria-label="Small" checked>
+        <input type=radio name=size aria-label="Large">
+        <input type=checkbox aria-label="News" checked>
+        <input type=checkbox aria-label="Stubborn" onclick="event.preventDefault()">"#
+            .to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    let snap = h
+        .ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    let r = |name: &str| ref_of(&snap, &format!("\"{name}\""));
+    let one = |name: &str, value: &str| json!({"fields": [{"ref": r(name), "value": value}]});
+
+    let (_, out) = h.run("browser_fill_form", one("Small", "false")).await;
+    let text = out.joined_text();
+    assert!(out.is_error && text.contains("radio button"), "{text}");
+    let text = h.ok("browser_fill_form", one("Large", "true")).await;
+    assert!(text.contains(&format!("{}: checked", r("Large"))), "{text}");
+    let text = h.ok("browser_fill_form", one("Small", "false")).await;
+    assert!(
+        text.contains(&format!("{}: unchecked", r("Small"))),
+        "{text}"
+    );
+    let text = h.ok("browser_fill_form", one("News", "false")).await;
+    assert!(
+        text.contains(&format!("{}: unchecked", r("News"))),
+        "{text}"
+    );
+    let text = h.ok("browser_fill_form", one("Stubborn", "true")).await;
+    assert!(text.contains("still unchecked"), "{text}");
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn frames_of_a_page_that_was_left_do_not_hide_those_of_the_next_one() {
+    if !have_browser() {
+        return;
+    }
+    let mut b_pages = HashMap::new();
+    b_pages.insert("/ad", "<button>Advert</button>".to_string());
+    b_pages.insert("/pay", "<input aria-label=\"Card number\">".to_string());
+    let b = start_site(keepable(routes(b_pages))).await;
+    let other = format!("http://frame.test:{}", b.port);
+    let small = |src: &str| format!("<iframe src=\"{src}\" width=60 height=40></iframe>");
+    let mut pages = HashMap::new();
+    pages.insert("/teaser", "<button>Teaser</button>".to_string());
+    pages.insert(
+        "/news",
+        format!(
+            "<title>News</title><h1>News</h1>{}{}",
+            small(&format!("{other}/ad")),
+            small("/teaser").repeat(11)
+        ),
+    );
+    pages.insert(
+        "/shop",
+        format!(
+            "<title>Shop</title><h1>Shop</h1><iframe src=\"{other}/pay\" width=300 height=100></iframe>"
+        ),
+    );
+    let a = start_site(keepable(routes(pages))).await;
+    let h = harness_with(
+        &[a.port, b.port],
+        Answer::Deny,
+        ConnectionMode::Pipe,
+        cross_site,
+    );
+    let news = a.url("/news");
+    let snap = h.ok("browser_navigate", json!({"url": news})).await;
+    assert!(snap.contains("button \"Advert\""), "{snap}");
+    assert!(snap.contains("button \"Teaser\""), "{snap}");
+    assert!(snap.contains("more embedded frame(s)"), "{snap}");
+
+    h.ok("browser_navigate", json!({"url": a.url("/shop")}))
+        .await;
+    let found = h.ok("browser_find", json!({"query": "card number"})).await;
+    assert!(found.contains("textbox \"Card number\""), "{found}");
+    let snap = h.ok("browser_snapshot", json!({"full": true})).await;
+    assert!(
+        !snap.contains("not shown") && !snap.contains("more embedded frame(s)"),
+        "{snap}"
+    );
+    assert_eq!(snap.matches("- iframe").count(), 1, "{snap}");
+
+    // Chrome keeps the page it left and brings it back with its frames, without
+    // announcing them again.
+    let snap = h.ok("browser_back", json!({})).await;
+    assert!(snap.contains("heading \"News\""), "{snap}");
+    assert!(snap.contains("button \"Teaser\""), "{snap}");
+    let snap = snapshot_with(&h, "button \"Advert\"").await;
+    assert!(!snap.contains("Card number"), "{snap}");
+    let loads = a
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.starts_with("GET /news"))
+        .count();
+    assert_eq!(loads, 1, "the page was brought back, not loaded again");
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_crashed_cross_site_frame_leaves_the_page_usable() {
+    if !have_browser() {
+        return;
+    }
+    let mut b_pages = HashMap::new();
+    b_pages.insert("/ad", "<button>Advert</button>".to_string());
+    let b = start_site(routes(b_pages)).await;
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/",
+        format!(
+            "<title>Form</title><input aria-label=\"Name\"><iframe src=\"http://frame.test:{}/ad\"></iframe>",
+            b.port
+        ),
+    );
+    let a = start_site(routes(pages)).await;
+    let h = harness_with(
+        &[a.port, b.port],
+        Answer::Deny,
+        ConnectionMode::Pipe,
+        cross_site,
+    );
+    let snap = h.ok("browser_navigate", json!({"url": a.url("/")})).await;
+    let advert = ref_of(&snap, "button \"Advert\"");
+    let name = ref_of(&snap, "textbox \"Name\"");
+    h.ok("browser_type", json!({"ref": name, "text": "Ada"}))
+        .await;
+    h.server.crash_frames().await;
+    let snap = snapshot_with(&h, "the frame crashed").await;
+    assert!(
+        snap.contains("[value=\"Ada\"]"),
+        "what was typed is still there:\n{snap}"
+    );
+    // A reference into the dead frame is refused at once.
+    let asked = Instant::now();
+    match h
+        .server
+        .describe("browser_click", &args(json!({"ref": advert})), &chat())
+        .await
+    {
+        Described::Invalid(why) => assert!(why.contains("crashed"), "{why}"),
+        Described::Action(_) => panic!("a dead frame cannot be clicked"),
+    }
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    let snap = h.ok("browser_navigate", json!({"url": a.url("/")})).await;
+    assert!(snap.contains("button \"Advert\""), "{snap}");
+    h.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deeply_nested_and_equally_labelled_buttons_are_all_there() {
+    if !have_browser() {
+        return;
+    }
+    let deep =
+        |n: usize, inner: &str| format!("{}{inner}{}", "<div>".repeat(n), "</div>".repeat(n));
+    let mut pages = HashMap::new();
+    pages.insert(
+        "/",
+        format!(
+            "<title>Rows</title>{}{}<table>{}</table>",
+            deep(90, "<button>Wrapped</button>"),
+            deep(480, "<button>Very wrapped</button>"),
+            "<tr><td>Row</td><td><a href=\"/x\">Delete</a></td></tr>".repeat(3)
+        ),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    let snap = h
+        .ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    assert!(snap.contains("button \"Wrapped\""), "{snap}");
+    assert!(snap.contains("button \"Very wrapped\""), "{snap}");
+    assert!(!snap.contains("deeply nested"), "{snap}");
+    let found = h.ok("browser_find", json!({"query": "delete"})).await;
+    assert_eq!(found.matches("link \"Delete\"").count(), 3, "{found}");
     h.server.shutdown().await;
 }

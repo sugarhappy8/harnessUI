@@ -44,7 +44,9 @@ export interface ListenerOptions {
   signal?: AbortSignal;
   /** The microphone was lost while open: called once, everything already let go. */
   onLost?: (err: RecorderError) => void;
-  /** [0.6.0 D7.3] Streams 16 kHz mono Int16 chunks while VAD detects speech (in memory only). */
+  /** [0.6.0 D7.3] Streams 16 kHz mono Int16 chunks while VAD detects speech (in memory only).
+   *  The first after a `start` holds the utterance so far (its pre-roll and the speech that
+   *  started it), so the chunks together are the whole utterance, as `end` / `limit` give it. */
   onSpeechChunk?: (pcm: Int16Array) => void;
   /** Automatic gain control (defaults to `true` for Talk; Hands Free disables it). */
   autoGainControl?: boolean;
@@ -65,10 +67,18 @@ export async function createListener(onEvent: (e: VadEvent) => void, opts: Liste
   let paused = false;
   /** A `start` was delivered and no `end`, `cancel` or `limit` after it yet. */
   let speaking = false;
+  /** Samples of the utterance under way streamed to `onSpeechChunk` so far. */
+  let streamed = 0;
   const deliver = (event: VadEvent) => {
-    if (event.type === "start") speaking = true;
-    else if (event.type !== "level") speaking = false;
+    if (event.type === "start") {
+      speaking = true;
+      streamed = 0;
+    } else if (event.type !== "level") speaking = false;
     onEvent(event);
+  };
+  const stream = (pcm: Int16Array) => {
+    streamed += pcm.length;
+    if (pcm.length > 0) opts.onSpeechChunk?.(pcm);
   };
   const micOpts: OpenMicrophoneOptions = {
     signal,
@@ -89,19 +99,14 @@ export async function createListener(onEvent: (e: VadEvent) => void, opts: Liste
   const mic = await openMicrophone(
     (pcm) => {
       if (closed) return;
-      let streamed = false;
       for (const event of vad.push(pcm)) {
         if (closed) return;
         if (paused && event.type !== "level") continue;
-        if ((event.type === "end" || event.type === "limit") && speaking && !streamed) {
-          streamed = true;
-          opts.onSpeechChunk?.(pcm);
-        }
+        // The last of the utterance (all of it, when it began in this very block).
+        if ((event.type === "end" || event.type === "limit") && speaking) stream(event.audio.subarray(streamed));
         deliver(event);
       }
-      if (!closed && !paused && speaking && !streamed) {
-        opts.onSpeechChunk?.(pcm);
-      }
+      if (!closed && !paused && speaking) stream(streamed === 0 ? vad.pending() : pcm);
     },
     micOpts,
   );

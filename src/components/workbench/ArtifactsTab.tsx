@@ -211,8 +211,9 @@ export function ArtifactsTab(props: { chatId: number }) {
   const chatDetail = useApp((s) => s.detail);
   const activeTurnChatId = useApp(turnChatId);
   const [selectionState, setSelectionState] = useState<{ key: string; range: TextRange } | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // Each with the artifact it is about: a request can show another one while it is open.
+  const [renaming, setRenaming] = useState<{ id: number; text: string } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<ArtifactDto | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -389,7 +390,7 @@ export function ArtifactsTab(props: { chatId: number }) {
       ) : (
         <>
           <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
-            {renaming === null ? (
+            {renaming?.id !== artifact.id ? (
               <>
                 <h2
                   className="min-w-0 flex-1 truncate text-sm font-semibold"
@@ -402,7 +403,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                     type="button"
                     aria-label="Rename"
                     className={ICON_BUTTON}
-                    onClick={() => setRenaming(artifact.title)}
+                    onClick={() => setRenaming({ id: artifact.id, text: artifact.title })}
                   >
                     <Pencil size={14} aria-hidden />
                   </button>
@@ -412,7 +413,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                     type="button"
                     aria-label="Delete artifact"
                     className={ICON_BUTTON}
-                    onClick={() => setConfirmDelete(true)}
+                    onClick={() => setConfirmDelete(artifact)}
                   >
                     <Trash2 size={14} aria-hidden />
                   </button>
@@ -423,7 +424,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                 className="flex min-w-0 flex-1 items-center gap-1.5"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const title = renaming.trim();
+                  const title = renaming.text.trim();
                   if (title === "" || title === artifact.title) {
                     setRenaming(null);
                     return;
@@ -438,9 +439,9 @@ export function ArtifactsTab(props: { chatId: number }) {
                 <input
                   autoFocus
                   aria-label="Title"
-                  value={renaming}
+                  value={renaming.text}
                   maxLength={120}
-                  onChange={(event) => setRenaming(event.target.value)}
+                  onChange={(event) => setRenaming({ id: artifact.id, text: event.target.value })}
                   onKeyDown={(event) => {
                     if (event.key === "Escape") {
                       event.stopPropagation();
@@ -617,14 +618,20 @@ export function ArtifactsTab(props: { chatId: number }) {
                 isLoadedNow(runtime, modelRef) &&
                 runtime?.state === "ready" &&
                 !runtime.supportsTools;
-              const replyBusy = activeTurnChatId === chatId;
+              // The app writes one reply at a time: nothing is sent while any chat's is written.
+              const replyBusy = activeTurnChatId !== null;
               return (
                 <div className="flex h-full min-h-0 flex-col">
                   <div className="min-h-0 flex-1">
                     <SourceEditor
                       label={`Source of ${artifact.title}`}
                       value={sourceText}
-                      onChange={(text) => setDraft(artifact.id, { base: draft?.base ?? shown.version, text })}
+                      onChange={(text) => {
+                        // Shown without having been chosen: it is from now on, so that an artifact
+                        // saved meanwhile does not take the place of the one being written in.
+                        if (remembered === null) setSelected({ id: artifact.id, version: currentVersion });
+                        setDraft(artifact.id, { base: draft?.base ?? shown.version, text });
+                      }}
                       onSelectionChange={(range) =>
                         setSelectionState(range ? { key: selKey, range } : null)
                       }
@@ -716,14 +723,14 @@ export function ArtifactsTab(props: { chatId: number }) {
             />
           ))}
 
-      <AlertDialog.Root open={confirmDelete} onOpenChange={setConfirmDelete}>
+      <AlertDialog.Root open={confirmDelete !== null} onOpenChange={(open) => !open && setConfirmDelete(null)}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
           <AlertDialog.Content className="fixed top-1/2 left-1/2 w-96 max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop">
             <AlertDialog.Title className="mb-2 font-semibold">Delete this artifact?</AlertDialog.Title>
             <AlertDialog.Description className="mb-4 text-sm text-fg-muted">
-              {artifact
-                ? `"${artifact.title}" and ${artifact.versions === 1 ? "its one version" : `its ${artifact.versions} versions`} are removed from this computer. This cannot be undone.`
+              {confirmDelete
+                ? `"${confirmDelete.title}" and ${confirmDelete.versions === 1 ? "its one version" : `its ${confirmDelete.versions} versions`} are removed from this computer. This cannot be undone.`
                 : ""}
             </AlertDialog.Description>
             <div className="flex justify-end gap-2">
@@ -731,12 +738,14 @@ export function ArtifactsTab(props: { chatId: number }) {
               <AlertDialog.Action
                 className="rounded-md bg-danger px-3 py-1.5 text-sm text-danger-fg hover:bg-danger-hover"
                 onClick={() => {
-                  if (!artifact) return;
+                  if (!confirmDelete) return;
+                  const { id } = confirmDelete;
                   void act(async () => {
-                    await api.deleteArtifact(chatId, artifact.id);
-                    setDraft(artifact.id, null);
-                    setSelected(null);
-                    setDetail(null);
+                    await api.deleteArtifact(chatId, id);
+                    setDraft(id, null);
+                    // Another one shown meanwhile stays.
+                    if (useArtifacts.getState().opened[chatId]?.id === id) setSelected(null);
+                    setDetail((d) => (d?.artifact.id === id ? null : d));
                     setEdits((n) => n + 1);
                   });
                 }}

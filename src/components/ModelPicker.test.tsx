@@ -15,8 +15,10 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
-const { ModelPicker, clearModelFitCache } = await import("./ModelPicker");
+const { ModelPicker } = await import("./ModelPicker");
+const { clearModelFitCache } = await import("./models/fitCache");
 const { useApp } = await import("../store/app");
+const { useConnect } = await import("../store/connect");
 
 async function openMenu() {
   await act(async () => {
@@ -635,5 +637,138 @@ describe("ModelPicker: facts, fit cache and fixed width (0.6.0 B11)", () => {
     } finally {
       window.removeEventListener("app:open-models", opened);
     }
+  });
+});
+
+describe("ModelPicker: the filter, the keyboard and the pointer", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearModelFitCache();
+    ipcMock.modelLoadInfo.mockResolvedValue({ fit: "green", tooLarge: false });
+    useApp.setState({
+      detail: null,
+      pickModel: vi.fn(async () => undefined),
+      refreshModelOptions: async () => undefined,
+      modelOptions: ["a", "b", "c", "d"].map((n) => ({
+        ref: `provider:1:${n}`,
+        label: `model-${n}`,
+        source: "provider" as const,
+        contextLength: null,
+      })),
+    });
+  });
+  afterEach(cleanup);
+  const filter = () => document.querySelector("[data-model-picker-filter]") as HTMLInputElement;
+  const row = (name: string) => screen.getByRole("menuitem", { name });
+
+  it("Up from the first row reaches the filter, and Down goes back to the first match", async () => {
+    await openMenu();
+    act(() => row("model-a").focus());
+    // From the second row, Up is the menu's own.
+    act(() => row("model-b").focus());
+    fireEvent.keyDown(row("model-b"), { key: "ArrowUp" });
+    expect(document.activeElement).not.toBe(filter());
+    act(() => row("model-a").focus());
+    fireEvent.keyDown(row("model-a"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(filter());
+    fireEvent.change(filter(), { target: { value: "model-c" } });
+    fireEvent.keyDown(filter(), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(row("model-c"));
+  });
+
+  it("Escape clears the filter first, and closes the menu when it is empty", async () => {
+    await openMenu();
+    act(() => filter().focus());
+    fireEvent.change(filter(), { target: { value: "model-c" } });
+    await act(async () => {
+      fireEvent.keyDown(filter(), { key: "Escape" });
+    });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(filter().value).toBe("");
+    await act(async () => {
+      fireEvent.keyDown(filter(), { key: "Escape" });
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("the pointer over a row, or leaving it, does not take the focus from the filter", async () => {
+    await openMenu();
+    act(() => filter().focus());
+    fireEvent.pointerMove(row("model-b"), { pointerType: "mouse" });
+    expect(document.activeElement).toBe(filter());
+    fireEvent.pointerOut(row("model-b"), { pointerType: "mouse", relatedTarget: document.body });
+    expect(document.activeElement).toBe(filter());
+    // Not typing: the row under the pointer is the chosen one, as before.
+    act(() => row("model-a").focus());
+    fireEvent.pointerMove(row("model-b"), { pointerType: "mouse" });
+    expect(document.activeElement).toBe(row("model-b"));
+  });
+});
+
+describe("ModelPicker: loading a model on a paired computer", () => {
+  const load = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useConnect.setState({
+      loadOn: load,
+      status: {
+        devices: [
+          {
+            id: "d1",
+            name: "Desk PC",
+            link: { state: "connected", canLoad: [{ key: "k", name: "Big model", sizeGb: 20 }] },
+          },
+        ],
+      } as never,
+    });
+    useApp.setState({
+      detail: null,
+      error: null,
+      refreshModelOptions: async () => undefined,
+      modelOptions: [
+        { ref: "provider:9:x", label: "Desk PC", source: "computer", contextLength: null, deviceId: "d1", computerName: "Desk PC" },
+      ],
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useConnect.setState({ status: null });
+    useApp.setState({ error: null });
+  });
+
+  async function loadBig() {
+    await openMenu();
+    await act(async () => {
+      fireEvent.click(document.querySelector("[data-remote-load-trigger]")!);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: /Big model/ }));
+    });
+    expect(load).toHaveBeenCalledWith("d1", "k");
+  }
+
+  it("says why the other computer refused, in words", async () => {
+    load.mockResolvedValue({ ok: false, reason: "not_allowed" });
+    await loadBig();
+    const said = useApp.getState().error!;
+    expect(said.message).toBe("The model did not load on Desk PC.");
+    expect(said.nextStep).toContain("Desk PC isn't letting other computers load models on it.");
+    expect(said.nextStep).not.toContain("not_allowed");
+  });
+
+  it("shows the other computer's own sentence, and an error of the request", async () => {
+    load.mockResolvedValue({ ok: false, reason: "Desk PC is writing a reply. Try again when it's done." });
+    await loadBig();
+    expect(useApp.getState().error?.nextStep).toBe("Desk PC is writing a reply. Try again when it's done.");
+    cleanup();
+    load.mockRejectedValue({ code: "not_found", message: "Not found.", nextStep: "", details: "" });
+    await loadBig();
+    expect(useApp.getState().error?.code).toBe("not_found");
+  });
+
+  it("says nothing when it loaded", async () => {
+    load.mockResolvedValue({ ok: true, reason: null });
+    await loadBig();
+    expect(useApp.getState().error).toBeNull();
   });
 });

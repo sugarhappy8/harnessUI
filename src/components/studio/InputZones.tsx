@@ -97,6 +97,7 @@ function MultiMediaZone(props: { tab: StudioTab; spec: ParamSpec }) {
   const removeRef = useStudio((s) => s.removeRef);
   const { add, error } = useAdding(tab);
   const fileInput = useRef<HTMLInputElement>(null);
+  const zone = useRef<HTMLButtonElement>(null);
   const items = refs.flatMap((item, index) => ((item.role ?? "reference") === role ? [{ item, index }] : []));
   const hint = hintOf(spec, role);
   const Icon = media === "video" ? Film : media === "audio" ? AudioLines : ImagePlus;
@@ -104,8 +105,10 @@ function MultiMediaZone(props: { tab: StudioTab; spec: ParamSpec }) {
     const sources = media === "image" ? fromFiles(files) : fromMediaFiles(files, media);
     add(sources, role, false);
   };
+  useNativeDropOn(zone, (count) => add(fromDrop(count, role, media), role, false));
   const addButton = (
     <button
+      ref={zone}
       type="button"
       data-input-zone
       aria-label={STUDIO_COMPOSER.addInput(spec.label)}
@@ -190,7 +193,7 @@ export function InputZone(props: {
     const sources = media === "image" ? fromFiles(first) : fromMediaFiles(first, media);
     add(sources, role, true);
   };
-  useNativeDropOn(zone, () => add(fromDrop(1), role, true));
+  useNativeDropOn(zone, () => add(fromDrop(1, role, media), role, true));
   const hint = hintOf(spec, role);
 
   // The button covers the whole tile, so the tile is one target to press or drop on; the
@@ -290,7 +293,9 @@ export function InputZone(props: {
           initial={maskStrokes}
           onDone={(file, nextState) => {
             setMaskStrokes(tab, nextState);
-            add(fromFiles([file]), "mask", true);
+            // The mask it replaces takes the strokes kept with it away (`removeRef`): they are kept
+            // again once the new one is in its place.
+            void addAsync(fromFiles([file]), "mask", true).then(() => setMaskStrokes(tab, nextState));
           }}
         />
       )}

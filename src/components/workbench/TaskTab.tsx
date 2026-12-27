@@ -271,14 +271,14 @@ export function TaskTab(props: { chatId: number }) {
                   disabled={busy}
                   className="w-5 shrink-0 text-center text-accent"
                   aria-label={`Step ${i + 1} is ${STEP_LABEL[s.status]}. Change it.`}
-                  onClick={() =>
-                    edit({
-                      steps: task.steps.map((t, j) => ({
-                        text: t.text,
-                        status: j === i ? NEXT_STATUS[t.status] : t.status,
-                      })),
-                    })
-                  }
+                  onClick={() => {
+                    const steps = task.steps.map((t, j) => ({
+                      text: t.text,
+                      status: j === i ? NEXT_STATUS[t.status] : t.status,
+                    }));
+                    // Not `edit`: another part being edited stays open.
+                    void act(() => api.editTask(chatId, { steps }));
+                  }}
                 >
                   {STEP_MARK[s.status]}
                 </button>

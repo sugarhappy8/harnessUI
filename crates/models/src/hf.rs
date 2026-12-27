@@ -558,7 +558,7 @@ fn parse_hub_info(repo_id: &str, commit: &str, endpoint: &Url, v: &serde_json::V
                 let mut u = endpoint.clone();
                 u.path_segments_mut()
                     .ok()?
-                    .clear()
+                    .pop_if_empty()
                     .extend(repo_id.split('/'))
                     .push("blob")
                     .push(commit)
@@ -753,6 +753,16 @@ fn error_for(status: StatusCode, headers: &HeaderMap, body: &str) -> HfError {
     }
 }
 
+/// The most redirects one question follows.
+const MAX_REDIRECTS: usize = 5;
+
+fn too_many_redirects() -> HfError {
+    HfError::Http {
+        status: 310,
+        message: "too many redirects".into(),
+    }
+}
+
 /// Whether the raw `tags` hold `not-for-all-audiences` (any case).
 fn not_for_all_audiences(tags: Option<&serde_json::Value>) -> bool {
     strings(tags)
@@ -777,7 +787,7 @@ fn template_flags(template: Option<&str>) -> (bool, bool) {
 
 impl HfClient {
     pub fn new(config: HfConfig) -> Result<Self, HfError> {
-        let endpoint = Url::parse(config.endpoint.trim_end_matches('/'))
+        let mut endpoint = Url::parse(config.endpoint.trim_end_matches('/'))
             .map_err(|_| HfError::InvalidName(config.endpoint.clone()))?;
         if endpoint.scheme() != "https" {
             return Err(HfError::InvalidName(
@@ -785,6 +795,10 @@ impl HfClient {
             ));
         }
         let official = endpoint.host_str() == Some("huggingface.co");
+        if official {
+            // The Hub is at its host's root, whatever page of it was given.
+            endpoint.set_path("");
+        }
         let build = || {
             net::client(config.reason)
                 .user_agent(config.user_agent.clone())
@@ -837,9 +851,14 @@ impl HfClient {
         self.token.is_some()
     }
 
+    /// `path` (from `/`) on the endpoint, below the endpoint's own path when it has one (a
+    /// mirror such as `https://proxy.example/huggingface`).
     fn url(&self, path: &str) -> Url {
         let mut u = self.endpoint.clone();
-        u.set_path(path);
+        u.set_path(&format!(
+            "{}{path}",
+            self.endpoint.path().trim_end_matches('/')
+        ));
         u
     }
 
@@ -851,8 +870,31 @@ impl HfClient {
         }
     }
 
+    /// Asks for `url`, following the redirects that stay on this endpoint, as
+    /// [`HfClient::resolve`] does: Hugging Face answers a renamed repository's old id with
+    /// one. Any other redirect is the answer, which the caller refuses. The query goes along
+    /// when the new address has none.
+    async fn get(&self, mut url: Url) -> Result<reqwest::Response, HfError> {
+        for _ in 0..MAX_REDIRECTS {
+            let resp = self.api_get(url.clone()).send().await?;
+            let next = Some(resp.status())
+                .filter(StatusCode::is_redirection)
+                .and_then(|_| header_str(resp.headers(), LOCATION.as_str()))
+                .and_then(|to| url.join(to).ok())
+                .filter(|to| to.origin() == self.endpoint.origin());
+            let Some(mut next) = next else {
+                return Ok(resp);
+            };
+            if next.query().is_none() {
+                next.set_query(url.query());
+            }
+            url = next;
+        }
+        Err(too_many_redirects())
+    }
+
     async fn json(&self, url: Url) -> Result<(serde_json::Value, HeaderMap), HfError> {
-        let resp = self.api_get(url).send().await?;
+        let resp = self.get(url).await?;
         let status = resp.status();
         let headers = resp.headers().clone();
         if !status.is_success() {
@@ -907,7 +949,7 @@ impl HfClient {
         let text = text.trim();
         if validate_repo_id(text).is_ok() {
             // An exact repository can be private, untagged or outside the popular search page.
-            match self.repo(text, None).await {
+            match self.repo_by_current_id(text).await {
                 Ok(repo) => {
                     return Ok(vec![RepoSummary {
                         id: repo.id,
@@ -953,7 +995,7 @@ impl HfClient {
             None => text,
         };
         if validate_repo_id(text).is_ok() {
-            match self.repo(text, None).await {
+            match self.repo_by_current_id(text).await {
                 Ok(repo) => {
                     let files = repo
                         .files
@@ -1100,7 +1142,7 @@ impl HfClient {
     /// this client's endpoint and its search API.
     pub async fn search_next(&self, next: &str) -> Result<SearchPage, HfError> {
         let url = Url::parse(next).map_err(|_| HfError::InvalidName(next.into()))?;
-        if url.origin() != self.endpoint.origin() || url.path() != "/api/models" {
+        if !self.is_search(&url) {
             return Err(HfError::InvalidName("unexpected next-page address".into()));
         }
         self.search_url(url).await
@@ -1114,16 +1156,38 @@ impl HfClient {
         let items = parse_search_items(arr);
         let next = header_str(&headers, "link")
             .and_then(parse_next_link)
-            .filter(|n| {
-                Url::parse(n).is_ok_and(|u| {
-                    u.origin() == self.endpoint.origin() && u.path() == "/api/models"
-                })
-            });
+            .filter(|n| Url::parse(n).is_ok_and(|u| self.is_search(&u)));
         Ok(SearchPage { items, next })
+    }
+
+    /// Whether `url` is this client's endpoint's search API.
+    fn is_search(&self, url: &Url) -> bool {
+        url.origin() == self.endpoint.origin() && url.path() == self.url("/api/models").path()
     }
 
     /// Every file with size and SHA-256, the commit, the gated state and the GGUF block.
     pub async fn repo(&self, repo_id: &str, revision: Option<&str>) -> Result<RepoDetail, HfError> {
+        let v = self.repo_answer(repo_id, revision).await?;
+        parse_repo_detail(repo_id, &v, &self.endpoint)
+    }
+
+    /// [`HfClient::repo`] of an id someone typed, under the id its answer gives: a renamed
+    /// repository's new one, or the same one in its own case.
+    async fn repo_by_current_id(&self, typed: &str) -> Result<RepoDetail, HfError> {
+        let v = self.repo_answer(typed, None).await?;
+        let id = v
+            .get("id")
+            .and_then(|id| id.as_str())
+            .filter(|id| validate_repo_id(id).is_ok())
+            .unwrap_or(typed);
+        parse_repo_detail(id, &v, &self.endpoint)
+    }
+
+    async fn repo_answer(
+        &self,
+        repo_id: &str,
+        revision: Option<&str>,
+    ) -> Result<serde_json::Value, HfError> {
         validate_repo_id(repo_id)?;
         let path = match revision {
             Some(rev) => {
@@ -1146,8 +1210,7 @@ impl HfClient {
         for e in REPO_EXPAND {
             url.query_pairs_mut().append_pair("expand[]", e);
         }
-        let (v, _) = self.json(url).await?;
-        parse_repo_detail(repo_id, &v, &self.endpoint)
+        Ok(self.json(url).await?.0)
     }
 
     /// The repository's page on this client's endpoint (`<endpoint>/<owner>/<name>`), for
@@ -1157,7 +1220,7 @@ impl HfClient {
         let mut u = self.endpoint.clone();
         u.path_segments_mut()
             .ok()?
-            .clear()
+            .pop_if_empty()
             .extend(repo_id.split('/'));
         Some(u.to_string())
     }
@@ -1172,7 +1235,7 @@ impl HfClient {
     pub async fn model_card(&self, repo_id: &str, commit: &str) -> Result<String, HfError> {
         validate_repo_id(repo_id)?;
         let url = self.url(&format!("/{repo_id}/raw/{commit}/README.md"));
-        let resp = self.api_get(url).send().await?;
+        let resp = self.get(url).await?;
         let status = resp.status();
         if !status.is_success() {
             let headers = resp.headers().clone();
@@ -1223,7 +1286,7 @@ impl HfClient {
         let mut size = None;
         let mut sha = None;
         let mut repo_commit = None;
-        for _ in 0..5 {
+        for _ in 0..MAX_REDIRECTS {
             let req = self.api.head(url.clone());
             let req = match &self.token {
                 Some(t) => req.bearer_auth(t),
@@ -1281,10 +1344,7 @@ impl HfClient {
             let body = resp.text().await.unwrap_or_default();
             return Err(error_for(status, &headers, &body));
         }
-        Err(HfError::Http {
-            status: 310,
-            message: "too many redirects".into(),
-        })
+        Err(too_many_redirects())
     }
 
     /// The first `max_bytes` of a file (for reading a GGUF header before download).
@@ -2067,8 +2127,148 @@ mod tests {
         .unwrap();
         assert_eq!(
             m.page_url("owner/name").as_deref(),
-            Some("https://mirror.example/owner/name")
+            Some("https://mirror.example/hf/owner/name")
         );
+    }
+
+    /// A mirror below a path is asked there: its searches, listings, pages and files.
+    #[tokio::test]
+    async fn a_mirrors_own_path_is_kept() {
+        for endpoint in [
+            "https://proxy.example/api/huggingface",
+            "https://proxy.example/api/huggingface/",
+        ] {
+            let m = HfClient::new(HfConfig {
+                endpoint: endpoint.into(),
+                ..HfConfig::default()
+            })
+            .unwrap();
+            assert_eq!(
+                m.url("/api/models").as_str(),
+                "https://proxy.example/api/huggingface/api/models"
+            );
+            assert_eq!(
+                m.page_url("owner/name").as_deref(),
+                Some("https://proxy.example/api/huggingface/owner/name")
+            );
+        }
+        // The Hub itself is at its host's root, whatever page of it was given.
+        let hub = HfClient::new(HfConfig {
+            endpoint: "https://huggingface.co/models".into(),
+            ..HfConfig::default()
+        })
+        .unwrap();
+        assert_eq!(
+            hub.url("/api/models").as_str(),
+            "https://huggingface.co/api/models"
+        );
+
+        let (url, mut seen) = answer_each(3, "200 OK", "", |line| {
+            if line.starts_with("GET /hf/api/models?") {
+                "[]".into()
+            } else {
+                FULL.to_string()
+            }
+        })
+        .await;
+        let mirror = HfClient::for_test(&format!("{url}/hf"));
+        let next = format!("{url}/hf/api/models?cursor=x");
+        assert!(mirror.search_next(&next).await.unwrap().items.is_empty());
+        assert!(matches!(
+            mirror
+                .search_next(&format!("{url}/api/models?cursor=x"))
+                .await,
+            Err(HfError::InvalidName(_))
+        ));
+        mirror.repo("o/r", None).await.unwrap();
+        mirror.resolve("o/r", "c0ffee", "a/b.gguf").await.unwrap();
+        for start in [
+            "GET /hf/api/models?cursor=x ",
+            "GET /hf/api/models/o/r?",
+            "HEAD /hf/o/r/resolve/c0ffee/a/b.gguf ",
+        ] {
+            let line = seen.recv().await.unwrap();
+            assert!(line.starts_with(start), "{line}");
+        }
+    }
+
+    /// Hugging Face answers a renamed repository's old id with a redirect to its new one: its
+    /// listing and model card are read there, with what was asked for, and a search shows the
+    /// new id. A redirect to another origin is never followed.
+    #[tokio::test]
+    async fn a_renamed_repository_is_read_at_its_new_address() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let url = crate::sd::testing::serve(move |line, _| {
+            log.lock().unwrap().push(line.clone());
+            let path = line.split(' ').nth(1).unwrap();
+            let redirect = |to: &str| {
+                format!("HTTP/1.1 307 Temporary Redirect\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            };
+            if path.starts_with("/api/models/old/name?") {
+                return redirect("/api/models/new/name").into_bytes();
+            }
+            if path == "/old/name/raw/c0ffee/README.md" {
+                return redirect("/new/name/raw/c0ffee/README.md").into_bytes();
+            }
+            if path.starts_with("/api/models/away/name?") {
+                return redirect("http://localhost:1/api/models/new/name").into_bytes();
+            }
+            if path.starts_with("/api/models/round/name?") {
+                return redirect("/api/models/round/name").into_bytes();
+            }
+            let body = if path.ends_with("README.md") {
+                "The card".to_string()
+            } else {
+                serde_json::json!({
+                    "id": "new/name",
+                    "sha": "a".repeat(40),
+                    "siblings": [{"rfilename": "m-Q8_0.gguf", "size": 100}],
+                })
+                .to_string()
+            };
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        })
+        .await;
+        let client = HfClient::for_test(&url);
+
+        let detail = client.repo("old/name", None).await.unwrap();
+        assert_eq!(detail.id, "old/name", "the id asked for");
+        assert_eq!(detail.files.len(), 1);
+        {
+            let lines = seen.lock().unwrap();
+            assert_eq!(lines.len(), 2, "{lines:?}");
+            assert!(
+                lines[1].starts_with("GET /api/models/new/name?blobs=true&"),
+                "{lines:?}"
+            );
+        }
+        assert_eq!(
+            client.model_card("old/name", "c0ffee").await.unwrap(),
+            "The card"
+        );
+        let found = client
+            .search_generators("old/name", GenSearchKind::Pictures)
+            .await
+            .unwrap();
+        assert_eq!(found[0].id, "new/name");
+        let found = client.search_voice("old/name").await.unwrap();
+        assert_eq!(found[0].summary.id, "new/name");
+
+        assert!(matches!(
+            client.repo("away/name", None).await,
+            Err(HfError::Http { status: 307, .. })
+        ));
+        seen.lock().unwrap().clear();
+        assert!(matches!(
+            client.repo("round/name", None).await,
+            Err(HfError::Http { status: 310, .. })
+        ));
+        assert_eq!(seen.lock().unwrap().len(), MAX_REDIRECTS);
     }
 
     /// A one-request server: answers with `status`, `headers` and `body`, and sends the

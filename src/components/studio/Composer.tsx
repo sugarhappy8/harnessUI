@@ -249,7 +249,10 @@ export function Composer(props: { tab: StudioTab }) {
               setPrompt(tab, e.target.value);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // On macOS the Enter that accepts an IME's word comes after the composition has ended:
+              // only its key code, 229, still says so.
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 // Enter held down repeats: one press is one run (the prompt stays after Create,
                 // and each start is answered within moments).

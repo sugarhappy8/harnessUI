@@ -44,7 +44,7 @@
 import { create } from "zustand";
 import * as ipc from "../lib/ipc";
 import { loadVoiceMicId } from "../lib/dictate/devices";
-import { RecorderError } from "../lib/dictate/recorder";
+import { concat, RecorderError } from "../lib/dictate/recorder";
 import { makeListener, type Listener } from "../lib/talk/listener";
 import { talkPauseVad, type VadEvent } from "../lib/talk/vad";
 import type { ErrorInfo } from "../lib/types";
@@ -151,8 +151,16 @@ export const NOTICE_MS = 2_500;
 interface LiveUtterance {
   id: string;
   ready: Promise<boolean>;
+  /** Chunks heard and not sent yet, oldest first. */
+  waiting: Int16Array[];
+  /** The sending of them, one append after the other: the next waits for it, the commit too. */
+  tail: Promise<void>;
+  /** The words heard so far (the engine sends them a piece at a time). */
+  text: string;
   failed: boolean;
   ended: boolean;
+  /** Let go without its words: nothing more is appended. */
+  cancelled: boolean;
 }
 
 /** Counts Talks begun, paused and ended: an answer for an earlier count acts on nothing. */
@@ -163,8 +171,8 @@ let listener: Listener | null = null;
 let request: string | null = null;
 /** [0.6.0 D7.3] Active live session being fed chunks while hearing. */
 let live: LiveUtterance | null = null;
-/** [0.6.0 D7.3] Live session id currently committing during `turning`, for cancel. */
-let committingLiveId: string | null = null;
+/** [0.6.0 D7.3] Live session finishing and committing during `turning`, for cancel. */
+let committing: LiveUtterance | null = null;
 let lastId = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let turningTimer: ReturnType<typeof setTimeout> | null = null;
@@ -228,6 +236,8 @@ export const SHORT_UTTERANCE_MS = 1500;
  *  than this with fewer than two words is dropped: most likely the reply's own sound. */
 export const SHORT_BARGE_IN_MS = 800;
 const SAMPLE_RATE = 16_000;
+/** The most one live append takes (`MAX_CHUNK_BYTES`, 64 KiB, in crates/runtime/src/llama/asr_live.rs). */
+const APPEND_MAX_SAMPLES = 32 * 1024;
 
 /** Lowercase, with punctuation, brackets and extra spaces taken out: "[BLANK_AUDIO]" ->
  *  "blank audio", " Thank you. " -> "thank you". */
@@ -349,10 +359,22 @@ function detachLive(): LiveUtterance | null {
 
 /** [0.6.0 D7.3] Cancels the active live session, if any. */
 function cancelLive(): void {
-  const cur = detachLive();
-  if (cur && !cur.failed) {
-    void dictateCommands().liveCancel?.(cur.id).catch(() => undefined);
-  }
+  dropLive(detachLive());
+}
+
+/** Cancels `session` (detached already), if any: its appends still waiting are dropped. */
+function dropLive(session: LiveUtterance | null): void {
+  if (!session) return;
+  session.cancelled = true;
+  if (!session.failed) void dictateCommands().liveCancel?.(session.id).catch(() => undefined);
+}
+
+/** Takes the oldest of the chunks waiting off their list, joined, as many as one append holds. */
+function takeWaiting(waiting: Int16Array[]): Int16Array {
+  let n = 0;
+  let samples = 0;
+  while (n < waiting.length && (n === 0 || samples + waiting[n]!.length <= APPEND_MAX_SAMPLES)) samples += waiting[n++]!.length;
+  return concat(waiting.splice(0, n));
 }
 
 /** Lets the microphone go, cancels the transcription, clears the timers. */
@@ -383,8 +405,8 @@ function cancelTurning(): void {
   turningTimer = null;
   if (request !== null) void dictateCommands().cancel(request).catch(() => undefined);
   request = null;
-  if (committingLiveId !== null) void dictateCommands().liveCancel?.(committingLiveId).catch(() => undefined);
-  committingLiveId = null;
+  dropLive(committing);
+  committing = null;
 }
 
 /** The transcription on its way answered: nothing left to cancel or to time out. */
@@ -392,7 +414,7 @@ function turned(): void {
   if (turningTimer !== null) clearTimeout(turningTimer);
   turningTimer = null;
   request = null;
-  committingLiveId = null;
+  committing = null;
 }
 
 /** The speech engine's answer for a sound with no words in it (src-tauri/src/dictate/errors.rs). */
@@ -618,8 +640,12 @@ export const useTalk = create<TalkState>()((set, get) => {
     const session: LiveUtterance = {
       id,
       ready: Promise.resolve(false),
+      waiting: [],
+      tail: Promise.resolve(),
+      text: "",
       failed: false,
       ended: false,
+      cancelled: false,
     };
     live = session;
     session.ready = cmds
@@ -643,17 +669,21 @@ export const useTalk = create<TalkState>()((set, get) => {
     const session = live;
     const cmds = dictateCommands();
     if (!session || session.failed || session.ended || !cmds.liveAppend) return;
-    const copy = new Uint8Array(pcm.byteLength);
-    copy.set(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
-    void session.ready.then((ok) => {
-      if (!ok || session.failed || session.ended || live !== session) return;
-      return cmds.liveAppend!(session.id, copy).catch(() => {
+    session.waiting.push(pcm.slice());
+    // One append at a time, in the order heard, and on past the utterance's end: the last chunk
+    // comes just before it, and the commit waits for them all (`transcribe`). What waited behind
+    // an append goes together in the next, so a slow one is caught up with.
+    session.tail = session.tail.then(async () => {
+      if (!(await session.ready) || session.failed || session.cancelled) return;
+      const samples = takeWaiting(session.waiting);
+      if (samples.length === 0) return;
+      try {
+        await cmds.liveAppend!(session.id, new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength));
+      } catch {
+        dropLive(session);
         session.failed = true;
-        if (live === session) {
-          void cmds.liveCancel?.(session.id).catch(() => undefined);
-          set({ liveWords: "" });
-        }
-      });
+        if (live === session) set({ liveWords: "" });
+      }
     });
   }
 
@@ -769,7 +799,7 @@ export const useTalk = create<TalkState>()((set, get) => {
       case "limit": {
         const liveSession = detachLive();
         if (phase === "hearing" || phase === "listening") void transcribe(mine, e.audio, liveSession);
-        else if (liveSession && !liveSession.failed) void dictateCommands().liveCancel?.(liveSession.id).catch(() => undefined);
+        else dropLive(liveSession);
         return;
       }
     }
@@ -795,23 +825,20 @@ export const useTalk = create<TalkState>()((set, get) => {
     const cmds = dictateCommands();
     if (liveSession && !liveSession.failed && cmds.liveCommit) {
       try {
+        committing = liveSession;
         const ok = await liveSession.ready;
-        if (!current()) {
-          if (ok) void cmds.liveCancel?.(liveSession.id).catch(() => undefined);
-          return;
-        }
+        await liveSession.tail;
+        if (!current()) return;
         if (ok && !liveSession.failed) {
-          committingLiveId = liveSession.id;
           const res = await cmds.liveCommit(liveSession.id);
-          committingLiveId = null;
           if (!current()) return;
           if (res.text.trim() !== "") text = res.text;
         }
       } catch {
-        committingLiveId = null;
+        dropLive(liveSession);
         liveSession.failed = true;
-        void cmds.liveCancel?.(liveSession.id).catch(() => undefined);
       }
+      if (committing === liveSession) committing = null;
     }
     if (text === null) {
       try {
@@ -998,7 +1025,8 @@ export const useTalk = create<TalkState>()((set, get) => {
       void open(epoch);
       return;
     }
-    if (!sameNeeds(needs, get().needs)) set({ needs });
+    // The voice model's failure (`getNeed`) goes with its need.
+    if (!sameNeeds(needs, get().needs)) set({ needs, ...(needs.some((n) => n.need === "voice") ? {} : { line: TALK.needs }) });
   }
 
   function watchNeeds(): void {
@@ -1077,7 +1105,8 @@ export const useTalk = create<TalkState>()((set, get) => {
       void cmds
         .onLiveDelta((delta) => {
           if (!alive || !live || live.failed || live.id !== delta.id) return;
-          const next = delta.text.trim();
+          live.text += delta.text;
+          const next = live.text.trim();
           if (next) set({ liveWords: next });
         })
         .then((unlisten) => {
@@ -1171,6 +1200,8 @@ export const useTalk = create<TalkState>()((set, get) => {
       if (need === "speech") {
         await useDictate.getState().getModel("chat");
       } else if (need === "voice" && item.catalogId !== null) {
+        // Asked for again: the last try's failure is no longer the line.
+        if (get().phase === "needs") set({ line: TALK.needs });
         try {
           await useVoice.getState().downloadSuggested(item.catalogId);
         } catch (err) {

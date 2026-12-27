@@ -140,9 +140,19 @@ export function ImageFileLine(props: { model: InstalledModel; onChanged: () => v
   }
 
   const loadedNow = isLoadedNow(runtime, m.path);
-  const reload = () => void reloadModel(useApp.getState().runtime, true).catch((err) => setError(toErrorInfo(err)));
+  async function reload() {
+    try {
+      if (!(await reloadModel(useApp.getState().runtime, true))) return;
+      // Loaded with what was asked for: the row says how that went, not to reload again.
+      setFinished(false);
+      setTriedAgain(false);
+      onChanged();
+    } catch (err) {
+      setError(toErrorInfo(err));
+    }
+  }
   const reloadButton = loadedNow && (
-    <button type="button" onClick={reload} className="underline hover:text-fg">
+    <button type="button" onClick={() => void reload()} className="underline hover:text-fg">
       Reload
     </button>
   );

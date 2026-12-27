@@ -83,6 +83,10 @@ describe("composerActions (B14 / C5)", () => {
   it("marks a persona as Starts a new chat", () => {
     expect(isPersonaPrompt(PLAIN_PROMPT)).toBe(false);
     expect(isPersonaPrompt(PERSONA_PROMPT)).toBe(true);
+    // Its own tools alone make it one, also a choice of none.
+    expect(isPersonaPrompt({ ...PLAIN_PROMPT, tools: ["read_file"] })).toBe(true);
+    expect(isPersonaPrompt({ ...PLAIN_PROMPT, tools: [] })).toBe(true);
+    expect(isPersonaPrompt({ ...PLAIN_PROMPT, tools: null })).toBe(false);
     const rows = composerActions({
       skills: [],
       skillsOn: true,

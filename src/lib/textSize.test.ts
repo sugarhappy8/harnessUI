@@ -31,6 +31,14 @@ describe("textSize (0.5.0 E1.2)", () => {
     expect(loadTextSize()).toBe(90);
   });
 
+  it("has the window measured again: the room is counted in rem", () => {
+    const measured = vi.fn(() => document.documentElement.style.fontSize);
+    window.addEventListener("resize", measured);
+    applyTextSize(125);
+    window.removeEventListener("resize", measured);
+    expect(measured).toHaveReturnedWith("125%");
+  });
+
   it("ignores unknown stored values and handles unavailable storage", () => {
     window.localStorage.setItem("textSize", "250");
     expect(loadTextSize()).toBe(100);

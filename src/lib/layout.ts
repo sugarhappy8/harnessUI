@@ -1,6 +1,22 @@
 // The room the chat's column has beside the chat list and the Panel (Task WW4). The chat list
 // (Sidebar.tsx, `w-64`) and the Panel (Workbench.tsx, `w-[min(46vw,44rem)] min-w-80`) take
 // their widths from these numbers; layout.test.ts pins that their classes still say them.
+//
+// The numbers are pixels at the 100% Text size. Those classes are in rem, which Settings → General
+// → Text size changes: at 150% the list is 384 px wide. A window is then as narrow for them as one
+// zoomed to 150%, so its width is measured against them with `pageWidth`.
+
+/** How much Text size enlarges a rem: 1.5 at 150%. 1 where the page cannot tell. */
+function textScale(): number {
+  const size = getComputedStyle(document.documentElement).fontSize;
+  const px = size.endsWith("px") ? parseFloat(size) : 16;
+  return px > 0 ? px / 16 : 1;
+}
+
+/** The window's width in this file's pixels: 800 for a 1200 px window at the 150% Text size. */
+export function pageWidth(): number {
+  return window.innerWidth / textScale();
+}
 
 /** The chat list's width: 16rem. */
 export const CHAT_LIST_WIDTH = 256;
@@ -26,17 +42,21 @@ export function listFitsBesidePanel(width: number): boolean {
 
 /** [0.5.0 E1.1] The window width under which the Panel (at its narrowest, 20rem) and a
  *  `MIN_CHAT_COLUMN` column no longer fit side by side: 680 px, 42.5rem. Under it the Panel covers
- *  the chat (Workbench.tsx, `max-[42.5rem]`) instead of squeezing it, where the chat's header was
- *  cut off at the Panel's edge. Like `listFitsAlone`, only a zoomed window is ever this narrow. */
+ *  the chat (Workbench.tsx) instead of squeezing it, where the chat's header was cut off at the
+ *  Panel's edge. Like `listFitsAlone`, only a zoomed window, or one with larger text, is ever this
+ *  narrow. */
 export const PANEL_COVERS_BELOW = 320 + MIN_CHAT_COLUMN;
 
-/** [0.5.0 E1.1] The media query of the Panel's `max-[42.5rem]` classes, for the page to read
- *  (usePanelCovers): the chat under a covering Panel is made inert from the same width. */
-export const PANEL_COVERS_QUERY = `(width < ${PANEL_COVERS_BELOW / 16}rem)`;
+/** [0.5.0 E1.1] The media query the page reads for it (usePanelCovers): the Panel covers the chat
+ *  and the chat under it is made inert from the same width. A media query's rem is 16 px whatever
+ *  the Text size, so that is in the number. */
+export function panelCoversQuery(): string {
+  return `(width < ${(PANEL_COVERS_BELOW / 16) * textScale()}rem)`;
+}
 
 /** [0.5.0 E1.1] Whether a window `width` wide keeps the chat's column at least `MIN_CHAT_COLUMN`
- *  wide beside the chat list alone: from 616 px. `width` is the page's own (`window.innerWidth`),
- *  which a zoom shrinks: the smallest window, 720 px, is 480 px at 150%, and 576 px at 125%. At
+ *  wide beside the chat list alone: from 616 px. `width` is the page's own (`pageWidth`), which a
+ *  zoom shrinks: the smallest window, 720 px, is 480 px at 150%, and 576 px at 125%. At
  *  100% the window is never narrower than 720 px, so this is only ever false in a zoomed window.
  *  B1.2 (docs/dev/0.5.0/chat-design.md) folds the list under `LIST_FOLD_WIDTH` = 800 px, which
  *  includes every width this one folds for. */

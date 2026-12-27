@@ -1,7 +1,8 @@
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { HandsFreeSettings } from "./HandsFreeSettings";
 import * as ipc from "../../lib/ipc";
+import { HANDS_FREE } from "../../lib/words";
 
 afterEach(cleanup);
 
@@ -236,5 +237,40 @@ describe("HandsFreeSettings", () => {
 
     localStorage.removeItem(HANDSFREE_MIC_STORAGE_KEY);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("HandsFreeSettings: a voice being downloaded", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("asks for the status until the download has ended", async () => {
+    vi.clearAllMocks();
+    vi.mocked(ipc.handsfreeSettings).mockResolvedValue({
+      shortcut: null,
+      defaultMode: "act",
+      speed: "balanced",
+      pauseOnMouseMove: true,
+      confirmSensitive: false,
+      speakStatus: true,
+      customInstructions: "",
+    });
+    const status = await ipc.handsfreeStatus();
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue({ ...status, voiceReady: false, voiceModelName: null, voiceDownloading: true });
+    vi.useFakeTimers();
+    await act(async () => {
+      render(<HandsFreeSettings />);
+    });
+    expect(document.body.textContent).toContain(HANDS_FREE.engineDownloading);
+    vi.mocked(ipc.handsfreeStatus).mockResolvedValue(status);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(document.body.textContent).not.toContain(HANDS_FREE.engineDownloading);
+    expect(document.body.textContent).toContain("Kokoro Fast");
+    const asked = vi.mocked(ipc.handsfreeStatus).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(vi.mocked(ipc.handsfreeStatus).mock.calls.length).toBe(asked);
   });
 });

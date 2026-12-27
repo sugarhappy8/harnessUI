@@ -136,20 +136,8 @@ pub fn worker_pages_main(path: &str) -> ! {
             _ => std::process::exit(2),
         };
     // Cap accumulated text well within MAX_PAGES_JSON_BYTES so serialization stays bounded.
-    let mut kept = Vec::new();
-    let mut total = 0usize;
-    let text_budget = MAX_PAGES_JSON_BYTES.saturating_sub(256 * 1024);
-    for page in pages {
-        if total >= text_budget {
-            break;
-        }
-        let allow = text_budget - total;
-        let end = floor_char_boundary(&page, allow);
-        kept.push(page[..end].to_owned());
-        total += end;
-    }
     let payload = PdfPages {
-        pages: kept,
+        pages: cap_pages(pages, MAX_PAGES_JSON_BYTES.saturating_sub(256 * 1024)),
         toc: Vec::new(),
     };
     let Ok(json) = serde_json::to_vec(&payload) else {
@@ -162,6 +150,36 @@ pub fn worker_pages_main(path: &str) -> ! {
     let _ = out.write_all(&json);
     let _ = out.flush();
     std::process::exit(0)
+}
+
+/// The first pages whose text takes at most `budget` bytes as JSON, the last one cut short
+/// where it no longer fits. JSON writes a line break, a quote or a backslash as two bytes
+/// and other control characters as six.
+fn cap_pages(pages: Vec<String>, budget: usize) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut total = 0usize;
+    for mut page in pages {
+        // The quotes around the page and the comma after it.
+        total += 3;
+        if total >= budget {
+            break;
+        }
+        let mut end = page.len();
+        for (i, c) in page.char_indices() {
+            total += match c {
+                '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+                '\0'..='\u{1f}' => 6,
+                c => c.len_utf8(),
+            };
+            if total > budget {
+                end = i;
+                break;
+            }
+        }
+        page.truncate(end);
+        kept.push(page);
+    }
+    kept
 }
 
 fn floor_char_boundary(s: &str, max: usize) -> usize {
@@ -252,6 +270,24 @@ async fn run_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_are_cut_by_their_size_as_json() {
+        let page = "é\n\"q\"\\\t\u{1}x".to_string();
+        let pages = vec![page.clone(); 50];
+        let json = |p: &Vec<String>| serde_json::to_vec(p).unwrap().len();
+        assert_eq!(cap_pages(pages.clone(), json(&pages)), pages);
+        for budget in [0, 1, 40, 41, 42, 43, 44, 45, 46, 47, 200] {
+            let kept = cap_pages(pages.clone(), budget);
+            assert!(json(&kept) <= budget + 2, "{budget}: {kept:?}");
+            assert!(budget < 40 || !kept.is_empty());
+            assert!(kept.iter().all(|k| page.starts_with(k.as_str())));
+        }
+        // Text of line breaks only, over the real limit: cut, not refused.
+        let budget = MAX_PAGES_JSON_BYTES - 256 * 1024;
+        let kept = cap_pages(vec!["\n".repeat(MAX_PAGES_JSON_BYTES)], budget);
+        assert!(json(&kept) <= MAX_PAGES_JSON_BYTES && kept[0].len() > budget / 3);
+    }
 
     #[test]
     fn char_boundary() {

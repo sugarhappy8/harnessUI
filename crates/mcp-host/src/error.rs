@@ -115,10 +115,8 @@ pub enum HostError {
     /// the last lines the server wrote to stderr, when there are any.
     #[error("{0}")]
     Connect(String),
-    /// The server demands an OAuth sign-in, which v1 does not support (D16).
-    #[error(
-        "this server requires signing in (OAuth), which this app does not support yet; use a URL with a static token in a header instead, or run it through the mcp-remote bridge (see the MCP guide)"
-    )]
+    /// The server demands an OAuth sign-in, which the user starts in Settings.
+    #[error("this server needs you to sign in: open Settings, MCP servers and choose Sign in")]
     AuthRequired,
     /// A `type: "sse"` entry that also failed as Streamable HTTP.
     #[error(
@@ -186,10 +184,10 @@ mod tests {
     }
 
     #[test]
-    fn auth_required_points_to_the_bridge() {
+    fn auth_required_points_to_the_sign_in_button() {
         assert_eq!(
             HostError::AuthRequired.to_string(),
-            "this server requires signing in (OAuth), which this app does not support yet; use a URL with a static token in a header instead, or run it through the mcp-remote bridge (see the MCP guide)"
+            "this server needs you to sign in: open Settings, MCP servers and choose Sign in"
         );
     }
 }

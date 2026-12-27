@@ -355,11 +355,11 @@ fn room_in_every_chat(
         return if every >= MAX_PINS_PER_CHAT {
             Err(chat_is_full())
         } else {
-            Ok(())
+            room_in_every_project(conn, every, moving)
         };
     };
     if every + non_global < MAX_PINS_PER_CHAT {
-        return Ok(());
+        return room_in_every_project(conn, every, moving);
     }
     // The chat the user is in may be full too; that is the plainer thing to say.
     let acting_non_global = count_non_global_for_chat(conn, acting, moving)?;
@@ -369,6 +369,36 @@ fn room_in_every_chat(
     let title = clean_title(&title);
     Err(StoreError::InvalidInput(format!(
         "The chat “{title}” already has {MAX_PINS_PER_CHAT} pinned instructions, counting \
+         those for every chat, so nothing more can be pinned for every chat. Remove one \
+         first, or pin this for this chat only."
+    )))
+}
+
+/// Fails unless a new chat in any project would have room for one more pin on top of the
+/// `every` pins for every chat: a project may hold pins and no chat yet.
+fn room_in_every_project(
+    conn: &Connection,
+    every: usize,
+    moving: Option<i64>,
+) -> Result<(), StoreError> {
+    let fullest: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT pr.name, count(*) AS n FROM pinned_instructions p \
+             JOIN projects pr ON pr.id = p.project_id \
+             WHERE p.id IS NOT ?1 GROUP BY pr.id ORDER BY n DESC, pr.id ASC LIMIT 1",
+            [moving],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((name, n)) = fullest else {
+        return Ok(());
+    };
+    if every + usize::try_from(n).unwrap_or(usize::MAX) < MAX_PINS_PER_CHAT {
+        return Ok(());
+    }
+    let name = clean_title(&name);
+    Err(StoreError::InvalidInput(format!(
+        "The project “{name}” already has {MAX_PINS_PER_CHAT} pinned instructions, counting \
          those for every chat, so nothing more can be pinned for every chat. Remove one \
          first, or pin this for this chat only."
     )))
@@ -1533,5 +1563,44 @@ mod tests {
             .await
             .expect_err("over 20 pins");
         assert!(matches!(err, StoreError::InvalidInput(_)));
+    }
+
+    #[tokio::test]
+    async fn an_every_chat_pin_needs_room_in_projects_without_chats_too() {
+        let store = Store::open_in_memory().expect("open");
+        let a = chat(&store, "a").await;
+        let p = store.create_project("Book".into()).await.expect("project");
+        for i in 0..MAX_PINS_PER_CHAT - 1 {
+            store
+                .add_project_pin(p.id, format!("rule {i}"))
+                .await
+                .expect("project pin");
+        }
+        let last = pin(&store, a, true, "fits").await;
+
+        let err = store
+            .add_pin(a, true, "too many".into())
+            .await
+            .expect_err("a new chat in the project would have 21");
+        assert!(err.to_string().contains("project “Book”"), "{err}");
+
+        let own = pin(&store, a, false, "own").await;
+        store
+            .set_pin_scope(a, own.id, true)
+            .await
+            .expect_err("widening a pin is adding one");
+        store.remove_pin(a, last.id).await.expect("remove");
+        store
+            .set_pin_scope(a, own.id, true)
+            .await
+            .expect("room again");
+        let new_chat = store
+            .create_chat_in_project(p.id, NewChat::default())
+            .await
+            .expect("chat");
+        assert_eq!(
+            store.pins_for_chat(new_chat).await.expect("pins").len(),
+            MAX_PINS_PER_CHAT
+        );
     }
 }

@@ -34,10 +34,11 @@
 //! - loop detection: the same tool with the same arguments [`TurnInput::repeat_limit`] times
 //!   in a row (5 unless the user chose 2 to 100, 0.0.7) ends the turn with the wrap-up, and
 //!   from two calls before ([`repeat_warning_at`]) each repeat gets a note; a call identical
-//!   to one denied earlier in the turn is refused with the earlier note;
+//!   to one denied earlier in the turn is refused with the earlier note, and is a repeat too;
 //! - output limit: a reply that only thought is retried once with thinking disabled; a
 //!   cut-off call is not run and is stored with `{}` arguments, and the model is told to
-//!   write smaller pieces; a second cut-off of the same tool ends the turn;
+//!   write smaller pieces; a second cut-off of the same tool ends the turn; an answer that
+//!   reached it is kept, and the user is told ([`REPLY_AT_LIMIT_NOTE`]);
 //! - an empty reply or a server parse error is retried once with thinking disabled, its
 //!   streamed output discarded ([`TurnEvent::AttemptDiscarded`]); a second failure ends the
 //!   turn with "The model returned no answer";
@@ -118,6 +119,9 @@ pub const SUMMARY_FAILED_NOTE: &str = "Could not summarise earlier messages. The
 pub const TOOLS_REJECTED_NOTE: &str = "The model server turned down the tools from your connected servers. Trying once more with the built-in tools only.";
 /// The note ([`TurnEvent::AppNote`]) while the model writes a summary of earlier messages.
 pub const SUMMARISING_NOTE: &str = "Summarising earlier messages to make room.";
+/// What the user is told when an answer ran into the output limit.
+pub const REPLY_AT_LIMIT_NOTE: &str = "The reply reached the length limit, so it may be cut short. \
+     Ask the model to continue.";
 /// [0.0.7] The app note (for the model, in that request only) when a reply wrote a tool
 /// result itself instead of calling the tool: the reply is discarded and the step asked once
 /// more with this note (`parse::writes_tool_result`). It counts as a mistake.

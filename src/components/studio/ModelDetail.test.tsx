@@ -703,6 +703,40 @@ describe("a result's detail panel", () => {
     expect(api.studioLocalDownload).toHaveBeenCalledWith(mystery, choice);
   });
 
+  it("Set it up yourself: a type change that is refused goes back to the type its Download sends", async () => {
+    const unknown: FileLabel = { cannotRun: { reason: "unknownWeights", version: null } };
+    const sdxlType: RecipeChoice = { id: "sdxl-checkpoint", name: "SDXL", kind: "picture" };
+    const fluxType: RecipeChoice = { id: "flux1-dev", name: "FLUX.1 dev", kind: "picture" };
+    const panel = await openRepo(
+      supported({
+        verdict: unknown,
+        files: [],
+        licences: [],
+        fileViews: [view("mystery.safetensors", 6_000_000_000, unknown)],
+        byHandRecipes: [fluxType, sdxlType],
+      }),
+    );
+    await click(within(panel).getByRole("button", { name: "Set it up yourself" }));
+    const type = () => within(panel).getByRole("combobox", { name: "Model type" });
+    const pick = async (name: RegExp) => {
+      fireEvent.pointerDown(type(), { button: 0, ctrlKey: false, pointerType: "mouse" });
+      await click(screen.getByRole("option", { name }));
+    };
+    vi.mocked(api.studioSetupPlan).mockResolvedValue({
+      ...zPlan("mystery.safetensors", 6_000_000_000, fits),
+      recipe: sdxlType,
+      recipes: [fluxType, sdxlType],
+    });
+    await pick(/^SDXL/);
+    expect(type().textContent).toContain("SDXL");
+    vi.mocked(api.studioSetupPlan).mockRejectedValue({ code: "hf_offline", message: "Hugging Face could not be reached.", nextStep: "", details: "" });
+    await pick(/^FLUX/);
+    screen.getByText("Hugging Face could not be reached.");
+    expect(type().textContent).toContain("SDXL");
+    await click(downloadButton(panel));
+    expect(api.studioLocalDownload).toHaveBeenCalledWith(source("mystery.safetensors"), { recipe: "sdxl-checkpoint", overrides: [] });
+  });
+
   it("Set it up yourself says which of two files with the same name it sets up", async () => {
     const unknown: FileLabel = { cannotRun: { reason: "unknownWeights", version: null } };
     const repo = supported({
@@ -1400,5 +1434,52 @@ describe("a catalog model's detail panel", () => {
     within(panel).getByText("Example Community Licence excludes EU.");
     within(panel).getByText("Pictures you make: commercial use only under $5M revenue.");
     expect(downloadButton(panel).disabled).toBe(false);
+  });
+});
+
+describe("a LoRA's and an upscaler's row", () => {
+  const UP_REPO = "someone/upscalers";
+  const done = (patch: Partial<DownloadGroup>): DownloadGroup => ({
+    id: "g", repo: UP_REPO, label: "x", fileCount: 1, bytesDone: 1, bytesTotal: 2, status: "done",
+    error: null, bytesPerSecond: null, unverified: false, ...patch,
+  });
+
+  it("a LoRA is here only while it is installed, whatever the download list says", async () => {
+    const file = view("style.safetensors", 170_000_000, { lora: { base: "sdxl" } });
+    const repo = supported({ repo: UP_REPO, verdict: { lora: { base: "sdxl" } }, files: [], loras: [file], fileViews: [file] });
+    const id = `hf:${UP_REPO}:style.safetensors`;
+    ipc.listDownloads.mockResolvedValue([done({ loraId: id })]);
+    const panel = await openRepo(repo);
+    // Downloaded, then deleted: its finished download is still listed.
+    act(() => useStudio.setState({ loras: [] }));
+    within(panel).getByRole("button", { name: "Download LoRA" });
+    expect(within(panel).queryByText("Installed")).toBeNull();
+    // Installed, with no download listed (after a restart).
+    act(() => {
+      useDownloads.setState({ groups: [] });
+      useStudio.setState({ loras: [{ ...LOCAL.loras[0]!, id }] });
+    });
+    within(panel).getByText("Installed");
+    expect(within(panel).queryByRole("button", { name: "Download LoRA" })).toBeNull();
+  });
+
+  it("two upscalers of one name in different folders have each their own download, and a deleted one can be downloaded again", async () => {
+    const files = ["a/4x.pth", "b/4x.pth"].map((p) => view(p, 67_000_000, { upscaler: { scale: 4 } }));
+    const repo = supported({ repo: UP_REPO, files: [], loras: [], fileViews: files });
+    ipc.listDownloads.mockResolvedValue([done({ label: "4x", status: "downloading", upscalerId: `hf:${UP_REPO}:b/4x.pth` })]);
+    const panel = await openRepo(repo);
+    // One downloads; the other still offers Download.
+    expect(within(panel).getAllByRole("progressbar")).toHaveLength(1);
+    expect(within(panel).getAllByRole("button", { name: "Download" })).toHaveLength(1);
+    // Done and installed, then deleted.
+    const groups = [done({ label: "4x", upscalerId: `hf:${UP_REPO}:b/4x.pth` })];
+    act(() => {
+      useDownloads.setState({ groups });
+      useStudio.setState({ upscalers: [{ id: `hf:${UP_REPO}:b/4x.pth`, name: "4x", scale: 4, sizeBytes: 1, missing: false }] });
+    });
+    expect(within(panel).getAllByText("Installed")).toHaveLength(1);
+    act(() => useStudio.setState({ upscalers: [] }));
+    expect(within(panel).queryByText("Installed")).toBeNull();
+    expect(within(panel).getAllByRole("button", { name: "Download" })).toHaveLength(2);
   });
 });

@@ -157,9 +157,31 @@ pub fn parse_version(text: &str) -> Option<Version> {
     Some(version)
 }
 
+/// The first part of a requirement that names a version the project can have, without its
+/// operator: `2.31` in `<3,>=2.31`. An upper bound, an exclusion and `>` name a version the
+/// project does not have (`numpy<2`), so they are passed over. Empty when nothing is left.
+fn allowed_version(requirement: &str) -> &str {
+    let mut rest = requirement;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let operator =
+            rest[..start].trim_end_matches(|c: char| c.is_whitespace() || matches!(c, 'v' | 'V'));
+        let end = rest[start..]
+            .find(|c: char| c.is_whitespace() || ",|<>=!~^)".contains(c))
+            .map_or(rest.len(), |at| start + at);
+        if !["<", "<=", ">", "!="]
+            .iter()
+            .any(|excluded| operator.ends_with(excluded))
+        {
+            return &rest[start..end];
+        }
+        rest = &rest[end..];
+    }
+    ""
+}
+
 /// The version of a requirement as text: `18.3.1` for `^18.3.1`. Empty when it has none.
 fn requirement_version(requirement: &str) -> String {
-    match parse_version(requirement) {
+    match parse_version(allowed_version(requirement)) {
         Some(Version {
             major,
             minor: Some(minor),
@@ -279,7 +301,9 @@ pub fn parse_package_json(manifest: &str, lock: Option<&str>) -> Vec<Library> {
     libraries
 }
 
-/// Every version of every package in a `Cargo.lock`.
+/// Every version of every package in a `Cargo.lock` that came from a registry or a git
+/// address. The project's own crates (path and workspace members) have no `source` there:
+/// they are not libraries anyone else has documentation for.
 fn cargo_lock_versions(lock: &str) -> std::collections::HashMap<String, Vec<String>> {
     let mut versions: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
@@ -290,6 +314,9 @@ fn cargo_lock_versions(lock: &str) -> std::collections::HashMap<String, Vec<Stri
         return versions;
     };
     for package in packages {
+        if package.get("source").is_none() {
+            continue;
+        }
         if let (Some(name), Some(version)) = (
             package.get("name").and_then(toml::Value::as_str),
             package.get("version").and_then(toml::Value::as_str),
@@ -310,7 +337,7 @@ fn pick_locked(locked: &[String], requirement: &str) -> Option<String> {
     let key = |v: &String| {
         parse_version(v).map(|p| (p.major, p.minor.unwrap_or(0), p.patch.unwrap_or(0)))
     };
-    let wanted = parse_version(requirement);
+    let wanted = parse_version(allowed_version(requirement));
     let fits = |v: &&String| match (wanted, parse_version(v)) {
         (Some(want), Some(have)) => {
             want.major == have.major
@@ -353,7 +380,8 @@ pub fn parse_cargo(manifest: &str, lock: Option<&str>) -> Vec<Library> {
                     // The requirement is the workspace's; that table is read as well.
                     return Some((real, String::new()));
                 }
-                // A path or git dependency: listed only when the lock knows a version.
+                // A git dependency is listed only when the lock knows a version; a path
+                // dependency is the project's own and never is.
                 Some((real, String::new()))
             }
             _ => None,
@@ -438,6 +466,11 @@ fn python_requirement(line: &str) -> Option<Library> {
     if let Some(after) = rest.strip_prefix('[') {
         rest = after.split_once(']').map_or("", |(_, r)| r).trim_start();
     }
+    // Anything else after the name is an address or a path (`git+https://…`, `libs/x.whl`),
+    // and what was read so far is not a library's name.
+    if !rest.is_empty() && !rest.starts_with(['=', '<', '>', '!', '~', '@', '(']) {
+        return None;
+    }
     // "name @ address": installed from that address, version unknown.
     let version = if rest.starts_with('@') {
         String::new()
@@ -477,7 +510,8 @@ pub fn parse_pyproject(manifest: &str) -> Vec<Library> {
         python = project
             .get("requires-python")
             .and_then(toml::Value::as_str)
-            .map(requirement_version);
+            .map(requirement_version)
+            .filter(|v| !v.is_empty());
     }
     if let Some(groups) = root
         .get("dependency-groups")
@@ -607,10 +641,10 @@ pub fn from_manifests(read: &dyn Fn(&str) -> Option<String>) -> Vec<Library> {
     // Sorted by ecosystem and name; of two entries for one library, the one that knows a
     // version stays.
     libraries.sort_by(|a, b| {
-        (a.ecosystem, &a.name, b.version.is_empty()).cmp(&(
+        (a.ecosystem, &a.name, a.version.is_empty()).cmp(&(
             b.ecosystem,
             &b.name,
-            a.version.is_empty(),
+            b.version.is_empty(),
         ))
     });
     libraries
@@ -842,6 +876,38 @@ mod tests {
         assert_eq!(lib("numpy", "", Ecosystem::Pypi).version_label(), "");
     }
 
+    /// The first number of a requirement can be the one version the project does not have.
+    #[test]
+    fn an_upper_bound_or_an_exclusion_is_not_the_projects_version() {
+        for (requirement, version) in [
+            ("<2", ""),
+            ("< 2", ""),
+            ("<=2.4", ""),
+            (">1.0", ""),
+            ("!=5.0", ""),
+            ("<3,>=2.31", "2.31"),
+            ("!=5.0,<5.1", ""),
+            ("!=3.9.*, >=3.8", "3.8"),
+            ("<3.13,>=3.10", "3.10"),
+            (">=4.2,<5", "4.2"),
+            (">= 1.2 < 2", "1.2"),
+            ("<17 || ^18.2.0", "18.2.0"),
+            ("(>=2.31.0)", "2.31.0"),
+            ("~=8.1", "8.1"),
+            ("==4.2.11", "4.2.11"),
+            ("^18.3.1", "18.3.1"),
+            ("18.x", "18"),
+            ("v1.9.1", "1.9.1"),
+            ("1.2.3 - 2.3.4", "1.2.3"),
+            ("*", ""),
+        ] {
+            assert_eq!(requirement_version(requirement), version, "{requirement}");
+        }
+        // Two locked versions: the upper bound does not choose between them.
+        let locked = ["1.9.0".to_string(), "2.1.0".to_string()];
+        assert_eq!(pick_locked(&locked, "<2, >=1.4").as_deref(), Some("1.9.0"));
+    }
+
     const PACKAGE_JSON: &str = r#"{
       "name": "demo",
       "engines": { "node": ">=20.11" },
@@ -935,24 +1001,37 @@ shared = "2.3"
 version = 4
 
 [[package]]
+name = "demo"
+version = "0.9.1"
+
+[[package]]
+name = "local"
+version = "0.9.1"
+
+[[package]]
 name = "tokio"
 version = "1.38.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "serde"
 version = "1.0.219"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "reqwest"
 version = "0.11.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "reqwest"
 version = "0.12.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "windows"
 version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 "#;
 
     #[test]
@@ -1053,6 +1132,15 @@ black = "24.3.0"
     }
 
     #[test]
+    fn an_address_or_a_path_in_requirements_txt_is_not_a_library() {
+        let text = "git+https://github.com/org/pkg.git@v1.2\nhttps://host.example/x-1.0.whl\n\
+                    libs/foo-2.0.whl\nC:\\wheels\\bar-3.0.whl\nrequests (>=2.31.0)\n";
+        let libs = parse_requirements(text);
+        assert_eq!(names(&libs), ["requests"]);
+        assert_eq!(get(&libs, "requests").version, "2.31.0");
+    }
+
+    #[test]
     fn go_mod() {
         let text = "module example.com/demo\n\ngo 1.22.3\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n\tgolang.org/x/sync v0.7.0 // indirect\n\tgopkg.in/yaml.v3 v3.0.1\n)\n\nrequire github.com/spf13/cobra v1.8.0\n\nreplace example.com/x => ../x\n";
         let libs = parse_go_mod(text);
@@ -1109,6 +1197,20 @@ black = "24.3.0"
         assert_eq!(libs, sorted);
         // Nothing to read: nothing found, no panic.
         assert!(from_manifests(&|_| None).is_empty());
+    }
+
+    #[test]
+    fn of_two_entries_for_a_library_the_one_with_a_version_stays() {
+        let libs = from_manifests(&|name| match name {
+            "pyproject.toml" => Some(
+                "[project]\nname = \"demo\"\ndependencies = [\"numpy\", \"flask==3.0.2\"]\n".into(),
+            ),
+            "requirements.txt" => Some("numpy==1.26.4\nflask\n".into()),
+            _ => None,
+        });
+        assert_eq!(names(&libs), ["flask", "numpy"]);
+        assert_eq!(get(&libs, "numpy").version, "1.26.4");
+        assert_eq!(get(&libs, "flask").version, "3.0.2");
     }
 
     #[test]

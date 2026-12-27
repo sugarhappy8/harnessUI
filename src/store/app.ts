@@ -561,7 +561,8 @@ export const useApp = create<AppState>((set, get) => {
             const stored = new Set(
               (get().detail?.messages ?? []).flatMap((m) => (m.toolResult ? [m.toolResult.callId] : [])),
             );
-            return { ...g, text: "", reasoning: "", tools: g.tools.filter((t) => !stored.has(t.callId)) };
+            // Not the text: what came during the read is the next step's.
+            return { ...g, tools: g.tools.filter((t) => !stored.has(t.callId)) };
           });
         });
         updateGen(chatId, (g) => ({ ...g, text: "", reasoning: "" }));

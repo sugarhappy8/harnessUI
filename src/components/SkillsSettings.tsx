@@ -179,6 +179,8 @@ export function SkillsSettings() {
       </SettingsCard>
       {editing !== undefined && (
         <SkillEditor
+          // Its own for each skill: the folder, the text and the problems found are that skill's.
+          key={editing === null ? "new" : `edit:${editing}`}
           folder={editing}
           onClose={() => setEditing(undefined)}
           onSaved={() => {

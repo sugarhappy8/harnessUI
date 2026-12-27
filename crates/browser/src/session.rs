@@ -9,6 +9,7 @@
 //!   released: continued on approval, failed on Deny, Stop, timeout, crash or shutdown.
 //! - File choosers are cancelled and downloads denied, each with a tool message.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -155,6 +156,8 @@ pub(crate) struct Tab {
     pub loading: bool,
     /// When the main frame last reported a navigation event.
     pub last_nav_event: Option<Instant>,
+    /// Frames of documents this tab showed before, newest last (see [`FormerFrame`]).
+    former: VecDeque<FormerFrame>,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +172,23 @@ pub(crate) struct Frame {
     /// Order of appearance, for listing frames in document order.
     pub order: u64,
 }
+
+/// A frame that went away with its document. Going back can bring the very same document
+/// back without a word about its frames (the browser's back/forward cache), and requests it
+/// sent while it was left (beacons) are still judged by its site.
+#[derive(Debug)]
+struct FormerFrame {
+    /// Loader id of the document (a frame above it) the frame went away with.
+    document: String,
+    id: String,
+    frame: Frame,
+}
+
+/// Former frames remembered per tab, at most.
+const MAX_FORMER_FRAMES: usize = 512;
+
+/// Why a frame whose renderer died is not read ([`Frame::blocked`]), until it loads again.
+pub(crate) const FRAME_CRASHED: &str = "the frame crashed";
 
 #[derive(Debug)]
 struct Held {
@@ -391,6 +411,155 @@ impl State {
         frames
     }
 
+    /// Takes every frame below `root` out of the list of `root`'s tab: the browser reports
+    /// only that `root` navigated or went away, not that the frames of the document it
+    /// showed did.
+    fn retire_frames_below(&mut self, root: &str) {
+        let Some((tab, document)) = self
+            .frames
+            .get(root)
+            .map(|f| (f.tab.clone(), f.loader_id.clone()))
+        else {
+            return;
+        };
+        let mut gone: HashSet<String> = HashSet::new();
+        loop {
+            let more: Vec<String> = self
+                .frames
+                .iter()
+                .filter(|(id, f)| {
+                    f.tab == tab
+                        && id.as_str() != root
+                        && !gone.contains(*id)
+                        && f.parent
+                            .as_ref()
+                            .is_some_and(|p| p == root || gone.contains(p))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            gone.extend(more);
+        }
+        for id in gone {
+            self.retire_frame(&id, document.clone());
+        }
+    }
+
+    /// Takes one frame out of the list and remembers it with its tab.
+    fn retire_frame(&mut self, id: &str, document: String) {
+        let Some(frame) = self.frames.remove(id) else {
+            return;
+        };
+        let tab = frame.tab.clone();
+        if let Some(t) = self.tab_mut(&tab) {
+            t.former.push_back(FormerFrame {
+                document,
+                id: id.to_string(),
+                frame,
+            });
+            while t.former.len() > MAX_FORMER_FRAMES {
+                t.former.pop_front();
+            }
+        }
+    }
+
+    /// Puts back the frames that went away with the document `loader`, which `tab` shows
+    /// again. A frame that is already listed (a cross-site one is attached anew first)
+    /// keeps what is known about it now.
+    fn restore_frames_of(&mut self, tab: &str, loader: &str) {
+        if loader.is_empty() {
+            return;
+        }
+        let Some(t) = self.tab_mut(tab) else {
+            return;
+        };
+        let (back, rest) = std::mem::take(&mut t.former)
+            .into_iter()
+            .partition(|f| f.document == loader);
+        t.former = rest;
+        let back: VecDeque<FormerFrame> = back;
+        for former in back {
+            match self.frames.entry(former.id) {
+                Entry::Vacant(e) => {
+                    e.insert(former.frame);
+                }
+                Entry::Occupied(mut e) => {
+                    let now = e.get_mut();
+                    if now.parent.is_none() {
+                        now.parent = former.frame.parent;
+                    }
+                    if now.blocked.is_none() {
+                        now.blocked = former.frame.blocked;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The frame a request came from, one that just went away included.
+    fn requesting_frame(&self, id: &str) -> Option<&Frame> {
+        self.frames.get(id).or_else(|| {
+            self.tabs
+                .iter()
+                .flat_map(|t| t.former.iter().rev())
+                .find(|f| f.id == id)
+                .map(|f| &f.frame)
+        })
+    }
+
+    /// Records that the renderer behind `session` died, and returns what to tell the user's
+    /// chat. A cross-site frame's renderer takes only that frame with it: the page around it
+    /// still works.
+    fn mark_crashed(&mut self, session: &str) -> Option<(String, String)> {
+        let info = self.sessions.get(session)?.clone();
+        if info.kind == TargetKind::Frame {
+            for h in self.held.values().filter(|h| h.session == session) {
+                h.token.cancel();
+            }
+            // The frame the renderer was started for has its parent in another one.
+            let of = self
+                .frames
+                .values()
+                .find(|f| {
+                    f.session == session
+                        && f.parent
+                            .as_ref()
+                            .and_then(|p| self.frames.get(p))
+                            .is_none_or(|p| p.session != session)
+                })
+                .map(|f| format!(" ({})", policy::sanitize::one_line(&f.origin, 100)))
+                .unwrap_or_default();
+            for f in self.frames.values_mut().filter(|f| f.session == session) {
+                f.blocked = Some(FRAME_CRASHED.into());
+            }
+            return Some((
+                info.tab,
+                format!(
+                    "An embedded frame{of} crashed; the rest of the page still works. Navigate again to reload it."
+                ),
+            ));
+        }
+        for h in self.held.values().filter(|h| h.tab == info.tab) {
+            h.token.cancel();
+        }
+        if let Some(t) = self.tab_mut(&info.tab) {
+            t.crashed = true;
+        }
+        Some((
+            info.tab,
+            "The page crashed. Navigate again to reload it.".into(),
+        ))
+    }
+
+    /// Whether the renderer of this frame died and it has not loaded again.
+    pub fn frame_crashed(&self, id: &str) -> bool {
+        self.frames
+            .get(id)
+            .is_some_and(|f| f.blocked.as_deref() == Some(FRAME_CRASHED))
+    }
+
     /// The tab's main frame.
     pub fn main_frame(&self, tab: &str) -> Option<&Frame> {
         self.frames.get(tab)
@@ -530,6 +699,39 @@ impl Browser {
             )
             .await;
         Ok(browser)
+    }
+
+    /// Tests only: a browser over a debugging channel the test answers itself.
+    #[cfg(test)]
+    pub(crate) fn for_tests(
+        transport: crate::transport::Transport,
+        approver: Arc<dyn NavigationApprover>,
+    ) -> Arc<Self> {
+        let (cdp, _) = Cdp::start(transport);
+        Arc::new(Self {
+            cdp,
+            child: tokio::sync::Mutex::new(None),
+            state: Mutex::new(State::default()),
+            changed: watch::channel(0).0,
+            shutdown: CancellationToken::new(),
+            config: Arc::new(BrowserConfig::new(std::path::PathBuf::from("unused"))),
+            approver,
+            dns: Arc::default(),
+            policy: AddressPolicy::default(),
+            stderr_tail: Arc::default(),
+            epoch: 1,
+            capture_checks: std::sync::atomic::AtomicBool::new(false),
+            capture_gen: std::sync::atomic::AtomicU64::new(0),
+            default_create_lock: tokio::sync::Mutex::new(()),
+            kill_requested: tokio::sync::Notify::new(),
+        })
+    }
+
+    /// Tests only: whether every request is checked, as during a capture.
+    #[cfg(test)]
+    pub(crate) fn checks_every_request(&self) -> bool {
+        self.capture_checks
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn lock(&self) -> MutexGuard<'_, State> {
@@ -994,7 +1196,10 @@ impl Browser {
                 let id = params.get("frameId").and_then(Value::as_str).unwrap_or("");
                 let swap = params.get("reason").and_then(Value::as_str) == Some("swap");
                 if !swap {
-                    self.lock().frames.remove(id);
+                    let mut s = self.lock();
+                    s.retire_frames_below(id);
+                    let document = s.frames.get(id).map(|f| f.loader_id.clone());
+                    s.retire_frame(id, document.unwrap_or_default());
                 }
             }
             "Page.frameStartedLoading"
@@ -1337,6 +1542,7 @@ impl Browser {
                     loaded_loader: None,
                     loading: false,
                     last_nav_event: None,
+                    former: VecDeque::new(),
                 });
                 s.frame_order += 1;
                 let order = s.frame_order;
@@ -1929,19 +2135,10 @@ impl Browser {
         // Commands sent to the dead renderer are never answered.
         self.cdp.fail_session(session, "the page crashed");
         let mut s = self.lock();
-        let Some(tab) = s.sessions.get(session).map(|i| i.tab.clone()) else {
+        let Some((tab, note)) = s.mark_crashed(session) else {
             return;
         };
-        for h in s.held.values().filter(|h| h.tab == tab) {
-            h.token.cancel();
-        }
-        if let Some(t) = s.tab_mut(&tab) {
-            t.crashed = true;
-        }
-        s.note_for_tab(
-            &tab,
-            "The page crashed. Navigate again to reload it.".into(),
-        );
+        s.note_for_tab(&tab, note);
         drop(s);
         self.bump();
     }
@@ -1992,6 +2189,13 @@ impl Browser {
         {
             origin = p;
         }
+        // Another document (a frame first seen through its frame tree reports the same one):
+        // the frames of the last one are gone, those of this one attach from now on, or come
+        // back with it.
+        if s.frames.get(&id).is_some_and(|f| f.loader_id != loader) {
+            s.retire_frames_below(&id);
+        }
+        s.restore_frames_of(&tab, &loader);
         s.frame_order += 1;
         let order = s.frame_order;
         let entry = s.frames.entry(id.clone()).or_insert(Frame {
@@ -2193,7 +2397,7 @@ impl Browser {
         };
         let decision = {
             let mut s = self.lock();
-            let frame = s.frames.get(&frame_id).cloned();
+            let frame = s.requesting_frame(&frame_id).cloned();
             let top_level = frame_id == tab && frame.as_ref().is_none_or(|f| f.parent.is_none());
             let page_origin = frame
                 .as_ref()
@@ -2731,6 +2935,7 @@ mod tests {
             loaded_loader: None,
             loading: false,
             last_nav_event: None,
+            former: VecDeque::new(),
         });
         s.frames.insert(
             "T".into(),
@@ -2772,7 +2977,124 @@ mod tests {
             loaded_loader: None,
             loading: false,
             last_nav_event: None,
+            former: VecDeque::new(),
         }
+    }
+
+    /// A frame of tab `T` in `session`, showing the document `loader`.
+    fn frame(s: &mut State, id: &str, parent: Option<&str>, session: &str, loader: &str) {
+        s.frame_order += 1;
+        let order = s.frame_order;
+        s.frames.insert(
+            id.into(),
+            Frame {
+                session: session.into(),
+                parent: parent.map(str::to_string),
+                tab: "T".into(),
+                url: format!("https://{id}.example/"),
+                origin: format!("https://{id}.example"),
+                loader_id: loader.into(),
+                blocked: None,
+                order,
+            },
+        );
+    }
+
+    fn listed(s: &State) -> Vec<String> {
+        s.child_frames("T").into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn frames_go_away_with_their_document_and_come_back_with_it() {
+        let mut s = State::default();
+        s.tabs.push(tab("T", 1, None));
+        frame(&mut s, "T", None, "S", "L1");
+        frame(&mut s, "a", Some("T"), "S", "La");
+        frame(&mut s, "b", Some("a"), "SF", "Lb");
+        frame(&mut s, "c", Some("T"), "S", "Lc");
+
+        // Only the frame `a` navigates: what it embedded goes, its siblings stay.
+        s.retire_frames_below("a");
+        assert_eq!(listed(&s), ["a", "c"]);
+        s.restore_frames_of("T", "La");
+        assert_eq!(listed(&s), ["a", "b", "c"]);
+
+        // The page navigates.
+        s.retire_frames_below("T");
+        assert_eq!(listed(&s), Vec::<String>::new());
+        assert!(s.main_frame("T").is_some());
+        // A request a frame sent while it was left is still judged by its site.
+        assert_eq!(s.requesting_frame("b").unwrap().origin, "https://b.example");
+        assert!(s.requesting_frame("z").is_none());
+        s.frames.get_mut("T").unwrap().loader_id = "L3".into();
+
+        frame(&mut s, "d", Some("T"), "S", "Ld");
+        s.restore_frames_of("T", "L2");
+        assert_eq!(listed(&s), ["d"], "another document brings nothing back");
+
+        // Going back to the kept page: a cross-site frame was attached anew before that.
+        s.retire_frames_below("T");
+        frame(&mut s, "b", None, "SF2", "Lb");
+        s.restore_frames_of("T", "L1");
+        assert_eq!(listed(&s), ["a", "c", "b"]);
+        assert_eq!(s.frames["b"].session, "SF2");
+        assert_eq!(s.frames["b"].parent.as_deref(), Some("a"));
+
+        // What is remembered is bounded.
+        for i in 0..2 * MAX_FORMER_FRAMES {
+            frame(&mut s, &format!("x{i}"), Some("T"), "S", "Lx");
+            s.retire_frame(&format!("x{i}"), "Lx".into());
+        }
+        assert_eq!(s.tab("T").unwrap().former.len(), MAX_FORMER_FRAMES);
+    }
+
+    #[test]
+    fn a_crashed_frame_leaves_its_page_usable() {
+        let mut s = State::default();
+        s.tabs.push(tab("T", 1, None));
+        for (session, kind) in [("S", TargetKind::Page), ("SF", TargetKind::Frame)] {
+            s.sessions.insert(
+                session.into(),
+                SessionInfo {
+                    kind,
+                    tab: "T".into(),
+                    ready: true,
+                },
+            );
+        }
+        frame(&mut s, "T", None, "S", "L1");
+        frame(&mut s, "a", Some("T"), "S", "La");
+        frame(&mut s, "ad", Some("T"), "SF", "Lad");
+        frame(&mut s, "inner", Some("ad"), "SF", "Li");
+        let mut hold = |session: &str| {
+            let token = CancellationToken::new();
+            s.held.insert(
+                session.into(),
+                Held {
+                    session: session.into(),
+                    request_id: session.into(),
+                    tab: "T".into(),
+                    chat_id: 1,
+                    token: token.clone(),
+                },
+            );
+            token
+        };
+        let (page, embedded) = (hold("S"), hold("SF"));
+
+        let (of, note) = s.mark_crashed("SF").unwrap();
+        assert_eq!(of, "T");
+        assert!(note.contains("https://ad.example"), "{note}");
+        assert!(!s.tab("T").unwrap().crashed);
+        assert!(embedded.is_cancelled() && !page.is_cancelled());
+        assert!(s.frame_crashed("ad") && s.frame_crashed("inner"));
+        assert!(!s.frame_crashed("a") && !s.frame_crashed("T"));
+
+        let (_, note) = s.mark_crashed("S").unwrap();
+        assert!(note.starts_with("The page crashed."), "{note}");
+        assert!(s.tab("T").unwrap().crashed);
+        assert!(page.is_cancelled());
+        assert!(s.mark_crashed("unknown").is_none());
     }
 
     #[test]

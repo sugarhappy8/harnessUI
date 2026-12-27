@@ -534,7 +534,7 @@ pub struct FitFallback {
     pub vae_tile_cap_bytes: u64,
     /// Pixels per latent token along each side: 16, or 32 for Wan 2.2 TI2V.
     pub token_div: u32,
-    /// Frames per latent frame: 4 for Wan.
+    /// Frames per latent frame: 4 for Wan, 8 for LTX.
     #[serde(default)]
     pub frame_div: Option<u32>,
     /// Frames decoded at once (Wan decodes one latent frame, 4 frames, at a time);
@@ -1311,14 +1311,17 @@ pub fn generic_entry(spec: GenericSpec<'_>) -> GenEntry {
 }
 
 /// A recipe's defaults under Studio's names. Where it states no size: 512 × 512 for an
-/// SD 1 or SD 2 model, else 1024 × 1024 (`instruct-pix2pix`, `cosxl-edit` and
-/// `flux1-kontext` state none: they take the size of the picture they change).
+/// SD 1 or SD 2 model, 832 × 480 for a video (`wan22-s2v` states none), else 1024 × 1024
+/// (`instruct-pix2pix`, `cosxl-edit` and `flux1-kontext` state none: they take the size of
+/// the picture they change).
 fn recipe_defaults(recipe: &Recipe, version: Option<SdVersion>) -> GenDefaults {
     let d = &recipe.defaults;
-    let side = if version.is_some_and(is_sd1_or_sd2) {
-        512
+    let (width, height) = if version.is_some_and(is_sd1_or_sd2) {
+        (512, 512)
+    } else if recipe.is_video() {
+        (832, 480)
     } else {
-        1024
+        (1024, 1024)
     };
     let high_noise = (d.high_noise_steps.is_some()
         || d.high_noise_cfg_scale.is_some()
@@ -1334,8 +1337,8 @@ fn recipe_defaults(recipe: &Recipe, version: Option<SdVersion>) -> GenDefaults {
         flow_shift: d.flow_shift,
         sampler: d.sampling_method.clone(),
         scheduler: d.scheduler.clone(),
-        width: d.width.unwrap_or(side),
-        height: d.height.unwrap_or(side),
+        width: d.width.unwrap_or(width),
+        height: d.height.unwrap_or(height),
         frames: d.video_frames,
         fps: d.fps,
         guidance: d.distilled_guidance,
@@ -1386,9 +1389,21 @@ pub fn fallback_for(recipe: &Recipe) -> FitFallback {
             vae_bytes_per_pixel_frame: 400,
             vae_tile_cap_bytes: 2_500_000_000,
             token_div,
-            frame_div: Some(video.frame_step),
+            frame_div: Some(frames_per_latent(video)),
             vae_chunk_frames: Some(4),
         },
+    }
+}
+
+/// Frames per latent frame of a video recipe: its frame step where a clip is a first frame
+/// and then whole steps (Wan's 4n + 1, LTX's 8n + 1). MiniMax H3's 17n + 5 frames are 5n + 2
+/// latent frames (the engine's `src/dgl/models/vae.cpp`), about 3.4 to one: 3 is the whole
+/// number that never counts too few of them.
+fn frames_per_latent(video: VideoRule) -> u32 {
+    if video.frame_offset == 1 {
+        video.frame_step
+    } else {
+        video.frame_step.min(3)
     }
 }
 
@@ -2317,6 +2332,29 @@ mod tests {
         assert_eq!((d.width, d.height), (1024, 1024));
     }
 
+    /// A video recipe that states no size starts at a video's, never at the square picture
+    /// one, in a generic entry and in the shipped catalog's.
+    #[test]
+    fn a_video_recipe_without_a_size_takes_a_videos() {
+        let size = |d: &GenDefaults| (d.width, d.height, d.frames);
+        let e = generic_entry(spec(
+            recipe("wan22-s2v").unwrap(),
+            Some(SdVersion::Wan22S2v),
+            vec![],
+        ));
+        assert_eq!(size(&e.defaults), (832, 480, Some(33)));
+        let shipped = gen_catalog(&Catalog::bundled(), GENERIC_MIN_BUILD);
+        let s2v = &shipped.entries["wan22-s2v-14b-q4"].defaults;
+        assert_eq!(size(s2v), (832, 480, Some(33)));
+        for r in crate::sd::recipes::recipes()
+            .iter()
+            .filter(|r| r.is_video())
+        {
+            let d = recipe_defaults(r, None);
+            assert!(d.width > d.height, "{}: {}x{}", r.id, d.width, d.height);
+        }
+    }
+
     #[test]
     fn only_z_image_recipes_turn_metal_tensors_off() {
         for id in ["z-image", "z-image-turbo", "z-image-l2p"] {
@@ -2355,6 +2393,28 @@ mod tests {
         );
         let wan5b = fallback_for(recipe("wan22-ti2v-5b").unwrap());
         assert_eq!((wan5b.token_div, wan5b.frame_div), (32, Some(4)));
+        let ltx = fallback_for(recipe("ltx23-dev").unwrap());
+        assert_eq!((ltx.token_div, ltx.frame_div), (32, Some(8)));
+    }
+
+    /// MiniMax H3 makes 5n + 2 latent frames of 17n + 5 frames: the fit never counts fewer,
+    /// and not many more.
+    #[test]
+    fn an_h3_clips_latent_frames_are_not_counted_short() {
+        for id in ["minimax-h3-fl2va", "hyperflow-h3-flash-fl2va"] {
+            let r = recipe(id).unwrap();
+            let rule = r.video().unwrap();
+            assert_eq!((rule.frame_step, rule.frame_offset), (17, 5));
+            let div = fallback_for(r).frame_div.unwrap();
+            for n in 1..=20 {
+                let counted = (17 * n + 5 - 1) / div + 1;
+                let made = 5 * n + 2;
+                assert!(
+                    (made..=made + made / 5).contains(&counted),
+                    "{id}, {n}: {counted} for {made}"
+                );
+            }
+        }
     }
 
     #[test]

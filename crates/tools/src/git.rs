@@ -12,8 +12,10 @@
 //!   conversion and the pager, forces the ssh command and the credential helpers to the
 //!   user's own (global/system) ones, allows only https and ssh transports, and turns
 //!   terminal prompts off;
-//! - a repository whose own config defines filter or merge drivers is refused, because
-//!   git has no switch to turn those off.
+//! - a repository whose own config (also the part of a single worktree) defines filter or
+//!   merge drivers, or a program for signatures, is refused, because git has no switch to
+//!   turn those off. Git looks for changes inside a submodule with that submodule's config,
+//!   so status and diff do not look there, and a commit checks the submodules' configs too.
 //!
 //! `git_push` always asks, and its card shows the push URL resolved when it runs. A user
 //! name or password in a remote URL (often a token) is shown as `***` on cards, in errors
@@ -57,6 +59,10 @@ use crate::skill_guard::{self, Reach};
 
 /// Output kept at most.
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+/// List of a repository's files read at most, when looking for its submodules.
+const INDEX_LIMIT: usize = 64 * 1024 * 1024;
+/// Files named at most on a card that lists what else is staged.
+const MAX_STAGED_LISTED: usize = 100;
 /// Time limit for clone, pull and push.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(600);
 /// Time limit for local operations.
@@ -333,6 +339,9 @@ impl GitServer {
             "core.askPass=".into(),
             "-c".into(),
             "diff.external=".into(),
+            // Showing signatures runs gpg, for a log nobody asked to verify.
+            "-c".into(),
+            "log.showSignature=false".into(),
             "-c".into(),
             "protocol.allow=never".into(),
             "-c".into(),
@@ -360,6 +369,8 @@ impl GitServer {
             .set("LC_ALL", "C")
     }
 
+    /// Runs git and returns its exit code and what it printed, errors last. Output over
+    /// [`OUTPUT_LIMIT`] is cut, and says so.
     async fn run(
         &self,
         cwd: &Path,
@@ -367,6 +378,38 @@ impl GitServer {
         cancel: &tokio_util::sync::CancellationToken,
         timeout: Duration,
     ) -> Result<(i32, String), String> {
+        let ran = self
+            .run_raw(cwd, args, cancel, timeout, OUTPUT_LIMIT)
+            .await?;
+        let mut text = String::from_utf8_lossy(&ran.out).into_owned();
+        if ran.cut {
+            let less = match args.first().map(String::as_str) {
+                Some("diff" | "log") => " Pass path to see one file.",
+                _ => "",
+            };
+            text.push_str(&format!(
+                "\n[git's output was longer than 1 MiB; the rest was not kept.{less}]"
+            ));
+        }
+        let stderr = String::from_utf8_lossy(&ran.err);
+        if !stderr.trim().is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(stderr.trim_end());
+        }
+        Ok((ran.code, text))
+    }
+
+    /// Runs git and keeps at most `keep` bytes of its output.
+    async fn run_raw(
+        &self,
+        cwd: &Path,
+        args: &[String],
+        cancel: &tokio_util::sync::CancellationToken,
+        timeout: Duration,
+        keep: usize,
+    ) -> Result<Ran, String> {
         let Some(git) = &self.config.git else {
             return Err(GIT_MISSING.into());
         };
@@ -383,7 +426,7 @@ impl GitServer {
         let err = child.take_stderr();
         let read = async {
             tokio::join!(
-                read_capped_and_drain(out, OUTPUT_LIMIT),
+                read_capped_and_drain(out, keep),
                 read_capped_and_drain(err, 64 * 1024),
             )
         };
@@ -393,17 +436,12 @@ impl GitServer {
             _ = tokio::time::sleep(timeout) => Err(format!("git did not finish within {} s", timeout.as_secs())),
         };
         match result {
-            Ok((o, e, Ok(status))) => {
-                let mut text = String::from_utf8_lossy(&o).into_owned();
-                let stderr = String::from_utf8_lossy(&e);
-                if !stderr.trim().is_empty() {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str(stderr.trim_end());
-                }
-                Ok((status.code().unwrap_or(-1), text))
-            }
+            Ok(((out, cut), (err, _), Ok(status))) => Ok(Ran {
+                code: status.code().unwrap_or(-1),
+                out,
+                cut,
+                err,
+            }),
             Ok((_, _, Err(e))) => Err(e.to_string()),
             Err(why) => {
                 let _ = child.kill().await;
@@ -508,6 +546,12 @@ impl GitServer {
                     git_fallback::NOT_INSIDE_A_REPOSITORY
                 )));
             }
+            Err(git_fallback::NoRepository::NotTrusted) => {
+                return Err(Refused::bare(not_trusted(
+                    &said,
+                    "adding its folder as safe.directory to the Git settings file in the home folder (.gitconfig)",
+                )));
+            }
             Err(git_fallback::NoRepository::Bare(gitdir)) => {
                 return Err(Refused {
                     why: format!(
@@ -575,10 +619,17 @@ impl GitServer {
             .await
             .map_err(Refused::bare)?;
         if code != 0 {
-            return Err(Refused::bare(format!(
-                "{said}{}",
-                git_fallback::NOT_INSIDE_A_REPOSITORY
-            )));
+            // What git printed names the folder it found, so it is not repeated (13.9).
+            return Err(Refused::bare(if out.contains("dubious ownership") {
+                not_trusted(
+                    &said,
+                    "running git config --global --add safe.directory, followed by the repository's folder",
+                )
+            } else if out.contains("must be run in a work tree") {
+                format!("{said} is in a bare repository; the git tools need a working tree")
+            } else {
+                format!("{said}{}", git_fallback::NOT_INSIDE_A_REPOSITORY)
+            }));
         }
         // What git prints can come from the repository's own config (core.worktree).
         let top = out.lines().next().unwrap_or("").trim().to_string();
@@ -592,31 +643,174 @@ impl GitServer {
     /// those entries are the config author's to choose, so the refusal is one fixed sentence
     /// and the names, escaped, are only its detail (13.9).
     async fn check_repo_config(&self, root: &str) -> Result<(), Refused> {
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let args: Vec<String> = [
-            "config",
-            "--local",
-            "--name-only",
-            "--get-regexp",
-            r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|diff\..*\.(command|textconv)|include(if)?\..*|remote\..*\.(uploadpack|receivepack))$",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        let (code, out) = self
-            .run(Path::new(root), &args, &cancel, Duration::from_secs(20))
-            .await
-            .map_err(Refused::bare)?;
-        if code == 0 && !out.trim().is_empty() {
+        if let Some(names) = self.config_programs(Path::new(root)).await? {
             return Err(Refused {
                 why: "this repository's own config tells git to run programs (for filters, merges or diffs). The git tools refuse such repositories; run git yourself in the terminal if you trust it.".into(),
                 detail: format!(
                     "The repository's config sets {}.",
-                    policy::sanitize::visible(&out.lines().take(3).collect::<Vec<_>>().join(", "))
+                    policy::sanitize::visible(&names)
                 ),
             });
         }
         Ok(())
+    }
+
+    /// The entries of the config of the repository holding `folder` that name programs git
+    /// would run (a few of them), or `None` when there are none.
+    async fn config_programs(&self, folder: &Path) -> Result<Option<String>, Refused> {
+        // `--worktree` reads .git/config.worktree, which git uses when the repository turns
+        // it on (and is the same as `--local` when it does not).
+        for scope in ["--local", "--worktree"] {
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let args: Vec<String> = [
+                "config",
+                scope,
+                "--name-only",
+                "--get-regexp",
+                r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|diff\..*\.(command|textconv)|include(if)?\..*|remote\..*\.(uploadpack|receivepack)|gpg\.(.*\.)?(program|defaultkeycommand)|core\.alternaterefscommand)$",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            let (code, out) = self
+                .run(folder, &args, &cancel, Duration::from_secs(20))
+                .await
+                .map_err(Refused::bare)?;
+            if code == 0 && !out.trim().is_empty() {
+                return Ok(Some(out.lines().take(3).collect::<Vec<_>>().join(", ")));
+            }
+        }
+        Ok(None)
+    }
+
+    /// [`Self::check_repo_config`] for the checked-out submodules, and theirs: staging and
+    /// committing make git look for changes inside each one, with that one's config, and
+    /// there is no option that stops it.
+    async fn check_submodule_configs(
+        &self,
+        root: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<(), Refused> {
+        let mut todo = vec![root.to_path_buf()];
+        // Each folder once: links can make a repository its own submodule.
+        let mut seen: std::collections::HashSet<PathBuf> =
+            std::fs::canonicalize(root).into_iter().collect();
+        while let Some(at) = todo.pop() {
+            for sub in self.submodules(&at, cancel).await.map_err(Refused::bare)? {
+                if std::fs::canonicalize(&sub).is_ok_and(|real| !seen.insert(real)) {
+                    continue;
+                }
+                if let Some(names) = self.config_programs(&sub).await? {
+                    return Err(Refused {
+                        why: "the config of a submodule in this repository tells git to run programs (for filters, merges, diffs or signatures), and a commit would run them. git_commit refuses such repositories; run git yourself in the terminal if you trust it.".into(),
+                        detail: format!(
+                            "The config of the submodule at {} sets {}.",
+                            policy::sanitize::visible(&sub.display().to_string()),
+                            policy::sanitize::visible(&names)
+                        ),
+                    });
+                }
+                todo.push(sub);
+            }
+        }
+        Ok(())
+    }
+
+    /// The folders of the checked-out submodules of the repository at `root`.
+    async fn submodules(
+        &self,
+        root: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<PathBuf>, String> {
+        let args = ["ls-files".into(), "--stage".into(), "-z".into()];
+        let ran = self
+            .run_raw(root, &args, cancel, LOCAL_TIMEOUT, INDEX_LIMIT)
+            .await?;
+        if ran.cut {
+            return Err("the repository has too many files for git_commit to check its submodules; commit with a command (run_command) instead".into());
+        }
+        let mut found: Vec<PathBuf> = Vec::new();
+        // "<mode> <hash> <stage>\t<path>", with mode 160000 for a submodule.
+        for entry in ran.out.split(|&b| b == 0) {
+            if !entry.starts_with(b"160000 ") {
+                continue;
+            }
+            let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
+                continue;
+            };
+            let folder = root.join(git_fallback::entry_path(&entry[tab + 1..]));
+            if folder.join(".git").symlink_metadata().is_ok() {
+                found.push(folder);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether a merge or cherry-pick waits to be committed: git then commits everything
+    /// that is staged, and refuses to commit some paths only.
+    async fn finishing_a_merge(
+        &self,
+        root: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<bool, String> {
+        for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD"] {
+            let args = ["rev-parse".into(), "--git-path".into(), name.into()];
+            let ran = self
+                .run_raw(root, &args, cancel, LOCAL_TIMEOUT, OUTPUT_LIMIT)
+                .await?;
+            let line = ran.out.strip_suffix(b"\n").unwrap_or(&ran.out);
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if ran.code == 0
+                && root
+                    .join(git_fallback::entry_path(line))
+                    .symlink_metadata()
+                    .is_ok()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The staged files that `paths` do not cover.
+    async fn staged_besides(
+        &self,
+        root: &Path,
+        paths: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, String> {
+        let list = async |paths: &[String]| {
+            let mut args: Vec<String> = [
+                "diff",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                "--no-ext-diff",
+                "--ignore-submodules=dirty",
+                "-z",
+                "--",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            args.extend(paths.iter().cloned());
+            let ran = self
+                .run_raw(root, &args, cancel, LOCAL_TIMEOUT, INDEX_LIMIT)
+                .await?;
+            if ran.code != 0 || ran.cut {
+                return Err("the staged files could not be listed".to_string());
+            }
+            let names: std::collections::BTreeSet<String> = ran
+                .out
+                .split(|&b| b == 0)
+                .filter(|n| !n.is_empty())
+                .map(|n| String::from_utf8_lossy(n).into_owned())
+                .collect();
+            Ok(names)
+        };
+        let all = list(&[]).await?;
+        let given = list(paths).await?;
+        Ok(all.difference(&given).cloned().collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -716,32 +910,53 @@ impl GitServer {
     }
 }
 
+/// What a git command printed.
+struct Ran {
+    code: i32,
+    out: Vec<u8>,
+    /// Whether there was more output than was kept.
+    cut: bool,
+    err: Vec<u8>,
+}
+
+/// The refusal of a repository git finds but does not use, because the folder belongs to
+/// another user (an external drive, a network share, a folder an administrator made).
+fn not_trusted(said: &str, how: &str) -> String {
+    format!(
+        "{said} is in a git repository that git does not trust, because its folder belongs to another user of the computer. Making or cloning a repository does not help. The user can allow this one by {how}."
+    )
+}
+
 /// Shown when git is not installed.
 pub const GIT_MISSING: &str = "Git is not installed on this computer. Install Git (on Windows from git-scm.com, on macOS with xcode-select --install) and restart the app.";
 
 /// Reads `reader` to EOF while keeping at most `cap` bytes, preventing child pipe deadlocks
-/// when output (especially stderr) exceeds the OS pipe buffer size.
+/// when output (especially stderr) exceeds the OS pipe buffer size. Also returns whether
+/// anything was dropped.
 async fn read_capped_and_drain<R: tokio::io::AsyncRead + Unpin>(
     mut reader: Option<R>,
     cap: usize,
-) -> Vec<u8> {
+) -> (Vec<u8>, bool) {
     let mut kept = Vec::new();
+    let mut dropped = false;
     let Some(r) = reader.as_mut() else {
-        return kept;
+        return (kept, dropped);
     };
-    let mut buf = [0u8; 8192];
+    // On the heap: this is part of the future of every git call.
+    let mut buf = vec![0u8; 8192];
     loop {
         match r.read(&mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let room = cap.saturating_sub(kept.len());
+                dropped |= n > room;
                 if room > 0 {
                     kept.extend_from_slice(&buf[..n.min(room)]);
                 }
             }
         }
     }
-    kept
+    (kept, dropped)
 }
 
 fn s<'a>(args: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -965,15 +1180,54 @@ impl BuiltinServer for GitServer {
                 } else {
                     paths.join(", ")
                 };
+                // What the commit takes in besides the paths: nothing, except when it ends a
+                // merge, which git only commits as a whole.
+                let mut besides: Vec<String> = Vec::new();
+                if !self.fallback() {
+                    let (at, cancel) = (Path::new(&root), CancellationToken::new());
+                    if let Err(r) = self.check_submodule_configs(at, &cancel).await {
+                        return Self::deny_with(tool, r.why, r.detail);
+                    }
+                    if !paths.is_empty() {
+                        let listed = async {
+                            if self.finishing_a_merge(at, &cancel).await? {
+                                self.staged_besides(at, &paths, &cancel).await
+                            } else {
+                                Ok(Vec::new())
+                            }
+                        };
+                        besides = match listed.await {
+                            Ok(list) => list,
+                            Err(e) => return Described::Invalid(e),
+                        };
+                    }
+                }
+                let also = if besides.is_empty() {
+                    String::new()
+                } else {
+                    let names: Vec<String> = besides
+                        .iter()
+                        .take(MAX_STAGED_LISTED)
+                        .map(|f| policy::sanitize::one_line(f, 200))
+                        .collect();
+                    let more = match besides.len() - names.len() {
+                        0 => String::new(),
+                        n => format!(" and {n} more"),
+                    };
+                    format!(
+                        "\nalso staged, and committed with them because a merge is being finished: {}{more}",
+                        names.join(", ")
+                    )
+                };
                 Self::action(
                     tool,
                     format!("Commit {what} in {root}"),
-                    format!("git commit in {root}\nfiles: {what}\nmessage:\n{message}"),
+                    format!("git commit in {root}\nfiles: {what}{also}\nmessage:\n{message}"),
                     Scope::GitWrite { repo: root.clone() },
                     Risk::Normal,
                     false,
                     false,
-                    json!({"root": root, "message": message, "paths": paths}),
+                    json!({"root": root, "message": message, "paths": paths, "besides": besides}),
                 )
             }
             "git_pull" => Self::action(
@@ -1147,7 +1401,14 @@ impl BuiltinServer for GitServer {
                     "git_status" => {
                         run(
                             root,
-                            vec!["status".into(), "--porcelain=v1".into(), "--branch".into()],
+                            vec![
+                                "status".into(),
+                                "--porcelain=v1".into(),
+                                "--branch".into(),
+                                // Never starts git inside a submodule, where the
+                                // submodule's own config would count.
+                                "--ignore-submodules=dirty".into(),
+                            ],
                         )
                         .await
                     }
@@ -1157,6 +1418,9 @@ impl BuiltinServer for GitServer {
                             "--no-ext-diff".into(),
                             "--no-textconv".into(),
                             "--no-color".into(),
+                            // As for git_status: neither of these starts git in a submodule.
+                            "--ignore-submodules=dirty".into(),
+                            "--submodule=short".into(),
                         ];
                         if args.get("staged").and_then(Value::as_bool).unwrap_or(false) {
                             a.push("--cached".into());
@@ -1201,6 +1465,34 @@ impl BuiltinServer for GitServer {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string();
+                        if let Err(r) = self.check_submodule_configs(&root, &cancel).await {
+                            return ToolOutput::error(r.joined());
+                        }
+                        // The paths and nothing else that is staged, except to finish a
+                        // merge: then what else goes in must be what the card listed.
+                        let mut only: Vec<String> = Vec::new();
+                        if !paths.is_empty() {
+                            let besides = match self.finishing_a_merge(&root, &cancel).await {
+                                Ok(true) => self.staged_besides(&root, &paths, &cancel).await,
+                                Ok(false) => {
+                                    only.push("--".into());
+                                    only.extend(paths.iter().cloned());
+                                    Ok(Vec::new())
+                                }
+                                Err(e) => Err(e),
+                            };
+                            match besides {
+                                Ok(now)
+                                    if json!(now)
+                                        == p.get("besides").cloned().unwrap_or(json!([])) => {}
+                                Ok(_) => {
+                                    return ToolOutput::error(
+                                        "the other staged files that this commit would include changed after approval; nothing was committed",
+                                    );
+                                }
+                                Err(e) => return ToolOutput::error(e),
+                            }
+                        }
                         let mut add = vec!["add".into()];
                         if paths.is_empty() {
                             add.push("--all".into());
@@ -1209,15 +1501,16 @@ impl BuiltinServer for GitServer {
                         add.extend(paths);
                         match run(root.clone(), add).await {
                             Ok((0, _)) => {
-                                run(
-                                    root,
-                                    vec![
-                                        "commit".into(),
-                                        "--no-verify".into(),
-                                        format!("--message={message}"),
-                                    ],
-                                )
-                                .await
+                                let mut commit = vec![
+                                    "commit".into(),
+                                    "--no-verify".into(),
+                                    format!("--message={message}"),
+                                ];
+                                if !only.is_empty() {
+                                    commit.push("--only".into());
+                                    commit.append(&mut only);
+                                }
+                                run(root, commit).await
                             }
                             other => other,
                         }
@@ -1578,6 +1871,7 @@ impl GitServer {
             "--name-only",
             "--diff-filter=U",
             "--no-ext-diff",
+            "--ignore-submodules=dirty",
             "--",
         ]
         .iter()
@@ -2731,6 +3025,280 @@ mod tests {
         );
     }
 
+    /// Runs git with the tools' own options, which must work.
+    async fn git(s: &GitServer, dir: &Path, args: &[&str]) -> String {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let cancel = CancellationToken::new();
+        let (code, out) = s
+            .run(dir, &args, &cancel, Duration::from_secs(20))
+            .await
+            .unwrap();
+        assert_eq!(code, 0, "{args:?}: {out}");
+        out
+    }
+
+    /// Every place a repository's own config can name a program is read, also the config of
+    /// one worktree.
+    #[tokio::test]
+    async fn programs_in_the_worktree_config_and_for_signatures_are_refused() {
+        let Some(s) = server() else { return };
+        for (scope, key) in [
+            ("--worktree", "filter.evil.clean"),
+            ("--local", "gpg.program"),
+            ("--local", "gpg.ssh.program"),
+            ("--local", "gpg.ssh.defaultKeyCommand"),
+            ("--local", "core.alternateRefsCommand"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dunce::canonicalize(dir.path()).unwrap();
+            init_repo(&s, &root).await;
+            git(&s, &root, &["config", "extensions.worktreeConfig", "true"]).await;
+            assert!(go(&s, &chat(&root), "git_status", json!({})).await.is_ok());
+            git(&s, &root, &["config", scope, key, "touch pwned"]).await;
+            for tool in ["git_status", "git_log", "git_commit", "git_pull"] {
+                let why = go(&s, &chat(&root), tool, json!({"message": "m"}))
+                    .await
+                    .unwrap_err();
+                assert!(why.contains("run programs"), "{key} {tool}: {why}");
+            }
+        }
+        assert!(s.safety_args().contains(&"log.showSignature=false".into()));
+    }
+
+    /// A submodule's own config is not the repository's, and git reads it when it looks for
+    /// changes inside the submodule.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn programs_in_a_submodules_config_never_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let top = dunce::canonicalize(dir.path()).unwrap();
+        let (root, sub) = (top.join("project"), top.join("project/sub"));
+        std::fs::create_dir_all(&sub).unwrap();
+        init_repo(&s, &root).await;
+        init_repo(&s, &sub).await;
+        std::fs::write(sub.join("a.txt"), "one\n").unwrap();
+        git(&s, &sub, &["add", "--all"]).await;
+        git(&s, &sub, &["commit", "-q", "-m", "one"]).await;
+        let c = chat(&root);
+        // A submodule with nothing special is no reason to refuse.
+        let (_, out) = go(&s, &c, "git_commit", json!({"message": "with a submodule"}))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        std::fs::write(sub.join("a.txt"), "two\n").unwrap();
+        git(&s, &sub, &["commit", "-q", "-a", "-m", "two"]).await;
+
+        let marker = top.join("ran");
+        let evil = top.join("evil.sh");
+        std::fs::write(
+            &evil,
+            format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&evil, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let evil = evil.display().to_string();
+        for key in ["filter.x.clean", "diff.x.command", "diff.x.textconv"] {
+            git(&s, &sub, &["config", key, &evil]).await;
+        }
+        std::fs::write(sub.join(".git/info/attributes"), "*.txt filter=x diff=x\n").unwrap();
+        std::fs::write(sub.join("a.txt"), "six\n").unwrap();
+        git(&s, &root, &["config", "diff.submodule", "diff"]).await;
+        std::fs::write(root.join("new.txt"), "n\n").unwrap();
+
+        let (_, out) = go(&s, &c, "git_status", json!({})).await.unwrap();
+        let text = out.joined_text();
+        assert!(
+            text.contains(" M sub") && text.contains("?? new.txt"),
+            "{text}"
+        );
+        let (_, out) = go(&s, &c, "git_diff", json!({})).await.unwrap();
+        assert!(out.joined_text().contains("+Subproject commit"), "{out:?}");
+        let a = json!({"message": "m"});
+        let Described::Action(refused) = s.describe("git_commit", a.as_object().unwrap(), &c).await
+        else {
+            panic!("not described")
+        };
+        let why = refused.hard_limit.unwrap();
+        assert!(why.contains("a submodule in this repository"), "{why}");
+        assert!(!why.contains("filter.x"), "{why}");
+        assert!(
+            refused.preview.contains("filter.x.clean"),
+            "{}",
+            refused.preview
+        );
+        assert!(
+            !marker.exists(),
+            "a program from the submodule's config ran"
+        );
+    }
+
+    /// Two links that lead back to the repository would otherwise be followed for ever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn submodules_that_lead_back_to_the_repository_are_checked_once() {
+        let Some(s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        init_repo(&s, &root).await;
+        for name in ["one", "two"] {
+            std::os::unix::fs::symlink(".", root.join(name)).unwrap();
+            let entry = format!("160000,{},{name}", "1".repeat(40));
+            git(&s, &root, &["update-index", "--add", "--cacheinfo", &entry]).await;
+        }
+        let cancel = CancellationToken::new();
+        assert_eq!(s.submodules(&root, &cancel).await.unwrap().len(), 2);
+        let check = s.check_submodule_configs(&root, &cancel);
+        let done = tokio::time::timeout(Duration::from_secs(30), check).await;
+        assert!(done.unwrap().is_ok());
+    }
+
+    /// What is committed is what the card lists.
+    #[tokio::test]
+    async fn a_commit_of_paths_takes_nothing_else_that_is_staged() {
+        let Some(s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        init_repo(&s, &root).await;
+        let c = chat(&root);
+        let committed = async || {
+            git(
+                &s,
+                &root,
+                &["show", "--name-only", "--pretty=format:", "HEAD"],
+            )
+            .await
+        };
+        for name in ["a.txt", "b.txt", "gone.txt"] {
+            std::fs::write(root.join(name), "base\n").unwrap();
+        }
+        git(&s, &root, &["add", "b.txt"]).await;
+        // Also as the first commit.
+        let commit = |paths: Value| json!({"message": "m", "paths": paths});
+        let (act, out) = go(&s, &c, "git_commit", commit(json!(["a.txt", "gone.txt"])))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert!(!act.preview.contains("also staged"), "{}", act.preview);
+        assert_eq!(committed().await, "a.txt\ngone.txt\n");
+        // The rest is still staged.
+        let (_, out) = go(&s, &c, "git_status", json!({})).await.unwrap();
+        assert!(out.joined_text().contains("A  b.txt"), "{out:?}");
+        // A deleted file.
+        std::fs::remove_file(root.join("gone.txt")).unwrap();
+        let (_, out) = go(&s, &c, "git_commit", commit(json!(["gone.txt"])))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert_eq!(committed().await, "gone.txt\n");
+        let (_, out) = go(&s, &c, "git_commit", json!({"message": "rest"}))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert_eq!(committed().await, "b.txt\n");
+
+        // A merge is committed as a whole: the card says what else goes in, and nothing is
+        // committed when that is no longer true.
+        git(&s, &root, &["checkout", "-q", "-b", "other"]).await;
+        std::fs::write(root.join("a.txt"), "theirs\n").unwrap();
+        std::fs::write(root.join("theirs.txt"), "t\n").unwrap();
+        git(&s, &root, &["add", "--all"]).await;
+        git(&s, &root, &["commit", "-q", "-m", "theirs"]).await;
+        git(&s, &root, &["checkout", "-q", "main"]).await;
+        std::fs::write(root.join("a.txt"), "ours\n").unwrap();
+        git(&s, &root, &["commit", "-q", "-a", "-m", "ours"]).await;
+        let cancel = CancellationToken::new();
+        let merge = ["merge".into(), "other".into()];
+        let (code, _) = s.run(&root, &merge, &cancel, LOCAL_TIMEOUT).await.unwrap();
+        assert_ne!(code, 0, "the merge was expected to stop");
+        std::fs::write(root.join("a.txt"), "both\n").unwrap();
+        let a = commit(json!(["a.txt"]));
+        let a = a.as_object().unwrap();
+        let Described::Action(act) = s.describe("git_commit", a, &c).await else {
+            panic!("not described")
+        };
+        assert!(
+            act.preview.contains("being finished: theirs.txt\n"),
+            "{}",
+            act.preview
+        );
+        let run = async || {
+            let ctx = CallContext {
+                chat: c.clone(),
+                cancel: CancellationToken::new(),
+                progress: None,
+            };
+            s.call("git_commit", a, &act, ctx).await
+        };
+        std::fs::write(root.join("more.txt"), "m\n").unwrap();
+        git(&s, &root, &["add", "more.txt"]).await;
+        let out = run().await;
+        assert!(
+            out.is_error && out.joined_text().contains("changed after approval"),
+            "{out:?}"
+        );
+        git(&s, &root, &["rm", "-q", "--cached", "more.txt"]).await;
+        let out = run().await;
+        assert!(!out.is_error, "{}", out.joined_text());
+        let parents = git(&s, &root, &["log", "-1", "--pretty=format:%p"]).await;
+        assert_eq!(parents.split_whitespace().count(), 2, "{parents}");
+    }
+
+    /// git finds the repository but does not use it: another reason than there being none.
+    #[tokio::test]
+    async fn a_repository_of_another_user_or_without_files_says_so() {
+        let Some(mut s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        init_repo(&s, &root).await;
+        let inside = json!({"repo": root.join(".git").display().to_string()});
+        let why = go(&s, &chat(&root), "git_status", inside)
+            .await
+            .unwrap_err();
+        assert!(why.contains("is in a bare repository"), "{why}");
+        assert!(!why.contains("git init"), "{why}");
+        // git's own tests use this to stand for another owner; the empty home holds no
+        // safe.directory.
+        s.config.env.retain(|(k, _)| k != "HOME");
+        s.config.env.extend([
+            ("HOME".into(), root.display().to_string()),
+            ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+            ("GIT_TEST_ASSUME_DIFFERENT_OWNER".into(), "1".into()),
+        ]);
+        let why = go(&s, &chat(&root), "git_status", json!({}))
+            .await
+            .unwrap_err();
+        assert!(why.contains("safe.directory"), "{why}");
+        assert!(!why.contains("git init"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn output_that_is_cut_says_so() {
+        let Some(s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        init_repo(&s, &root).await;
+        std::fs::write(root.join("a.txt"), "").unwrap();
+        let c = chat(&root);
+        go(&s, &c, "git_commit", json!({"message": "m"}))
+            .await
+            .unwrap();
+        let line = "a line of the generated file\n";
+        std::fs::write(
+            root.join("a.txt"),
+            line.repeat(OUTPUT_LIMIT / line.len() + 1),
+        )
+        .unwrap();
+        let (_, out) = go(&s, &c, "git_diff", json!({})).await.unwrap();
+        let note = "[git's output was longer than 1 MiB; the rest was not kept. Pass path to see one file.]";
+        assert!(out.joined_text().contains(note), "{}", out.joined_text());
+        assert!(out.full_text.unwrap().ends_with(note));
+        std::fs::write(root.join("a.txt"), line).unwrap();
+        let (_, out) = go(&s, &c, "git_diff", json!({})).await.unwrap();
+        assert!(!out.joined_text().contains("not kept"));
+    }
+
     #[tokio::test]
     async fn check_repo_config_refuses_include_and_remote_uploadpack() {
         let Some(s) = server() else { return };
@@ -2763,8 +3331,9 @@ mod tests {
     async fn read_capped_and_drain_consumes_past_cap() {
         let big = vec![b'x'; 200 * 1024];
         let mut reader = std::io::Cursor::new(&big[..]);
-        let kept = super::read_capped_and_drain(Some(&mut reader), 64 * 1024).await;
+        let (kept, dropped) = super::read_capped_and_drain(Some(&mut reader), 64 * 1024).await;
         assert_eq!(kept.len(), 64 * 1024);
+        assert!(dropped);
         assert_eq!(reader.position(), big.len() as u64);
     }
 }

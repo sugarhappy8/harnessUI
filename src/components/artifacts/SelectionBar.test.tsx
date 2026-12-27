@@ -123,4 +123,65 @@ describe("SelectionBar (0.6.0 C16)", () => {
     expect(saved[0]).toBe(longName.slice(0, 40));
     expect(saved[0]?.length).toBeLessThanOrEqual(40);
   });
+
+  function bar(onSend = vi.fn()) {
+    render(
+      <SelectionBar artifact={ARTIFACT} source={SOURCE} selection={RANGE} unsaved={false} noTools={false} busy={false} onSend={onSend} />,
+    );
+    return onSend;
+  }
+
+  const later = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+  /** Opens Translate to with Enter, as the keyboard does. */
+  async function openTranslate() {
+    const trigger = screen.getByRole("button", { name: "Translate to…" });
+    trigger.focus();
+    await act(async () => {
+      fireEvent.keyDown(trigger, { key: "Enter" });
+    });
+    await later();
+    return screen.getByLabelText("Another language");
+  }
+
+  it("puts the keyboard in the language field when no language was used before", async () => {
+    bar();
+    const field = await openTranslate();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("reaches the language field with Tab, or Down from the last language, and goes back with Up", async () => {
+    window.localStorage.setItem(RECENT_LANGUAGES_KEY, JSON.stringify(["French", "German"]));
+    bar();
+    const field = await openTranslate();
+    const last = screen.getByRole("menuitem", { name: "German" });
+    act(() => last.focus());
+    fireEvent.keyDown(last, { key: "ArrowDown" });
+    await later();
+    expect(document.activeElement).toBe(field);
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(last);
+    const first = screen.getByRole("menuitem", { name: "French" });
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "Tab" });
+    expect(document.activeElement).toBe(field);
+    // From the field, Tab is the browser's own: on to Send.
+    expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
+  });
+
+  it("does not send with the Enter that accepts an input method's word", async () => {
+    const onSend = bar();
+    fireEvent.click(screen.getByRole("button", { name: "Change this…" }));
+    const change = screen.getByLabelText("What should change?");
+    fireEvent.change(change, { target: { value: "短く" } });
+    fireEvent.keyDown(change, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(change, { key: "Enter", keyCode: 229 });
+    const language = await openTranslate();
+    fireEvent.change(language, { target: { value: "日本語" } });
+    fireEvent.keyDown(language, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(language, { key: "Enter", keyCode: 229 });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(language, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
 });

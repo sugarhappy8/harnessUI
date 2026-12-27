@@ -89,6 +89,8 @@ struct FakeHost {
     running: AtomicUsize,
     dropped: Arc<AtomicUsize>,
     started: Notify,
+    /// Progress steps sent 5 ms apart once a held job is released.
+    steps: AtomicUsize,
     reports: Mutex<Vec<MediaReport>>,
     last_job: Mutex<Option<MediaJob>>,
 }
@@ -130,6 +132,14 @@ impl MediaHost for FakeHost {
             }));
             if self.hold.load(Ordering::SeqCst) {
                 self.release.notified().await;
+            }
+            let steps = self.steps.load(Ordering::SeqCst);
+            for i in 0..steps {
+                let _ = progress.send(Some(JobProgress {
+                    progress: Some(i as f32 / steps as f32),
+                    ..JobProgress::running()
+                }));
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
             self.running.fetch_sub(1, Ordering::SeqCst);
             match job.ask {
@@ -410,6 +420,30 @@ async fn a_fifth_job_from_one_computer_is_busy() {
     assert_eq!(err, MediaError::Refused(codes::BUSY.into()));
     host.release.notify_waiters();
     drop(held);
+}
+
+/// Progress goes out at most once a second, also right after the job was quiet for a while.
+#[tokio::test]
+async fn a_burst_of_progress_after_a_quiet_stretch_is_still_throttled() {
+    let p = pair(true).await;
+    let host = Arc::new(FakeHost::default());
+    host.hold.store(true, Ordering::SeqCst);
+    host.steps.store(40, Ordering::SeqCst);
+    p.host.media_door().set_host(Some(host.clone()));
+    let conn = dial(&p).await.unwrap();
+    let c = client(conn);
+    let mut job = c.start(studio_ask(2), vec![vec![1, 2]]).await.unwrap();
+    // The progress before the quiet stretch.
+    assert!(matches!(job.next().await, Ok(MediaEvent::Progress(_))));
+    tokio::time::sleep(Duration::from_millis(4200)).await;
+    let released = std::time::Instant::now();
+    host.release.notify_one();
+    let mut sent = 0;
+    while let MediaEvent::Progress(_) = job.next().await.unwrap() {
+        sent += 1;
+    }
+    let allowed = 1 + released.elapsed().as_secs();
+    assert!(sent <= allowed, "{sent} progress frames, {allowed} allowed");
 }
 
 #[tokio::test]

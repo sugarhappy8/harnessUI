@@ -26,6 +26,7 @@ import { toErrorInfo } from "../../store/app";
 import { useRemix } from "../../store/remix";
 import {
   fileNameOf,
+  isUpscaleRun,
   listedModel,
   requestFromRun,
   runOfOutput,
@@ -302,6 +303,8 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
   const output = outputs[index] ?? null;
   const picture = run?.kind === "image";
   const local = run?.runsOn === "local";
+  // A *Make bigger* result: made by an upscaler, with no settings to reuse and no request to show.
+  const upscaled = run !== null && isUpscaleRun(run);
 
   // Where the result shown sits, its run and its place there: when it leaves the run (deleted
   // meanwhile, say after ← went back to it during a Delete), the result nearest its place takes
@@ -353,6 +356,16 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
   };
   const again = () => {
     if (!run) return;
+    if (upscaled) {
+      // A Make bigger run is started as Make bigger is: why it was refused is said here.
+      if (busy) return;
+      perform(async () => {
+        await store().again(run);
+        store().setTab(run.kind);
+        closeTo(false);
+      });
+      return;
+    }
     // Started from the run's own settings (a second press meanwhile does nothing); its card,
     // or why it was refused (under the prompt of its tab), shows once the viewer is closed:
     // Studio goes to the run's tab first, as it may have been opened from the grid's All.
@@ -469,6 +482,8 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
   // over it is open (its own keys, Esc too, are its). A key another layer took (a popup that
   // closed on Esc) is left alone.
   const onKey = useEffectEvent((e: KeyboardEvent) => {
+    // A key in an open menu moves in it (its letters find an item).
+    if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
     if (e.defaultPrevented || asking || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     // The video's own controls take the arrows (seeking) and Space while it has the focus.
@@ -480,7 +495,7 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
       ArrowRight: () => move(1),
       ArrowLeft: () => move(-1),
       f: star,
-      r: () => reuse(!e.shiftKey),
+      ...(upscaled ? {} : { r: () => reuse(!e.shiftKey) }),
       a: () => putPicture("animate"),
       s: saveAs,
       c: copy,
@@ -678,18 +693,22 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                     <MenuItem disabled={busy} onSelect={() => perform(() => api.studioShowInFolder(output.id))}>
                       {STUDIO_VIEWER.showInFolder}
                     </MenuItem>
-                    <MenuItem onSelect={() => reuse(true)}>
-                      <span className="flex flex-col items-start text-left">
-                        <span>{STUDIO_VIEWER.reuseAll}</span>
-                        <span className="text-xs text-fg-muted">{STUDIO_VIEWER.reuseHint}</span>
-                      </span>
-                    </MenuItem>
-                    <MenuItem onSelect={() => reuse(false)}>
-                      <span className="flex flex-col items-start text-left">
-                        <span>{STUDIO_VIEWER.reuseWithoutSeed}</span>
-                        <span className="text-xs text-fg-muted">{STUDIO_VIEWER.reuseHint}</span>
-                      </span>
-                    </MenuItem>
+                    {!upscaled && (
+                      <>
+                        <MenuItem onSelect={() => reuse(true)}>
+                          <span className="flex flex-col items-start text-left">
+                            <span>{STUDIO_VIEWER.reuseAll}</span>
+                            <span className="text-xs text-fg-muted">{STUDIO_VIEWER.reuseHint}</span>
+                          </span>
+                        </MenuItem>
+                        <MenuItem onSelect={() => reuse(false)}>
+                          <span className="flex flex-col items-start text-left">
+                            <span>{STUDIO_VIEWER.reuseWithoutSeed}</span>
+                            <span className="text-xs text-fg-muted">{STUDIO_VIEWER.reuseHint}</span>
+                          </span>
+                        </MenuItem>
+                      </>
+                    )}
                     <MenuItem
                       disabled={busy}
                       onSelect={() => {
@@ -843,14 +862,16 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                     {local && run.local?.engineBuild != null && (
                       <p className="text-xs text-fg-muted">{STUDIO_VIEWER.engineBuild(run.local.engineBuild)}</p>
                     )}
-                    <button
-                      type="button"
-                      aria-expanded={shownPreview !== null}
-                      onClick={seeRequest}
-                      className="self-start rounded-lg border border-border px-2.5 py-1 text-xs hover:border-border-strong"
-                    >
-                      {local ? STUDIO_ADVANCED.seeCommand : STUDIO_ADVANCED.seeRequest}
-                    </button>
+                    {!upscaled && (
+                      <button
+                        type="button"
+                        aria-expanded={shownPreview !== null}
+                        onClick={seeRequest}
+                        className="self-start rounded-lg border border-border px-2.5 py-1 text-xs hover:border-border-strong"
+                      >
+                        {local ? STUDIO_ADVANCED.seeCommand : STUDIO_ADVANCED.seeRequest}
+                      </button>
+                    )}
                     {shownPreview &&
                       ("error" in shownPreview ? (
                         <ErrorBanner error={shownPreview.error} />

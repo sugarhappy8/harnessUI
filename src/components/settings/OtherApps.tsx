@@ -7,6 +7,7 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { reloadModel, useWaiting } from "../../store/modelChange";
 import { ErrorBanner } from "../ErrorBanner";
 import { ModelSettings } from "../ModelSettings";
+import { clearModelFitCache } from "../models/fitCache";
 import { SwitchField } from "../ui/SwitchField";
 
 // Settings → Other apps (0.0.5 item 3, direction A, experimental, off by default): Claude
@@ -468,6 +469,7 @@ export function OtherApps() {
     try {
       const { overrides } = await ipc.modelLoadInfo(path);
       await ipc.setModelLoadSettings(path, { ...overrides, context: { fixed: WANTED_CTX } });
+      clearModelFitCache();
     } catch (e) {
       fail("memory", e);
       return;

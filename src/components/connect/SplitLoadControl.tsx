@@ -3,6 +3,7 @@ import { ArrowLeftRight, Settings2 } from "lucide-react";
 import type { DeviceDto, SplitStatus } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
 import { CONNECT } from "../../lib/words";
+import { useApp } from "../../store/app";
 import { useConnect } from "../../store/connect";
 import { SwitchField } from "../ui/SwitchField";
 import { SelectField } from "../ui/SelectField";
@@ -247,7 +248,13 @@ export function SplitLoadSettingsCard(props: {
   const devices = connectStatus?.devices ?? [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [toggledSinceLoad, setToggledSinceLoad] = useState(false);
+  /** The computer whose memory the loaded model was started with (null: none), kept from the first
+   *  change made here; undefined while nothing was changed since the load. */
+  const [peerAtLoad, setPeerAtLoad] = useState<string | null | undefined>(undefined);
+  const runtimeState = useApp((s) => s.runtime?.state);
+  const running = props.loaded && (runtimeState === undefined || runtimeState === "ready");
+  // Any restart, from whichever control, starts the model with the choice made here.
+  if (peerAtLoad !== undefined && !running) setPeerAtLoad(undefined);
 
   if (devices.length === 0) {
     return (
@@ -272,6 +279,8 @@ export function SplitLoadSettingsCard(props: {
 
   const active = devices.find((d) => d.borrowMemory) ?? devices[0]!;
   const enabled = Boolean(active.borrowMemory);
+  const peerNow = enabled ? active.id : null;
+  const needsRestart = running && peerAtLoad !== undefined && peerAtLoad !== peerNow;
   const readiness = splitPeerReadiness(active);
   const split = props.split ?? null;
   const showActiveBar =
@@ -285,7 +294,7 @@ export function SplitLoadSettingsCard(props: {
     setError(null);
     try {
       await setActiveSplitPeer(devices, peerId, nextOn);
-      if (props.loaded) setToggledSinceLoad(true);
+      if (running) setPeerAtLoad((was) => (was === undefined ? peerNow : was));
     } catch (err) {
       setError(
         err && typeof err === "object" && "message" in err
@@ -381,13 +390,13 @@ export function SplitLoadSettingsCard(props: {
         </p>
       )}
 
-      {toggledSinceLoad && props.loaded && props.onRestart && (
+      {needsRestart && props.onRestart && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs">
           <span className="text-warning">{CONNECT.splitPickerReloadHint}</span>
           <button
             type="button"
             onClick={() => {
-              setToggledSinceLoad(false);
+              setPeerAtLoad(undefined);
               props.onRestart?.();
             }}
             className="font-medium text-fg underline hover:text-accent"

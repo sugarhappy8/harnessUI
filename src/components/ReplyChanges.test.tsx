@@ -44,7 +44,7 @@ function row(over: { changes?: ReplyChanges; ranCommands?: boolean; busy?: boole
 beforeEach(() => {
   vi.clearAllMocks();
   _resetRedoDeadlinesForTest();
-  useApp.setState({ openChat, showError } as never);
+  useApp.setState({ openChat, showError, activeChatId: 4 } as never);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -205,6 +205,45 @@ describe("the card under a reply that changed files (B1 + B8)", () => {
       />,
     );
     expect(screen.getByRole("button", { name: UNDO.redo })).toBeTruthy();
+  });
+
+  it("offers Redo beside Undo when the Undo left a changed file alone", async () => {
+    ipcMock.undoReplyChanges.mockResolvedValue({
+      restored: ["/w/a.txt"],
+      removed: [],
+      skipped: [{ path: "/w/b.txt", why: "changedSince", detail: null }],
+    });
+    const list = (undone: boolean) => changes([file("/w/a.txt", { undone }), file("/w/b.txt")]);
+    const props = { chatId: 4, firstMessageId: 12, ranCommands: false, busy: false };
+    const { rerender } = render(<ReplyChangesRow {...props} changes={list(false)} />);
+    expect(screen.queryByRole("button", { name: UNDO.redo })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: UNDO.button }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: UNDO.confirm }));
+    });
+    rerender(<ReplyChangesRow {...props} changes={list(true)} />);
+    expect(screen.getByRole("button", { name: UNDO.redo })).toBeTruthy();
+    expect(screen.getByRole("button", { name: UNDO.button })).toBeTruthy();
+  });
+
+  it("stays in the chat opened while Undo or Redo worked", async () => {
+    let undone!: (r: UndoReport) => void;
+    let redone!: (r: UndoReport) => void;
+    ipcMock.undoReplyChanges.mockImplementation(() => new Promise((resolve) => (undone = resolve)));
+    ipcMock.redoReplyChanges.mockImplementation(() => new Promise((resolve) => (redone = resolve)));
+    const report: UndoReport = { restored: ["/w/a.txt"], removed: [], skipped: [] };
+    const props = { chatId: 4, firstMessageId: 12, ranCommands: false, busy: false };
+    const { rerender } = render(<ReplyChangesRow {...props} changes={changes([file("/w/a.txt")])} />);
+    fireEvent.click(screen.getByRole("button", { name: UNDO.button }));
+    fireEvent.click(screen.getByRole("button", { name: UNDO.confirm }));
+    useApp.setState({ activeChatId: 5 });
+    await act(async () => undone(report));
+    expect(openChat).not.toHaveBeenCalled();
+
+    rerender(<ReplyChangesRow {...props} changes={changes([file("/w/a.txt", { undone: true })], true)} />);
+    fireEvent.click(screen.getByRole("button", { name: UNDO.redo }));
+    await act(async () => redone(report));
+    expect(openChat).not.toHaveBeenCalled();
   });
 
   it("B8: Redo calls redoReplyChanges and shows its report", async () => {
