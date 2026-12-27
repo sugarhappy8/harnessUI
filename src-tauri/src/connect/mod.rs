@@ -658,7 +658,13 @@ impl ConnectState {
         };
 
         // 1. Auto-stop idle host sharing (0 means never).
-        if sharing && auto_stop_minutes > 0 && self.bridge.active_stream_count() == 0 {
+        let lending_active = self.lending_count().await > 0;
+        let active_memory = self.has_active_memory().await;
+        if sharing
+            && auto_stop_minutes > 0
+            && self.bridge.active_stream_count() == 0
+            && !lending_active
+        {
             let last = *self
                 .last_peer_activity
                 .lock()
@@ -682,9 +688,9 @@ impl ConnectState {
             self.refresh_host_status().await;
         }
 
-        // 4. Close idle QUIC endpoint after 5 minutes when sharing is off, no window open, and no
-        //    active guest sessions.
-        if !sharing && !has_window && !active_sessions {
+        // 4. Close idle QUIC endpoint after 5 minutes when sharing is off, no window open, no
+        //    active guest sessions, and no active split-model borrow/lend tunnel.
+        if should_close_idle_node(sharing, has_window, active_sessions, active_memory) {
             let last_node = *self
                 .last_node_activity
                 .lock()
@@ -706,6 +712,7 @@ impl ConnectState {
             let _ = save_settings(&self.store, &inner.settings).await;
         }
         self.bridge.stop_all_peers();
+        self.stop_all_lending().await;
         self.platform.on_sharing_changed(false, Instant::now());
         self.awake.set_sharing(false, false);
         self.sync_node_state().await;
@@ -721,6 +728,8 @@ impl ConnectState {
         self.scan.end();
         self.awake.release();
         let _ = tokio::time::timeout(Duration::from_millis(1800), async {
+            self.stop_borrowing(None).await;
+            self.stop_all_lending().await;
             let (tunnels, sessions, node, mdns, browse_stop, relay_cancel) = {
                 let mut inner = self.inner.lock().await;
                 inner.active_window = None;
@@ -1426,6 +1435,7 @@ impl ConnectState {
             self.refresh_host_status().await;
             self.sync_node_state().await;
         } else {
+            self.stop_all_lending().await;
             self.sync_node_state().await;
         }
 
@@ -1441,6 +1451,7 @@ impl ConnectState {
             save_settings(&self.store, &inner.settings).await?;
         }
         self.bridge.stop_all_peers();
+        self.stop_all_lending().await;
         self.platform.on_sharing_changed(false, Instant::now());
         self.awake.set_sharing(false, false);
         self.sync_node_state().await;
@@ -2616,4 +2627,31 @@ mod tests {
         assert_eq!(ready.blocked_reason, None);
         state.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn active_split_model_memory_prevents_idle_node_close_and_cleans_up() {
+        assert!(!should_close_idle_node(false, false, false, true));
+        assert!(!should_close_idle_node(true, false, false, false));
+        assert!(!should_close_idle_node(false, true, false, false));
+        assert!(!should_close_idle_node(false, false, true, false));
+        assert!(should_close_idle_node(false, false, false, false));
+
+        let store = store::Store::open_in_memory().unwrap();
+        let secrets: Arc<dyn store::SecretStore> = Arc::new(store::MemorySecretStore::new());
+        let (state, _) = make_test_state(store, secrets, None);
+        state.start_saved().await;
+        assert!(!state.has_active_memory().await);
+        state.stop_all_lending().await;
+        state.stop_borrowing(None).await;
+        state.shutdown().await;
+    }
+}
+
+fn should_close_idle_node(
+    sharing: bool,
+    has_window: bool,
+    active_sessions: bool,
+    active_memory: bool,
+) -> bool {
+    !sharing && !has_window && !active_sessions && !active_memory
 }

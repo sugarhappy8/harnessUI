@@ -13,12 +13,8 @@ import { RepeatDialog } from "../RepeatDialog";
 import { SECONDARY_BUTTON } from "../studio/styles";
 import { SettingsCard } from "./SettingsPage";
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
 function describeRule(rule: ScheduleRule): string {
-  const time = `${pad2(rule.hour)}:${pad2(rule.minute)}`;
+  const time = rule.time;
   if (rule.kind === "daily") return `${SCHEDULES.kinds.daily} at ${time}`;
   if (rule.kind === "weekdays") return `${SCHEDULES.kinds.weekdays} at ${time}`;
   const day = SCHEDULES.weekdays[rule.weekday ?? 0] ?? SCHEDULES.weekdays[0];
@@ -254,7 +250,7 @@ export function ScheduleSettings() {
                   <div className="flex items-center gap-2">
                     {s.lastRun && (
                       <span>
-                        {SCHEDULES.lastRun}: {SCHEDULES.states[s.lastRun.state]} ({s.lastRun.dueAt.replace("T", " ")})
+                        {SCHEDULES.lastRun}: {SCHEDULES.states[s.lastRun.state] ?? s.lastRun.state} ({s.lastRun.dueAt.replace("T", " ")})
                       </span>
                     )}
                     {s.lastRun?.chatId != null && (
@@ -287,7 +283,7 @@ export function ScheduleSettings() {
                         {runs.map((r) => (
                           <li key={r.id} className="flex items-center justify-between gap-2 text-fg-muted">
                             <span>
-                              {r.dueAt.replace("T", " ")} · {SCHEDULES.states[r.state]}
+                              {r.dueAt.replace("T", " ")} · {SCHEDULES.states[r.state] ?? r.state}
                               {r.reason ? ` (${r.reason})` : ""}
                             </span>
                             {r.chatId != null && (

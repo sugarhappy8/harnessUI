@@ -1195,3 +1195,15 @@ async fn artifacts_render_safely_in_html() {
     assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(html.contains("data:image/svg+xml;base64,"));
 }
+
+#[test]
+fn url_helpers_handle_multibyte_utf8_without_panicking_or_mojibake() {
+    assert!(!is_http_url("ééééééé"));
+    assert!(!is_http_url("日本語://a"));
+    assert!(is_http_url("HTTPS://example.com/café"));
+    assert!(is_http_url("  http://example.com  "));
+    assert_eq!(
+        encode_md_url("https://example.com/café <1>"),
+        "https://example.com/café%20%3C1%3E"
+    );
+}

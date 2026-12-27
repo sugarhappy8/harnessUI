@@ -47,6 +47,7 @@ export interface TrackedRemixRun {
   label: string;
   role?: RemixIngredientRole;
   added: boolean;
+  failed?: boolean;
 }
 
 export interface RemixState {
@@ -330,6 +331,20 @@ let loadInFlight: Promise<void> | null = null;
 
 const syncingRuns = new Set<string>();
 
+const EMPTY_REMIX_DRAFT = {
+  prompt: "",
+  camera: null,
+  framing: null,
+  sound: null,
+  activeIngredientIds: [] as string[],
+  startFrame: null,
+  endFrame: null,
+  motionVideo: null,
+  drivingAudio: null,
+  activeClipIndex: 0,
+  highlightEndFrame: false,
+};
+
 export const useRemix = create<RemixState>((set, get) => ({
   projects: [],
   activeProjectId: null,
@@ -337,21 +352,11 @@ export const useRemix = create<RemixState>((set, get) => ({
   loading: false,
 
   mode: "ingredients",
-  prompt: "",
   includeBible: true,
-  camera: null,
-  framing: null,
-  sound: null,
-  activeIngredientIds: [],
-  startFrame: null,
-  endFrame: null,
-  motionVideo: null,
-  drivingAudio: null,
   selectedModelKey: null,
   autoAddOutput: true,
-  activeClipIndex: 0,
-  highlightEndFrame: false,
   trackedRuns: {},
+  ...EMPTY_REMIX_DRAFT,
 
   load: async () => {
     if (loadInFlight) return loadInFlight;
@@ -390,9 +395,7 @@ export const useRemix = create<RemixState>((set, get) => ({
   selectProject: (id) =>
     set({
       activeProjectId: id,
-      activeIngredientIds: [],
-      activeClipIndex: 0,
-      highlightEndFrame: false,
+      ...EMPTY_REMIX_DRAFT,
     }),
 
   createProject: async (name, visualBible = "", aspectRatio = "16:9") => {
@@ -400,8 +403,7 @@ export const useRemix = create<RemixState>((set, get) => ({
     set((s) => ({
       projects: [created, ...s.projects],
       activeProjectId: created.project.id,
-      activeIngredientIds: [],
-      activeClipIndex: 0,
+      ...EMPTY_REMIX_DRAFT,
       loaded: true,
     }));
     return created;
@@ -418,11 +420,11 @@ export const useRemix = create<RemixState>((set, get) => ({
     await api.studioRemixDeleteProject(id);
     set((s) => {
       const remaining = s.projects.filter((p) => p.project.id !== id);
+      const deletedActive = s.activeProjectId === id;
       return {
         projects: remaining,
-        activeProjectId: s.activeProjectId === id ? (remaining[0]?.project.id ?? null) : s.activeProjectId,
-        activeIngredientIds: s.activeProjectId === id ? [] : s.activeIngredientIds,
-        activeClipIndex: 0,
+        activeProjectId: deletedActive ? (remaining[0]?.project.id ?? null) : s.activeProjectId,
+        ...(deletedActive ? EMPTY_REMIX_DRAFT : {}),
       };
     });
   },
@@ -574,7 +576,7 @@ export const useRemix = create<RemixState>((set, get) => ({
       includeBible: state.includeBible,
       camera: state.camera,
       framing: state.framing,
-      sound: state.sound,
+      sound: state.mode === "image" ? null : state.sound,
     });
     if (!finalPrompt.trim()) {
       throw new Error("Write a shot description first.");
@@ -653,7 +655,7 @@ export const useRemix = create<RemixState>((set, get) => ({
   syncCompletedRuns: async (live) => {
     const tracked = get().trackedRuns;
     for (const [runId, info] of Object.entries(tracked)) {
-      if (info.added || syncingRuns.has(runId)) continue;
+      if (info.added || info.failed || syncingRuns.has(runId)) continue;
       const run = live[runId];
       if (!run || run.status !== "done" || run.outputs.length === 0) continue;
       const first = run.outputs[0]!;
@@ -697,7 +699,7 @@ export const useRemix = create<RemixState>((set, get) => ({
           return {
             trackedRuns: {
               ...s.trackedRuns,
-              [runId]: { ...current, added: false },
+              [runId]: { ...current, added: false, failed: true },
             },
           };
         });

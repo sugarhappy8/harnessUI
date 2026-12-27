@@ -12,10 +12,11 @@ import {
 } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
 import { useRemix } from "../../../store/remix";
+import { useStudio } from "../../../store/studio";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
-import { useOutputUrl } from "../results";
+import { detectMediaMime, useOutputUrl } from "../results";
 import { CARD_BUTTON, SECONDARY_BUTTON } from "../styles";
 import type { ImageInput, RefItem, RemixClip } from "../types";
 
@@ -38,18 +39,36 @@ export async function captureVideoFrame(video: HTMLVideoElement, fileName = "cap
 /** Captures the last frame (or frame near `trimEndMs`) of an output video offscreen for Extend / Jump To. */
 export async function captureLastFrameFromOutput(clip: RemixClip): Promise<RefItem> {
   const bytes = await api.studioOutputBytes(clip.outputId, false);
-  const blob = new Blob([bytes], { type: "video/webm" });
+  const mime = detectMediaMime(bytes, "video/webm");
+  const blob = new Blob([bytes], { type: mime });
   const url = URL.createObjectURL(blob);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.src = url;
   try {
-    const video = document.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = "auto";
-    video.src = url;
-    await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error("Could not decode clip video."));
-    });
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          cleanup();
+          reject(new Error("Timed out loading clip video."));
+        }, 10_000);
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          video.onloadeddata = null;
+          video.onerror = null;
+        };
+        video.onloadeddata = () => {
+          cleanup();
+          resolve();
+        };
+        video.onerror = () => {
+          cleanup();
+          reject(new Error("Could not decode clip video."));
+        };
+      });
+    }
     const endSec =
       clip.trimEndMs !== null && Number.isFinite(clip.trimEndMs)
         ? Math.max(0, clip.trimEndMs / 1000 - 0.05)
@@ -57,21 +76,20 @@ export async function captureLastFrameFromOutput(clip: RemixClip): Promise<RefIt
     if (Number.isFinite(endSec) && endSec > 0) {
       await new Promise<void>((resolve, reject) => {
         const timer = window.setTimeout(() => {
-          video.onseeked = null;
-          video.onerror = null;
+          cleanup();
           reject(new Error("Timed out seeking clip video."));
         }, 10_000);
-        const done = () => {
+        const cleanup = () => {
           window.clearTimeout(timer);
           video.onseeked = null;
           video.onerror = null;
         };
         video.onseeked = () => {
-          done();
+          cleanup();
           resolve();
         };
         video.onerror = () => {
-          done();
+          cleanup();
           reject(new Error("Could not seek clip video."));
         };
         video.currentTime = endSec;
@@ -80,6 +98,10 @@ export async function captureLastFrameFromOutput(clip: RemixClip): Promise<RefIt
     const image = await captureVideoFrame(video, `${clip.label || "shot"}-last-frame.jpg`);
     return await api.studioAddRef(image);
   } finally {
+    video.onloadeddata = null;
+    video.onseeked = null;
+    video.onerror = null;
+    video.src = "";
     URL.revokeObjectURL(url);
   }
 }
@@ -100,9 +122,19 @@ export function ScenePlayer(props: {
   const safeIndex = props.clips.length === 0 ? 0 : Math.min(Math.max(0, activeIndex), props.clips.length - 1);
   const clip = props.clips[safeIndex] ?? null;
   const clipId = clip?.id ?? null;
+  const clipOutputId = clip?.outputId ?? "";
   const clipTrimStartMs = clip?.trimStartMs ?? 0;
-  const { url } = useOutputUrl(clip?.outputId ?? "", false, "video/webm");
-  const { url: posterUrl } = useOutputUrl(clip?.outputId ?? "", true, "image/jpeg");
+  const clipMime = useStudio((s) => {
+    if (!clipOutputId) return "";
+    for (const run of s.runs) {
+      const match = run.outputs.find((o) => o.id === clipOutputId);
+      if (match?.mime) return match.mime;
+    }
+    return "";
+  });
+  const hasOutput = Boolean(clipOutputId);
+  const { url } = useOutputUrl(clipOutputId, false, clipMime, hasOutput);
+  const { url: posterUrl } = useOutputUrl(clipOutputId, true, "image/jpeg", hasOutput);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const playingRef = useRef(false);
@@ -141,8 +173,9 @@ export function ScenePlayer(props: {
       v.pause();
       setPlaying(false);
     } else {
+      advancePending.current = false;
       const startSec = Math.max(0, clip.trimStartMs / 1000);
-      if (clip.trimEndMs !== null && v.currentTime >= clip.trimEndMs / 1000) {
+      if (v.ended || (clip.trimEndMs !== null && v.currentTime >= clip.trimEndMs / 1000)) {
         v.currentTime = startSec;
       }
       setPlaying(true);
@@ -152,11 +185,12 @@ export function ScenePlayer(props: {
 
   function advanceToNext() {
     if (advancePending.current) return;
-    advancePending.current = true;
     if (safeIndex + 1 < props.clips.length) {
+      advancePending.current = true;
       setActiveIndex(safeIndex + 1);
       setProgress(0);
     } else {
+      advancePending.current = false;
       setPlaying(false);
       videoRef.current?.pause();
     }

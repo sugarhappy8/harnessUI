@@ -263,4 +263,16 @@ mod tests {
         let d: RgbaImage = ImageBuffer::from_pixel(32, 64, Rgba([10, 20, 30, 255]));
         assert_ne!(frame_fingerprint(&a), frame_fingerprint(&d));
     }
+
+    #[test]
+    fn pre_cursor_fingerprint_ignores_cursor_position() {
+        let mut frame1: RgbaImage = ImageBuffer::from_pixel(64, 64, Rgba([40, 50, 60, 255]));
+        let mut frame2 = frame1.clone();
+        let pre1 = frame_fingerprint(&frame1);
+        let pre2 = frame_fingerprint(&frame2);
+        assert_eq!(pre1, pre2);
+        draw_cursor(&mut frame1, 8.0, 8.0, 1.0);
+        draw_cursor(&mut frame2, 32.0, 32.0, 1.0);
+        assert_ne!(frame_fingerprint(&frame1), frame_fingerprint(&frame2));
+    }
 }

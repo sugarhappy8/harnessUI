@@ -273,6 +273,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
     let mut history: Vec<String> = Vec::new();
     let mut frames: Vec<FrameRecord> = Vec::new();
     let mut last_fingerprint: Option<u64> = None;
+    let mut mutated_last_step = false;
     let mut last_injected_cursor: Option<computer::GlobalPoint> = None;
     let mut consecutive_parse_errors: u32 = 0;
     let mut consecutive_action_errors: u32 = 0;
@@ -409,7 +410,9 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             (deps.on_show_overlay)(Some(shot.monitor.bounds), mode);
         }
 
-        if step > 1 && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act {
+        let prev_mutated = std::mem::replace(&mut mutated_last_step, false);
+        if prev_mutated && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act
+        {
             tokio::select! {
                 _ = cancel.cancelled() => {
                     overlay_guard.hide_now();
@@ -425,7 +428,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             }
         }
         let screen_unchanged =
-            step > 1 && last_fingerprint == Some(shot.fingerprint) && mode == HandsFreeMode::Act;
+            should_report_screen_unchanged(prev_mutated, last_fingerprint, shot.fingerprint, mode);
         last_fingerprint = Some(shot.fingerprint);
         let cursor_model_coord = shot.cursor.and_then(|c| shot.geometry.global_to_model(c));
 
@@ -527,6 +530,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
 
         // Handle Guide mode or terminal actions first.
         let mut did_pointer_action = false;
+        let mut step_did_mutate = false;
         let mut emitted_acting_for_step = false;
         for (act_idx, act) in parsed.actions.iter().enumerate() {
             match act {
@@ -769,6 +773,7 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
                     {
                         Ok(result_msg) => {
                             consecutive_action_errors = 0;
+                            step_did_mutate = true;
                             if is_pointer_action(act) {
                                 did_pointer_action = true;
                             }
@@ -857,7 +862,8 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
             }
         }
 
-        if mode == HandsFreeMode::Act {
+        mutated_last_step = step_did_mutate;
+        if mode == HandsFreeMode::Act && step_did_mutate {
             tokio::select! {
                 _ = cancel.cancelled() => {
                     overlay_guard.hide_now();
@@ -880,6 +886,25 @@ pub async fn run_loop(deps: LoopDeps, spec: RunSpec) {
     }
 }
 
+fn should_report_screen_unchanged(
+    prev_mutated: bool,
+    last_fingerprint: Option<u64>,
+    current_fingerprint: u64,
+    mode: HandsFreeMode,
+) -> bool {
+    prev_mutated && last_fingerprint == Some(current_fingerprint) && mode == HandsFreeMode::Act
+}
+
+fn reset_loading_phase(app: &AppHandle, manager: &HandsFreeManager) {
+    let reset = {
+        let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.status.phase = HandsFreePhase::Idle;
+        g.status.caption.clear();
+        g.status.clone()
+    };
+    emit_state(app, &reset);
+}
+
 /// Resolves the loaded local vision model (auto-loading the first installed vision model when
 /// no model is currently running) and builds [`LoopDeps`] from the live Tauri app.
 pub async fn spawn_for_app(
@@ -892,6 +917,7 @@ pub async fn spawn_for_app(
     let state = app.state::<crate::state::AppState>();
     let manager = app.state::<HandsFreeManager>().inner().clone();
     let mut rt = state.runtime.status();
+    let mut set_loading_phase = false;
 
     // Auto-load an installed vision model if nothing is loaded yet.
     if matches!(rt.state, crate::dto::RuntimeStateDto::Stopped) {
@@ -904,6 +930,7 @@ pub async fn spawn_for_app(
             }
         }
         if let Some((path, name)) = chosen_path {
+            set_loading_phase = true;
             let loading_status = {
                 let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
                 g.status.phase = HandsFreePhase::Thinking;
@@ -911,12 +938,18 @@ pub async fn spawn_for_app(
                 g.status.clone()
             };
             emit_state(&app, &loading_status);
-            crate::models_cmd::load_local_model_for_connect(&app, path).await?;
+            if let Err(err) = crate::models_cmd::load_local_model_for_connect(&app, path).await {
+                reset_loading_phase(&app, &manager);
+                return Err(err);
+            }
             rt = state.runtime.status();
         }
     }
 
     if !matches!(rt.state, crate::dto::RuntimeStateDto::Ready) {
+        if set_loading_phase {
+            reset_loading_phase(&app, &manager);
+        }
         return Err(crate::error::AppError::new(
             "vision_required",
             "Load a vision model first to use Hands Free.",
@@ -925,6 +958,9 @@ pub async fn spawn_for_app(
         ));
     }
     if !rt.vision {
+        if set_loading_phase {
+            reset_loading_phase(&app, &manager);
+        }
         return Err(crate::error::AppError::new(
             "vision_required",
             "This model can't see the screen yet.",
@@ -933,17 +969,30 @@ pub async fn spawn_for_app(
         ));
     }
 
-    let (base_url, api_key, model_path, _n_ctx) =
-        state.runtime.endpoint().await.ok_or_else(|| {
-            crate::error::AppError::new(
+    let (base_url, api_key, model_path, _n_ctx) = match state.runtime.endpoint().await {
+        Some(ep) => ep,
+        None => {
+            if set_loading_phase {
+                reset_loading_phase(&app, &manager);
+            }
+            return Err(crate::error::AppError::new(
                 "vision_required",
                 "No local vision server is running.",
                 "Load a vision model first.",
                 String::new(),
-            )
-        })?;
+            ));
+        }
+    };
     let model_id = model_path.to_string_lossy().to_string();
-    let client = crate::runtime_manager::local_client(base_url, api_key)?;
+    let client = match crate::runtime_manager::local_client(base_url, api_key) {
+        Ok(c) => c,
+        Err(err) => {
+            if set_loading_phase {
+                reset_loading_phase(&app, &manager);
+            }
+            return Err(err);
+        }
+    };
 
     let model_ref = rt
         .model_path
@@ -974,6 +1023,12 @@ pub async fn spawn_for_app(
         computer_available,
         speak_status: settings.speak_status,
     });
+    let busy_guard = crate::runtime_manager::use_local_model(
+        &state,
+        &model_ref,
+        crate::state::BusyKind::ChatTurn,
+        &cancel,
+    );
     {
         let mut g = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.status.screen_recording_granted = sr_ok;
@@ -1009,12 +1064,23 @@ pub async fn spawn_for_app(
         on_request_permission: Some(Arc::new(move |kind| {
             #[cfg(target_os = "macos")]
             {
-                let _ = &app_perm;
-                match kind {
-                    "screen" => computer::request_screen_recording(),
-                    "accessibility" => computer::request_accessibility(),
-                    _ => false,
+                let (tx, rx) = std::sync::mpsc::sync_channel::<bool>(1);
+                let kind_owned = kind.to_string();
+                if app_perm
+                    .run_on_main_thread(move || {
+                        let granted = match kind_owned.as_str() {
+                            "screen" => computer::request_screen_recording(),
+                            "accessibility" => computer::request_accessibility(),
+                            _ => false,
+                        };
+                        let _ = tx.send(granted);
+                    })
+                    .is_err()
+                {
+                    return false;
                 }
+                rx.recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap_or(false)
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -1036,6 +1102,7 @@ pub async fn spawn_for_app(
                 crate::computer_cmd::handsfree_ended(&self.app, self.turn);
             }
         }
+        let _busy = busy_guard;
         let _aside = AsideGuard {
             app: aside_app,
             turn: aside_turn,
@@ -1056,4 +1123,43 @@ pub async fn spawn_for_app(
     });
 
     Ok(initial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_unchanged_requires_prior_mutating_action_in_act_mode() {
+        assert!(!should_report_screen_unchanged(
+            false,
+            Some(42),
+            42,
+            HandsFreeMode::Act
+        ));
+        assert!(should_report_screen_unchanged(
+            true,
+            Some(42),
+            42,
+            HandsFreeMode::Act
+        ));
+        assert!(!should_report_screen_unchanged(
+            true,
+            Some(42),
+            99,
+            HandsFreeMode::Act
+        ));
+        assert!(!should_report_screen_unchanged(
+            true,
+            Some(42),
+            42,
+            HandsFreeMode::Guide
+        ));
+        assert!(!should_report_screen_unchanged(
+            true,
+            None,
+            42,
+            HandsFreeMode::Act
+        ));
+    }
 }

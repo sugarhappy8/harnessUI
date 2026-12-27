@@ -722,6 +722,12 @@ pub async fn delete_chat(
     if let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
         browser.0.forget_chat(chat_id.0).await;
     }
+    if let Some(computer) = app
+        .try_state::<crate::computer_cmd::ComputerHandle>()
+        .and_then(|c| c.0.clone())
+    {
+        computer.forget_chat(chat_id.0);
+    }
     // [0.4.0 B1] The copies kept for undoing its file changes go with it.
     let cp = state.checkpoints.clone();
     let _ = tokio::task::spawn_blocking(move || cp.delete_chat(chat_id.0)).await;
@@ -1246,6 +1252,7 @@ fn message_plain_text(content: &serde_json::Value) -> String {
         serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Array(parts) => parts
             .iter()
+            .filter(|p| p.get("type").and_then(|v| v.as_str()) == Some("text"))
             .filter_map(|p| p.get("text").and_then(|v| v.as_str()))
             .collect::<Vec<_>>()
             .join("\n"),
@@ -2442,5 +2449,22 @@ mod tests {
                 .any(|l| l.trim() == "get_messages_after")
         );
         assert!(include_str!("lib.rs").contains("chat::get_messages_after,"));
+    }
+
+    #[test]
+    fn message_plain_text_skips_internal_app_notes() {
+        let content = serde_json::json!([
+            { "type": "appNote", "text": "internal secret note" },
+            { "type": "text", "text": "Visible answer" },
+            { "type": "text", "text": "Second paragraph" }
+        ]);
+        assert_eq!(
+            message_plain_text(&content),
+            "Visible answer\nSecond paragraph"
+        );
+        assert_eq!(
+            message_plain_text(&serde_json::json!("raw string")),
+            "raw string"
+        );
     }
 }

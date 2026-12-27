@@ -348,14 +348,31 @@ async fn execute_run(
     };
 
     // Create the new chat with snapshotted settings and `startedBy: "schedule"`.
-    let chat_id = state
+    let chat_id = match state
         .store
         .create_chat(store::NewChat {
             title: sched.name.clone(),
             model_ref: Some(sched.model_ref.clone()),
             system_prompt: sched.system_prompt.clone(),
         })
-        .await?;
+        .await
+    {
+        Ok(id) => id,
+        Err(err) => {
+            let app_err = AppError::from(err);
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+    };
 
     let mut prefs: crate::turns::ChatTools =
         serde_json::from_value(sched.tool_prefs.clone()).unwrap_or_default();
@@ -374,19 +391,20 @@ async fn execute_run(
         )
         .await;
 
-    // Copy per-chat approved folders and project membership from source chat if it still exists.
+    // Copy per-chat approved folders BEFORE setting project membership so `set_chat_project`
+    // sees the working folder as approved and does not clear it to NULL.
     if let Some(src_id) = sched.source_chat_id {
-        if let Ok(Some(src_chat)) = state.store.get_chat(src_id).await
-            && let Some(pid) = src_chat.project_id
-        {
-            let _ = state.store.set_chat_project(chat_id, Some(pid)).await;
-        }
         if let Ok(folders) = state.store.approved_folders_for_chat(src_id).await {
             for f in folders {
                 if f.chat_id == Some(src_id) {
                     let _ = state.store.add_approved_folder(f.path, Some(chat_id)).await;
                 }
             }
+        }
+        if let Ok(Some(src_chat)) = state.store.get_chat(src_id).await
+            && let Some(pid) = src_chat.project_id
+        {
+            let _ = state.store.set_chat_project(chat_id, Some(pid)).await;
         }
     }
 
@@ -412,7 +430,7 @@ async fn execute_run(
         }
     };
 
-    let user_msg_id = state
+    let user_msg_id = match state
         .store
         .insert_message(store::NewMessage {
             chat_id,
@@ -424,15 +442,64 @@ async fn execute_run(
             model_ref: None,
             search_text: sched.prompt.clone(),
         })
-        .await?;
+        .await
+    {
+        Ok(id) => id,
+        Err(err) => {
+            let app_err = AppError::from(err);
+            drop(slot);
+            let _ = state.store.delete_chat(chat_id).await;
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+    };
     let _ = state.store.set_schedule_run_chat(run_id, chat_id).await;
     emit_changed(app);
 
-    let chat = state
-        .store
-        .get_chat(chat_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("chat"))?;
+    let chat = match state.store.get_chat(chat_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            let app_err = AppError::not_found("chat");
+            drop(slot);
+            let _ = state.store.delete_chat(chat_id).await;
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+        Err(err) => {
+            let app_err = AppError::from(err);
+            drop(slot);
+            let _ = state.store.delete_chat(chat_id).await;
+            let _ = state
+                .store
+                .finish_schedule_run(
+                    run_id,
+                    ScheduleRunState::Skipped,
+                    Some(app_err.code.clone()),
+                    unloaded_other,
+                )
+                .await;
+            emit_changed(app);
+            return Err(app_err);
+        }
+    };
     let drop_channel: Channel<crate::turns::TurnStreamEvent> = Channel::new(|_| Ok(()));
     let cancel = slot.cancel.clone();
     let res = crate::chat::generate_with_options(
@@ -611,9 +678,13 @@ pub async fn schedule_runs(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     id: i64,
+    limit: Option<u32>,
 ) -> AppResult<Vec<ScheduleRunDto>> {
     crate::commands::only_main_window(window.label())?;
-    let runs = state.store.list_schedule_runs(id, 20).await?;
+    let lim = limit
+        .unwrap_or(20)
+        .clamp(1, store::MAX_RUNS_PER_SCHEDULE as u32);
+    let runs = state.store.list_schedule_runs(id, lim).await?;
     Ok(runs.into_iter().map(ScheduleRunDto::from).collect())
 }
 
@@ -694,5 +765,59 @@ mod tests {
         let wednesday = zoned("UTC", 2026, 12, 16, 10, 0);
         let slot = latest_due_before(&rule, created, &wednesday).expect("monday slot");
         assert_eq!(slot.key, "2026-12-14T07:30");
+    }
+
+    #[test]
+    fn schedule_save_input_deserializes_frontend_camel_case_payload() {
+        let raw = json!({
+            "id": null,
+            "sourceChatId": 1,
+            "name": "Check",
+            "prompt": "Hi",
+            "rule": { "kind": "weekly", "weekday": 2, "time": "09:30" }
+        });
+        let input: ScheduleSaveInput = serde_json::from_value(raw).expect("deserialize");
+        assert_eq!(input.id, None);
+        assert_eq!(input.source_chat_id, Some(1));
+        assert_eq!(input.name, "Check");
+        assert_eq!(input.prompt, "Hi");
+        assert_eq!(input.rule.kind, ScheduleRuleKind::Weekly);
+        assert_eq!(input.rule.weekday, Some(2));
+        assert_eq!(input.rule.time, "09:30");
+    }
+
+    #[tokio::test]
+    async fn copying_approved_folders_before_set_chat_project_preserves_working_folder() {
+        let s = store::Store::open_in_memory().expect("open");
+        let project = s.create_project("Work".into()).await.expect("project");
+        let folder = std::env::temp_dir()
+            .canonicalize()
+            .expect("canonical temp")
+            .display()
+            .to_string();
+        let chat_id = s
+            .create_chat(store::NewChat {
+                title: "Scheduled".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("chat");
+        s.update_chat(
+            chat_id,
+            store::ChatPatch {
+                working_folder: Some(Some(folder.clone())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("set working_folder");
+        s.add_approved_folder(folder.clone(), Some(chat_id))
+            .await
+            .expect("approve");
+        s.set_chat_project(chat_id, Some(project.id))
+            .await
+            .expect("assign project");
+        let chat = s.get_chat(chat_id).await.expect("get").expect("chat");
+        assert_eq!(chat.working_folder.as_deref(), Some(folder.as_str()));
     }
 }

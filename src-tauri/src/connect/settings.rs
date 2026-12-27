@@ -38,7 +38,8 @@ pub fn default_host_name() -> String {
 
 fn strip_dot_local(name: &str) -> &str {
     let trimmed = name.trim();
-    if trimmed.len() >= 6 && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case(".local") {
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 6 && bytes[bytes.len() - 6..].eq_ignore_ascii_case(b".local") {
         &trimmed[..trimmed.len() - 6]
     } else {
         trimmed
@@ -234,6 +235,10 @@ mod tests {
         assert_eq!(strip_dot_local("MacBook-Air.local"), "MacBook-Air");
         assert_eq!(strip_dot_local("gaming-pc.LOCAL"), "gaming-pc");
         assert_eq!(strip_dot_local("Workstation"), "Workstation");
+        assert_eq!(strip_dot_local("Saeed’s-Mac"), "Saeed’s-Mac");
+        assert_eq!(strip_dot_local("Saeed’s-Mac.local"), "Saeed’s-Mac");
+        assert_eq!(strip_dot_local("日本語PC.LOCAL"), "日本語PC");
+        assert_eq!(strip_dot_local("éééé"), "éééé");
     }
 
     #[test]

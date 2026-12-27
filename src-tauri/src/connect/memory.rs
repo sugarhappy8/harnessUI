@@ -425,6 +425,18 @@ impl ConnectState {
         }
     }
 
+    /// Stops every memory helper currently lent to paired computers.
+    pub(crate) async fn stop_all_lending(&self) {
+        let active: Vec<_> = self.memory.lending.lock().await.drain().collect();
+        for (_peer, lend) in active {
+            tracing::info!(
+                seconds = lend.started.elapsed().as_secs(),
+                "stopped lending memory"
+            );
+            lend.server.stop().await;
+        }
+    }
+
     /// Closes the tunnel borrowed from `peer` (or any, for `None`).
     pub(crate) async fn stop_borrowing(&self, peer: Option<&DeviceId>) {
         let mut borrowed = self.memory.borrowed.lock().await;
@@ -435,6 +447,11 @@ impl ConnectState {
         {
             b.tunnel.close();
         }
+    }
+
+    /// True when this computer is currently borrowing or lending GPU memory.
+    pub(crate) async fn has_active_memory(&self) -> bool {
+        self.memory.borrowed.lock().await.is_some() || !self.memory.lending.lock().await.is_empty()
     }
 
     /// Forgets `tunnel` once it closed, unless a newer one replaced it.

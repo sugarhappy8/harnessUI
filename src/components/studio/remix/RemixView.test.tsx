@@ -491,7 +491,7 @@ describe("RemixView workbench", () => {
       playsInline: boolean;
       preload: string;
       duration: number;
-      onloadedmetadata: (() => void) | null;
+      onloadeddata: (() => void) | null;
       onseeked: (() => void) | null;
       onerror: (() => void) | null;
     } = {
@@ -499,13 +499,14 @@ describe("RemixView workbench", () => {
       playsInline: true,
       preload: "auto",
       duration: 5,
-      onloadedmetadata: null,
+      onloadeddata: null,
       onseeked: null,
       onerror: null,
     };
+    Object.defineProperty(mockVideo, "readyState", { value: 1, configurable: true });
     Object.defineProperty(mockVideo, "src", {
-      set() {
-        queueMicrotask(() => mockVideo.onloadedmetadata?.());
+      set(val: string) {
+        if (val) queueMicrotask(() => mockVideo.onloadeddata?.());
       },
     });
     Object.defineProperty(mockVideo, "currentTime", {
@@ -531,5 +532,105 @@ describe("RemixView workbench", () => {
       revokeSpy.mockRestore();
       createObjSpy.mockRestore();
     }
+  });
+
+  it("omits hidden sound cues in image mode, resets drafts on project switch, and stops retrying failed syncs", async () => {
+    const p1 = makeProject();
+    const p2: RemixProjectFull = {
+      ...makeProject(),
+      project: { ...p1.project, id: "proj-2", name: "Second project" },
+    };
+    useRemix.setState({
+      projects: [p1, p2],
+      activeProjectId: p1.project.id,
+      loaded: true,
+      mode: "image",
+      prompt: "Hero portrait",
+      sound: "ambient",
+      camera: "dolly-in",
+      framing: "closeup",
+      activeIngredientIds: ["ing-1"],
+      startFrame: { sha256: "b".repeat(64), mime: "image/png", sizeBytes: 10, role: "startFrame" },
+    });
+
+    const imgModel = {
+      ...makeVideoModel("flux-dev", "Flux Dev", ["reference"]),
+      kind: "image" as const,
+    };
+    vi.mocked(api.studioStart).mockResolvedValueOnce({
+      id: "run-img",
+      seq: 1,
+      kind: "image",
+      runsOn: "local",
+      providerId: null,
+      providerName: "Local",
+      providerHost: "",
+      upstream: null,
+      model: imgModel.id,
+      modelLabel: imgModel.displayName,
+      prompt: "Hero portrait",
+      params: {},
+      extra: {},
+      routing: null,
+      refs: [],
+      status: "running",
+      progress: 0,
+      stage: null,
+      error: null,
+      createdAt: 1000,
+      finishedAt: null,
+      costCents: null,
+      outputs: [],
+    } as unknown as Run);
+
+    await useRemix.getState().generateShot({
+      key: "local:flux-dev",
+      label: imgModel.displayName,
+      target: "thisComputer",
+      model: imgModel,
+      place: "local",
+      providerName: "Local",
+      supportsRole: true,
+      hasNativeAudio: false,
+      score: 100,
+    });
+    const sentReq = vi.mocked(api.studioStart).mock.calls[0]?.[0];
+    expect(sentReq?.prompt).not.toContain("ambient environmental sound");
+    expect(sentReq?.prompt).toContain("smooth slow dolly in camera move");
+
+    useRemix.getState().selectProject("proj-2");
+    const switched = useRemix.getState();
+    expect(switched.activeProjectId).toBe("proj-2");
+    expect(switched.prompt).toBe("");
+    expect(switched.camera).toBeNull();
+    expect(switched.framing).toBeNull();
+    expect(switched.sound).toBeNull();
+    expect(switched.startFrame).toBeNull();
+    expect(switched.activeIngredientIds).toEqual([]);
+
+    vi.mocked(api.studioRemixAddClip).mockRejectedValue(new Error("project deleted"));
+    useRemix.setState({
+      trackedRuns: {
+        "run-bad": {
+          projectId: "proj-gone",
+          addAs: "clip",
+          label: "Bad clip",
+          added: false,
+        },
+      },
+    });
+    const doneRun = {
+      id: "run-bad",
+      status: "done",
+      prompt: "broken",
+      outputs: [{ id: "out-bad", mime: "video/mp4" }],
+    } as unknown as Run;
+
+    await useRemix.getState().syncCompletedRuns({ "run-bad": doneRun });
+    expect(useRemix.getState().trackedRuns["run-bad"]?.failed).toBe(true);
+    expect(vi.mocked(api.studioRemixAddClip)).toHaveBeenCalledTimes(1);
+
+    await useRemix.getState().syncCompletedRuns({ "run-bad": doneRun });
+    expect(vi.mocked(api.studioRemixAddClip)).toHaveBeenCalledTimes(1);
   });
 });

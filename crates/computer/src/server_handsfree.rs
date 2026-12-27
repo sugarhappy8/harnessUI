@@ -194,11 +194,11 @@ impl ComputerServer {
         let (png, fingerprint) = Self::blocking(move || -> Result<(Vec<u8>, u64), String> {
             let mut img =
                 image_ops::resize_with_filter(shot.rgba, captured_size, image_size, fast_resize)?;
+            let fp = image_ops::frame_fingerprint(&img);
             if let Some((x, y)) = marker {
                 let scale = (f64::from(image_size.0) / 1600.0).max(1.0);
                 image_ops::draw_cursor(&mut img, x, y, scale);
             }
-            let fp = image_ops::frame_fingerprint(&img);
             let png = image_ops::encode_png_fast(&img)?;
             Ok((png, fp))
         })

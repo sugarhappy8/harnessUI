@@ -22,22 +22,40 @@ describe("ScheduleSettings (FE-H16)", () => {
       {
         id: 1,
         name: "Daily summary",
+        sourceChatId: 7,
         prompt: "Summarize news",
         modelRef: "local:/m.gguf",
-        rule: { kind: "daily", hour: 9, minute: 0, weekday: null },
+        workingFolder: null,
+        rule: { kind: "daily", time: "09:00", weekday: null },
         paused: false,
-        nextRunAt: Date.now() + 60_000,
+        lastRunAt: "2026-12-25T09:00",
+        createdAt: 1000,
         lastRun: {
           id: 10,
           scheduleId: 1,
+          kind: "scheduled",
           chatId: 42,
           state: "done",
           dueAt: "2026-12-25T09:00",
-          startedAt: "2026-12-25T09:00",
-          finishedAt: "2026-12-25T09:01",
-          error: null,
+          reason: null,
+          unloadedOther: false,
+          createdAt: 1000,
         },
-      } as never,
+        missedRun: null,
+      },
+    ]);
+    vi.mocked(ipc.scheduleRuns).mockResolvedValue([
+      {
+        id: 11,
+        scheduleId: 1,
+        kind: "manual",
+        dueAt: "2026-12-26T09:00",
+        chatId: null,
+        state: "started",
+        reason: null,
+        unloadedOther: false,
+        createdAt: 2000,
+      },
     ]);
   });
 
@@ -45,7 +63,7 @@ describe("ScheduleSettings (FE-H16)", () => {
     cleanup();
   });
 
-  it("dispatches app:open-chat when Open chat succeeds and displays ErrorBanner on failure", async () => {
+  it("renders HH:MM rule time, expands run history with started state, and opens chat", async () => {
     const openChatSpy = vi.spyOn(useApp.getState(), "openChat").mockResolvedValueOnce(undefined);
     const showChatSpy = vi.spyOn(useStudio.getState(), "showChat").mockImplementation(() => undefined);
     const eventListener = vi.fn();
@@ -53,7 +71,13 @@ describe("ScheduleSettings (FE-H16)", () => {
 
     try {
       render(<ScheduleSettings />);
-      const btn = await screen.findByRole("button", { name: /Open chat/i });
+      expect(await screen.findByText("Every day at 09:00")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: /Recent runs/i }));
+      await waitFor(() => expect(ipc.scheduleRuns).toHaveBeenCalledWith(1, 20));
+      expect(await screen.findByText(/2026-12-26 09:00 · Running/)).toBeTruthy();
+
+      const btn = screen.getByRole("button", { name: /Open chat/i });
       fireEvent.click(btn);
       await waitFor(() => expect(openChatSpy).toHaveBeenCalledWith(42));
       await waitFor(() => expect(eventListener).toHaveBeenCalledTimes(1));

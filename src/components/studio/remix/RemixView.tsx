@@ -91,7 +91,7 @@ export function RemixView() {
   // Auto-attach completed Remix runs to timeline or Ingredients Bin.
   useEffect(() => {
     void syncCompletedRuns(live);
-  }, [live, syncCompletedRuns]);
+  }, [live, trackedRuns, syncCompletedRuns]);
 
   // Auto-clear transient success notices after 5 seconds.
   useEffect(() => {
@@ -101,7 +101,7 @@ export function RemixView() {
   }, [notice]);
 
   const inFlightRuns = Object.entries(trackedRuns)
-    .filter(([, info]) => !info.added)
+    .filter(([, info]) => !info.added && !info.failed)
     .map(([runId]) => live[runId])
     .filter(
       (r): r is Run =>

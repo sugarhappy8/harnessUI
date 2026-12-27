@@ -903,7 +903,7 @@ export const scheduleDelete = (id: number) => invoke<boolean>("schedule_delete",
 export const scheduleSetPaused = (id: number, paused: boolean) =>
   invoke<void>("schedule_set_paused", { id, paused });
 export const scheduleRuns = (scheduleId: number, limit?: number) =>
-  invoke<import("./types").ScheduleRun[]>("schedule_runs", { scheduleId, limit: limit ?? 20 });
+  invoke<import("./types").ScheduleRun[]>("schedule_runs", { id: scheduleId, limit: limit ?? 20 });
 export const scheduleRunNow = (id: number) => invoke<{ chatId: number }>("schedule_run_now", { id });
 export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {
   return listen<void>("schedules-changed", () => handler());

@@ -39,6 +39,73 @@ export interface Result {
   output: Output;
 }
 
+/** Sniffs common media container headers so video blobs get accurate MIME types across webviews. */
+export function detectMediaMime(bytes: ArrayBuffer | Uint8Array, fallback = ""): string {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (
+    view.length >= 8 &&
+    view[4] === 0x66 &&
+    view[5] === 0x74 &&
+    view[6] === 0x79 &&
+    view[7] === 0x70
+  ) {
+    return "video/mp4";
+  }
+  if (
+    view.length >= 4 &&
+    view[0] === 0x1a &&
+    view[1] === 0x45 &&
+    view[2] === 0xdf &&
+    view[3] === 0xa3
+  ) {
+    return "video/webm";
+  }
+  if (
+    view.length >= 4 &&
+    view[0] === 0x4f &&
+    view[1] === 0x67 &&
+    view[2] === 0x67 &&
+    view[3] === 0x53
+  ) {
+    return "video/ogg";
+  }
+  if (
+    view.length >= 8 &&
+    view[0] === 0x89 &&
+    view[1] === 0x50 &&
+    view[2] === 0x4e &&
+    view[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (view.length >= 3 && view[0] === 0xff && view[1] === 0xd8 && view[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    view.length >= 12 &&
+    view[0] === 0x52 &&
+    view[1] === 0x49 &&
+    view[2] === 0x46 &&
+    view[3] === 0x46 &&
+    view[8] === 0x57 &&
+    view[9] === 0x45 &&
+    view[10] === 0x42 &&
+    view[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  if (
+    view.length >= 6 &&
+    view[0] === 0x47 &&
+    view[1] === 0x49 &&
+    view[2] === 0x46 &&
+    view[3] === 0x38
+  ) {
+    return "image/gif";
+  }
+  return fallback;
+}
+
 /**
  * Result `outputId`'s bytes, or its thumbnail's (`thumb`), as a `blob:` URL of type `mime`
  * (a thumbnail is always a JPEG), let go when the component unmounts or the result changes;
@@ -62,7 +129,9 @@ export function useOutputUrl(
       .then(() => api.studioOutputBytes(outputId, thumb))
       .then((bytes) => {
         if (!alive) return;
-        url = URL.createObjectURL(new Blob([bytes], { type }));
+        const resolvedType =
+          !thumb && (!type || type.startsWith("video/")) ? detectMediaMime(bytes, type) : type;
+        url = URL.createObjectURL(new Blob([bytes], { type: resolvedType }));
         setShown({ key, url, error: null });
       })
       .catch((e: unknown) => {

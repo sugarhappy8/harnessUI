@@ -992,6 +992,7 @@ export const SCHEDULES = {
   historyTitle: "Recent runs",
   noRuns: "Has not run yet.",
   states: {
+    started: "Running",
     running: "Running",
     done: "Finished",
     missed: "Missed",

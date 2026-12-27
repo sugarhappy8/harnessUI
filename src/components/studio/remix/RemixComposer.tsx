@@ -91,6 +91,7 @@ export function RemixComposer(props: {
     [props.ingredients, activeIngredientIds],
   );
 
+  const effectiveSound = mode === "image" ? null : sound;
   const composedPreview = useMemo(
     () =>
       composeRemixPrompt({
@@ -99,9 +100,9 @@ export function RemixComposer(props: {
         includeBible,
         camera,
         framing,
-        sound,
+        sound: effectiveSound,
       }),
-    [prompt, props.visualBible, includeBible, camera, framing, sound],
+    [prompt, props.visualBible, includeBible, camera, framing, effectiveSound],
   );
 
   async function pickSlotFile(
@@ -143,7 +144,7 @@ export function RemixComposer(props: {
   }
 
   const modeMeta = STUDIO_REMIX.modes[mode];
-  const hasDirectorCues = camera !== null || framing !== null || sound !== null;
+  const hasDirectorCues = camera !== null || framing !== null || effectiveSound !== null;
   const needRecommended = !chosen || !chosen.supportsRole;
 
   return (
@@ -196,7 +197,7 @@ export function RemixComposer(props: {
           Director controls
           {hasDirectorCues && (
             <span className="rounded-full bg-accent px-1.5 text-xs text-white">
-              {[camera, framing, sound].filter(Boolean).length}
+              {[camera, framing, effectiveSound].filter(Boolean).length}
             </span>
           )}
         </button>
@@ -330,6 +331,7 @@ export function RemixComposer(props: {
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
+            if (!chosen || busy || !composedPreview.trim()) return;
             void handleGenerate();
           }
         }}

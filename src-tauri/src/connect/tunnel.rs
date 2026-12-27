@@ -536,7 +536,15 @@ async fn forward_to_peer(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<hyper::body::Frame<Bytes>, io::Error>>(8);
     tokio::spawn(async move {
         let mut body = body;
-        while let Some(frame) = body.frame().await {
+        loop {
+            let next = tokio::select! {
+                biased;
+                () = tx.closed() => None,
+                frame = body.frame() => frame,
+            };
+            let Some(frame) = next else {
+                break;
+            };
             match frame {
                 Ok(f) => {
                     if let Ok(data) = f.into_data()

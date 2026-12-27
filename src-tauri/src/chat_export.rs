@@ -256,10 +256,13 @@ fn attr(s: &str) -> String {
 }
 
 fn is_http_url(url: &str) -> bool {
-    let lower = url.trim();
-    lower.len() >= 7
-        && (lower[..7].eq_ignore_ascii_case("http://")
-            || (lower.len() >= 8 && lower[..8].eq_ignore_ascii_case("https://")))
+    let bytes = url.trim().as_bytes();
+    bytes
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+        || bytes
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"))
 }
 
 fn clean_code_class(lang: &str) -> String {
@@ -304,11 +307,11 @@ fn escape_md_label(s: &str) -> String {
 /// Percent-encodes spaces, `<`, `>` and ASCII control characters for Markdown `<url>` links.
 fn encode_md_url(url: &str) -> String {
     let mut out = String::with_capacity(url.len());
-    for b in url.as_bytes() {
-        if *b == b' ' || *b == b'<' || *b == b'>' || *b <= 0x1f || *b == 0x7f {
-            out.push_str(&format!("%{:02X}", b));
+    for ch in url.chars() {
+        if ch == ' ' || ch == '<' || ch == '>' || (ch as u32) <= 0x1f || ch == '\x7f' {
+            out.push_str(&format!("%{:02X}", ch as u32));
         } else {
-            out.push(*b as char);
+            out.push(ch);
         }
     }
     out
