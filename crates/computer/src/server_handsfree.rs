@@ -537,8 +537,9 @@ impl ComputerServer {
             .or(self.config.ready_check.as_ref())
             .cloned()
         {
+            let monitor = planned.plan.monitor.clone();
             let r = tokio::select! {
-                r = Self::blocking(move || check()) => r,
+                r = Self::blocking(move || check(monitor.as_ref())) => r,
                 _ = cancel.cancelled() => return Err("Stopped by the user.".into()),
             };
             match r {
@@ -809,7 +810,7 @@ mod tests {
             desktop.injector(),
             SelfProcess::new(999, Vec::new),
             ComputerConfig {
-                ready_check: Some(Arc::new(|| Err("stop_hotkey_unavailable".into()))),
+                ready_check: Some(Arc::new(|_| Err("stop_hotkey_unavailable".into()))),
                 ..Default::default()
             },
         );
@@ -845,8 +846,8 @@ mod tests {
             desktop.injector(),
             SelfProcess::new(999, Vec::new),
             ComputerConfig {
-                ready_check: Some(Arc::new(|| Err("classic_indicator_check".into()))),
-                handsfree_ready_check: Some(Arc::new(|| Ok(()))),
+                ready_check: Some(Arc::new(|_| Err("classic_indicator_check".into()))),
+                handsfree_ready_check: Some(Arc::new(|_| Ok(()))),
                 ..Default::default()
             },
         );

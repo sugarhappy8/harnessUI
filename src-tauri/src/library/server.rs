@@ -572,14 +572,12 @@ impl BuiltinServer for LibraryServer {
                     .file_name()
                     .map(|f| f.to_string_lossy().into_owned())
                     .unwrap_or_else(|| src.title.clone());
-                let combined: String = neighbours
-                    .iter()
-                    .map(|c| c.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
+                let texts: Vec<&str> = neighbours.iter().map(|c| c.text.as_str()).collect();
+                let combined = texts.join("\n\n");
+                // With the store's own gap, so it keeps each passage of the source once.
                 let _ = self
                     .backend
-                    .extend_source(chat_id, n, combined.clone())
+                    .extend_source(chat_id, n, texts.join(store::EXCERPT_GAP))
                     .await;
                 let out = format!(
                     "[{n}] {}\n\n{combined}\n\nCite it as [{n}]. Use only what the text says.",
@@ -695,7 +693,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_result_first_line_is_the_sources_line_and_query_is_one_line() {
-        let (_store, chat_id, server) = setup_with_doc().await;
+        let (store, chat_id, server) = setup_with_doc().await;
         let ctx = ChatContext {
             chat_id,
             ..ChatContext::default()
@@ -749,6 +747,28 @@ mod tests {
         assert!(!rout.is_error, "{rout_text:?}");
         assert!(rout_text.starts_with("[1] contract-2025.pdf\n"));
         assert!(rout_text.contains("Confidentiality"));
+
+        // The source keeps each passage once, however often it is read around.
+        rargs.remove("direction");
+        let rcall_ctx = CallContext {
+            chat: ChatContext {
+                chat_id,
+                ..ChatContext::default()
+            },
+            cancel: tokio_util::sync::CancellationToken::new(),
+            progress: None,
+        };
+        let rout = server.call(READ_PASSAGE, &rargs, &raction, rcall_ctx).await;
+        assert!(rout.joined_text().contains("Background"));
+        let excerpt = store
+            .get_source(ChatId(chat_id), 1)
+            .await
+            .unwrap()
+            .unwrap()
+            .excerpt;
+        for passage in ["Background", "notice period", "Confidentiality"] {
+            assert_eq!(excerpt.matches(passage).count(), 1, "{excerpt:?}");
+        }
     }
 
     #[tokio::test]

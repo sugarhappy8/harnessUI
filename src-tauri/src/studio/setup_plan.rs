@@ -272,12 +272,13 @@ fn unread_facts(file: &str) -> FileFacts {
 /// The set-up of installed model `row` planned again (*Set it up yourself*): its recipe, or
 /// the one `choice` names; its model file (its part of role `diffusion` or `model`) as the
 /// main file, its header read here off the async runtime; each of its other parts' files for
-/// its slot; then `choice`'s files on top. The model's own files are used where they are and
-/// show as `Installed` (its model file `Main`); its model part stays the part it records (a
-/// file from this computer stays the person's own). Its version is the one its header says,
-/// else its family column's: a recipe that version does not run is untested. A model with no
-/// recipe, and none chosen, is `studio_not_supported_yet`, as is one whose model file's header
-/// does not read.
+/// its slot (with another recipe, not one the companion table lists for other models only:
+/// [`suits_new_recipe`]); then `choice`'s files on top. The model's own files are used where
+/// they are and show as `Installed` (its model file `Main`); its model part stays the part it
+/// records (a file from this computer stays the person's own). Its version is the one its
+/// header says, else its family column's: a recipe that version does not run is untested. A
+/// model with no recipe, and none chosen, is `studio_not_supported_yet`, as is one whose model
+/// file's header does not read.
 ///
 /// Its main file is a file on this computer and no repository listing is read, so none of its
 /// slots carries an offer (D9.2a: a missing second model file of an Ideogram 4 model that was
@@ -319,9 +320,12 @@ pub(crate) async fn plan_installed(
         installed: &installed,
         ..*deps
     };
+    let another_recipe = row.recipe_id.as_ref() != Some(&recipe_id);
+    let companions = &deps.catalog.companions;
     let mut overrides: Vec<(SlotId, SlotChoice)> = own
         .iter()
         .filter(|(p, _)| !is_main(p))
+        .filter(|(p, _)| !another_recipe || suits_new_recipe(companions, &recipe_id, version, p))
         .map(|(p, file)| {
             let choice = SlotChoice::Local {
                 path: file.clone(),
@@ -373,6 +377,36 @@ pub(crate) async fn plan_installed(
         }
     }
     Ok(planned)
+}
+
+/// Whether part `part` of an installed model stays in its slot when the model is set up with
+/// another recipe, `recipe_id`: not when it is a file the companion table lists, but for other
+/// models only (another family's text encoder or decoder), so the plan takes the recipe's own.
+/// The file must be listed for the model's `version` when that runs the recipe, else for one
+/// that does. The person's own file, and one the table does not know, stay.
+fn suits_new_recipe(
+    companions: &CompanionTable,
+    recipe_id: &str,
+    version: Option<SdVersion>,
+    part: &GenPart,
+) -> bool {
+    if part.local.is_some() {
+        return true;
+    }
+    let runs = |v: SdVersion| recipes_for(v).contains(&recipe_id);
+    let version = version.filter(|v| runs(*v));
+    let mut rows = companions
+        .files
+        .iter()
+        .filter(|c| c.sha256.eq_ignore_ascii_case(&part.sha256))
+        .peekable();
+    rows.peek().is_none()
+        || rows.any(|c| {
+            c.slot == part.role.slot()
+                && c.versions
+                    .iter()
+                    .any(|v| version.map_or_else(|| runs(*v), |own| own == *v))
+        })
 }
 
 /// Each part of installed model `row` with its file on this computer.

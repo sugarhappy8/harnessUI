@@ -663,7 +663,10 @@ async fn a_turn_starts_with_the_task_note_and_records_that_it_was_sent() {
     let (store, chat) = store_with_chat().await;
     // No task: no note, and nothing is created.
     assert_eq!(note_in(&store, &cold(), chat, None).await, None);
-    assert_eq!(start_turn(&store, &cold(), chat, None).await, (None, false));
+    assert_eq!(
+        start_turn(&store, &cold(), chat, None, None).await,
+        (None, false)
+    );
     assert_eq!(store.get_task(ChatId(chat)).await.expect("get"), None);
 
     // The user paused the task and corrected the goal.
@@ -688,7 +691,7 @@ async fn a_turn_starts_with_the_task_note_and_records_that_it_was_sent() {
         Some(TaskStatus::Paused),
         "reading the note changes nothing"
     );
-    let (note, stored) = start_turn(&store, &cold(), chat, None).await;
+    let (note, stored) = start_turn(&store, &cold(), chat, None, None).await;
     assert_eq!(note.as_deref(), Some(preview.as_str()));
     assert!(stored);
     assert!(preview.starts_with(note::HEADER));
@@ -716,7 +719,7 @@ async fn a_turn_starts_with_the_task_note_and_records_that_it_was_sent() {
     assert_eq!(task.updated_at, 10);
 
     // The next turn gets the state without the news, and writes nothing.
-    let (note, stored) = start_turn(&store, &cold(), chat, None).await;
+    let (note, stored) = start_turn(&store, &cold(), chat, None, None).await;
     let note = note.expect("a note");
     assert!(!stored);
     assert!(!note.contains("since you last saw this"), "{note}");
@@ -730,13 +733,16 @@ async fn a_turn_starts_with_the_task_note_and_records_that_it_was_sent() {
     user_status(&store, chat, TaskStatus::Done, 20)
         .await
         .expect("done");
-    let (note, stored) = start_turn(&store, &cold(), chat, None).await;
+    let (note, stored) = start_turn(&store, &cold(), chat, None, None).await;
     assert!(stored);
     assert!(
         note.expect("a note")
             .contains("- status: done (the user marked this task done)")
     );
-    assert_eq!(start_turn(&store, &cold(), chat, None).await, (None, false));
+    assert_eq!(
+        start_turn(&store, &cold(), chat, None, None).await,
+        (None, false)
+    );
     assert_eq!(note_in(&store, &cold(), chat, None).await, None);
 }
 
@@ -774,14 +780,17 @@ async fn the_inspector_and_the_turn_get_the_same_note() {
         Some(when::Seen {
             summary: Some(3),
             turns: 2,
+            ..when::Seen::default()
         }),
         Some(when::Seen {
             summary: Some(2),
             turns: 2,
+            ..when::Seen::default()
         }),
         Some(when::Seen {
             summary: Some(3),
             turns: when::REFRESH_TURNS,
+            ..when::Seen::default()
         }),
     ];
     let mut sent = 0;
@@ -815,7 +824,7 @@ async fn the_inspector_and_the_turn_get_the_same_note() {
                 inspector.is_some(),
                 "{status}"
             );
-            let (turn, _) = start_turn(&store, &memory, chat, Some(3)).await;
+            let (turn, _) = start_turn(&store, &memory, chat, None, Some(3)).await;
             assert_eq!(
                 inspector, turn,
                 "{:?} {:?} {seen:?}",
@@ -824,7 +833,7 @@ async fn the_inspector_and_the_turn_get_the_same_note() {
             // The turn moved the memory on.
             assert_eq!(
                 memory.get(chat),
-                Some(when::after_turn(seen, turn.is_some(), Some(3)))
+                Some(when::after_turn(seen, turn.is_some(), Some(3), None))
             );
             if turn.is_some() {
                 sent += 1;
@@ -844,14 +853,17 @@ async fn an_ordinary_turn_carries_no_note() {
     let (store, chat) = store_with_chat().await;
     let memory = cold();
     // The first turn: no task yet.
-    assert_eq!(start_turn(&store, &memory, chat, None).await, (None, false));
+    assert_eq!(
+        start_turn(&store, &memory, chat, None, None).await,
+        (None, false)
+    );
     // The model records the task during that turn.
     store
         .change_task(ChatId(chat), |slot| *slot = Some(written_task()))
         .await
         .expect("seed");
     for _ in 0..3 {
-        assert_eq!(start_turn(&store, &memory, chat, None).await.0, None);
+        assert_eq!(start_turn(&store, &memory, chat, None, None).await.0, None);
     }
     assert!(
         status_in(&store, &memory, chat, None)
@@ -866,15 +878,23 @@ async fn an_ordinary_turn_carries_no_note() {
     user_status(&store, chat, TaskStatus::Active, 31)
         .await
         .expect("resume");
-    let (note, _) = start_turn(&store, &memory, chat, None).await;
+    let (note, _) = start_turn(&store, &memory, chat, None, None).await;
     assert!(
         note.expect("a note")
             .contains("paused this task and has now resumed it")
     );
-    assert_eq!(start_turn(&store, &memory, chat, None).await.0, None);
+    assert_eq!(start_turn(&store, &memory, chat, None, None).await.0, None);
     // Earlier messages summarised: once.
-    assert!(start_turn(&store, &memory, chat, Some(7)).await.0.is_some());
-    assert_eq!(start_turn(&store, &memory, chat, Some(7)).await.0, None);
+    assert!(
+        start_turn(&store, &memory, chat, None, Some(7))
+            .await
+            .0
+            .is_some()
+    );
+    assert_eq!(
+        start_turn(&store, &memory, chat, None, Some(7)).await.0,
+        None
+    );
     // No task: no sentence.
     let (other_store, other) = store_with_chat().await;
     assert_eq!(status_in(&other_store, &memory, other, None).await, None);
@@ -895,7 +915,10 @@ async fn a_record_of_facts_only_sends_no_note() {
     .await
     .expect("record");
     assert_eq!(note_in(&store, &cold(), chat, None).await, None);
-    assert_eq!(start_turn(&store, &cold(), chat, None).await, (None, false));
+    assert_eq!(
+        start_turn(&store, &cold(), chat, None, None).await,
+        (None, false)
+    );
     // Once the user writes a goal it is a task to tell the model about.
     user_edit(
         &store,
@@ -1221,7 +1244,7 @@ async fn the_task_is_written_tracked_corrected_and_resumed() {
         .expect("record");
 
     // The first turn after that gets it all. (Turns start here; the note is not stored.)
-    let (note, _) = start_turn(&store, &cold(), chat, None).await;
+    let (note, _) = start_turn(&store, &cold(), chat, None, None).await;
     let note = note.expect("a note");
     assert!(note.contains("created \"Switch.tsx\""), "{note}");
     assert!(note.contains("failed \"npm test\" (exit code 1)"), "{note}");
@@ -1248,7 +1271,7 @@ async fn the_task_is_written_tracked_corrected_and_resumed() {
     user_status(&store, chat, TaskStatus::Active, 150)
         .await
         .expect("resume");
-    let (note, stored) = start_turn(&store, &cold(), chat, None).await;
+    let (note, stored) = start_turn(&store, &cold(), chat, None, None).await;
     let note = note.expect("a note");
     assert!(stored);
     assert!(note.contains("- status: active"), "{note}");
@@ -1368,6 +1391,88 @@ async fn a_later_request_sends_the_stored_note_unchanged() {
         Some(first_note.as_str())
     );
     assert_eq!(stored_app_note(&path[2].content), None);
+}
+
+/// The user edits the message that carried the note and sends it again: the note stays with
+/// the old version, so the new one gets its own. The same when an earlier message is edited.
+#[tokio::test]
+async fn an_edited_message_gets_the_note_its_old_version_had() {
+    let (store, chat) = store_with_chat().await;
+    store
+        .change_task(ChatId(chat), |slot| *slot = Some(written_task()))
+        .await
+        .expect("seed");
+    let say = |parent: Option<store::MessageId>, role: store::Role, text: &str| {
+        let message = store::NewMessage {
+            chat_id: ChatId(chat),
+            parent_id: parent,
+            role,
+            content: serde_json::json!([{ "type": "text", "text": text }]),
+            reasoning: None,
+            status: store::MessageStatus::Complete,
+            model_ref: None,
+            search_text: text.into(),
+        };
+        let store = store.clone();
+        async move { store.insert_message(message).await.expect("insert") }
+    };
+    let user = store::Role::User;
+    let assistant = store::Role::Assistant;
+    let memory = cold();
+    let u1 = say(None, user, "one").await;
+    assert!(
+        store_turn_note(&store, &memory, chat, u1, None)
+            .await
+            .0
+            .is_some()
+    );
+    let a1 = say(Some(u1), assistant, "done").await;
+    // The user corrects the goal; the note with it goes on the second message.
+    user_edit(
+        &store,
+        chat,
+        edits::UserEdit {
+            goal: Some("Changed goal".into()),
+            ..Default::default()
+        },
+        99,
+    )
+    .await
+    .expect("edit");
+    let u2 = say(Some(a1), user, "tow").await;
+    let note = store_turn_note(&store, &memory, chat, u2, None).await.0;
+    assert!(note.expect("a note").contains("Changed goal"));
+    say(Some(u2), assistant, "done").await;
+
+    // Edited and sent again: another message, on another branch.
+    let edited = say(Some(a1), user, "two").await;
+    assert!(
+        status_in(&store, &memory, chat, None)
+            .await
+            .expect("a sentence")
+            .contains("another version of an earlier message")
+    );
+    let shown = note_in(&store, &memory, chat, None).await;
+    let note = store_turn_note(&store, &memory, chat, edited, None).await.0;
+    assert_eq!(note, shown);
+    assert!(note.expect("a note").contains("Changed goal"));
+
+    // The next message goes on from there and needs none.
+    let a2 = say(Some(edited), assistant, "done").await;
+    let u3 = say(Some(a2), user, "three").await;
+    assert_eq!(
+        store_turn_note(&store, &memory, chat, u3, None).await.0,
+        None
+    );
+    say(Some(u3), assistant, "done").await;
+    // An earlier message edited: the note was after it.
+    let first = say(None, user, "One").await;
+    assert!(
+        store_turn_note(&store, &memory, chat, first, None)
+            .await
+            .0
+            .is_some()
+    );
 }
 
 #[tokio::test]

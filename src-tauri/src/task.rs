@@ -238,9 +238,21 @@ async fn note_in(
 ) -> Option<String> {
     note_from(
         store.get_task(ChatId(chat_id)).await,
-        memory.get(chat_id),
+        seen_here(store, memory, chat_id).await,
         summary,
     )
+}
+
+/// What the app remembers of the chat's task notes, marked when the last turn was on
+/// another branch than the one the chat shows ([`when::Seen::left`]).
+async fn seen_here(store: &Store, memory: &when::TurnMemory, chat_id: i64) -> Option<when::Seen> {
+    let mut seen = memory.get(chat_id)?;
+    if let Some(message) = seen.message
+        && let Ok(path) = store.current_path(ChatId(chat_id)).await
+    {
+        seen.left = !path.iter().any(|m| m.id.0 == message);
+    }
+    Some(seen)
 }
 
 async fn status_in(
@@ -250,7 +262,8 @@ async fn status_in(
     summary: Option<i64>,
 ) -> Option<String> {
     let task = store.get_task(ChatId(chat_id)).await.ok().flatten()?;
-    Some(when::status_sentence(&task, memory.get(chat_id), summary))
+    let seen = seen_here(store, memory, chat_id).await;
+    Some(when::status_sentence(&task, seen, summary))
 }
 
 /// The note for a task as it was read, if one is due. A task that cannot be read sends no
@@ -305,7 +318,7 @@ pub async fn begin_turn(
     let summary = summary_marker(&state.store, chat_id).await;
     let (note, stored) = match user_message_id {
         Some(mid) => store_turn_note(&state.store, &when::MEMORY, chat_id, mid, summary).await,
-        None => start_turn(&state.store, &when::MEMORY, chat_id, summary).await,
+        None => start_turn(&state.store, &when::MEMORY, chat_id, None, summary).await,
     };
     if stored {
         changed(app, chat_id);
@@ -328,7 +341,7 @@ pub(crate) async fn store_turn_note(
     {
         return (None, false);
     }
-    let (note, stored) = start_turn(store, memory, chat_id, summary).await;
+    let (note, stored) = start_turn(store, memory, chat_id, Some(message_id), summary).await;
     let Some(text) = note else {
         return (None, stored);
     };
@@ -339,14 +352,16 @@ pub(crate) async fn store_turn_note(
     (Some(text), stored)
 }
 
-/// The note, and whether the stored task changed. Updates `memory` for the chat.
+/// The note of the turn that answers `message`, and whether the stored task changed.
+/// Updates `memory` for the chat.
 async fn start_turn(
     store: &Store,
     memory: &when::TurnMemory,
     chat_id: i64,
+    message: Option<store::MessageId>,
     summary: Option<i64>,
 ) -> (Option<String>, bool) {
-    let seen = memory.get(chat_id);
+    let seen = seen_here(store, memory, chat_id).await;
     let result = store
         .change_task(ChatId(chat_id), move |slot| {
             // The same decision and renderer as `note_in`, over the same record, before it
@@ -360,7 +375,11 @@ async fn start_turn(
         })
         .await;
     let (note, stored) = turn_start_from(result.map(|(_, r)| r));
-    memory.set(chat_id, when::after_turn(seen, note.is_some(), summary));
+    let message = message.map(|m| m.0);
+    memory.set(
+        chat_id,
+        when::after_turn(seen, note.is_some(), summary, message),
+    );
     (note, stored)
 }
 

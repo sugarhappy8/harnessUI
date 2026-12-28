@@ -649,6 +649,22 @@ pub(crate) async fn restart_when_free(
     true
 }
 
+/// Ends a finished download: rea restarts once it is free when it uses what was installed
+/// (`restart`), which also deletes the older version; otherwise that is deleted here.
+async fn retire_or_restart(
+    server: Arc<ReverseServer>,
+    restart: Option<RestartReason>,
+    wait: Duration,
+) {
+    let Some(reason) = restart else {
+        server.process().retire_old_versions().await;
+        return;
+    };
+    if !restart_when_free(server, reason, wait).await {
+        tracing::info!("rea stayed busy; it uses the new files from its next start");
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Removing, switching, clearing.
 
@@ -673,11 +689,14 @@ pub(crate) async fn remove_row(
     }
     let uses = component == Component::Rea
         || server.chosen_decompiler().map(Decompiler::component) == Some(component);
-    if uses {
+    // On Windows rea's files stay open while it runs. Held until the files are gone and the
+    // choice is up to date: no chat's next call starts rea from them meanwhile.
+    let _hold = if uses {
         refuse_if_busy(server, force)?;
-        // On Windows rea's files stay open while it runs.
-        server.restart(RestartReason::Removed).await;
-    }
+        Some(server.restart_and_hold(RestartReason::Removed).await)
+    } else {
+        None
+    };
     let removed = server.installer().remove(component).await;
     reconcile(server, store).await?;
     server.refresh();
@@ -713,18 +732,25 @@ pub(crate) async fn switch_decompiler(
     Ok(())
 }
 
-/// Deletes Kuna's saved analysis; stops rea first when it runs with Kuna.
+/// Deletes Kuna's saved analysis; stops rea first when it runs with Kuna, and keeps it from
+/// starting with Kuna until the analysis is gone.
 pub(crate) async fn clear_kuna_cache(server: &ReverseServer, force: bool) -> AppResult<()> {
+    let mut _hold = None;
     if server.chosen_decompiler() == Some(Decompiler::Kuna) {
         refuse_if_busy(server, force)?;
         let running = !matches!(
             server.process().state(),
             reverse::RunState::Stopped | reverse::RunState::Failed { .. }
         );
-        if running {
+        _hold = Some(if running {
             // Kuna may have the folder open; what it saved is gone, as after a removal.
-            server.restart(RestartReason::Removed).await;
-        }
+            server.restart_and_hold(RestartReason::Removed).await
+        } else {
+            server
+                .process()
+                .stop_and_hold(reverse::process::STOP_GRACE)
+                .await
+        });
     }
     server
         .installer()
@@ -825,10 +851,10 @@ pub async fn reverse_download(
             tracing::warn!(?component, "a reverse engineering download failed: {e}");
         }
         let mut error = finish_error(&result);
-        let mut restart = None;
+        let mut installed = None;
         if result.is_ok() {
             match after_install(&server, &store, component).await {
-                Ok(r) => restart = r,
+                Ok(restart) => installed = Some(restart),
                 Err(e) => error = Some(e),
             }
         } else {
@@ -836,10 +862,8 @@ pub async fn reverse_download(
         }
         tools_changed(&app);
         emit(ReverseProgressDto::finished(component, error));
-        if let Some(reason) = restart
-            && !restart_when_free(server, reason, RESTART_WAIT).await
-        {
-            tracing::info!("rea stayed busy; it uses the new files from its next start");
+        if let Some(restart) = installed {
+            retire_or_restart(server, restart, RESTART_WAIT).await;
         }
     });
     Ok(())
@@ -1394,6 +1418,54 @@ mod tests {
         assert!(!dir.0.join("kuna-1.990").exists());
     }
 
+    /// A chat's call that holds rea ends before the files go, and none starts rea from them
+    /// until they are gone.
+    #[tokio::test]
+    async fn nothing_is_removed_while_a_call_holds_rea() {
+        let dir = scratch("remove-hold");
+        put_rea(&dir.0);
+        put_kuna(&dir.0);
+        let server = linux_server(&dir.0);
+        let store = store::Store::open_in_memory().unwrap();
+        reconcile(&server, &store).await.unwrap();
+        let guard = server.process().lock().await;
+        let kuna = dir.0.join("kuna-1.990");
+        let still_there = kuna.clone();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let there = still_there.exists();
+            drop(guard);
+            there
+        });
+        remove_row(&server, &store, Component::Kuna, true)
+            .await
+            .unwrap();
+        assert!(release.await.unwrap(), "deleted while a call held rea");
+        assert!(!kuna.exists());
+        assert!(!server.process().is_busy(), "rea is free again");
+    }
+
+    /// The version an update leaves goes also when rea need not restart for it.
+    #[tokio::test]
+    async fn an_update_rea_does_not_use_leaves_no_old_version() {
+        let dir = scratch("retire");
+        put_rea(&dir.0);
+        put_kuna(&dir.0);
+        put_ghidra(&dir.0);
+        put_part(&dir.0, "ghidra", "ghidra", "12.0.0");
+        let server = linux_server(&dir.0);
+        let store = store::Store::open_in_memory().unwrap();
+        reconcile(&server, &store).await.unwrap();
+        let restart = after_install(&server, &store, Component::Ghidra)
+            .await
+            .unwrap();
+        assert_eq!(restart, None);
+        assert!(dir.0.join("ghidra-12.0.0").exists());
+        retire_or_restart(server.clone(), restart, Duration::from_millis(50)).await;
+        assert!(!dir.0.join("ghidra-12.0.0").exists());
+        assert!(dir.0.join("ghidra-12.1.4").exists());
+    }
+
     #[tokio::test]
     async fn clearing_kunas_saved_analysis_asks_while_rea_works_with_kuna() {
         let dir = scratch("cache");
@@ -1412,9 +1484,18 @@ mod tests {
             "busy"
         );
         assert!(kuna_cache.exists());
+        // "Stop and continue" waits for the call to end (here: soon after): nothing is
+        // deleted under it.
+        let still_there = kuna_cache.clone();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let there = still_there.exists();
+            drop(guard);
+            there
+        });
         clear_kuna_cache(&server, true).await.unwrap();
+        assert!(release.await.unwrap(), "deleted while a call held rea");
         assert!(!kuna_cache.exists());
-        drop(guard);
         assert_eq!(tab(&server).status.cache_bytes, 0);
     }
 

@@ -12,7 +12,7 @@ use crate::backup::format::{
     DB_ENTRY_NAME, InspectError, PlannedFile, RestorePlan, RestoreReport, validate_archive,
 };
 use crate::backup::write::ProgressPayload;
-use crate::backup::{BackupState, digest_hex, utc_stamp};
+use crate::backup::{BackupState, CURRENT_COPY_PREFIX, digest_hex, utc_stamp};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -101,19 +101,17 @@ fn target_for_entry(
     None
 }
 
-/// Extracts YYYY-MM-DD from an RFC 3339 timestamp string (falling back to today's UTC date).
+/// The local day a backup was made (YYYY-MM-DD), as in its file name. The value comes from the
+/// archive, so one that can't be read gives today.
 fn backup_date_from_created_at(created_at: &str) -> String {
-    if created_at.len() >= 10
-        && created_at.as_bytes()[4] == b'-'
-        && created_at.as_bytes()[7] == b'-'
-        && created_at[..4].bytes().all(|b| b.is_ascii_digit())
-        && created_at[5..7].bytes().all(|b| b.is_ascii_digit())
-        && created_at[8..10].bytes().all(|b| b.is_ascii_digit())
-    {
-        return created_at[..10].to_owned();
-    }
-    let z = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC);
-    format!("{:04}-{:02}-{:02}", z.year(), z.month(), z.day())
+    backup_date_in(created_at, jiff::tz::TimeZone::system())
+}
+
+fn backup_date_in(created_at: &str, tz: jiff::tz::TimeZone) -> String {
+    let made = created_at
+        .parse::<jiff::Timestamp>()
+        .unwrap_or_else(|_| jiff::Timestamp::now());
+    made.to_zoned(tz).strftime("%Y-%m-%d").to_string()
 }
 
 /// Stages a verified restore into `<data_dir>/restore-pending`, writing `READY` last and
@@ -508,7 +506,7 @@ pub async fn backup_restore(
     let backups_dir = data_dir.join("backups");
     std::fs::create_dir_all(&backups_dir).map_err(|e| AppError::internal(e.to_string()))?;
     let cur_snapshot = backups_dir.join(format!(
-        ".restore-cur-{}-{}.db",
+        "{CURRENT_COPY_PREFIX}{}-{}.db",
         jiff::Timestamp::now().as_millisecond(),
         std::process::id()
     ));
@@ -557,7 +555,8 @@ pub async fn backup_restore(
     crate::voice::stop(&app).await;
     let _dictate_held = crate::dictate::hold_starts(&app);
     crate::dictate::stop(&app).await;
-    crate::library::stop_all(&app).await;
+    let _library_held = crate::library::hold_starts(&app);
+    crate::library::stop(&app).await;
     state.generation.cancel();
 
     app.restart();
@@ -742,6 +741,24 @@ mod tests {
         stage_restore(&inputs, &|_| Some(10 * 1024 * 1024 * 1024), |_, _| {})
             .expect("second stage ok");
         assert!(pending.join(READY_FILE).exists());
+    }
+
+    #[test]
+    fn the_backup_date_is_the_local_day_and_never_panics() {
+        let new_york = || jiff::tz::TimeZone::fixed(jiff::tz::offset(-5));
+        assert_eq!(
+            backup_date_in("2026-12-27T01:00:00.123456789Z", new_york()),
+            "2026-12-26"
+        );
+        assert_eq!(
+            backup_date_in("2026-12-27T01:00:00Z", jiff::tz::TimeZone::UTC),
+            "2026-12-27"
+        );
+        // The second one has a two-byte letter where the day would be cut off.
+        for bad in ["", "2026-12-1\u{e9}", "not a date at all"] {
+            let day = backup_date_from_created_at(bad);
+            assert!(day.parse::<jiff::civil::Date>().is_ok(), "{bad:?}: {day}");
+        }
     }
 
     #[tokio::test]

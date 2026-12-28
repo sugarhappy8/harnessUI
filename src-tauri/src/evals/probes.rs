@@ -348,6 +348,16 @@ pub fn best(results: &[VariantResult]) -> Option<&VariantResult> {
     best
 }
 
+/// Why the model could not be checked at all, or `None` when it answered in at least one probe:
+/// a check whose every probe `failed` (its server or endpoint could not be reached, its key was
+/// refused) says nothing about the settings, so it must not replace what an earlier one found.
+pub fn nothing_checked(results: &[VariantResult]) -> Option<&str> {
+    let mut probes = results.iter().flat_map(|r| &r.probes);
+    let first = probes.next()?;
+    (first.status == "failed" && probes.all(|p| p.status == "failed"))
+        .then_some(first.note.as_str())
+}
+
 /// What a profile sets for a chosen variant.
 pub fn defaults_of(settings: Settings) -> super::profile::Defaults {
     super::profile::Defaults {

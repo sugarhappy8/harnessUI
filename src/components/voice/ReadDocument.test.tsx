@@ -130,6 +130,20 @@ describe("ReadDocumentView", () => {
     expect(open).toHaveBeenCalledWith("/a/Book.EPUB");
   });
 
+  it("a dialog open over it keeps the drop, and the hidden chat's approval card does not", async () => {
+    await show(null);
+    const over = render(<div role="dialog" />);
+    await act(async () => mocks.drop!(["/a/Book.EPUB"]));
+    expect(open).not.toHaveBeenCalled();
+    over.rerender(
+      <div hidden>
+        <div role="alertdialog" />
+      </div>,
+    );
+    await act(async () => mocks.drop!(["/a/Book.EPUB"]));
+    expect(open).toHaveBeenCalledWith("/a/Book.EPUB");
+  });
+
   it("reads the documents again after a read that failed: on Try again, and the next time it opens", async () => {
     vi.mocked(api.voiceBooks)
       .mockReset()

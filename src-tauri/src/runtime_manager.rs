@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -177,6 +178,12 @@ pub struct RuntimeManager {
     studio_gate: StdMutex<Option<Arc<dyn StudioGate>>>,
     /// [0.6.5 D3.2] Idle-unload timer for the local chat model.
     idle: StdMutex<crate::idle::IdleTimer>,
+    /// Held while [`Self::stop_server`] runs, so that one stop never resets the status that a
+    /// load set after another stop.
+    stopping: Mutex<()>,
+    /// How many times [`Self::stop_server`] ran, counted while the session is taken: a load
+    /// whose number is no longer the newest was unloaded before it had a session to stop.
+    stops: AtomicU64,
 }
 
 impl RuntimeManager {
@@ -197,6 +204,8 @@ impl RuntimeManager {
             report: StdMutex::new(None),
             studio_gate: StdMutex::new(None),
             idle: StdMutex::new(crate::idle::IdleTimer::new(0, crate::idle::system_now_ms())),
+            stopping: Mutex::new(()),
+            stops: AtomicU64::new(0),
         }
     }
 
@@ -224,6 +233,18 @@ impl RuntimeManager {
         if let Ok(mut slot) = self.studio_gate.lock() {
             *slot = Some(gate);
         }
+    }
+
+    /// Whether a local Studio job holds the graphics card now: a load would wait for it.
+    pub fn studio_holds_card(&self) -> bool {
+        let gate = self.studio_gate.lock().ok().and_then(|g| g.clone());
+        gate.is_some_and(|g| g.holds_card())
+    }
+
+    /// How many loads have started. The same number later means that no load has replaced what
+    /// was loaded meanwhile: one that still waits for its turn has not.
+    pub fn loads_started(&self) -> u64 {
+        self.loads.newest()
     }
 
     /// 0.1.0: the loaded (or loading) model's bytes on a graphics device, when it runs on
@@ -290,18 +311,25 @@ impl RuntimeManager {
             .emit_to(crate::MAIN_WINDOW, "runtime-status", snapshot);
     }
 
-    /// The running server's address and key, if a model is loaded and ready.
+    /// The running server's address and key, if a model is loaded and ready, for something
+    /// that uses the model: the idle-unload countdown starts again. A look at what is loaded
+    /// takes [`Self::peek_endpoint`].
     pub async fn endpoint(&self) -> Option<(String, String, PathBuf, u32)> {
-        let ep = self
-            .endpoint
-            .lock()
-            .ok()
-            .and_then(|e| e.clone())
-            .map(|e| (e.base_url, e.api_key, e.model, e.n_ctx));
+        let ep = self.peek_endpoint();
         if ep.is_some() {
             self.keep_awake();
         }
         ep
+    }
+
+    /// [`Self::endpoint`] for a status that only shows the model (the header asks every few
+    /// seconds): it is no use of the model, so the idle-unload countdown goes on.
+    pub fn peek_endpoint(&self) -> Option<(String, String, PathBuf, u32)> {
+        self.endpoint
+            .lock()
+            .ok()
+            .and_then(|e| e.clone())
+            .map(|e| (e.base_url, e.api_key, e.model, e.n_ctx))
     }
 
     /// [0.6.0 D5.2a] Measures reply generation speed ("Say hello.", 24 tokens) and prompt-reading
@@ -513,12 +541,14 @@ impl RuntimeManager {
         let backend = status.backend.filter(|b| b != "cpu")?;
         let device = status.device?;
         // Item 6: once the ready report is known, what llama.cpp allocated on the device,
-        // not the estimate (plus the projector, which the report leaves out).
+        // not the estimate (plus the projector and the speed-up file, which the report
+        // leaves out).
         let current = self.current.lock().ok()?;
         let loaded = current.as_ref()?;
         let needed = match self.report.lock().ok().and_then(|r| r.clone()) {
             Some(report) => crate::offload::report_device_bytes(&report)
-                .saturating_add(loaded.footprint.projector_bytes),
+                .saturating_add(loaded.footprint.projector_bytes)
+                .saturating_add(loaded.footprint.speedup_bytes),
             None => loaded.footprint.needed,
         };
         Some((backend, device, needed))
@@ -983,7 +1013,7 @@ impl RuntimeManager {
         // it as over on every way out of this function.
         let ticket = LoadTicket::begin(&self.loads, &model, &settings);
         let seq = ticket.seq;
-        self.stop_server().await;
+        let stops = self.stop_server().await;
         if let Ok(mut c) = self.current.lock() {
             *c = Some(Loaded {
                 path: model.clone(),
@@ -1023,8 +1053,15 @@ impl RuntimeManager {
             };
         });
 
-        let port = runtime::free_loopback_port()
-            .map_err(|e| AppError::internal(format!("no free port: {e}")))?;
+        let port = match runtime::free_loopback_port() {
+            Ok(port) => port,
+            Err(e) => {
+                // The status says Starting by now: it must say how this load ended.
+                let err = AppError::internal(format!("no free port: {e}"));
+                self.update(|s| mark_failed(s, err.clone(), None));
+                return Err(err);
+            }
+        };
         let mmproj = settings
             .mmproj
             .as_ref()
@@ -1081,15 +1118,7 @@ impl RuntimeManager {
                         weights: vec![alloc.local_weight, alloc.remote_weight],
                     });
                     self.update(|s| {
-                        s.split = Some(SplitStatusDto {
-                            state: SplitStateDto::Active,
-                            peer_name: borrowed.peer_name.clone(),
-                            local_percent: Some(alloc.local_percent),
-                            remote_percent: Some(alloc.remote_percent),
-                            local_free_bytes: alloc.local_free_bytes,
-                            remote_free_bytes: alloc.remote_free_bytes,
-                            fallback_reason: None,
-                        });
+                        s.split = Some(active_split(&launch, &borrowed.peer_name, &alloc));
                     });
                 }
                 crate::connect::memory::BorrowOutcome::Fallback { peer_name, reason } => {
@@ -1138,6 +1167,20 @@ impl RuntimeManager {
             launch,
             load_timeout: load_timeout(&model),
         };
+
+        // An unload since this load stopped the old server (the wait for a paired computer
+        // takes up to half a minute) found no session to stop: it ends this load here. From
+        // here until the session is stored it waits for the lock, and then stops that.
+        let mut slot = self.session.lock().await;
+        if self.stops.load(Ordering::Relaxed) != stops {
+            drop(slot);
+            self.give_back_borrowed_memory().await;
+            if let Ok(mut c) = self.current.lock() {
+                *c = None;
+            }
+            self.update(unloaded_before_it_started);
+            return Err(cancelled_error());
+        }
 
         // Events: progress and state for the UI; stderr kept in a small ring for details.
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ServerEvent>();
@@ -1280,6 +1323,16 @@ impl RuntimeManager {
                         s.load_failure = None;
                         s.load_stage = None;
                     });
+                    if running.launch.rpc_split().is_none() {
+                        me2.update(split_lost);
+                        // It fell back to this computer alone, or was never split.
+                        let me3 = Arc::clone(&me2);
+                        tokio::spawn(async move {
+                            if me3.loads.is_current(seq) {
+                                me3.give_back_borrowed_memory().await;
+                            }
+                        });
+                    }
                     // Item 6: the report may have come before the device was final.
                     me2.refresh_placement();
                     if let Ok(mut slot) = ready_tx.lock()
@@ -1295,10 +1348,12 @@ impl RuntimeManager {
                     *e = None;
                 }
                 crate::children::untrack(&me.app);
+                me.give_back_borrowed_memory().await;
             }
             exit
         });
-        *self.session.lock().await = Some(Session { seq, cancel, task });
+        *slot = Some(Session { seq, cancel, task });
+        drop(slot);
         // The status and the session show this load now: a Studio job sees it (and an
         // unload for one stops it).
         drop(studio_pass);
@@ -1407,6 +1462,8 @@ impl RuntimeManager {
                     s.load_stage = Some(LoadStage::Restarting { attempt, max });
                     s.progress = None;
                     s.placement = None;
+                    // The restart is always on this computer alone.
+                    split_lost(s);
                 });
             }
             ServerEvent::SteppedDown { from, to, reason } => {
@@ -1498,6 +1555,7 @@ impl RuntimeManager {
                 device_description,
                 apple: kind == Some(BackendKind::Metal),
                 projector_bytes: loaded.footprint.projector_bytes,
+                speedup_bytes: loaded.footprint.speedup_bytes,
             },
         );
         self.update(|s| {
@@ -1551,18 +1609,24 @@ impl RuntimeManager {
 
     /// Stops the server and resets the status, as part of a change that already went
     /// through [`Self::before_change`] (a load, "Unload to free memory", the backend check):
-    /// the change that waits, if one does, is newer and stays.
-    pub async fn stop_server(&self) {
+    /// the change that waits, if one does, is newer and stays. Returns this stop's number
+    /// (`stops`), which a load keeps to see a later one.
+    pub async fn stop_server(&self) -> u64 {
+        let _stopping = self.stopping.lock().await;
         if let Some(st) = self.app.try_state::<crate::state::AppState>() {
             crate::chat_memory::save_active_before_unload(&self.app, &st).await;
         }
-        let taken = self.session.lock().await.take();
+        let (taken, stop) = {
+            let mut slot = self.session.lock().await;
+            (slot.take(), self.stops.fetch_add(1, Ordering::Relaxed) + 1)
+        };
         if let Some(session) = taken {
             self.update(|s| s.state = RuntimeStateDto::Stopping);
             session.cancel.cancel();
             let _ = tokio::time::timeout(Duration::from_secs(15), session.task).await;
             tracing::info!("model unloaded");
         }
+        self.give_back_borrowed_memory().await;
         if let Ok(mut e) = self.endpoint.lock() {
             *e = None;
         }
@@ -1574,6 +1638,19 @@ impl RuntimeManager {
         }
         self.forget_report();
         self.update(|s| *s = RuntimeStatusDto::default());
+        stop
+    }
+
+    /// CN4: closes the tunnel to a paired computer whose memory a split model used, once its
+    /// llama-server has ended, so that computer can stop its helper and lend to others again.
+    async fn give_back_borrowed_memory(&self) {
+        let connect = self
+            .app
+            .try_state::<Arc<crate::connect::ConnectState>>()
+            .map(|c| Arc::clone(&c));
+        if let Some(connect) = connect {
+            connect.stop_borrowing(None).await;
+        }
     }
 
     /// Stops the server on app exit.
@@ -1668,10 +1745,14 @@ fn local_free_bytes_for_candidate(
         .find(|(b, _)| b.kind == first.backend.kind)
         .map(|(_, p)| p);
     let device = probe.and_then(|p| {
-        if let Some(name) = first.device.as_deref() {
-            p.devices.iter().find(|d| d.name == name)
+        if first.device.is_some() {
+            // The launch may name it otherwise than the probe does ([`launch_device`]).
+            p.devices.iter().find(|d| {
+                let (name, hip) = launch_device(first.backend.kind, d);
+                first.device == Some(name) && first.hip_visible_devices == hip
+            })
         } else {
-            p.devices.iter().max_by_key(|d| (d.free_mib, d.total_mib))
+            runtime::pick_device(&p.devices)
         }
     });
     crate::connect::memory::estimate_device_free_bytes(first.backend.kind, device)
@@ -1863,6 +1944,49 @@ fn mark_failed(s: &mut RuntimeStatusDto, err: AppError, failure: Option<LoadFail
     s.load_failure = failure;
 }
 
+/// The status after a load that an unload ended before its server started: as the unload left
+/// it, without what the load may have written since.
+fn unloaded_before_it_started(s: &mut RuntimeStatusDto) {
+    if s.state == RuntimeStateDto::Starting {
+        *s = RuntimeStatusDto::default();
+    }
+    s.split = None;
+}
+
+/// The status of a model that loads split with `peer_name` (CN4). With As much as fits
+/// llama.cpp works out the split itself and is not told `alloc`'s weights, so no shares are
+/// shown: they would be a guess.
+fn active_split(
+    launch: &runtime::LaunchConfig,
+    peer_name: &str,
+    alloc: &crate::connect::memory::SplitAllocation,
+) -> SplitStatusDto {
+    let told = !crate::offload::is_fit(launch.gpu, &launch.fine);
+    SplitStatusDto {
+        state: SplitStateDto::Active,
+        peer_name: peer_name.to_owned(),
+        local_percent: told.then_some(alloc.local_percent),
+        remote_percent: told.then_some(alloc.remote_percent),
+        local_free_bytes: alloc.local_free_bytes,
+        remote_free_bytes: alloc.remote_free_bytes,
+        fallback_reason: None,
+    }
+}
+
+/// A model that was split with a paired computer runs on this computer alone now: the status
+/// no longer says that the other one shares it (CN4).
+fn split_lost(s: &mut RuntimeStatusDto) {
+    if let Some(split) = s.split.as_mut()
+        && split.state == SplitStateDto::Active
+    {
+        split.state = SplitStateDto::Fallback;
+        split.local_percent = None;
+        split.remote_percent = None;
+        split.remote_free_bytes = None;
+        split.fallback_reason = Some(SplitFallbackReasonDto::Failed);
+    }
+}
+
 /// The code of the error a load ends with when a newer load replaced it. The UI shows
 /// nothing for it.
 pub const LOAD_REPLACED: &str = "load_replaced";
@@ -1953,7 +2077,7 @@ fn explicit_choice<'a>(candidates: &'a [Candidate], choice: &str) -> Option<&'a 
 /// The `--device` name and `HIP_VISIBLE_DEVICES` for a probed device. The probe's
 /// `ROCm<N>` comes from the unmasked HIP enumeration, the numbering `HIP_VISIBLE_DEVICES`
 /// uses; with only that card visible, llama.cpp names it `ROCm0`.
-fn launch_device(kind: BackendKind, device: &Device) -> (String, Option<String>) {
+pub(crate) fn launch_device(kind: BackendKind, device: &Device) -> (String, Option<String>) {
     if kind == BackendKind::Rocm
         && let Some(index) = device.name.strip_prefix("ROCm")
         && !index.is_empty()
@@ -2292,6 +2416,36 @@ mod tests {
             ("ROCm+1".to_string(), None),
             "an unexpected name is passed as it is"
         );
+    }
+
+    /// A split with a paired computer is balanced from the free memory of the card the model
+    /// is launched on: on ROCm the launch calls it `ROCm0`, the probe's name for the
+    /// integrated GPU listed first.
+    #[test]
+    fn a_split_is_balanced_from_the_card_the_model_runs_on() {
+        const MIB: u64 = 1024 * 1024;
+        for (kind, names) in [
+            (BackendKind::Rocm, ["ROCm0", "ROCm1"]),
+            (BackendKind::Vulkan, ["Vulkan0", "Vulkan1"]),
+        ] {
+            // The integrated GPU reports more memory, shared with the processor.
+            let found = vec![usable(
+                kind,
+                vec![
+                    device(names[0], "AMD Radeon(TM) Graphics", 32_000),
+                    device(names[1], "AMD Radeon RX 9070 XT", 16_304),
+                ],
+            )];
+            let free = |c: &Candidate| local_free_bytes_for_candidate(&found, c);
+            let mut card = RuntimeManager::candidates(&found, None).remove(0);
+            assert_eq!(free(&card), Some(16_304 * MIB), "{kind}");
+            let chosen = RuntimeManager::candidates(&found, Some(names[0])).remove(0);
+            assert_eq!(free(&chosen), Some(32_000 * MIB), "{kind}");
+            // Without a name, the card a load would take.
+            card.device = None;
+            card.hip_visible_devices = None;
+            assert_eq!(free(&card), Some(16_304 * MIB), "{kind}");
+        }
     }
 
     /// A device name stored in the settings (a per-model "Which graphics card", possibly
@@ -2919,6 +3073,209 @@ mod tests {
         assert_eq!(err.code, "backend_unavailable");
     }
 
+    /// Memory borrowed from a paired computer goes back once no llama-server here uses it: the
+    /// model was unloaded or gave up, or it runs on this computer alone.
+    #[test]
+    fn borrowed_memory_goes_back_when_nothing_here_uses_it() {
+        // A checkout on Windows ends its lines in "\r\n".
+        let source = include_str!("runtime_manager.rs").replace("\r\n", "\n");
+        let part = |start: &str, end: &str| {
+            let from = source.find(start).expect(start);
+            let len = source[from..].find(end).expect(end);
+            &source[from..from + len]
+        };
+        let stop = part(
+            "    pub async fn stop_server(&self) -> u64 {\n",
+            "\n    }\n",
+        );
+        let ended = stop.find("session.task).await").expect("waits for the end");
+        let back = stop
+            .find("self.give_back_borrowed_memory().await;")
+            .expect("an unload gives it back");
+        assert!(ended < back, "not while llama-server still uses it");
+
+        let load = part("    pub async fn load(\n", "\n    }\n");
+        let alone = load
+            .find("if running.launch.rpc_split().is_none() {")
+            .expect("load looks at what runs");
+        let exit = load.find("            exit\n").expect("load sees its end");
+        assert!(load[alone..].contains("me3.give_back_borrowed_memory().await;"));
+        assert!(load[..exit].contains("me.give_back_borrowed_memory().await;"));
+    }
+
+    /// The shares are shown only when llama-server is told them: As much as fits works out the
+    /// split itself, unless Fine control places the layers.
+    #[test]
+    fn a_split_the_engine_works_out_shows_no_shares() {
+        let alloc = crate::connect::memory::compute_even_split(Some(24 << 30), Some(12 << 30));
+        let mut launch = runtime::LaunchConfig {
+            device: Some("Vulkan0".into()),
+            rpc: Some(runtime::RpcSplit {
+                port: 50052,
+                weights: vec![alloc.local_weight, alloc.remote_weight],
+            }),
+            ..Default::default()
+        };
+        for (gpu, layers, told) in [
+            (runtime::GpuUse::All, None, true),
+            (runtime::GpuUse::Fit, None, false),
+            (runtime::GpuUse::Fit, Some(20), true),
+        ] {
+            launch.gpu = gpu;
+            launch.fine.gpu_layers = layers;
+            let split = active_split(&launch, "MacBook", &alloc);
+            assert_eq!(split.state, SplitStateDto::Active);
+            assert_eq!(split.peer_name, "MacBook");
+            assert_eq!(
+                (split.local_percent, split.remote_percent),
+                if told {
+                    (Some(alloc.local_percent), Some(alloc.remote_percent))
+                } else {
+                    (None, None)
+                }
+            );
+            let args = runtime::build_args(&launch);
+            assert_eq!(args.iter().any(|a| a == "--tensor-split"), told, "{args:?}");
+        }
+    }
+
+    /// A model split with a paired computer restarts, or starts, on this computer alone when
+    /// the other one goes away: the status stops naming it as sharing the model.
+    #[test]
+    fn a_split_that_is_lost_is_not_shown_as_active() {
+        let mut s = RuntimeStatusDto {
+            state: RuntimeStateDto::Ready,
+            split: Some(SplitStatusDto {
+                state: SplitStateDto::Active,
+                peer_name: "MacBook".into(),
+                local_percent: Some(60),
+                remote_percent: Some(40),
+                local_free_bytes: Some(12),
+                remote_free_bytes: Some(8),
+                fallback_reason: None,
+            }),
+            ..Default::default()
+        };
+        split_lost(&mut s);
+        let split = s.split.clone().unwrap();
+        assert_eq!(split.state, SplitStateDto::Fallback);
+        assert_eq!(split.fallback_reason, Some(SplitFallbackReasonDto::Failed));
+        assert_eq!((split.local_percent, split.remote_percent), (None, None));
+        // Why a split never started stays as it was, and a model that never had one has none.
+        let mut never = s.clone();
+        never.split.as_mut().unwrap().fallback_reason = Some(SplitFallbackReasonDto::Busy);
+        let before = never.split.clone();
+        split_lost(&mut never);
+        assert_eq!(never.split, before);
+        never.split = None;
+        split_lost(&mut never);
+        assert_eq!(never.split, None);
+
+        // Both places where the server that runs has no split any more say so.
+        let source = include_str!("runtime_manager.rs").replace("\r\n", "\n");
+        let product = &source[..source.find("\n#[cfg(test)]\nmod tests").expect("tests")];
+        let ready = product
+            .find("if running.launch.rpc_split().is_none() {")
+            .unwrap();
+        assert!(product[ready..ready + 120].contains("me2.update(split_lost);"));
+        let restart = product
+            .find("ServerEvent::Restarting { attempt, max } =>")
+            .unwrap();
+        let next = product.find("ServerEvent::SteppedDown { from").unwrap();
+        assert!(product[restart..next].contains("split_lost(s);"));
+    }
+
+    /// An unload that comes while a load waits for a paired computer finds no session to stop:
+    /// the load ends itself instead of starting a server nobody asked for any more, under the
+    /// lock an unload takes the session with.
+    #[test]
+    fn an_unload_before_the_server_starts_ends_the_load() {
+        let source = include_str!("runtime_manager.rs").replace("\r\n", "\n");
+        let start = source.find("    pub async fn load(\n").expect("load");
+        let body = &source[start..];
+        let body = &body[..body.find("\n    }\n").expect("the end of load")];
+        let steps = [
+            "let stops = self.stop_server().await;",
+            "connect.borrow_memory().await",
+            "let mut slot = self.session.lock().await;",
+            "if self.stops.load(Ordering::Relaxed) != stops {",
+            "return Err(cancelled_error());",
+            "Supervisor::local(",
+            "*slot = Some(Session",
+            "drop(slot);",
+        ];
+        let mut from = 0;
+        for step in steps {
+            let found = body[from..]
+                .find(step)
+                .unwrap_or_else(|| panic!("load, in order: {step}"));
+            from += found + step.len();
+        }
+
+        // What the load wrote after the unload goes; what the unload says stays.
+        let split = Some(SplitStatusDto {
+            state: SplitStateDto::Active,
+            peer_name: "MacBook".into(),
+            local_percent: Some(60),
+            remote_percent: Some(40),
+            local_free_bytes: None,
+            remote_free_bytes: None,
+            fallback_reason: None,
+        });
+        let mut s = RuntimeStatusDto {
+            unloaded_path: Some("/m/a.gguf".into()),
+            split: split.clone(),
+            ..Default::default()
+        };
+        unloaded_before_it_started(&mut s);
+        assert_eq!(s.split, None);
+        assert_eq!(s.unloaded_path.as_deref(), Some("/m/a.gguf"));
+        let mut s = RuntimeStatusDto {
+            state: RuntimeStateDto::Starting,
+            model_path: Some("/m/a.gguf".into()),
+            split,
+            ..Default::default()
+        };
+        unloaded_before_it_started(&mut s);
+        assert_eq!(s.state, RuntimeStateDto::Stopped);
+        assert_eq!((s.model_path, s.split), (None, None));
+    }
+
+    /// Once the status says Starting, a load that cannot open a port says that it failed: the
+    /// header would show it starting for good, and picking the model again would do nothing.
+    #[test]
+    fn a_load_without_a_free_port_is_shown_as_failed() {
+        let source = include_str!("runtime_manager.rs").replace("\r\n", "\n");
+        let start = source.find("    pub async fn load(\n").expect("load");
+        let body = &source[start..];
+        let starting = body.find("state: RuntimeStateDto::Starting,").unwrap();
+        let port = body.find("match runtime::free_loopback_port() {").unwrap();
+        let spec = body.find("let mmproj = settings").unwrap();
+        assert!(starting < port && port < spec);
+        assert!(body[port..spec].contains("mark_failed(s, err.clone(), None)"));
+        assert!(
+            !body[starting..spec].contains("?;"),
+            "no way out in between"
+        );
+    }
+
+    /// Only a use of the model starts the idle-unload countdown again: the header's sharing
+    /// status, asked for every few seconds, looks without touching it.
+    #[test]
+    fn a_look_at_the_loaded_model_does_not_keep_it_awake() {
+        let source = include_str!("runtime_manager.rs").replace("\r\n", "\n");
+        let part = |start: &str| {
+            let body = &source[source.find(start).expect(start)..];
+            &body[..body.find("\n    }\n").expect("its end")]
+        };
+        assert!(part("    pub async fn endpoint(&self)").contains("self.keep_awake();"));
+        assert!(!part("    pub fn peek_endpoint(&self)").contains("keep_awake"));
+        let share = include_str!("share/mod.rs").replace("\r\n", "\n");
+        assert!(share.contains("self.0.peek_endpoint()"));
+        assert_eq!(share.matches("env.model.current()").count(), 0);
+        assert_eq!(share.matches("env.model.peek()").count(), 2);
+    }
+
     /// An app update moves the CUDA and ROCm builds, and their folders carry the build: a
     /// person who picked one in Settings has the old folder and no new one. The load says that
     /// in plain words and names the download, and stays an error (never a quiet switch).
@@ -3021,7 +3378,7 @@ mod tests {
             .find("let studio_pass = self.wait_for_studio().await;")
             .expect("load keeps the gate's pass");
         let session = body
-            .find("*self.session.lock().await = Some(Session")
+            .find("*slot = Some(Session")
             .expect("load installs its session");
         let done = body.find("drop(studio_pass);").expect("load ends its pass");
         assert!(

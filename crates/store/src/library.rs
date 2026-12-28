@@ -541,11 +541,16 @@ fn upsert_doc(
                 }
                 (doc_id, false)
             } else {
-                // A document the engine failed on is tried again at each scan.
+                // A document the engine failed on is tried again at each scan. So is one that
+                // could not be read: that may have passed (the file was in use, the reader ran
+                // out of time), and its passages are gone until it is read.
                 let changed = old_size != size_i64
                     || old_mtime != mtime_ms
                     || old_state == LibraryDocState::Failed
-                    || old_reason == Some(LibrarySkipReason::OnlineOnly);
+                    || matches!(
+                        old_reason,
+                        Some(LibrarySkipReason::OnlineOnly | LibrarySkipReason::Unreadable)
+                    );
                 if changed {
                     tx.execute(
                         "UPDATE library_docs SET kind = ?1, size_bytes = ?2, mtime_ms = ?3, \
@@ -735,7 +740,8 @@ fn replace_chunks(
         if !exists {
             return Err(StoreError::not_found("library document", doc_id));
         }
-        tx.execute("DELETE FROM library_chunks WHERE doc_id = ?1", [doc_id])?;
+        let freed = tx.execute("DELETE FROM library_chunks WHERE doc_id = ?1", [doc_id])?;
+        let made_room = chunks.len() < freed;
         {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO library_chunks (doc_id, ordinal, page, text, vector) \
@@ -756,6 +762,14 @@ fn replace_chunks(
              mtime_ms = ?2, indexed_at = ?3 WHERE id = ?4",
             params![size_i64, mtime_ms, now_ms(), doc_id],
         )?;
+        if made_room {
+            let folder_id = tx.query_row(
+                "SELECT folder_id FROM library_docs WHERE id = ?1",
+                [doc_id],
+                |r| r.get(0),
+            )?;
+            retry_full_docs(&tx, folder_id)?;
+        }
         tx.commit()?;
         Ok(())
     })
@@ -1254,6 +1268,18 @@ impl Store {
         self.call(move |c| library_counts(c, library_id)).await
     }
 
+    /// How many passages `doc_id` has now, from the last time it was read.
+    pub async fn library_doc_passages(&self, doc_id: i64) -> Result<u64, StoreError> {
+        self.call(move |c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM library_chunks WHERE doc_id = ?1",
+                [doc_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+    }
+
     /// Lists indexed/scanned files in `library_id` (capped at [`MAX_LIBRARY_FILES_PAGE`]).
     pub async fn list_library_files(
         &self,
@@ -1590,6 +1616,21 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].tries, 0);
 
+        // One that could not be read just then is too.
+        store
+            .mark_library_doc(
+                doc,
+                LibraryDocState::Skipped,
+                Some(LibrarySkipReason::Unreadable),
+            )
+            .await
+            .expect("mark");
+        assert_eq!(scan(&store, f, "a.txt").await, (doc, true));
+        assert_eq!(
+            state_of(&store, doc).await,
+            (LibraryDocState::Pending, None, None)
+        );
+
         // One that the file itself makes unreadable is not.
         store
             .mark_library_doc(
@@ -1645,6 +1686,28 @@ mod tests {
         assert_eq!(state_of(&store, doc).await, pending);
         mark_full(doc).await;
         assert_eq!(state_of(&store, doc).await, full);
+
+        // Another file read again with fewer passages than before makes room too, but one with
+        // as many does not.
+        let (old, _) = scan(&store, other, "old.txt").await;
+        let passages = |n: u32| {
+            (0..n)
+                .map(|ordinal| NewLibraryChunk {
+                    ordinal,
+                    page: None,
+                    text: "old".into(),
+                    vector: vec![1, 0, 0, 128, 63],
+                })
+                .collect::<Vec<_>>()
+        };
+        for (n, then) in [(2, full), (2, full), (1, pending)] {
+            store
+                .replace_library_chunks(old, passages(n), 1, 1)
+                .await
+                .expect("replace");
+            assert_eq!(store.library_doc_passages(old).await.unwrap(), u64::from(n));
+            assert_eq!(state_of(&store, doc).await, then);
+        }
     }
 
     #[tokio::test]

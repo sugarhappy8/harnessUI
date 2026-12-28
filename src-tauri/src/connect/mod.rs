@@ -27,6 +27,8 @@ pub mod words;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod link_tests;
+#[cfg(test)]
 mod secrets_tests;
 
 use std::collections::HashMap;
@@ -37,12 +39,14 @@ use std::time::{Duration, Instant};
 
 use connect::ConnectNode;
 use connect::code::PairCode;
-use connect::discovery::{Announcer, MdnsAnnouncer, browse_pairing_windows};
+use connect::discovery::{Announcer, MdnsAnnouncer, browse_pairing_windows, epoch_for};
 use connect::endpoint::BindMode;
 use connect::identity::{
     DeviceId, PairKey, StoredConnectSettings, StoredDevice, sanitize_user_name,
 };
-use connect::limits::{LINK_IDLE_CLOSE_SECS, LinkTimes, MAX_PAIRED_DEVICES, PairLimits};
+use connect::limits::{
+    LINK_IDLE_CLOSE_SECS, LinkTimes, MAX_PAIRED_DEVICES, PairLimits, reconnect_delay,
+};
 use connect::link::{BoxFuture, LinkError, LinkSnapshot, LinkStateKind, PeerSession};
 use connect::pairing::{
     HostPairDecider, HostPairPrompt, PairOutcome, PairRefusal, validate_qr_before_dial,
@@ -52,7 +56,7 @@ use connect::relay::{
     validate_advertised_relay_url,
 };
 use tauri::{Emitter, Manager};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -66,8 +70,8 @@ use self::dto::{
 };
 use self::platform::{PlatformHealth, local_lan_addrs};
 use self::provider::{
-    PairRole, computer_model_ref, ensure_guest_provider, remove_device_safely, repair_on_startup,
-    save_pairing_safely,
+    PairRole, computer_model_ref, ensure_guest_provider, point_provider_at, remove_device_safely,
+    repair_on_startup, save_pairing_safely,
 };
 use self::scan::ScanGate;
 use self::settings::{
@@ -81,6 +85,16 @@ use crate::error::{AppError, AppResult};
 use crate::model_options::ModelOptionEntry;
 use crate::share::proxy::PeerShared;
 use crate::state::BusyCounter;
+
+/// How often housekeeping tries again to start what could not start (a locked keychain, say).
+/// Long enough that a keychain that asks each time does not ask all the time.
+const REPAIR_EVERY: Duration = Duration::from_secs(300);
+
+/// Other ports tried for a device's tunnel when its saved one is taken.
+const TUNNEL_PORT_TRIES: usize = 8;
+
+/// How a dial to a paired computer ended; `None` until then.
+type DialOutcome = Option<Result<Arc<PeerSession>, LinkError>>;
 
 /// How Connect binds its QUIC UDP socket: real LAN interfaces in the app, loopback-only in tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +235,13 @@ impl ConnectSink for AppConnectSink {
                 None
             };
 
+            let newer = crate::hub::newer_kinds_for_lists(
+                &state.store,
+                state.runtime.probed_backends().as_deref(),
+            )
+            .await;
+            let cannot_open = crate::models_cmd::models_that_cannot_open(&rows, newer).await;
+
             // Build installed chat model candidates (display name only, never leak paths on wire).
             let mut loadable_models = Vec::new();
             for row in &rows {
@@ -231,12 +252,7 @@ impl ConnectSink for AppConnectSink {
                 {
                     continue;
                 }
-                if row
-                    .gguf_summary
-                    .get("cant_open")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true)
-                {
+                if cannot_open.contains(&row.path) {
                     continue;
                 }
                 let path = std::path::Path::new(&row.path);
@@ -305,10 +321,9 @@ struct StatePairDecider {
 impl HostPairDecider for StatePairDecider {
     fn ask(&self, prompt: HostPairPrompt) -> oneshot::Receiver<bool> {
         let (tx, rx) = oneshot::channel();
-        {
-            let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            *slot = Some(tx);
-        }
+        // Told with the slot held, so a result that ends an earlier question cannot come after it.
+        let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(tx);
         self.sink.emit_pair_request(PairRequestEventDto {
             name: prompt.guest_name,
             check: prompt.check_code.formatted(),
@@ -333,12 +348,27 @@ pub struct ConnectState {
     platform: Arc<PlatformHealth>,
     scan: Arc<ScanGate>,
     pending_prompt: Arc<StdMutex<Option<oneshot::Sender<bool>>>>,
+    /// This computer's own try to pair as a guest, while one runs.
+    guest_pairing: GuestPairingSlot,
     inner: Arc<Mutex<ConnectInner>>,
     /// Weak-free self-reference channel for background hooks (peer activity / host pair outcomes).
     last_peer_activity: Arc<StdMutex<Instant>>,
     last_node_activity: Arc<StdMutex<Instant>>,
     snapshots_fast: Arc<StdMutex<HashMap<DeviceId, LinkSnapshot>>>,
     devices_fast: Arc<StdMutex<Vec<StoredDevice>>>,
+    /// The dial under way to each computer; whoever else wants the link waits for its outcome.
+    dials: Arc<StdMutex<HashMap<DeviceId, watch::Receiver<DialOutcome>>>>,
+    /// Failed dials in a row per computer, and when the model picker may dial it again.
+    redials: StdMutex<HashMap<DeviceId, (u32, Instant)>>,
+    /// Held while the node starts or stops: there is one endpoint at a time.
+    node_start: Mutex<()>,
+    /// Held while the node's peers and announcements are set, so the newest devices win.
+    node_sync: Mutex<()>,
+    /// Held while a device's loopback tunnel starts.
+    tunnel_start: Mutex<()>,
+    /// The mDNS epoch and addresses last announced, while sharing.
+    announced: StdMutex<Option<(u64, Vec<SocketAddr>)>>,
+    last_repair: StdMutex<Instant>,
     bg_cancel: CancellationToken,
     /// CN4 lending and borrowing, and the door hosts handed to each node (CN3, CN4).
     memory: memory::MemoryState,
@@ -375,6 +405,122 @@ fn note_relay_contact(choice: &RelayChoice) {
             net::note_outside(net::Reason::MyComputersRelay, &url);
         }
     });
+}
+
+/// [`note_relay_contact_with`] for the computers this one dials itself, at `addrs`.
+pub(crate) fn note_peer_contact_with(addrs: &[SocketAddr], mut note: impl FnMut(&url::Url)) {
+    for addr in addrs {
+        // Without the scope of a link-local address, which a URL cannot hold.
+        let plain = SocketAddr::new(addr.ip(), addr.port());
+        if let Ok(url) = url::Url::parse(&format!("https://{plain}/")) {
+            note(&url);
+        }
+    }
+}
+
+/// Notes that a paired computer (or one to pair with) is about to be dialled at `addrs`.
+pub(crate) fn note_peer_contact(addrs: &[SocketAddr]) {
+    note_peer_contact_with(addrs, |url| {
+        net::note_outside(net::Reason::MyComputers, url);
+    });
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Whether `peer` is paired and this computer uses it.
+fn uses_theirs(devices: &[StoredDevice], peer: &DeviceId) -> bool {
+    let hex = peer.to_hex();
+    devices.iter().any(|d| d.id == hex && d.i_use_theirs)
+}
+
+type GuestPairingSlot = Arc<StdMutex<Option<CancellationToken>>>;
+
+/// One try of this computer to pair with another as its guest. The slot holds the token of the
+/// newest try that still runs; a token is cancelled once its try is over, however it ended.
+struct GuestPairing {
+    slot: GuestPairingSlot,
+    over: CancellationToken,
+}
+
+impl GuestPairing {
+    /// Starts a try, which ends the one before.
+    fn begin(slot: &GuestPairingSlot) -> Self {
+        let over = CancellationToken::new();
+        let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(before) = held.replace(over.clone()) {
+            before.cancel();
+        }
+        Self {
+            slot: Arc::clone(slot),
+            over,
+        }
+    }
+
+    /// Ends the try that runs, if one does: nothing of it is saved or shown any more.
+    fn cancel(slot: &GuestPairingSlot) {
+        if let Some(running) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            running.cancel();
+        }
+    }
+
+    /// Runs `pairing`, dropped with its connection when the try is cancelled (`None`).
+    async fn run<T>(&self, pairing: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
+            biased;
+            () = self.over.cancelled() => None,
+            done = pairing => Some(done),
+        }
+    }
+
+    /// Ends this try and says whether its outcome counts: not when it was cancelled before.
+    fn settle(&self) -> bool {
+        let mut held = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if self.over.is_cancelled() {
+            return false;
+        }
+        self.over.cancel();
+        *held = None;
+        true
+    }
+
+    /// The answer to a try the user cancelled. Never sent as an event: the next dialog must not
+    /// show it.
+    fn cancelled() -> PairResultDto {
+        PairResultDto {
+            ok: false,
+            name: None,
+            check: None,
+            reason: Some(ConnectPairReasonDto::Declined),
+            relay: None,
+            request_ended: None,
+        }
+    }
+}
+
+impl Drop for GuestPairing {
+    fn drop(&mut self) {
+        self.settle();
+    }
+}
+
+/// A dial's place in `ConnectState::dials`, freed however the dial ends.
+struct DialSlot {
+    dials: Arc<StdMutex<HashMap<DeviceId, watch::Receiver<DialOutcome>>>>,
+    peer: DeviceId,
+}
+
+impl Drop for DialSlot {
+    fn drop(&mut self) {
+        self.dials
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.peer);
+    }
 }
 
 impl std::fmt::Debug for ConnectState {
@@ -509,6 +655,7 @@ impl ConnectState {
             platform,
             scan,
             pending_prompt: Arc::new(StdMutex::new(None)),
+            guest_pairing: GuestPairingSlot::default(),
             inner: Arc::new(Mutex::new(ConnectInner {
                 settings: default_settings,
                 devices: Vec::new(),
@@ -529,6 +676,13 @@ impl ConnectState {
             last_node_activity: Arc::new(StdMutex::new(now)),
             snapshots_fast: Arc::new(StdMutex::new(HashMap::new())),
             devices_fast: Arc::new(StdMutex::new(Vec::new())),
+            dials: Arc::new(StdMutex::new(HashMap::new())),
+            redials: StdMutex::new(HashMap::new()),
+            node_start: Mutex::new(()),
+            node_sync: Mutex::new(()),
+            tunnel_start: Mutex::new(()),
+            announced: StdMutex::new(None),
+            last_repair: StdMutex::new(now),
             bg_cancel: CancellationToken::new(),
             memory: memory::MemoryState::default(),
         });
@@ -541,14 +695,8 @@ impl ConnectState {
         state.bridge.set_hooks(
             Arc::new(move || {
                 if let Some(s) = weak_act.upgrade() {
-                    let now = Instant::now();
-                    *s.last_peer_activity
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = now;
-                    *s.last_node_activity
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = now;
-                    s.awake.set_active_requests(s.bridge.active_stream_count());
+                    s.note_peer_activity();
+                    s.refresh_awake();
                 }
             }),
             Arc::new(move || {
@@ -559,16 +707,39 @@ impl ConnectState {
             Arc::new(move |msg| sink_notice.notify_user(msg)),
             Arc::new(move || {
                 if let Some(s) = weak_using.upgrade() {
-                    s.awake.set_active_requests(s.bridge.active_stream_count());
-                    tokio::spawn(async move {
-                        let st = s.status_dto().await;
-                        s.sink.emit_status(st);
-                    });
+                    s.refresh_awake();
+                    // Also called while an aborted task is dropped.
+                    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                        rt.spawn(async move {
+                            let st = s.status_dto().await;
+                            s.sink.emit_status(st);
+                        });
+                    }
                 }
             }),
         );
 
         state
+    }
+
+    /// Notes that a paired computer uses this one now, in whatever way (auto-stop counts from the
+    /// last use).
+    pub(crate) fn note_peer_activity(&self) {
+        let now = Instant::now();
+        *self
+            .last_peer_activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = now;
+        *self
+            .last_node_activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = now;
+    }
+
+    /// Keeps the computer awake while a paired computer runs a request here or borrows memory.
+    pub(crate) fn refresh_awake(&self) {
+        self.awake
+            .set_active_requests(|| self.bridge.active_stream_count() + self.lent_now());
     }
 
     /// Access to the camera scan gate (wired into `mic_permission::answer`).
@@ -618,7 +789,9 @@ impl ConnectState {
 
         // Only open the QUIC network endpoint if sharing was explicitly left on.
         if saved_settings.sharing {
-            let _ = self.ensure_node().await;
+            if let Err(e) = self.ensure_node().await {
+                tracing::warn!("sharing is on but could not start: {}", e.message);
+            }
             self.sync_node_state().await;
         }
 
@@ -676,6 +849,8 @@ impl ConnectState {
             }
         }
 
+        self.repair_what_did_not_start(sharing, now).await;
+
         // 2. Refresh Windows network profile & evaluate 2-minute firewall check.
         if sharing {
             self.platform.refresh_profile();
@@ -683,9 +858,10 @@ impl ConnectState {
         self.platform
             .check_firewall_hint(cfg!(windows), sharing && has_allowed, now);
 
-        // 3. Refresh host status (if sharing).
+        // 3. Refresh host status and the LAN announcements (if sharing).
         if sharing {
             self.refresh_host_status().await;
+            self.renew_announcements().await;
         }
 
         // 4. Close idle QUIC endpoint after 5 minutes when sharing is off, no window open, no
@@ -699,6 +875,56 @@ impl ConnectState {
             {
                 self.stop_node_if_running().await;
             }
+        }
+    }
+
+    /// Announces this computer again when the announced name ran out (it changes every ten
+    /// minutes) or the computer's addresses changed.
+    async fn renew_announcements(&self) {
+        let Some(node) = self.inner.lock().await.node.clone() else {
+            return;
+        };
+        let now = (epoch_for(unix_now()), self.advertisable_addrs(&node));
+        let current = self
+            .announced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            == Some(&now);
+        if !current {
+            self.sync_node_state().await;
+        }
+    }
+
+    /// Every [`REPAIR_EVERY`]: starts the endpoint when sharing is on without one, and the
+    /// tunnels of used computers that have none.
+    async fn repair_what_did_not_start(self: &Arc<Self>, sharing: bool, now: Instant) {
+        {
+            let mut last = self.last_repair.lock().unwrap_or_else(|e| e.into_inner());
+            if now.saturating_duration_since(*last) < REPAIR_EVERY {
+                return;
+            }
+            *last = now;
+        }
+        let (has_node, without_tunnel) = {
+            let inner = self.inner.lock().await;
+            let without_tunnel: Vec<_> = inner
+                .devices
+                .iter()
+                .filter(|d| d.i_use_theirs)
+                .filter(|d| {
+                    DeviceId::from_hex(&d.id).is_ok_and(|id| !inner.tunnels.contains_key(&id))
+                })
+                .cloned()
+                .collect();
+            (inner.node.is_some(), without_tunnel)
+        };
+        for dev in &without_tunnel {
+            let _ = self.ensure_tunnel_for(dev).await;
+        }
+        if sharing && !has_node && self.ensure_node().await.is_ok() {
+            let st = self.status_dto().await;
+            self.sink.emit_status(st);
         }
     }
 
@@ -781,6 +1007,12 @@ impl ConnectState {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = Instant::now();
             return Ok(existing);
+        }
+
+        // One start at a time: a second endpoint would take another port and orphan this one.
+        let _starting = self.node_start.lock().await;
+        if let Some(started) = self.inner.lock().await.node.clone() {
+            return Ok(started);
         }
 
         let device_key = load_or_create_device_key(Arc::clone(&self.secrets))
@@ -958,6 +1190,7 @@ impl ConnectState {
     }
 
     async fn stop_node_if_running(&self) {
+        let _starting = self.node_start.lock().await;
         let (node, mdns, browse, relay_cancel) = {
             let mut inner = self.inner.lock().await;
             (
@@ -986,6 +1219,9 @@ impl ConnectState {
     /// Loads stored pair keys from the keychain into `Zeroizing` memory and pushes them to the
     /// gatekeeper, `BlindedLookup`, `MemoryLookup`, and blinded mDNS announcer (section 3.6).
     pub async fn sync_node_state(&self) {
+        // One at a time, each from the devices as they are then: a slower one that began with
+        // older devices must not let a computer back in that was switched off meanwhile.
+        let _syncing = self.node_sync.lock().await;
         let (node, sharing, devices) = {
             let inner = self.inner.lock().await;
             (
@@ -999,6 +1235,7 @@ impl ConnectState {
         };
 
         let mut allowed_ids = Vec::new();
+        let mut known_ids = Vec::new();
         let mut allowed_pair_keys: Vec<(DeviceId, PairKey)> = Vec::new();
         let mut lookup_pair_keys: Vec<(DeviceId, PairKey)> = Vec::new();
 
@@ -1006,6 +1243,7 @@ impl ConnectState {
             let Ok(id) = DeviceId::from_hex(&dev.id) else {
                 continue;
             };
+            known_ids.push(id);
             let parsed = dev.parsed_addrs();
             if !parsed.is_empty() {
                 node.remember_peer_addrs(id, &parsed);
@@ -1025,12 +1263,17 @@ impl ConnectState {
             }
         }
 
-        node.gatekeeper().set_allowed_peers(allowed_ids);
+        // Every paired computer is known, so one that is only switched off here is told "not
+        // allowed" and not "removed".
+        node.gatekeeper().set_peers(allowed_ids, known_ids);
         node.blinded_lookup().set_peers(lookup_pair_keys);
 
         let addrs = self.advertisable_addrs(&node);
+        let epoch = epoch_for(unix_now());
         node.sync_blinded_announcements(sharing, &allowed_pair_keys, &addrs)
             .await;
+        *self.announced.lock().unwrap_or_else(|e| e.into_inner()) =
+            sharing.then_some((epoch, addrs));
     }
 
     fn advertisable_addrs(&self, node: &ConnectNode) -> Vec<SocketAddr> {
@@ -1073,16 +1316,23 @@ impl ConnectState {
 
     async fn ensure_tunnel_for(self: &Arc<Self>, dev: &StoredDevice) -> Option<()> {
         let peer = DeviceId::from_hex(&dev.id).ok()?;
-        let pid = dev.provider_id?;
-        let port = dev.tunnel_port?;
 
-        {
+        // One at a time: a second start for the same device would find its port taken by the first.
+        let _starting = self.tunnel_start.lock().await;
+        let dev = {
             let inner = self.inner.lock().await;
             if let Some(existing) = inner.tunnels.get(&peer) {
                 existing.set_name(dev.name.clone());
                 return Some(());
             }
-        }
+            inner
+                .devices
+                .iter()
+                .find(|d| d.id == dev.id && d.i_use_theirs)
+                .cloned()?
+        };
+        let pid = dev.provider_id?;
+        let port = dev.tunnel_port?;
 
         let secret_name = crate::providers::secret_key(store::ProviderId(pid));
         let secrets = Arc::clone(&self.secrets);
@@ -1093,45 +1343,197 @@ impl ConnectState {
         let dialer: Arc<dyn TunnelDialer> = Arc::new(StateTunnelDialer {
             state: Arc::downgrade(self),
         });
-        let tunnel = DeviceTunnel::start(
-            peer,
-            pid,
-            dev.name.clone(),
-            port,
-            Zeroizing::new(key),
-            dialer,
-        )
-        .await
-        .ok()?;
-        self.inner.lock().await.tunnels.insert(peer, tunnel);
-        Some(())
+        let key = Zeroizing::new(key);
+        let start = |port| {
+            DeviceTunnel::start(
+                peer,
+                pid,
+                dev.name.clone(),
+                port,
+                key.clone(),
+                Arc::clone(&dialer),
+            )
+        };
+        let mut started = start(port).await;
+        // Another program may hold the saved port: take a free one, for good.
+        for _ in 0..TUNNEL_PORT_TRIES {
+            if started.is_ok() {
+                break;
+            }
+            started = start(pick_port()).await;
+        }
+        let tunnel = started
+            .map_err(|e| tracing::warn!("a paired computer's local port could not open: {e}"))
+            .ok()?;
+        let saved = self.save_tunnel_port(&dev, tunnel.port).await
+            && point_provider_at(&self.store, pid, &dev.name, tunnel.port).await;
+        {
+            let mut inner = self.inner.lock().await;
+            if saved && uses_theirs(&inner.devices, &peer) {
+                inner.tunnels.insert(peer, tunnel);
+                return Some(());
+            }
+        }
+        tunnel.stop().await;
+        None
     }
 
-    /// Lazily dials (or returns an existing live) `PeerSession` to paired host `peer`.
+    /// Saves `port` as the tunnel port of `dev`. `false` when that failed or the device is no
+    /// longer used.
+    async fn save_tunnel_port(&self, dev: &StoredDevice, port: u16) -> bool {
+        let mut inner = self.inner.lock().await;
+        let mut devices = inner.devices.clone();
+        let Some(current) = devices
+            .iter_mut()
+            .find(|d| d.id == dev.id && d.i_use_theirs && d.provider_id == dev.provider_id)
+        else {
+            return false;
+        };
+        if current.tunnel_port == Some(port) {
+            return true;
+        }
+        current.tunnel_port = Some(port);
+        if save_devices(&self.store, &devices).await.is_err() {
+            return false;
+        }
+        *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) = devices.clone();
+        inner.devices = devices;
+        true
+    }
+
+    /// Lazily dials (or returns an existing live) `PeerSession` to paired host `peer`. Callers at
+    /// the same time share one dial, which goes on when they stop waiting.
     async fn dial_or_get_session(
         self: &Arc<Self>,
         peer: DeviceId,
     ) -> Result<Arc<PeerSession>, LinkError> {
-        let (existing, dev) = {
+        if let Some(live) = self.live_session(peer).await {
+            return Ok(live);
+        }
+        let mut outcome = {
+            let mut dials = self.dials.lock().unwrap_or_else(|e| e.into_inner());
+            match dials.get(&peer) {
+                Some(under_way) => under_way.clone(),
+                None => {
+                    let (tx, rx) = watch::channel(None);
+                    dials.insert(peer, rx.clone());
+                    let slot = DialSlot {
+                        dials: Arc::clone(&self.dials),
+                        peer,
+                    };
+                    let state = Arc::clone(self);
+                    tokio::spawn(async move {
+                        let result = state.dial_session(peer).await;
+                        // The slot first: who sees the outcome may dial again.
+                        drop(slot);
+                        let _ = tx.send(Some(result));
+                    });
+                    rx
+                }
+            }
+        };
+        outcome
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|result| (*result).clone())
+            .unwrap_or(Err(LinkError::Unreachable))
+    }
+
+    /// The open session to `peer`, if there is one.
+    async fn live_session(&self, peer: DeviceId) -> Option<Arc<PeerSession>> {
+        let (session, corrected) = {
             let inner = self.inner.lock().await;
-            let existing = inner.sessions.get(&peer).filter(|s| s.is_alive()).cloned();
-            let dev = inner
+            let session = inner.sessions.get(&peer).filter(|s| s.is_alive())?;
+            // One request that failed may have marked the link as lost.
+            let now = session.snapshot();
+            let mut snaps = self
+                .snapshots_fast
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let corrected = snaps.get(&peer).map(|s| s.state) != Some(now.state);
+            if corrected {
+                snaps.insert(peer, now);
+            }
+            (Arc::clone(session), corrected)
+        };
+        *self
+            .last_node_activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        if corrected {
+            let st = self.status_dto().await;
+            self.sink.emit_status(st);
+        }
+        Some(session)
+    }
+
+    /// Dials `peer` and records how it went, for the picker and the settings page.
+    async fn dial_session(self: &Arc<Self>, peer: DeviceId) -> Result<Arc<PeerSession>, LinkError> {
+        // An earlier dial may have ended after the caller looked.
+        if let Some(live) = self.live_session(peer).await {
+            return Ok(live);
+        }
+        let result = self.open_session(peer).await;
+        match &result {
+            Ok(_) => {
+                self.redials
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&peer);
+            }
+            Err(err) => {
+                let inner = self.inner.lock().await;
+                if uses_theirs(&inner.devices, &peer) {
+                    self.record_guest_link_error(peer, err);
+                    let mut redials = self.redials.lock().unwrap_or_else(|e| e.into_inner());
+                    let failed = redials.get(&peer).map_or(0, |(n, _)| *n);
+                    let next = Instant::now() + reconnect_delay(failed);
+                    redials.insert(peer, (failed.saturating_add(1), next));
+                } else {
+                    self.forget_link(&peer);
+                }
+            }
+        }
+        let st = self.status_dto().await;
+        self.sink.emit_status(st);
+        result
+    }
+
+    /// Whether the picker may dial `peer` at `now`: not right after a dial that failed. The status
+    /// event of that failure makes the picker ask again, which must not go round for ever.
+    fn may_redial(&self, peer: &DeviceId, now: Instant) -> bool {
+        self.redials
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(peer)
+            .is_none_or(|(_, next)| now >= *next)
+    }
+
+    /// Forgets how the link to `peer` last was: it was paired again, switched or removed.
+    fn forget_link(&self, peer: &DeviceId) {
+        self.redials
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(peer);
+        self.snapshots_fast
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(peer);
+    }
+
+    async fn open_session(self: &Arc<Self>, peer: DeviceId) -> Result<Arc<PeerSession>, LinkError> {
+        let dev = {
+            let inner = self.inner.lock().await;
+            let hex = peer.to_hex();
+            inner
                 .devices
                 .iter()
-                .find(|d| d.id == peer.to_hex() && d.i_use_theirs)
-                .cloned();
-            (existing, dev)
+                .find(|d| d.id == hex && d.i_use_theirs)
+                .cloned()
+                .ok_or(LinkError::Removed)?
         };
-        if let Some(s) = existing {
-            *self
-                .last_node_activity
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Instant::now();
-            return Ok(s);
-        }
-        let Some(dev) = dev else {
-            return Err(LinkError::Removed);
-        };
+        self.set_link_state(peer, LinkStateKind::Connecting);
 
         let node = self
             .ensure_node()
@@ -1145,7 +1547,7 @@ impl ConnectState {
             }
         }
 
-        self.set_link_state(peer, LinkStateKind::Connecting);
+        note_peer_contact(&addrs);
         let session = node
             .connect_peer_with_relay(
                 peer,
@@ -1158,31 +1560,51 @@ impl ConnectState {
 
         self.platform.record_peer_reached();
         let session = Arc::new(session);
-        let snap = session.snapshot();
-        self.snapshots_fast
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(peer, snap.clone());
+        let mut rx = session.subscribe();
+        let snap = rx.borrow_and_update().clone();
+        let still_used = {
+            let mut inner = self.inner.lock().await;
+            let still_used = uses_theirs(&inner.devices, &peer);
+            if still_used {
+                inner.sessions.insert(peer, Arc::clone(&session));
+                self.snapshots_fast
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(peer, snap.clone());
+            }
+            still_used
+        };
+        if !still_used {
+            // Removed or switched off during the dial.
+            session.close_gracefully().await;
+            return Err(LinkError::Removed);
+        }
         self.remember_peer_status(peer, &snap.status.addrs, snap.status.relay.as_deref())
             .await;
 
-        {
-            let mut inner = self.inner.lock().await;
-            inner.sessions.insert(peer, Arc::clone(&session));
-        }
-
         // Watch session updates so UI & model picker stay live.
         let weak = Arc::downgrade(self);
-        let mut rx = session.subscribe();
+        let watched = Arc::downgrade(&session);
         tokio::spawn(async move {
             while rx.changed().await.is_ok() {
                 let Some(state) = weak.upgrade() else { break };
-                let latest = rx.borrow().clone();
-                state
-                    .snapshots_fast
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(peer, latest.clone());
+                let latest = rx.borrow_and_update().clone();
+                {
+                    let inner = state.inner.lock().await;
+                    // An older session's last words must not overwrite the one that replaced it.
+                    if !inner
+                        .sessions
+                        .get(&peer)
+                        .is_some_and(|s| std::ptr::eq(Arc::as_ptr(s), watched.as_ptr()))
+                    {
+                        break;
+                    }
+                    state
+                        .snapshots_fast
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(peer, latest.clone());
+                }
                 state
                     .remember_peer_status(
                         peer,
@@ -1194,9 +1616,6 @@ impl ConnectState {
                 state.sink.emit_status(st);
             }
         });
-
-        let st = self.status_dto().await;
-        self.sink.emit_status(st);
         Ok(session)
     }
 
@@ -1264,7 +1683,7 @@ impl ConnectState {
             let mut inner = self.inner.lock().await;
             inner.active_window = None;
         }
-        let result_dto = match outcome {
+        let mut result_dto = match outcome {
             Ok(out) => {
                 match save_pairing_safely(
                     &self.store,
@@ -1285,6 +1704,7 @@ impl ConnectState {
                         }
                         *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) =
                             devices.clone();
+                        self.forget_link(&out.peer);
                         self.bridge.sync_devices(&devices);
                         self.sync_node_state().await;
                         audit::record_paired(&self.store, out.peer, &saved.name, "host").await;
@@ -1294,6 +1714,7 @@ impl ConnectState {
                             check: None,
                             reason: None,
                             relay: None,
+                            request_ended: None,
                         }
                     }
                     Err(reason) => PairResultDto {
@@ -1302,6 +1723,7 @@ impl ConnectState {
                         check: None,
                         reason: Some(reason),
                         relay: None,
+                        request_ended: None,
                     },
                 }
             }
@@ -1314,9 +1736,23 @@ impl ConnectState {
                     PairRefusal::RelayNeeded(url) => Some(url),
                     _ => None,
                 },
+                request_ended: None,
             },
         };
-        self.sink.emit_pair_result(result_dto);
+        {
+            // A question that still waits is about another computer than this result. One whose
+            // answer nobody waits for any more is over, as is one that was answered or taken back.
+            let mut asked = self
+                .pending_prompt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let ended = asked.as_ref().is_none_or(oneshot::Sender::is_closed);
+            if ended {
+                *asked = None;
+            }
+            result_dto.request_ended = Some(ended);
+            self.sink.emit_pair_result(result_dto);
+        }
         let st = self.status_dto().await;
         self.sink.emit_status(st);
     }
@@ -1394,6 +1830,10 @@ impl ConnectState {
             state = dto::ConnectStateKindDto::Ready;
             blocked_reason = None;
         }
+        // Switched on, but nothing listens (it could not start): not "ready".
+        if state == dto::ConnectStateKindDto::Ready && inner.node.is_none() && !any_connected {
+            state = dto::ConnectStateKindDto::Off;
+        }
         ConnectStatusDto {
             sharing: inner.settings.sharing,
             name: inner.settings.name.clone(),
@@ -1414,34 +1854,59 @@ impl ConnectState {
     }
 
     pub async fn set_sharing(self: &Arc<Self>, on: bool) -> AppResult<ConnectStatusDto> {
-        {
+        let was_on = {
             let mut inner = self.inner.lock().await;
-            inner.settings.sharing = on;
+            let was_on = inner.settings.sharing;
+            let mut next = inner.settings.clone();
+            next.sharing = on;
+            save_settings(&self.store, &next).await?;
+            inner.settings = next;
             inner.first_notice_seen = true;
-            save_settings(&self.store, &inner.settings).await?;
-        }
+            was_on
+        };
         mark_first_notice_seen(&self.store).await;
         *self
             .last_peer_activity
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Instant::now();
-        let keep_awake = self.inner.lock().await.settings.keep_awake;
-        self.bridge.set_sharing(on);
-        self.platform.on_sharing_changed(on, Instant::now());
-        self.awake.set_sharing(on, keep_awake);
-
         if on {
-            self.ensure_node().await?;
+            let keep_awake = self.inner.lock().await.settings.keep_awake;
+            self.bridge.set_sharing(true);
+            self.platform.on_sharing_changed(true, Instant::now());
+            self.awake.set_sharing(true, keep_awake);
+            if let Err(err) = self.ensure_node().await {
+                // Nothing listens, so sharing did not start. When it was on before, it stays on
+                // and housekeeping tries again.
+                if !was_on {
+                    {
+                        let mut inner = self.inner.lock().await;
+                        inner.settings.sharing = false;
+                        let _ = save_settings(&self.store, &inner.settings).await;
+                    }
+                    self.stop_everything_shared().await;
+                    let st = self.status_dto().await;
+                    self.sink.emit_status(st);
+                }
+                return Err(err);
+            }
             self.refresh_host_status().await;
             self.sync_node_state().await;
         } else {
-            self.stop_all_lending().await;
-            self.sync_node_state().await;
+            self.stop_everything_shared().await;
         }
 
         let st = self.status_dto().await;
         self.sink.emit_status(st.clone());
         Ok(st)
+    }
+
+    /// Ends what connected computers run here, their links and the announcements.
+    async fn stop_everything_shared(&self) {
+        self.bridge.stop_all_peers();
+        self.stop_all_lending().await;
+        self.platform.on_sharing_changed(false, Instant::now());
+        self.awake.set_sharing(false, false);
+        self.sync_node_state().await;
     }
 
     pub async fn stop_now(self: &Arc<Self>) -> AppResult<ConnectStatusDto> {
@@ -1547,7 +2012,7 @@ impl ConnectState {
             let had_node = inner.node.is_some();
             let sharing = inner.settings.sharing;
             let sessions: Vec<_> = if had_node {
-                inner.sessions.drain().map(|(_, s)| s).collect()
+                inner.sessions.drain().collect()
             } else {
                 Vec::new()
             };
@@ -1555,7 +2020,9 @@ impl ConnectState {
         };
 
         if had_node || sharing {
-            for s in sessions {
+            for (peer, s) in sessions {
+                // Not connected any more: the picker may dial again.
+                self.forget_link(&peer);
                 s.close_gracefully().await;
             }
             self.stop_node_if_running().await;
@@ -1631,7 +2098,10 @@ impl ConnectState {
         Ok(dto)
     }
 
+    /// Ends pairing on this computer: the code it shows, the question it asks, and its own try to
+    /// pair with another computer.
     pub async fn cancel_pair_window(self: &Arc<Self>) {
+        GuestPairing::cancel(&self.guest_pairing);
         if let Some(tx) = self
             .pending_prompt
             .lock()
@@ -1699,6 +2169,7 @@ impl ConnectState {
                 check: None,
                 reason: Some(ConnectPairReasonDto::TooManyComputers),
                 relay: None,
+                request_ended: None,
             });
         }
 
@@ -1720,6 +2191,7 @@ impl ConnectState {
                     check: None,
                     reason: Some(ConnectPairReasonDto::from(&refusal)),
                     relay: None,
+                    request_ended: None,
                 });
             }
         };
@@ -1734,19 +2206,26 @@ impl ConnectState {
                     check: None,
                     reason: Some(ConnectPairReasonDto::RelayNeeded),
                     relay: Some(code_relay.to_owned()),
+                    request_ended: None,
                 });
             }
         }
         let qr_addrs = payload.addrs;
         let qr_relay = payload.relay;
 
+        let attempt = GuestPairing::begin(&self.guest_pairing);
         let node = self.ensure_node().await?;
         let guest_name = self.inner.lock().await.settings.name.clone();
         let sink = Arc::clone(&self.sink);
         let check_holder = Arc::new(StdMutex::new(None::<String>));
         let check_cb = Arc::clone(&check_holder);
-        let res = node
-            .pair_with_qr(&guest_name, &self.app_version, text, move |check| {
+        let over = attempt.over.clone();
+        let pairing = async {
+            note_peer_contact(&qr_addrs);
+            node.pair_with_qr(&guest_name, &self.app_version, text, move |check| {
+                if over.is_cancelled() {
+                    return;
+                }
                 let s = check.formatted();
                 *check_cb.lock().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
                 sink.emit_pair_result(PairResultDto {
@@ -1755,9 +2234,15 @@ impl ConnectState {
                     check: Some(s),
                     reason: None,
                     relay: None,
+                    request_ended: Some(false),
                 });
             })
-            .await;
+            .await
+        };
+        let res = attempt.run(pairing).await;
+        let (Some(res), true) = (res, attempt.settle()) else {
+            return Ok(GuestPairing::cancelled());
+        };
 
         let check = check_holder
             .lock()
@@ -1803,22 +2288,29 @@ impl ConnectState {
                 check: None,
                 reason: Some(ConnectPairReasonDto::TooManyComputers),
                 relay: None,
+                request_ended: None,
             });
         }
 
+        let attempt = GuestPairing::begin(&self.guest_pairing);
         let node = self.ensure_node().await?;
         let guest_name = self.inner.lock().await.settings.name.clone();
         let sink = Arc::clone(&self.sink);
         let check_holder = Arc::new(StdMutex::new(None::<String>));
         let check_cb = Arc::clone(&check_holder);
-        let res = node
-            .pair_with_code(
+        let over = attempt.over.clone();
+        let pairing = async {
+            note_peer_contact(&addrs);
+            node.pair_with_code(
                 &guest_name,
                 &self.app_version,
                 host_id,
                 &addrs,
                 &code,
                 move |check| {
+                    if over.is_cancelled() {
+                        return;
+                    }
                     let s = check.formatted();
                     *check_cb.lock().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
                     sink.emit_pair_result(PairResultDto {
@@ -1827,10 +2319,16 @@ impl ConnectState {
                         check: Some(s),
                         reason: None,
                         relay: None,
+                        request_ended: Some(false),
                     });
                 },
             )
-            .await;
+            .await
+        };
+        let res = attempt.run(pairing).await;
+        let (Some(res), true) = (res, attempt.settle()) else {
+            return Ok(GuestPairing::cancelled());
+        };
 
         let check = check_holder
             .lock()
@@ -1874,6 +2372,7 @@ impl ConnectState {
                         }
                         *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) =
                             devices.clone();
+                        self.forget_link(&out.peer);
                         self.bridge.sync_devices(&devices);
                         let _ = self.ensure_tunnel_for(&saved).await;
                         self.sync_node_state().await;
@@ -1884,6 +2383,7 @@ impl ConnectState {
                             check,
                             reason: None,
                             relay: None,
+                            request_ended: Some(false),
                         }
                     }
                     Err(reason) => PairResultDto {
@@ -1892,6 +2392,7 @@ impl ConnectState {
                         check,
                         reason: Some(reason),
                         relay: None,
+                        request_ended: Some(false),
                     },
                 }
             }
@@ -1904,6 +2405,7 @@ impl ConnectState {
                     PairRefusal::RelayNeeded(url) => Some(url),
                     _ => None,
                 },
+                request_ended: Some(false),
             },
         };
         self.sink.emit_pair_result(dto.clone());
@@ -1941,19 +2443,24 @@ impl ConnectState {
         }
         self.stop_lending(&peer).await;
         self.stop_borrowing(Some(&peer)).await;
-        self.snapshots_fast
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&peer);
 
         let removed =
             remove_device_safely(&self.store, Arc::clone(&self.secrets), &canonical).await;
         let devices = load_devices(&self.store).await;
-        {
+        // A dial or tunnel that was starting meanwhile still knew the device.
+        let (late_tunnel, late_session) = {
             let mut inner = self.inner.lock().await;
             inner.devices = devices.clone();
-        }
+            (inner.tunnels.remove(&peer), inner.sessions.remove(&peer))
+        };
         *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) = devices.clone();
+        if let Some(s) = late_session {
+            s.close_gracefully().await;
+        }
+        if let Some(t) = late_tunnel {
+            t.stop().await;
+        }
+        self.forget_link(&peer);
         self.bridge.sync_devices(&devices);
         self.sync_node_state().await;
 
@@ -1980,9 +2487,12 @@ impl ConnectState {
 
         let (updated_dev, stop_tunnel, stop_session, revoke_host) = {
             let mut inner = self.inner.lock().await;
-            let Some(dev) = inner.devices.iter_mut().find(|d| d.id == canonical) else {
+            // Changed on a copy: nothing here changes unless it was saved.
+            let mut devices = inner.devices.clone();
+            let Some(dev) = devices.iter_mut().find(|d| d.id == canonical) else {
                 return Err(AppError::not_found("paired computer"));
             };
+            let used_before = dev.i_use_theirs;
             let mut revoke_host = false;
             if let Some(v) = can_use_mine {
                 if dev.can_use_mine && !v {
@@ -2016,8 +2526,9 @@ impl ConnectState {
                 }
             }
             let snapshot = dev.clone();
-            save_devices(&self.store, &inner.devices).await?;
-            *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) = inner.devices.clone();
+            save_devices(&self.store, &devices).await?;
+            *self.devices_fast.lock().unwrap_or_else(|e| e.into_inner()) = devices.clone();
+            inner.devices = devices;
             let tunnel = if stop_tunnel_flag {
                 inner.tunnels.remove(&peer)
             } else {
@@ -2028,6 +2539,9 @@ impl ConnectState {
             } else {
                 None
             };
+            if snapshot.i_use_theirs != used_before {
+                self.forget_link(&peer);
+            }
             (snapshot, tunnel, session, revoke_host)
         };
 
@@ -2110,8 +2624,13 @@ impl ConnectState {
             };
             let snap = snaps.get(&peer).cloned().unwrap_or_default();
 
-            // Opportunistically wake the link when the picker opens if idle/off.
-            if matches!(snap.state, LinkStateKind::Off | LinkStateKind::Unreachable) {
+            // Opportunistically wake the link when the picker opens. Whatever kept it closed last
+            // time (sharing off, not allowed, another version) may be put right by now.
+            if !matches!(
+                snap.state,
+                LinkStateKind::Connected | LinkStateKind::Connecting
+            ) && self.may_redial(&peer, Instant::now())
+            {
                 let state = Arc::clone(self);
                 tokio::spawn(async move {
                     let _ = state.dial_or_get_session(peer).await;
@@ -2213,6 +2732,15 @@ impl ConnectState {
         let cause = inner.tunnels.get(&peer)?.take_cutoff_cause()?;
         Some((dev.name.clone(), cause))
     }
+}
+
+fn should_close_idle_node(
+    sharing: bool,
+    has_window: bool,
+    active_sessions: bool,
+    active_memory: bool,
+) -> bool {
+    !sharing && !has_window && !active_sessions && !active_memory
 }
 
 #[cfg(test)]
@@ -2458,6 +2986,48 @@ mod tests {
     }
 
     #[test]
+    fn a_dial_to_a_paired_computer_is_noted_at_each_address() {
+        use std::net::{Ipv6Addr, SocketAddrV6};
+        let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let mut noted = Vec::new();
+        note_peer_contact_with(&[], |url| noted.push(url.to_string()));
+        assert!(noted.is_empty());
+        note_peer_contact_with(
+            &[
+                "192.168.1.9:50000".parse().unwrap(),
+                SocketAddrV6::new(link_local, 50_001, 0, 3).into(),
+            ],
+            |url| noted.push(url.to_string()),
+        );
+        assert_eq!(
+            noted,
+            ["https://192.168.1.9:50000/", "https://[fe80::1]:50001/"]
+        );
+    }
+
+    #[test]
+    fn a_pairing_try_ends_once_and_only_its_own_slot() {
+        let slot = GuestPairingSlot::default();
+        let first = GuestPairing::begin(&slot);
+        let second = GuestPairing::begin(&slot);
+        assert!(!first.settle(), "the second try ended the first");
+        drop(first);
+        assert!(slot.lock().unwrap().is_some());
+        GuestPairing::cancel(&slot);
+        assert!(!second.settle());
+
+        let third = GuestPairing::begin(&slot);
+        assert!(third.settle());
+        assert!(slot.lock().unwrap().is_none());
+        // Dropped after the next one began, it leaves that one alone.
+        let fourth = GuestPairing::begin(&slot);
+        drop(third);
+        assert!(slot.lock().unwrap().is_some());
+        drop(fourth);
+        assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn the_n0_region_hosts_match_architecture_13_6() {
         let arch =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../ARCHITECTURE.md"))
@@ -2645,13 +3215,4 @@ mod tests {
         state.stop_borrowing(None).await;
         state.shutdown().await;
     }
-}
-
-fn should_close_idle_node(
-    sharing: bool,
-    has_window: bool,
-    active_sessions: bool,
-    active_memory: bool,
-) -> bool {
-    !sharing && !has_window && !active_sessions && !active_memory
 }

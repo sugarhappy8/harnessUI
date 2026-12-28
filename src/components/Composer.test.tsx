@@ -1231,6 +1231,24 @@ describe("the box's actions and the chat they are for", () => {
     expect(useDrafts.getState().byChat["4"]).toBeUndefined();
   });
 
+  it("a prompt with instructions but no model starts its chat with the open chat's model", async () => {
+    ipcMock.listSavedPrompts.mockResolvedValue([
+      { id: "sp_1", name: "Letter", text: "Hi", modelRef: null, systemPrompt: "Be brief.", tools: null },
+    ] as never);
+    ipcMock.startChatWithPrompt.mockResolvedValue({ id: 9 });
+    useApp.setState({
+      runtime: null,
+      detail: { chat: { id: 3, modelRef: "remote:1:m" } } as never,
+      refreshChats: async () => undefined,
+      openChat: async () => undefined,
+    });
+    render(ui(3));
+    type(theBox(), "/Letter");
+    await screen.findByRole("option", { name: /Letter/ });
+    fireEvent.keyDown(theBox(), { key: "Enter" });
+    await waitFor(() => expect(ipcMock.startChatWithPrompt).toHaveBeenCalledWith("sp_1", "remote:1:m"));
+  });
+
   it("the / list's saved prompts load in React's strict mode too", async () => {
     ipcMock.listSavedPrompts.mockResolvedValue([{ id: 1, name: "Letter", text: "Hi" }] as never);
     const { StrictMode } = await import("react");

@@ -736,6 +736,39 @@ describe("ModelPicker: loading a model on a paired computer", () => {
     useApp.setState({ error: null });
   });
 
+  it("the pointer resting on its row opens the submenu while the filter is being typed in; crossing it does not", async () => {
+    useApp.setState((s) => ({
+      modelOptions: [
+        ...s.modelOptions,
+        ...["a", "b", "c"].map((n) => ({ ref: `provider:1:${n}`, label: `model-${n}`, source: "provider" as const, contextLength: null })),
+      ],
+    }));
+    await openMenu();
+    const filter = document.querySelector("[data-model-picker-filter]") as HTMLInputElement;
+    const opens = document.querySelector("[data-remote-load-trigger]")!;
+    const other = screen.getByRole("menuitem", { name: "model-a" });
+    act(() => filter.focus());
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerMove(opens, { pointerType: "mouse" });
+      act(() => void vi.advanceTimersByTime(50));
+      fireEvent.pointerOut(opens, { pointerType: "mouse", relatedTarget: other });
+      fireEvent.pointerMove(other, { pointerType: "mouse" });
+      act(() => void vi.advanceTimersByTime(500));
+      expect(opens.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(filter);
+
+      fireEvent.pointerMove(opens, { pointerType: "mouse" });
+      act(() => void vi.advanceTimersByTime(60));
+      fireEvent.pointerMove(opens.firstElementChild!, { pointerType: "mouse" });
+      act(() => void vi.advanceTimersByTime(60));
+      expect(opens.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByRole("menuitem", { name: /Big model/ })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   async function loadBig() {
     await openMenu();
     await act(async () => {

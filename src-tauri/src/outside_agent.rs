@@ -1690,7 +1690,7 @@ pub fn status_of(saved: &SavedSetup) -> CodingAppsStatus {
 /// The environment the apps start from: the login environment captured on macOS, the
 /// app's own elsewhere.
 fn base_env() -> BTreeMap<String, String> {
-    crate::toolset::captured_env_now().unwrap_or_else(|| std::env::vars().collect())
+    crate::toolset::captured_env_now().unwrap_or_else(tools::process_env)
 }
 
 fn home_of(env: &BTreeMap<String, String>) -> Option<PathBuf> {

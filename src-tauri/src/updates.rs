@@ -729,10 +729,16 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> AppRe
     // 0.4.0: the dictation engine the same way.
     let _dictate_held = crate::dictate::hold_starts(&app);
     crate::dictate::stop(&app).await;
-    // 0.6.5 C1: stop library engines and background queue before replacing the binary.
-    crate::library::stop_all(&app).await;
+    // 0.6.5 C1: and the library engines, with the indexing queue that uses them.
+    let _library_held = crate::library::hold_starts(&app);
+    crate::library::stop(&app).await;
     if STOP_BEFORE_INSTALL {
         stop_for_install(&app, &state).await;
+    }
+    // The installer ends this process without `RunEvent::Exit`: as at any clean exit, a panic
+    // that was caught on the way leaves no "quit unexpectedly" for the new version to show.
+    if STOP_BEFORE_INSTALL && let Ok(dir) = app.path().app_local_data_dir() {
+        crate::logging::clear_crash_marker(&dir);
     }
     // `install` checks the signature again first. On Windows it starts the installer, which
     // opens the new version when it is done, and ends this process itself: nothing after
@@ -766,6 +772,17 @@ mod tests {
             date: None,
             notes: Some("Fixes.".into()),
         }
+    }
+
+    /// The Windows installer ends the process itself, so what a clean exit does with the crash
+    /// marker is done before it starts.
+    #[test]
+    fn the_crash_marker_is_cleared_before_the_installer_ends_the_app() {
+        let source = include_str!("updates.rs");
+        let body = source.split_once("pub async fn install_update(").unwrap().1;
+        let cleared = body.find("logging::clear_crash_marker(&dir)").unwrap();
+        assert!(body.find("stop_for_install(&app, &state).await").unwrap() < cleared);
+        assert!(cleared < body.find("package.update.install(").unwrap());
     }
 
     /// The automatic check is on for everyone who never turned it off.

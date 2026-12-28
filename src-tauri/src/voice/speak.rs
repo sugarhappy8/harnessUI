@@ -91,6 +91,21 @@ impl Reading {
         }
     }
 
+    /// Runs `work` as the read-aloud request `request_id`, for one spoken elsewhere (a paired
+    /// computer): [`Reading::cancel`] drops it, and it ends with `voice_cancelled`.
+    pub async fn while_wanted<T>(
+        &self,
+        request_id: &str,
+        work: impl Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        let live = self.known(request_id);
+        tokio::select! {
+            biased;
+            () = live.cancel.cancelled() => Err(errors::cancelled(why::BY_REQUEST)),
+            done = work => done,
+        }
+    }
+
     /// The model Read aloud speaks with when none is asked for (Task RW3): the saved default
     /// (`saved`), else, with none saved or one no longer installed, the first installed model,
     /// the one Voice's list shows first. `None` with none installed.

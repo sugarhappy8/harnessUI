@@ -23,8 +23,6 @@ const HALF_CANDIDATES: usize = 50;
 const RERANK_CANDIDATES: usize = 30;
 /// Maximum passages kept from any single document in one search result.
 const MAX_PER_FILE: usize = 2;
-/// Maximum words extracted into an FTS5 OR query.
-const MAX_FTS_WORDS: usize = 32;
 
 /// One hit returned by [`LibrarySearch::search`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,21 +103,19 @@ impl LibrarySearch {
             };
         }
 
-        // 1. Word half (FTS5), safely quoted so no operator syntax in `query` can execute.
-        let fts_ranked: Vec<i64> = match build_fts_query(&clean_query) {
-            Some(fts) => match self
-                .store
-                .library_fts_hits(library_id, fts, HALF_CANDIDATES as u32)
-                .await
-            {
-                Ok(hits) => hits.into_iter().map(|h| h.chunk_id).collect(),
-                Err(_) => {
-                    // Privacy: log error kind only, never SQLite text which can quote the search text.
-                    tracing::warn!(library_id, "library full-text search failed");
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
+        // 1. Word half (FTS5). The store cuts the text into words and quotes each (at most 32),
+        // so no operator syntax in `query` can execute (T11).
+        let fts_ranked: Vec<i64> = match self
+            .store
+            .library_fts_hits(library_id, clean_query.clone(), HALF_CANDIDATES as u32)
+            .await
+        {
+            Ok(hits) => hits.into_iter().map(|h| h.chunk_id).collect(),
+            Err(_) => {
+                // Privacy: log error kind only, never SQLite text which can quote the search text.
+                tracing::warn!(library_id, "library full-text search failed");
+                Vec::new()
+            }
         };
 
         // 2. Meaning half (vectors), refusing vectors built by a different model.
@@ -323,33 +319,6 @@ pub fn one_line(s: &str, max_chars: usize) -> String {
     collapsed.chars().take(max_chars).collect()
 }
 
-/// Builds a safe SQLite FTS5 query by splitting into alphanumeric/unicode word tokens,
-/// wrapping each word in double quotes, and joining with ` OR ` (at most 32 words).
-/// No character in `query` can act as FTS5 syntax (T11).
-pub fn build_fts_query(query: &str) -> Option<String> {
-    let mut terms: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for ch in query.chars() {
-        if ch.is_alphanumeric() {
-            current.push(ch);
-        } else if !current.is_empty() {
-            terms.push(format!("\"{}\"", current.replace('"', "")));
-            current.clear();
-            if terms.len() >= MAX_FTS_WORDS {
-                break;
-            }
-        }
-    }
-    if !current.is_empty() && terms.len() < MAX_FTS_WORDS {
-        terms.push(format!("\"{}\"", current.replace('"', "")));
-    }
-    if terms.is_empty() {
-        None
-    } else {
-        Some(terms.join(" OR "))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::index::{EmbedCallError, EmbedModelInfo, quantize_i8};
@@ -378,23 +347,66 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fts_query_with_quotes_and_operators_is_safe() {
-        let q = build_fts_query("contract \"notice\" NOT (foo* OR bar:baz) NEAR/3 +term")
-            .expect("query");
-        assert!(q.contains("\"contract\""));
-        assert!(q.contains("\"notice\""));
-        assert!(q.contains("\"NOT\""));
-        assert!(!q.contains('*'));
-        assert!(!q.contains(':'));
-        assert!(!q.contains('('));
-        // Capped at 32 words.
-        let many = (0..50)
-            .map(|i| format!("w{i}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let built = build_fts_query(&many).unwrap();
-        assert_eq!(built.split(" OR ").count(), 32);
+    /// Finds by words only: the embedder has no model.
+    struct NoModel;
+
+    #[async_trait]
+    impl Embedder for NoModel {
+        async fn model_info(&self) -> Option<EmbedModelInfo> {
+            None
+        }
+        async fn embed(&self, _texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedCallError> {
+            Err(EmbedCallError::NoModel)
+        }
+    }
+
+    #[tokio::test]
+    async fn fts_query_with_quotes_and_operators_is_safe() {
+        let store = store::Store::open_in_memory().unwrap();
+        let f = store
+            .add_library_folder(DEFAULT_LIBRARY_ID, "/work/docs".into())
+            .await
+            .unwrap();
+        let texts = [
+            ("lease.txt", "The notice period is thirty days."),
+            ("menu.txt", "Tea or coffee, and not much near it."),
+        ];
+        for (name, text) in texts {
+            let (doc_id, _) = store
+                .upsert_library_doc(f.id, name.into(), LibraryDocKind::Txt, 1, 1, false)
+                .await
+                .unwrap();
+            let chunk = NewLibraryChunk {
+                ordinal: 0,
+                page: None,
+                text: text.into(),
+                vector: quantize_i8(&[1.0_f32; 32]),
+            };
+            store
+                .replace_library_chunks(doc_id, vec![chunk], 1, 1)
+                .await
+                .unwrap();
+        }
+        let search =
+            LibrarySearch::new(store, Arc::new(NoModel), None, Arc::new(Generations::new()));
+        let found = async |query: &str| -> Vec<String> {
+            let res = search.search(DEFAULT_LIBRARY_ID, query, 6).await;
+            res.hits.into_iter().map(|h| h.file_name).collect()
+        };
+
+        // Only the words of the question are looked for, not the operator that joins them.
+        assert_eq!(found("notice period").await, ["lease.txt"]);
+        assert!(found("quarterly dividends").await.is_empty());
+        // An operator in the question is a word like any other.
+        assert_eq!(found("dividends OR (foo* bar:baz)").await, ["menu.txt"]);
+        assert_eq!(
+            found("contract \"notice\" (foo* bar:baz) ^x/3 +term -\"").await,
+            ["lease.txt"]
+        );
+        // The first 32 words count.
+        let after = |n: usize| format!("{} notice", vec!["zzz"; n].join(" "));
+        assert_eq!(found(&after(31)).await, ["lease.txt"]);
+        assert!(found(&after(32)).await.is_empty());
     }
 
     #[tokio::test]

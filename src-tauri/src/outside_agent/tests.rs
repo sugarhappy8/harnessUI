@@ -2845,6 +2845,50 @@ fn results_say_what_happened() {
         failed.joined_text(),
         "Codex reported a problem: the model is overloaded"
     );
+    // An error Codex got over: the turn completed, so its answer counts.
+    let reconnected = r#"{"type":"error","message":"Reconnecting... 1/5 (stream closed)"}"#;
+    let message = r#"{"type":"item.completed","item":{"type":"agent_message","text":"All done."}}"#;
+    let completed = r#"{"type":"turn.completed","usage":{"input_tokens":1}}"#;
+    let run = |lines: &[&str]| {
+        result(
+            CodingApp::Codex,
+            &End::Exited(Some(0)),
+            &codex(lines),
+            "",
+            budget,
+        )
+    };
+    let recovered = run(&[reconnected, message, completed]);
+    assert!(!recovered.is_error, "{recovered:?}");
+    assert_eq!(recovered.joined_text(), "All done.");
+    assert!(run(&[message, reconnected]).is_error);
+    let turn_failed = r#"{"type":"turn.failed","error":{"message":"overloaded"}}"#;
+    assert!(run(&[message, turn_failed]).is_error);
+    // Claude Code's failed result without a text: its errors, else its kind.
+    for (line, said) in [
+        (
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No space left","Gave up"]}"#,
+            "Claude Code reported a problem: No space left\nGave up",
+        ),
+        (
+            r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#,
+            "Claude Code reported a problem: error_max_turns",
+        ),
+        (
+            r#"{"type":"result","is_error":true,"errors":["Invalid API key"]}"#,
+            "Claude Code is not signed in. Open it once and sign in, then try again.",
+        ),
+    ] {
+        let failed = result(
+            CodingApp::ClaudeCode,
+            &End::Exited(Some(1)),
+            &claude(&[line]),
+            "",
+            budget,
+        );
+        assert!(failed.is_error);
+        assert_eq!(failed.joined_text(), said);
+    }
     // Claude Code's result marked as an error.
     let err = result(
         CodingApp::ClaudeCode,

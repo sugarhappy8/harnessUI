@@ -129,7 +129,7 @@ const STAGES: Record<LoadStage["kind"], LoadStage[]> = {
   ),
   retryingWithoutFastAttention: BACKENDS.map((backend) => ({ kind: "retryingWithoutFastAttention", backend })),
   retryingWithoutImageFile: [{ kind: "retryingWithoutImageFile" }, { kind: "retryingWithoutImageFile", memory: true }],
-  retryingWithoutSpeedUp: [{ kind: "retryingWithoutSpeedUp" }],
+  retryingWithoutSpeedUp: [{ kind: "retryingWithoutSpeedUp" }, { kind: "retryingWithoutSpeedUp", memory: true }],
 };
 
 const SOURCES: Record<ContextSource, true> = {
@@ -231,6 +231,16 @@ describe("plain words", () => {
     );
     expect(adjustmentWords({ kind: "retryingWithLessGpu", backend: "metal" })).toBe(
       "Apple graphics ran out of memory, so part of the model runs on the processor. Replies are slower.",
+    );
+  });
+
+  it("says why a model loaded without its speed-up file", () => {
+    expect(adjustmentWords({ kind: "retryingWithoutSpeedUp" })).toBe(
+      "The model loaded without its speed-up file, which could not be read.",
+    );
+    // Left out for memory: the file is fine, and the note says so.
+    expect(adjustmentWords({ kind: "retryingWithoutSpeedUp", memory: true })).toBe(
+      "The model loaded without its speed-up file: there wasn't enough memory for it too.",
     );
   });
 

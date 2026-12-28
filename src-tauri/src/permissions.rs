@@ -88,7 +88,37 @@ pub(crate) fn is_broad(app: &AppHandle, path: &Path) -> bool {
         let n = n.to_string_lossy().to_ascii_lowercase();
         n == "users" || n == "home"
     }) && p.parent().is_some_and(|pp| pp.parent().is_none());
-    is_root || is_users_dir || home.as_deref() == Some(p.as_path())
+    is_root
+        || is_users_dir
+        || home.as_deref() == Some(p.as_path())
+        || is_mounted_drive(&p, home.as_deref())
+}
+
+/// Whether `path` (canonical) is the root of a drive that is mounted inside the one file
+/// tree of macOS and Linux (`/Volumes/Backup`, `/media/me/Backup`): it is on another
+/// device than its parent. A folder inside the home folder is no drive, whatever holds it.
+#[cfg(unix)]
+fn is_mounted_drive(path: &Path, home: Option<&Path>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    // macOS keeps /Applications, /Users and the like on another volume than /.
+    if home.is_some_and(|h| path.starts_with(h))
+        || (cfg!(target_os = "macos") && parent.parent().is_none())
+    {
+        return false;
+    }
+    match (std::fs::metadata(path), std::fs::metadata(parent)) {
+        (Ok(own), Ok(above)) => own.dev() != above.dev(),
+        _ => false,
+    }
+}
+
+/// A drive on Windows is its own root (`E:\`).
+#[cfg(not(unix))]
+fn is_mounted_drive(_path: &Path, _home: Option<&Path>) -> bool {
+    false
 }
 
 /// The app's own folders, as Tauri resolves them on this OS.
@@ -190,6 +220,16 @@ pub fn forbidden_for_tools(app: &AppHandle) -> Vec<String> {
         .collect()
 }
 
+/// `\\nas\team` for `\\?\UNC\nas\team`, the form in which Windows reports a resolved folder on a
+/// share: what is stored and shown is the address the user knows. The path sandbox reads both
+/// as the same place. Any other path stays as it is.
+fn plain_share(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\UNC\")) {
+        Some(rest) => PathBuf::from(format!(r"\\{rest}")),
+        None => path,
+    }
+}
+
 /// [0.6.5 C3.3a] Shared native folder picker + forbidden/broad checks used by both
 /// `approve_folder` and `projects::approve_project_folder`.
 pub(crate) async fn pick_approvable_folder(app: &AppHandle) -> AppResult<Option<PathBuf>> {
@@ -216,7 +256,9 @@ pub(crate) async fn pick_approvable_folder(app: &AppHandle) -> AppResult<Option<
             ));
         }
     }
-    if is_broad(app, &path) {
+    let broad = is_broad(app, &path);
+    let path = plain_share(path);
+    if broad {
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.dialog()
             .message(format!(
@@ -358,6 +400,15 @@ fn query(f: &AuditFilter) -> AppResult<store::AuditQuery> {
     })
 }
 
+/// The query of an export: every row the filter matches, however many.
+fn export_query(f: &AuditFilter) -> AppResult<store::AuditQuery> {
+    // 0 means no limit.
+    Ok(store::AuditQuery {
+        limit: 0,
+        ..query(f)?
+    })
+}
+
 #[tauri::command]
 pub async fn list_audit(
     state: State<'_, AppState>,
@@ -374,10 +425,7 @@ pub async fn export_audit(
     filter: AuditFilter,
     format: String,
 ) -> AppResult<Option<String>> {
-    let q = query(&AuditFilter {
-        limit: Some(1_000_000),
-        ..filter
-    })?;
+    let q = export_query(&filter)?;
     let (body, ext) = match format.as_str() {
         "csv" => (state.store.export_audit_csv(q).await?, "csv"),
         _ => (state.store.export_audit_jsonl(q).await?, "jsonl"),
@@ -557,6 +605,58 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_folder_on_a_share_is_kept_by_its_usual_address() {
+        for (canonical, kept) in [
+            (r"\\?\UNC\nas\team", r"\\nas\team"),
+            (r"\\?\UNC\nas\team\a b", r"\\nas\team\a b"),
+            (r"\\nas\team", r"\\nas\team"),
+            (r"\\?\C:\very\long", r"\\?\C:\very\long"),
+            (r"C:\work", r"C:\work"),
+            ("/home/me/work", "/home/me/work"),
+        ] {
+            assert_eq!(plain_share(PathBuf::from(canonical)), PathBuf::from(kept));
+        }
+    }
+
+    /// The list in Settings is capped; an export has every row.
+    #[test]
+    fn an_export_has_no_row_limit() {
+        let filter = AuditFilter {
+            tool: Some("read_file".into()),
+            limit: Some(1_000_000),
+            ..AuditFilter::default()
+        };
+        assert_eq!(query(&filter).unwrap().limit, 10_000);
+        let export = export_query(&filter).unwrap();
+        assert_eq!(export.limit, 0);
+        assert_eq!(export.tool.as_deref(), Some("read_file"));
+        let wrong = AuditFilter {
+            decision: Some("nonsense".into()),
+            ..AuditFilter::default()
+        };
+        assert!(export_query(&wrong).is_err());
+    }
+
+    /// A drive mounted in the file tree is as broad as `E:\` on Windows; a folder on the
+    /// same drive as its parent, and anything inside the home folder, is not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_mounted_drive_is_a_drive_root() {
+        assert!(is_mounted_drive(Path::new("/proc"), None));
+        assert!(!is_mounted_drive(Path::new("/proc/self"), None));
+        assert!(!is_mounted_drive(
+            Path::new("/proc"),
+            Some(Path::new("/proc"))
+        ));
+        assert!(!is_mounted_drive(Path::new("/"), None));
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        assert!(!is_mounted_drive(&sub, None));
+        assert!(!is_mounted_drive(&dir.path().join("missing"), None));
     }
 
     /// macOS keeps logs in ~/Library/Logs/<id>, outside the data folders: tools never

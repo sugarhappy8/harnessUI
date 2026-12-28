@@ -402,8 +402,9 @@ pub async fn studio_add_media_ref(
 
 /// *Drop a picture* (the native drop, which carries files on Windows too): adds file `index`
 /// of the files last dropped on the main window to the prompt, for `role`
-/// ([`super::dropped::add_dropped`]). The webview names the file by its place in the drop,
-/// never by its path.
+/// ([`super::dropped::add_dropped`]). `drop` is a name the webview gives that drop, the same
+/// for each of its files, so a later drop does not swap them. The webview names the file by its
+/// place in the drop, never by its path.
 #[tauri::command]
 pub async fn studio_add_dropped(
     window: tauri::WebviewWindow,
@@ -411,12 +412,14 @@ pub async fn studio_add_dropped(
     dropped: State<'_, super::dropped::DroppedFiles>,
     index: usize,
     role: Option<agent::media::RefRole>,
+    drop: Option<String>,
 ) -> AppResult<RefDto> {
     only_main_window(window.label())?;
     super::dropped::add_dropped(
         &studio,
         &PictureWorker::app(),
         &dropped,
+        drop.as_deref(),
         index,
         role,
         std::time::Instant::now(),
@@ -600,12 +603,7 @@ pub async fn output_bytes(
     output_id: &str,
     thumb: bool,
 ) -> AppResult<Vec<u8>> {
-    let output = studio
-        .deps()
-        .store
-        .get_creation_output(output_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("result"))?;
+    let output = output_of(studio, output_id).await?;
     let path = if thumb {
         output
             .thumb_path

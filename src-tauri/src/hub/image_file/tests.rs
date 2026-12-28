@@ -1273,3 +1273,54 @@ fn links_next_to_the_model_are_not_image_files() {
     std::fs::create_dir(dir.path().join("mmproj-Model-Q8_0.gguf")).unwrap();
     assert_eq!(names(&beside(&model)), ["mmproj-Model-F16.gguf"]);
 }
+
+/// An image file the app downloaded for a model stays its own when the model is imported again
+/// or downloaded again with the image file in place, so Delete still removes it. Before, it was
+/// forgotten and stayed on disk for good. One that is gone is forgotten.
+#[tokio::test]
+async fn a_downloaded_image_file_stays_its_models_when_it_is_registered_again() {
+    let (dir, model) = folder(&[("mmproj-Model-F16.gguf", 8)]);
+    let image = dir.path().join("mmproj-Model-F16.gguf");
+    let image_text = image.display().to_string();
+    let store = installed(&model, Some("someone/Model-GGUF")).await;
+    crate::hub::note_downloaded_image(&store, &model.display().to_string(), &image)
+        .await
+        .unwrap();
+    let size = std::fs::metadata(&model).unwrap().len();
+    let again = async |source, repo_file: Option<&str>| {
+        register_installed_in(
+            &store,
+            &model,
+            None,
+            size,
+            None,
+            None,
+            source,
+            SavedFacts {
+                repo_file: repo_file.map(str::to_owned),
+                ..SavedFacts::default()
+            },
+        )
+        .await
+        .unwrap();
+        stored(&store, &model).await.downloaded_projector
+    };
+    let imported = again(store::ModelSource::Import, None).await;
+    assert_eq!(imported.as_ref(), Some(&image_text));
+    let downloaded = again(store::ModelSource::Download, Some("Model-Q4_K_M.gguf")).await;
+    assert_eq!(downloaded.as_ref(), Some(&image_text));
+    // The speed-up file it downloaded too.
+    let speedup = dir.path().join("mtp-Model.gguf");
+    std::fs::write(&speedup, b"gguf").unwrap();
+    crate::hub::speedup_file::attach(&store, &model.display().to_string(), &speedup, None)
+        .await
+        .unwrap();
+    again(store::ModelSource::Download, Some("Model-Q4_K_M.gguf")).await;
+    assert_eq!(
+        stored(&store, &model).await.downloaded_speedup,
+        Some(speedup.display().to_string())
+    );
+    std::fs::remove_file(&image).unwrap();
+    let gone = again(store::ModelSource::Download, Some("Model-Q4_K_M.gguf")).await;
+    assert_eq!(gone, None);
+}

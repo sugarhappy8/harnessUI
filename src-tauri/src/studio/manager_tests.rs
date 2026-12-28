@@ -1037,6 +1037,25 @@ impl H {
         self.seed_done_run(usd, json!([])).await
     }
 
+    /// A 4x upscaler `id` whose file is `file`.
+    async fn seed_upscaler(&self, id: &str, file: &Path) {
+        self.store
+            .insert_gen_upscaler(store::NewGenUpscaler {
+                id: id.into(),
+                name: "up".into(),
+                file: file.display().to_string(),
+                scale: 4,
+                repo: None,
+                revision: None,
+                path: None,
+                size_bytes: 6,
+                sha256: "a".repeat(64),
+                source: store::UpscalerSource::Import,
+            })
+            .await
+            .unwrap();
+    }
+
     /// [`Self::seed_done_run_costing`], with the added pictures `refs` as recorded.
     async fn seed_done_run(&self, usd: f64, refs: Value) -> store::CreationRun {
         let id = uuid::Uuid::new_v4().to_string();
@@ -4073,6 +4092,8 @@ struct FakeLocal {
     listings: Mutex<Vec<LocalJobOptions>>,
     /// Controls every installed model offers besides its own.
     offered: Mutex<Vec<agent::media::ParamSpec>>,
+    /// The engine a Make bigger runs, once a test sets one.
+    engine: Mutex<Option<runtime::sd::engine::Engine>>,
 }
 
 /// An installed model's row for a catalog `entry`.
@@ -4124,6 +4145,7 @@ impl FakeLocal {
             cancels: AtomicUsize::new(0),
             listings: Mutex::new(Vec::new()),
             offered: Mutex::new(Vec::new()),
+            engine: Mutex::new(None),
         }
     }
 
@@ -4331,6 +4353,10 @@ impl MediaProvider for FakeLocal {
 
 #[async_trait]
 impl LocalProvider for FakeLocal {
+    fn sd_engine(&self) -> Option<runtime::sd::engine::Engine> {
+        self.engine.lock().unwrap().clone()
+    }
+
     async fn start_local(
         &self,
         req: &MediaRequest,
@@ -4388,6 +4414,7 @@ impl LocalProvider for FakeLocal {
                 "memory": format!("{:?}", opts.memory),
                 "device": opts.device_description,
                 "listedFor": listed_for,
+                "showPreview": opts.show_preview,
             }),
         }
     }
@@ -5102,10 +5129,245 @@ async fn a_local_preview_lists_the_engines_devices_before_it_shows_the_command()
             memory: MemoryChoice::Automatic,
             threads: None,
             device_description: Some(RX_7600.into()),
-            show_preview: false,
+            show_preview: true,
         }]
     );
     assert_eq!(h.local.starts(), 0);
+}
+
+/// "See the exact command" shows the engine's preview arguments exactly when the run passes
+/// them: as Settings, Studio says.
+#[tokio::test]
+async fn a_local_preview_follows_the_forming_picture_setting_as_the_run_does() {
+    let h = harness_with_local().await;
+    for on in [true, false] {
+        h.set_prefs(json!({"showPreview": on})).await;
+        let shown = h.manager.preview(&h.local_req("x")).await.unwrap();
+        let run = h.manager.start(h.local_req("x"), false).await.unwrap();
+        h.wait_status(&run.id, "done").await;
+        assert_eq!(h.local.last_options().show_preview, on);
+        assert_eq!(shown.body["showPreview"], json!(on));
+    }
+}
+
+/// "High-noise guidance", which the engine never took, is no longer offered: a run repeated
+/// with a value for it saved before is made without it, never refused.
+#[tokio::test]
+async fn a_setting_no_longer_offered_does_not_refuse_an_earlier_run() {
+    let h = harness_with_local().await;
+    let mut req = h.local_req("x");
+    req.params.insert("high_noise_cfg_scale".into(), json!(3.5));
+    assert!(h.manager.estimate(&req).await.unwrap().invalid.is_empty());
+    let run = h.manager.start(req, false).await.unwrap();
+    h.wait_status(&run.id, "done").await;
+}
+
+/// A Make bigger ends as every local run does: the chat model its grant unloaded is loaded
+/// again once the queue is empty, and its live state is forgotten. While it is queued or runs,
+/// its upscaler is in use.
+#[tokio::test]
+async fn a_make_bigger_gives_the_chat_model_back_and_holds_its_upscaler() {
+    let h = harness_with_local().await;
+    h.set_prefs(json!({"reloadChatAfter": true})).await;
+    let models = Scratch::new();
+    h.seed_upscaler("local:up", &models.write("up.safetensors", b"esrgan"))
+        .await;
+    // An engine whose program is not there: the run gets the card, then fails.
+    *h.local.engine.lock().unwrap() = Some(runtime::sd::engine::Engine {
+        program: models.path().join("no-such-program"),
+        dir: models.path().to_path_buf(),
+        build: 1,
+        source: runtime::sd::engine::EngineSource::Dev,
+        leading_args: Vec::new(),
+        extra_env: Vec::new(),
+        vulkan_fallback: None,
+    });
+    let made = h.seed_done_run_costing(0.0).await;
+    let made = h.store.get_creation_run(&made.id).await.unwrap().unwrap();
+    let picture = made.outputs[0].id.clone();
+
+    h.lease.then(LeaseStep::Grant(Grant::Alongside));
+    h.lease.then(LeaseStep::Grant(Grant::AfterUnload {
+        unloaded: Some(CHAT.into()),
+    }));
+    h.local.hold();
+    let first = h.manager.start(h.local_req("one"), false).await.unwrap();
+    h.wait_status(&first.id, "running").await;
+    assert!(!h.manager.local_uses_upscaler("local:up"));
+    let bigger = h
+        .manager
+        .start_upscale(&picture, 4, Some("local:up"), models.path())
+        .await
+        .unwrap();
+    assert_eq!(h.run_dto(&bigger.id).await.status, "queued");
+    assert!(h.manager.local_uses_upscaler("local:up"));
+    assert!(!h.manager.local_uses_upscaler("local:other"));
+
+    h.local.release_all();
+    let ended = h.wait_status(&bigger.id, "failed").await;
+    // Its upscaler is not blamed for an engine that is not there.
+    assert_eq!(ended.error.unwrap().code, "studio_engine_missing");
+    assert!(!h.manager.local_uses_upscaler("local:up"));
+    // Its card said what it did to the chat model, and forgot it at its end.
+    let cards = h.running_cards(&bigger.id);
+    assert!(
+        cards
+            .iter()
+            .any(|l| l.unloaded_chat.as_deref() == Some(CHAT)),
+        "{cards:?}"
+    );
+    assert_eq!(ended.local.unwrap().unloaded_chat, None);
+    eventually("the chat model is loaded again", || {
+        h.lease.reloads() == [CHAT]
+    })
+    .await;
+}
+
+/// A Studio engine that is the shell script `script`, run in `dir` with the file it is asked to
+/// write in `$out`.
+#[cfg(unix)]
+fn shell_engine(dir: &Path, script: &str) -> runtime::sd::engine::Engine {
+    let file = dir.join("engine.sh");
+    let read_out = "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done";
+    std::fs::write(&file, format!("{read_out}\n{script}\n")).unwrap();
+    runtime::sd::engine::Engine {
+        program: "/bin/sh".into(),
+        dir: dir.to_path_buf(),
+        build: 1,
+        source: runtime::sd::engine::EngineSource::Dev,
+        leading_args: vec![file.into()],
+        extra_env: Vec::new(),
+        vulkan_fallback: None,
+    }
+}
+
+/// A picture made bigger is a result like any other: recorded with its whole path and its
+/// thumbnail, read back, and removed with its file; its run says what it was made of and from.
+/// One kept in an earlier gallery folder is made bigger too, into the folder used now.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_picture_made_bigger_is_a_result_like_any_other() {
+    let worker = crate::attachments::tests::test_worker("thumb");
+    let h = build_harness(Some(worker), fast_poll(), true).await;
+    let models = Scratch::new();
+    // The one added last is gone from the disk: it is not picked while another is there.
+    h.seed_upscaler("local:gone", &models.path().join("gone.safetensors"))
+        .await;
+    h.seed_upscaler("local:up", &models.write("up.safetensors", b"esrgan"))
+        .await;
+    models.write("made.png", &png(16, 16));
+    *h.local.engine.lock().unwrap() =
+        Some(shell_engine(models.path(), "/bin/cp made.png \"$out\""));
+    let made = h.seed_done_run_costing(0.0).await;
+    let made = h.store.get_creation_run(&made.id).await.unwrap().unwrap();
+    let picture = made.outputs[0].clone();
+
+    let start = || h.manager.start_upscale(&picture.id, 4, None, models.path());
+    let run = start().await.unwrap();
+    assert_eq!(run.params["mode"], "upscale");
+    assert_eq!(run.params["scale"], 4);
+    assert_eq!(run.params["sourceOutput"], json!(picture.id));
+    assert_eq!(run.params["upscaler"], "local:up");
+    let done = h.wait_status(&run.id, "done").await;
+    assert_eq!(done.params, run.params);
+    let out = &done.outputs[0];
+    assert_eq!((out.width, out.height), (Some(16), Some(16)));
+    assert!(out.has_thumb);
+    let file = PathBuf::from(&out.path);
+    assert!(file.is_absolute() && file.is_file(), "{file:?}");
+    let folder = |file: &str| {
+        let folder = Path::new(file).parent().unwrap();
+        dunce::canonicalize(folder).unwrap()
+    };
+    assert_eq!(folder(&out.path), folder(&picture.path));
+    crate::studio::commands::output_bytes(&h.manager, &out.id, false)
+        .await
+        .unwrap();
+    h.manager
+        .delete_outputs(vec![out.id.clone()])
+        .await
+        .unwrap();
+    assert!(!file.exists());
+
+    let moved_to = Scratch::new();
+    h.set_prefs(json!({"galleryDir": moved_to.path()})).await;
+    let run = start().await.unwrap();
+    let done = h.wait_status(&run.id, "done").await;
+    let file = PathBuf::from(&done.outputs[0].path);
+    assert!(
+        file.is_file() && file.starts_with(moved_to.path()),
+        "{file:?}"
+    );
+}
+
+/// What 0.7.0 recorded of a picture made bigger still works: its path relative to the gallery
+/// folder is found there, and its settings, recorded by themselves, reach its card.
+#[tokio::test]
+async fn a_make_bigger_recorded_by_an_earlier_version_is_still_found() {
+    let h = harness_with_local().await;
+    let made = h.seed_done_run_costing(0.0).await;
+    let mut old = h.store.get_creation_run(&made.id).await.unwrap().unwrap();
+    let whole = old.outputs[0].path.clone();
+    let root = h.manager.gallery().root().to_owned();
+    let relative = Path::new(&whole).strip_prefix(&root).unwrap();
+    old.outputs[0].path = relative.display().to_string();
+    old.params = json!({"mode": "upscale", "scale": 2, "sourceOutput": "o1"});
+    let dto = h.manager.run_dto(&old, h.manager.next_seq()).await;
+    assert_eq!(dto.outputs[0].path, whole);
+    assert_eq!(dto.params["mode"], "upscale");
+    assert_eq!(dto.params["scale"], 2);
+
+    let id = uuid::Uuid::new_v4().to_string();
+    h.store
+        .insert_creation_output(store::NewCreationOutput {
+            id: id.clone(),
+            run_id: made.id.clone(),
+            idx: 1,
+            path: relative.display().to_string(),
+            thumb_path: None,
+            mime: "image/png".into(),
+            size_bytes: 10,
+            width: None,
+            height: None,
+            duration_ms: None,
+            seed: None,
+            created_at: made.created_at,
+        })
+        .await
+        .unwrap();
+    let bytes = crate::studio::commands::output_bytes(&h.manager, &id, false).await;
+    assert_eq!(bytes.unwrap(), png(4, 4));
+}
+
+/// The app closing while a picture is made bigger stops the engine at once and records
+/// nothing, as for any other local run.
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_during_a_make_bigger_stops_the_engine_and_records_nothing() {
+    let h = harness_with_local().await;
+    let models = Scratch::new();
+    h.seed_upscaler("local:up", &models.write("up.safetensors", b"esrgan"))
+        .await;
+    *h.local.engine.lock().unwrap() = Some(shell_engine(
+        models.path(),
+        ": > started\nexec /bin/sleep 60",
+    ));
+    let made = h.seed_done_run_costing(0.0).await;
+    let made = h.store.get_creation_run(&made.id).await.unwrap().unwrap();
+    let run = h
+        .manager
+        .start_upscale(&made.outputs[0].id, 4, None, models.path())
+        .await
+        .unwrap();
+    let started = models.path().join("started");
+    eventually("the engine started", || started.exists()).await;
+    let closing = Instant::now();
+    h.manager.shutdown().await;
+    assert!(closing.elapsed() < Duration::from_secs(10));
+    let row = h.store_run(&run.id).await;
+    assert_eq!(row.status, store::CreationStatus::Running);
+    assert_eq!((row.error, row.finished_at), (None, None));
+    assert!(row.outputs.is_empty());
 }
 
 /// A clip runs on the graphics card only: a processor sent with one is ignored, while a

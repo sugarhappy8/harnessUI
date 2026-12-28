@@ -771,7 +771,9 @@ export const deleteSavedPrompt = (id: string) => invoke<void>("delete_saved_prom
 export const restoreStarterPrompts = () =>
   invoke<import("./types").SavedPrompt[]>("restore_starter_prompts");
 export const listPromptTools = () => invoke<ToolDto[]>("list_prompt_tools");
-export const startChatWithPrompt = (id: string) => invoke<Chat>("start_chat_with_prompt", { id });
+/** `fallbackModelRef`: the model of the new chat when the prompt names none. */
+export const startChatWithPrompt = (id: string, fallbackModelRef: string | null = null) =>
+  invoke<Chat>("start_chat_with_prompt", { id, fallbackModelRef });
 
 // 0.6.5 (C5.4b): MCP prompts and resources.
 export const listMcpPrompts = () => invoke<import("./types").McpPromptInfo[]>("list_mcp_prompts");
@@ -803,8 +805,12 @@ export function onProjectsChanged(handler: () => void): Promise<UnlistenFn> {
 }
 
 // 0.6.5 (C1): Ask my folder / Library.
-export const libraryStatus = (libraryId?: number) =>
-  invoke<import("./types").LibraryStatus>("library_status", libraryId === undefined ? {} : { libraryId });
+/** `rescan` false: without having the folders looked through again when the last look is old. */
+export const libraryStatus = (libraryId?: number, rescan?: boolean) =>
+  invoke<import("./types").LibraryStatus>("library_status", {
+    ...(libraryId === undefined ? {} : { libraryId }),
+    ...(rescan === undefined ? {} : { rescan }),
+  });
 export const libraryRescan = () => invoke<import("./types").LibraryStatus>("library_rescan");
 export const librarySetPaused = (paused: boolean) =>
   invoke<import("./types").LibraryStatus>("library_set_paused", { paused });

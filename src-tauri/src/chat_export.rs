@@ -581,48 +581,43 @@ pub(crate) fn scrub_folders_with_case(
 
 fn replace_ascii_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
     // Match case-insensitively on Unicode lowercased chars for paths (handles ASCII and non-ASCII).
-    let h_chars: Vec<(usize, char)> = haystack.char_indices().collect();
-    let n_lower: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
-    if n_lower.is_empty() {
-        return haystack.to_owned();
-    }
-    let h_lower: Vec<(usize, usize, char)> = h_chars
-        .iter()
-        .enumerate()
-        .flat_map(|(i, &(byte_idx, ch))| {
-            let end_byte = if i + 1 < h_chars.len() {
-                h_chars[i + 1].0
-            } else {
-                haystack.len()
-            };
-            ch.to_lowercase()
-                .map(move |lc| (byte_idx, end_byte, lc))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    if h_lower.len() < n_lower.len() {
+    let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
         return haystack.to_owned();
     }
     let mut out = String::with_capacity(haystack.len());
-    let mut last_byte = 0usize;
-    let mut i = 0usize;
-    while i + n_lower.len() <= h_lower.len() {
-        let matched = (0..n_lower.len()).all(|j| h_lower[i + j].2 == n_lower[j]);
-        if matched {
-            let start_byte = h_lower[i].0;
-            let end_byte = h_lower[i + n_lower.len() - 1].1;
-            if start_byte >= last_byte {
-                out.push_str(&haystack[last_byte..start_byte]);
-                out.push_str(replacement);
-                last_byte = end_byte;
-                i += n_lower.len();
-                continue;
+    let mut kept = 0usize;
+    for (at, _) in haystack.char_indices() {
+        // Inside the text a match just replaced.
+        if at < kept {
+            continue;
+        }
+        if let Some(len) = lowercase_match(&haystack[at..], &needle) {
+            out.push_str(&haystack[kept..at]);
+            out.push_str(replacement);
+            kept = at + len;
+        }
+    }
+    out.push_str(&haystack[kept..]);
+    out
+}
+
+/// How many bytes at the start of `text` read as `needle` (lowercased characters).
+fn lowercase_match(text: &str, needle: &[char]) -> Option<usize> {
+    let mut left = needle.iter();
+    for (at, ch) in text.char_indices() {
+        for lower in ch.to_lowercase() {
+            match left.next() {
+                Some(want) if *want == lower => {}
+                Some(_) => return None,
+                None => break,
             }
         }
-        i += 1;
+        if left.as_slice().is_empty() {
+            return Some(at + ch.len_utf8());
+        }
     }
-    out.push_str(&haystack[last_byte..]);
-    out
+    None
 }
 
 fn scrub(text: &str, parts: &ExportParts, words: &ExportWords) -> String {
@@ -1067,6 +1062,11 @@ pub fn to_markdown(
                 if text.trim().is_empty() && att_parts.is_empty() {
                     continue;
                 }
+                if crate::chat::carried_from_of(&msg.content).is_some() {
+                    // The app's own note about the chat this one carries on from.
+                    out.push_str(&format!("\n---\n\n*{}*\n", one_line(&text)));
+                    continue;
+                }
                 out.push_str(&format!("\n---\n\n**{}**\n\n", words.you));
                 if !text.trim().is_empty() {
                     collect_cited_numbers(&text, &known_sources, &mut cited);
@@ -1321,6 +1321,9 @@ pub fn to_html(
     };
 
     let mut out = String::new();
+    // Where in `out` each picture's data URL belongs. They go in last: the search for the
+    // app's folders below is for text, and pictures can be hundreds of megabytes.
+    let mut pictures: Vec<(usize, String)> = Vec::new();
     out.push_str(PAGE_HEAD);
     out.push_str(&format!("<title>{}</title>\n", attr(&title)));
     out.push_str(PAGE_STYLE);
@@ -1361,6 +1364,14 @@ pub fn to_html(
                 if text.trim().is_empty() && att_parts.is_empty() {
                     continue;
                 }
+                if crate::chat::carried_from_of(&msg.content).is_some() {
+                    // The app's own note about the chat this one carries on from.
+                    out.push_str(&format!(
+                        "<p class=\"meta\">{}</p>\n",
+                        attr(&one_line(&text))
+                    ));
+                    continue;
+                }
                 out.push_str("<article class=\"msg user\">\n");
                 out.push_str(&format!("<p class=\"role\">{}</p>\n", attr(&words.you)));
                 if !text.trim().is_empty() {
@@ -1373,11 +1384,9 @@ pub fn to_html(
                         let display = one_line(&scrub(&pf.name, parts, words));
                         if opts.attachments {
                             if let Some(data_url) = &pf.data_url {
-                                out.push_str(&format!(
-                                    "<img class=\"att-img\" src=\"{}\" alt=\"{}\">\n",
-                                    attr(data_url),
-                                    attr(&display)
-                                ));
+                                out.push_str("<img class=\"att-img\" src=\"");
+                                pictures.push((out.len(), attr(data_url)));
+                                out.push_str(&format!("\" alt=\"{}\">\n", attr(&display)));
                             } else if pf.too_big {
                                 out.push_str(&format!(
                                     "<p class=\"att-line\">{} {}</p>\n",
@@ -1470,11 +1479,9 @@ pub fn to_html(
                 ArtifactKind::Svg => {
                     let encoded = BASE64.encode(content.as_bytes());
                     let data_url = format!("data:image/svg+xml;base64,{encoded}");
-                    out.push_str(&format!(
-                        "<img class=\"att-img\" src=\"{}\" alt=\"{}\">\n",
-                        attr(&data_url),
-                        attr(&label)
-                    ));
+                    out.push_str("<img class=\"att-img\" src=\"");
+                    pictures.push((out.len(), attr(&data_url)));
+                    out.push_str(&format!("\" alt=\"{}\">\n", attr(&label)));
                 }
                 ArtifactKind::Html => {
                     out.push_str(&format!(
@@ -1511,7 +1518,34 @@ pub fn to_html(
     }
 
     out.push_str("</main>\n</body>\n</html>\n");
-    scrub(&out, parts, words)
+    let size = out.len() + pictures.iter().map(|(_, url)| url.len()).sum::<usize>();
+    let mut page = String::with_capacity(size);
+    let mut done = 0;
+    for (at, url) in pictures {
+        page.push_str(&scrub(&out[done..at], parts, words));
+        page.push_str(&url);
+        done = at;
+    }
+    page.push_str(&scrub(&out[done..], parts, words));
+    page
+}
+
+/// [`to_markdown`] or [`to_html`] on a thread for blocking work: a page can hold hundreds of
+/// megabytes of pictures.
+async fn render(
+    format: ExportFormat,
+    chat: Chat,
+    path: Vec<Message>,
+    parts: ExportParts,
+    opts: ExportOptions,
+    words: ExportWords,
+) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || match format {
+        ExportFormat::Markdown => to_markdown(&chat, &path, &parts, &opts, &words),
+        ExportFormat::Html => to_html(&chat, &path, &parts, &opts, &words),
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))
 }
 
 /// Exports one chat into `target` (already checked by `export_target`): writes the `<name> files`
@@ -1621,10 +1655,7 @@ pub async fn export_chat_to(
         }
     }
 
-    let rendered = match format {
-        ExportFormat::Markdown => to_markdown(&chat, &path, &parts, opts, words),
-        ExportFormat::Html => to_html(&chat, &path, &parts, opts, words),
-    };
+    let rendered = render(format, chat, path, parts, *opts, words.clone()).await?;
 
     tokio::fs::write(target, rendered).await.map_err(|e| {
         AppError::new(
@@ -1658,6 +1689,7 @@ pub async fn export_all_to(
             limit: 0,
             offset: 0,
             include_archived: true,
+            ..Default::default()
         })
         .await?;
 
@@ -1795,7 +1827,7 @@ pub async fn export_chat_html(
         None,
     )
     .await?;
-    Ok(to_html(&chat, &path, &parts, &options, &words))
+    render(ExportFormat::Html, chat, path, parts, options, words).await
 }
 
 /// Exports every chat (including archived chats) into a new dated folder inside `folder`,
@@ -1872,7 +1904,7 @@ pub async fn open_export_in_browser(
         None,
     )
     .await?;
-    let html = to_html(&chat, &path, &parts, &options, &words);
+    let html = render(ExportFormat::Html, chat, path, parts, options, words).await?;
 
     let cache = app.path().app_cache_dir().ok();
     let temp = std::env::temp_dir();
@@ -1899,7 +1931,7 @@ pub async fn open_export_in_browser(
     }
     let _ = clear_print_pages(&folder);
 
-    let page_path = folder.join(format!("chat-{}.html", chat.id.0));
+    let page_path = folder.join(format!("chat-{chat_id}.html"));
     tokio::fs::write(&page_path, html).await.map_err(|e| {
         AppError::new(
             "export_failed",

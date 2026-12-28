@@ -142,6 +142,10 @@ pub struct BenchRun {
     pub cancelled: bool,
     pub tasks: Vec<TaskResult>,
     pub totals: Totals,
+    /// The results could not be saved on this computer, so they are gone once the page closes.
+    /// Sent only then; never in a saved run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_saved: bool,
 }
 
 /// A saved run, as the list of runs shows it.

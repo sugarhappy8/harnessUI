@@ -24,6 +24,7 @@ import { Tip } from "./ui/Tip";
  *  the user confirms (ARCHITECTURE.md 13.2). Model output never navigates the app. */
 export function SafeLink(props: { href?: string; children?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [notOpened, setNotOpened] = useState(false);
   let host = "";
   let display = props.href ?? "";
   let allowed: boolean;
@@ -37,7 +38,13 @@ export function SafeLink(props: { href?: string; children?: React.ReactNode }) {
   }
   if (!allowed) return <span className="underline decoration-dotted">{props.children}</span>;
   return (
-    <AlertDialog.Root open={open} onOpenChange={setOpen}>
+    <AlertDialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        setNotOpened(false);
+        setOpen(next);
+      }}
+    >
       <AlertDialog.Trigger asChild>
         <button type="button" className="rounded-sm text-left text-accent underline underline-offset-2 hover:text-fg">
           {props.children}
@@ -52,12 +59,22 @@ export function SafeLink(props: { href?: string; children?: React.ReactNode }) {
           </AlertDialog.Description>
           <p className="mb-2 font-mono text-base font-semibold break-all">{host}</p>
           <p className="mb-4 font-mono text-xs break-all text-fg-muted">{display}</p>
+          {notOpened && (
+            <p role="alert" className="mb-4 text-sm text-danger">
+              {CHAT_WORDS.linkNotOpened}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <AlertDialog.Cancel className={SECONDARY_BUTTON}>Cancel</AlertDialog.Cancel>
             <AlertDialog.Action
               className={`${PRIMARY_BUTTON} ${FOCUS_RING}`}
               onClick={() => {
-                if (isTauri()) void openUrl(display);
+                if (!isTauri()) return;
+                // Refused or failed: the question comes back and says so, with the address in it.
+                openUrl(display).catch(() => {
+                  setNotOpened(true);
+                  setOpen(true);
+                });
               }}
             >
               Open in browser

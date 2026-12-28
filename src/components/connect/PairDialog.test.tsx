@@ -209,8 +209,13 @@ describe("PairDialog (0.6.5 CN2.11)", () => {
     expect(await screen.findByText("123 456")).toBeTruthy();
     expect(ipc.connectPairOpen).toHaveBeenCalledTimes(2);
 
+    // Yet another computer that drops off while this one is asked leaves the code and the question.
     act(() => useConnect.setState({ pairRequest: { name: "MacBook", check: "1234" } }));
-    push({ ok: false, reason: "timedOut" });
+    for (const reason of ["unreachable", "timedOut"] as const) {
+      push({ ok: false, reason, requestEnded: false });
+      expect(screen.getByText("123 456")).toBeTruthy();
+    }
+    push({ ok: false, reason: "timedOut", requestEnded: true });
     expect(screen.queryByText("123 456")).toBeNull();
     expect(screen.getByRole("alert").textContent).toBe(CONNECT.hostTimedOut);
   });

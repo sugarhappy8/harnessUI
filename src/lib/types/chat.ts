@@ -437,6 +437,8 @@ export interface ScheduleSaveInput {
 
 export interface QuickAskSettings {
   shortcut: string | null;
+  /** Why the shortcut does nothing, when it could not be registered. */
+  shortcutError?: string | null;
   includeCopied: boolean;
 }
 

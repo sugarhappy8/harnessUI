@@ -80,9 +80,11 @@ pub struct GitConfig {
     /// The fallback's worker gets it too, and reads `GIT_AUTHOR_*` / `GIT_COMMITTER_*`
     /// from it for commits.
     pub env: Vec<(String, String)>,
-    /// The user's own credential helpers (from global/system config), re-applied after
-    /// the repository's are reset.
-    pub credential_helpers: Vec<String>,
+    /// The user's own credential helpers (from global/system config) in git's order, as
+    /// key and value, re-applied after the repository's are reset. The key is
+    /// `credential.helper` or one site's `credential.<url>.helper`; an empty value drops
+    /// the helpers before it, as in git's own files.
+    pub credential_helpers: Vec<(String, String)>,
 }
 
 /// Where the libgit2 fallback gets access tokens for private HTTPS repositories. The app
@@ -351,9 +353,12 @@ impl GitServer {
             "-c".into(),
             "credential.helper=".into(),
         ];
-        for h in &self.config.credential_helpers {
-            a.push("-c".into());
-            a.push(format!("credential.helper={h}"));
+        for (key, helper) in &self.config.credential_helpers {
+            // `-c` ends the key at the first `=`: an address with one cannot be passed.
+            if !key.contains('=') {
+                a.push("-c".into());
+                a.push(format!("{key}={helper}"));
+            }
         }
         a
     }
@@ -772,6 +777,42 @@ impl GitServer {
         Ok(false)
     }
 
+    /// The names the staged changes list with `options`, only those `paths` cover when there
+    /// are some.
+    async fn staged(
+        &self,
+        root: &Path,
+        options: &[&str],
+        paths: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, String> {
+        let mut args: Vec<String> = [
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--ignore-submodules=dirty",
+            "-z",
+        ]
+        .iter()
+        .chain(options)
+        .map(|s| s.to_string())
+        .collect();
+        args.push("--".into());
+        args.extend(paths.iter().cloned());
+        let ran = self
+            .run_raw(root, &args, cancel, LOCAL_TIMEOUT, INDEX_LIMIT)
+            .await?;
+        if ran.code != 0 || ran.cut {
+            return Err("the staged files could not be listed".to_string());
+        }
+        Ok(ran
+            .out
+            .split(|&b| b == 0)
+            .filter(|n| !n.is_empty())
+            .map(|n| String::from_utf8_lossy(n).into_owned())
+            .collect())
+    }
+
     /// The staged files that `paths` do not cover.
     async fn staged_besides(
         &self,
@@ -779,38 +820,193 @@ impl GitServer {
         paths: &[String],
         cancel: &CancellationToken,
     ) -> Result<Vec<String>, String> {
-        let list = async |paths: &[String]| {
-            let mut args: Vec<String> = [
+        let names = ["--name-only", "--no-renames"];
+        let mut all = self.staged(root, &names, &[], cancel).await?;
+        let given = self.staged(root, &names, paths, cancel).await?;
+        let given: std::collections::HashSet<String> = given.into_iter().collect();
+        all.retain(|n| !given.contains(n));
+        all.sort();
+        Ok(all)
+    }
+
+    /// The old names of the staged renames whose new name `paths` cover and whose old one they
+    /// do not: without them a commit of `paths` would keep the file under both names.
+    async fn renamed_away(
+        &self,
+        root: &Path,
+        paths: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, String> {
+        let renames = ["--name-status", "--find-renames", "--diff-filter=R"];
+        let listed = self.staged(root, &renames, &[], cancel).await?;
+        if listed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let names = ["--name-only", "--no-renames"];
+        let given = self.staged(root, &names, paths, cancel).await?;
+        let given: std::collections::HashSet<String> = given.into_iter().collect();
+        // "R100", the old name, the new one.
+        let mut old: Vec<String> = listed
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|r| given.contains(&r[2]) && !given.contains(&r[1]))
+            .filter(|r| git_fallback::moved_on_disk(root, &r[1], &r[2]))
+            .map(|r| r[1].clone())
+            .collect();
+        old.sort();
+        Ok(old)
+    }
+
+    /// Whether git lists anything for `path`; also when it fails, so that the command the
+    /// path is meant for says what is wrong with it.
+    async fn lists(
+        &self,
+        root: &Path,
+        command: &[&str],
+        path: &str,
+        cancel: &CancellationToken,
+    ) -> Result<bool, String> {
+        let mut args: Vec<String> = command.iter().map(|s| s.to_string()).collect();
+        args.extend(["--".into(), path.into()]);
+        let ran = self
+            .run_raw(root, &args, cancel, LOCAL_TIMEOUT, OUTPUT_LIMIT)
+            .await?;
+        Ok(ran.code != 0 || !ran.out.is_empty())
+    }
+
+    /// The `paths` that `git add` can take: not one that is already staged as deleted, with
+    /// nothing left on the disk or only what git ignores, for which it fails.
+    async fn paths_to_add(
+        &self,
+        root: &Path,
+        paths: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, String> {
+        let deleted = ["--name-only", "--no-renames", "--diff-filter=D"];
+        let none = self
+            .staged(root, &deleted, &[], cancel)
+            .await
+            .is_ok_and(|d| d.is_empty());
+        if none {
+            return Ok(paths.to_vec());
+        }
+        let mut out = Vec::new();
+        for path in paths {
+            let there = [
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ];
+            if self.lists(root, &there, path, cancel).await?
+                || self
+                    .staged(root, &deleted, std::slice::from_ref(path), cancel)
+                    .await?
+                    .is_empty()
+            {
+                out.push(path.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// The `paths` that name something git knows, once they are added: `git commit --only`
+    /// fails for any other, such as an empty folder.
+    async fn known_paths(
+        &self,
+        root: &Path,
+        paths: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, String> {
+        let mut args: Vec<String> = vec!["ls-files".into(), "--error-unmatch".into(), "--".into()];
+        args.extend(paths.iter().cloned());
+        let ran = self
+            .run_raw(root, &args, cancel, LOCAL_TIMEOUT, OUTPUT_LIMIT)
+            .await?;
+        if ran.code == 0 {
+            return Ok(paths.to_vec());
+        }
+        let mut out = Vec::new();
+        for path in paths {
+            let deleted = [
                 "diff",
                 "--cached",
                 "--name-only",
-                "--no-renames",
                 "--no-ext-diff",
                 "--ignore-submodules=dirty",
-                "-z",
-                "--",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-            args.extend(paths.iter().cloned());
-            let ran = self
-                .run_raw(root, &args, cancel, LOCAL_TIMEOUT, INDEX_LIMIT)
-                .await?;
-            if ran.code != 0 || ran.cut {
-                return Err("the staged files could not be listed".to_string());
+            ];
+            if self.lists(root, &["ls-files"], path, cancel).await?
+                || self.lists(root, &deleted, path, cancel).await?
+            {
+                out.push(path.clone());
             }
-            let names: std::collections::BTreeSet<String> = ran
-                .out
-                .split(|&b| b == 0)
-                .filter(|n| !n.is_empty())
-                .map(|n| String::from_utf8_lossy(n).into_owned())
-                .collect();
-            Ok(names)
+        }
+        Ok(out)
+    }
+
+    /// Stages `paths` and returns the `git commit` that takes them and nothing else that is
+    /// staged, except to finish a merge. What else goes in must be what the card, whose
+    /// payload is `approved`, listed.
+    async fn commit_paths(
+        &self,
+        root: &Path,
+        message: &str,
+        paths: Vec<String>,
+        approved: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, Stopped> {
+        let merging = self.finishing_a_merge(root, cancel).await?;
+        let (besides, renamed) = if merging {
+            (self.staged_besides(root, &paths, cancel).await?, Vec::new())
+        } else {
+            (Vec::new(), self.renamed_away(root, &paths, cancel).await?)
         };
-        let all = list(&[]).await?;
-        let given = list(paths).await?;
-        Ok(all.difference(&given).cloned().collect())
+        for (key, now) in [("besides", &besides), ("renamed", &renamed)] {
+            if json!(now) != approved.get(key).cloned().unwrap_or(json!([])) {
+                return Err(Stopped::Said(
+                    "the other staged files that this commit would include changed after approval; nothing was committed".into(),
+                ));
+            }
+        }
+        let to_add = self.paths_to_add(root, &paths, cancel).await?;
+        if !to_add.is_empty() {
+            let mut add = vec!["add".into(), "--".into()];
+            add.extend(to_add);
+            let (code, text) = self.run(root, &add, cancel, LOCAL_TIMEOUT).await?;
+            if code != 0 {
+                return Err(Stopped::Git(code, text));
+            }
+        }
+        if merging {
+            return Ok(commit_args(message, &[]));
+        }
+        let mut only = paths;
+        only.extend(renamed.iter().map(|old| format!(":(literal){old}")));
+        let only = self.known_paths(root, &only, cancel).await?;
+        if only.is_empty() {
+            return Err(Stopped::Git(
+                1,
+                "nothing to commit: git tracks no file in the given paths".into(),
+            ));
+        }
+        // `--only` takes the files as they are on the disk, so it would leave out a removal
+        // whose file is still there: one git now ignores, or one renamed only in letter case
+        // where the system does not tell that apart.
+        let removed = ["--name-only", "--no-renames", "--diff-filter=D"];
+        let removed = self.staged(root, &removed, &only, cancel).await?;
+        let still_there = |file: &&String| root.join(file).symlink_metadata().is_ok();
+        if let Some(file) = removed.iter().find(still_there) {
+            if self.staged_besides(root, &only, cancel).await?.is_empty() {
+                return Ok(commit_args(message, &[]));
+            }
+            return Err(Stopped::Said(format!(
+                "nothing was committed: {} is staged as removed but is still on the disk, and git commits that only together with everything else that is staged. Unstage the other files first (git restore --staged with run_command), then commit again.",
+                policy::sanitize::visible(file)
+            )));
+        }
+        Ok(commit_args(message, &only))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1183,7 +1379,20 @@ impl BuiltinServer for GitServer {
                 // What the commit takes in besides the paths: nothing, except when it ends a
                 // merge, which git only commits as a whole.
                 let mut besides: Vec<String> = Vec::new();
-                if !self.fallback() {
+                // The old names of files renamed to one of the paths.
+                let mut renamed: Vec<String> = Vec::new();
+                if self.fallback() {
+                    if !paths.is_empty() {
+                        let (at, given) = (PathBuf::from(&root), paths.clone());
+                        let cancel = CancellationToken::new();
+                        let listed =
+                            Self::local(&cancel, move |_| git_fallback::renamed_away(&at, &given));
+                        renamed = match listed.await {
+                            Ok(list) => list,
+                            Err(e) => return Described::Invalid(e),
+                        };
+                    }
+                } else {
                     let (at, cancel) = (Path::new(&root), CancellationToken::new());
                     if let Err(r) = self.check_submodule_configs(at, &cancel).await {
                         return Self::deny_with(tool, r.why, r.detail);
@@ -1191,34 +1400,39 @@ impl BuiltinServer for GitServer {
                     if !paths.is_empty() {
                         let listed = async {
                             if self.finishing_a_merge(at, &cancel).await? {
-                                self.staged_besides(at, &paths, &cancel).await
+                                Ok((self.staged_besides(at, &paths, &cancel).await?, Vec::new()))
                             } else {
-                                Ok(Vec::new())
+                                Ok((Vec::new(), self.renamed_away(at, &paths, &cancel).await?))
                             }
                         };
-                        besides = match listed.await {
-                            Ok(list) => list,
+                        (besides, renamed) = match listed.await {
+                            Ok(lists) => lists,
                             Err(e) => return Described::Invalid(e),
                         };
                     }
                 }
-                let also = if besides.is_empty() {
-                    String::new()
-                } else {
-                    let names: Vec<String> = besides
+                let also = |why: &str, files: &[String]| {
+                    if files.is_empty() {
+                        return String::new();
+                    }
+                    let names: Vec<String> = files
                         .iter()
                         .take(MAX_STAGED_LISTED)
                         .map(|f| policy::sanitize::one_line(f, 200))
                         .collect();
-                    let more = match besides.len() - names.len() {
+                    let more = match files.len() - names.len() {
                         0 => String::new(),
                         n => format!(" and {n} more"),
                     };
-                    format!(
-                        "\nalso staged, and committed with them because a merge is being finished: {}{more}",
-                        names.join(", ")
-                    )
+                    format!("\n{why}: {}{more}", names.join(", "))
                 };
+                let also = also(
+                    "also staged, and committed with them because a merge is being finished",
+                    &besides,
+                ) + &also(
+                    "also committed: the old name of each file that was renamed to one of these",
+                    &renamed,
+                );
                 Self::action(
                     tool,
                     format!("Commit {what} in {root}"),
@@ -1227,7 +1441,7 @@ impl BuiltinServer for GitServer {
                     Risk::Normal,
                     false,
                     false,
-                    json!({"root": root, "message": message, "paths": paths, "besides": besides}),
+                    json!({"root": root, "message": message, "paths": paths, "besides": besides, "renamed": renamed}),
                 )
             }
             "git_pull" => Self::action(
@@ -1468,51 +1682,18 @@ impl BuiltinServer for GitServer {
                         if let Err(r) = self.check_submodule_configs(&root, &cancel).await {
                             return ToolOutput::error(r.joined());
                         }
-                        // The paths and nothing else that is staged, except to finish a
-                        // merge: then what else goes in must be what the card listed.
-                        let mut only: Vec<String> = Vec::new();
-                        if !paths.is_empty() {
-                            let besides = match self.finishing_a_merge(&root, &cancel).await {
-                                Ok(true) => self.staged_besides(&root, &paths, &cancel).await,
-                                Ok(false) => {
-                                    only.push("--".into());
-                                    only.extend(paths.iter().cloned());
-                                    Ok(Vec::new())
-                                }
-                                Err(e) => Err(e),
-                            };
-                            match besides {
-                                Ok(now)
-                                    if json!(now)
-                                        == p.get("besides").cloned().unwrap_or(json!([])) => {}
-                                Ok(_) => {
-                                    return ToolOutput::error(
-                                        "the other staged files that this commit would include changed after approval; nothing was committed",
-                                    );
-                                }
-                                Err(e) => return ToolOutput::error(e),
-                            }
-                        }
-                        let mut add = vec!["add".into()];
                         if paths.is_empty() {
-                            add.push("--all".into());
-                        }
-                        add.push("--".into());
-                        add.extend(paths);
-                        match run(root.clone(), add).await {
-                            Ok((0, _)) => {
-                                let mut commit = vec![
-                                    "commit".into(),
-                                    "--no-verify".into(),
-                                    format!("--message={message}"),
-                                ];
-                                if !only.is_empty() {
-                                    commit.push("--only".into());
-                                    commit.append(&mut only);
-                                }
-                                run(root, commit).await
+                            let add = vec!["add".into(), "--all".into(), "--".into()];
+                            match run(root.clone(), add).await {
+                                Ok((0, _)) => run(root, commit_args(&message, &[])).await,
+                                other => other,
                             }
-                            other => other,
+                        } else {
+                            match self.commit_paths(&root, &message, paths, p, &cancel).await {
+                                Ok(args) => run(root, args).await,
+                                Err(Stopped::Said(why)) => return ToolOutput::error(why),
+                                Err(Stopped::Git(code, text)) => Ok((code, text)),
+                            }
                         }
                     }
                     "git_pull" => {
@@ -1587,6 +1768,34 @@ impl BuiltinServer for GitServer {
             Err(e) => ToolOutput::error(with_advice(tool, shown(e))),
         }
     }
+}
+
+/// Why [`GitServer::commit_paths`] made no commit.
+enum Stopped {
+    /// The app's own reason.
+    Said(String),
+    /// A failed git command: its exit code and what it printed.
+    Git(i32, String),
+}
+
+impl From<String> for Stopped {
+    fn from(why: String) -> Self {
+        Self::Said(why)
+    }
+}
+
+/// `git commit`, of `only` those paths when there are some.
+fn commit_args(message: &str, only: &[String]) -> Vec<String> {
+    let mut args = vec![
+        "commit".into(),
+        "--no-verify".into(),
+        format!("--message={message}"),
+    ];
+    if !only.is_empty() {
+        args.extend(["--only".into(), "--".into()]);
+        args.extend(only.iter().cloned());
+    }
+    args
 }
 
 /// Conflicted files named in one message at most.
@@ -2002,8 +2211,14 @@ impl GitServer {
                     })
                     .unwrap_or_default();
                 let message = payload_str(p, "message").unwrap_or("").to_string();
+                let renamed = p.get("renamed").cloned().unwrap_or(json!([]));
                 let env = self.config.env.clone();
                 let text = Self::local(cancel, move |c| {
+                    if !paths.is_empty()
+                        && json!(git_fallback::renamed_away(&root, &paths)?) != renamed
+                    {
+                        return Err("the renamed files that this commit would include changed after approval; nothing was committed".into());
+                    }
                     git_fallback::commit(&root, &message, &paths, &env, &c)
                 })
                 .await?;
@@ -3065,6 +3280,41 @@ mod tests {
         assert!(s.safety_args().contains(&"log.showSignature=false".into()));
     }
 
+    /// The user's helpers come after the reset of the repository's, each under its own key
+    /// and in order, so one set for a site (`gh auth login`) and an empty reset still count.
+    #[test]
+    fn the_users_credential_helpers_keep_their_site_and_order() {
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let site = "credential.https://github.com.helper";
+        let s = GitServer::new(GitConfig {
+            git: None,
+            env: Vec::new(),
+            credential_helpers: vec![
+                pair("credential.helper", "store"),
+                pair("credential.helper", ""),
+                pair(site, ""),
+                pair(site, "!gh auth git-credential"),
+                pair("credential.https://x.test/?a=b.helper", "odd"),
+            ],
+        });
+        let args = s.safety_args();
+        let helpers: Vec<&str> = args
+            .iter()
+            .map(String::as_str)
+            .filter(|a| a.contains("helper"))
+            .collect();
+        assert_eq!(
+            helpers,
+            [
+                "credential.helper=",
+                "credential.helper=store",
+                "credential.helper=",
+                "credential.https://github.com.helper=",
+                "credential.https://github.com.helper=!gh auth git-credential",
+            ]
+        );
+    }
+
     /// A submodule's own config is not the repository's, and git reads it when it looks for
     /// changes inside the submodule.
     #[cfg(unix)]
@@ -3243,6 +3493,162 @@ mod tests {
         assert!(!out.is_error, "{}", out.joined_text());
         let parents = git(&s, &root, &["log", "-1", "--pretty=format:%p"]).await;
         assert_eq!(parents.split_whitespace().count(), 2, "{parents}");
+    }
+
+    /// Whether HEAD holds a file.
+    async fn in_head(s: &GitServer, root: &Path, name: &str) -> bool {
+        let cancel = CancellationToken::new();
+        let args = ["cat-file".into(), "-e".into(), format!("HEAD:{name}")];
+        s.run(root, &args, &cancel, LOCAL_TIMEOUT).await.unwrap().0 == 0
+    }
+
+    /// `git mv` and `git rm` are staged already: a commit of paths takes them whole.
+    #[tokio::test]
+    async fn a_commit_of_paths_takes_staged_renames_and_deletions() {
+        let Some(s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        init_repo(&s, &root).await;
+        let c = chat(&root);
+        for name in ["one", "two", "gone", "taken", "other"] {
+            let text = format!("{name}\n").repeat(20);
+            std::fs::write(root.join(format!("{name}.ts")), text).unwrap();
+        }
+        let commit = |paths: Value| json!({"message": "m", "paths": paths});
+        go(&s, &c, "git_commit", commit(json!([]))).await.unwrap();
+        git(&s, &root, &["mv", "one.ts", "uno.ts"]).await;
+        git(&s, &root, &["mv", "two.ts", "dos.ts"]).await;
+        git(&s, &root, &["mv", "taken.ts", "moved.ts"]).await;
+        git(&s, &root, &["rm", "-q", "gone.ts"]).await;
+        std::fs::write(root.join("other.ts"), "changed\n").unwrap();
+        git(&s, &root, &["add", "other.ts"]).await;
+
+        // By the new name: the old one goes with it, and the card says so.
+        let (act, out) = go(&s, &c, "git_commit", commit(json!(["uno.ts"])))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert!(
+            act.preview.contains("renamed to one of these: one.ts\n"),
+            "{}",
+            act.preview
+        );
+        assert!(in_head(&s, &root, "uno.ts").await && !in_head(&s, &root, "one.ts").await);
+        // Nothing else that is staged.
+        assert!(in_head(&s, &root, "two.ts").await && in_head(&s, &root, "gone.ts").await);
+
+        // By both names, and a deletion.
+        let given = commit(json!(["two.ts", "dos.ts", "gone.ts"]));
+        let (act, out) = go(&s, &c, "git_commit", given).await.unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert!(!act.preview.contains("also"), "{}", act.preview);
+        for (name, there) in [("dos.ts", true), ("two.ts", false), ("gone.ts", false)] {
+            assert_eq!(in_head(&s, &root, name).await, there, "{name}");
+        }
+        assert_eq!(
+            git(&s, &root, &["status", "--porcelain"]).await,
+            "R  taken.ts -> moved.ts\nM  other.ts\n"
+        );
+
+        // A new file has the old name now: it is not committed unasked.
+        std::fs::write(root.join("taken.ts"), "new\n").unwrap();
+        let (act, out) = go(&s, &c, "git_commit", commit(json!(["moved.ts"])))
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert!(!act.preview.contains("also"), "{}", act.preview);
+
+        // What the card listed is no longer true.
+        git(&s, &root, &["mv", "uno.ts", "eins.ts"]).await;
+        let a = commit(json!(["eins.ts"]));
+        let a = a.as_object().unwrap();
+        let Described::Action(act) = s.describe("git_commit", a, &c).await else {
+            panic!("not described")
+        };
+        git(&s, &root, &["reset", "-q", "--", "uno.ts"]).await;
+        let ctx = CallContext {
+            chat: c.clone(),
+            cancel: CancellationToken::new(),
+            progress: None,
+        };
+        let out = s.call("git_commit", a, &act, ctx).await;
+        assert!(
+            out.is_error && out.joined_text().contains("changed after approval"),
+            "{out:?}"
+        );
+    }
+
+    /// Files that git now ignores are taken out of the repository and stay on the disk.
+    #[tokio::test]
+    async fn a_commit_of_paths_takes_a_removal_that_keeps_the_file() {
+        let Some(s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        init_repo(&s, &root).await;
+        let c = chat(&root);
+        std::fs::create_dir(root.join("dist")).unwrap();
+        std::fs::write(root.join("dist/out.js"), "x\n").unwrap();
+        std::fs::write(root.join("a.txt"), "x\n").unwrap();
+        go(&s, &c, "git_commit", json!({"message": "m"}))
+            .await
+            .unwrap();
+        std::fs::write(root.join(".gitignore"), "dist\n").unwrap();
+        git(&s, &root, &["rm", "-q", "-r", "--cached", "dist"]).await;
+        std::fs::write(root.join("a.txt"), "y\n").unwrap();
+        git(&s, &root, &["add", "a.txt"]).await;
+        let commit = json!({"message": "m", "paths": [".gitignore", "dist"]});
+        // git cannot leave out what else is staged: said, not half done.
+        let (_, out) = go(&s, &c, "git_commit", commit.clone()).await.unwrap();
+        assert!(
+            out.is_error
+                && out
+                    .joined_text()
+                    .contains("dist/out.js is staged as removed"),
+            "{out:?}"
+        );
+        assert!(!in_head(&s, &root, ".gitignore").await);
+        git(&s, &root, &["reset", "-q", "--", "a.txt"]).await;
+        let (_, out) = go(&s, &c, "git_commit", commit).await.unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert!(in_head(&s, &root, ".gitignore").await && !in_head(&s, &root, "dist").await);
+        assert!(root.join("dist/out.js").exists());
+    }
+
+    /// A path with nothing for git in it does not stop the commit of the others.
+    #[tokio::test]
+    async fn a_commit_of_paths_leaves_out_what_git_does_not_know() {
+        let Some(s) = server() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        init_repo(&s, &root).await;
+        let c = chat(&root);
+        for folder in ["src", "logs", "empty"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        std::fs::write(root.join("src/a.txt"), "a\n").unwrap();
+        std::fs::write(root.join("logs/.gitignore"), "*\n").unwrap();
+        std::fs::write(root.join("brief.txt"), "b\n").unwrap();
+        git(&s, &root, &["add", "brief.txt"]).await;
+        std::fs::remove_file(root.join("brief.txt")).unwrap();
+        let commit = |paths: Value| json!({"message": "m", "paths": paths});
+        let paths = json!(["src", "logs", "empty", "brief.txt"]);
+        let (_, out) = go(&s, &c, "git_commit", commit(paths)).await.unwrap();
+        assert!(!out.is_error, "{}", out.joined_text());
+        assert!(in_head(&s, &root, "src/a.txt").await);
+        let (_, out) = go(&s, &c, "git_commit", commit(json!(["logs"])))
+            .await
+            .unwrap();
+        assert!(
+            out.is_error && out.joined_text().contains("nothing to commit"),
+            "{out:?}"
+        );
+        let (_, out) = go(&s, &c, "git_commit", commit(json!(["src", "nope"])))
+            .await
+            .unwrap();
+        assert!(
+            out.is_error && out.joined_text().contains("did not match"),
+            "{out:?}"
+        );
     }
 
     /// git finds the repository but does not use it: another reason than there being none.

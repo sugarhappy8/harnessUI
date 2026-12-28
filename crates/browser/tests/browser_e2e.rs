@@ -2365,6 +2365,247 @@ async fn buttons_of_web_components_are_clickable_and_judged_as_buttons() {
     h.server.shutdown().await;
 }
 
+const LABELS: &str = r#"<title>Words</title><body style="margin:0">
+<style>
+body > * { position: absolute; left: 10px; width: 200px; height: 30px }
+.part { display: inline-block; margin-right: 8px }
+#pseudo::before { content: "Delete" }
+#long { font-size: 1px }
+</style>
+<button type="button" style="top:0" id="br">Place<br>order <x-icon></x-icon></button>
+<button type="button" style="top:50px" id="parts"><span class="part">Buy</span><span class="part">it</span></button>
+<button type="button" style="top:100px" id="aria" aria-label="Options one">Delete account</button>
+<button type="button" style="top:150px" id="pseudo"> me</button>
+<x-row style="top:200px" id="row" role="button" aria-label="Options two">Delete account</x-row>
+<x-row style="top:250px" id="more" role="button" aria-label="Options three">More</x-row>
+<x-row style="top:300px" id="tab" role="tab" aria-label="Tab four">Remove account</x-row>
+<div style="top:350px" id="box" role="group" aria-label="Box five"><button type="button" style="width:200px;height:30px">Remove list</button></div>
+<div style="top:400px" id="plain" role="group" aria-label="Box six"><button type="button" style="width:200px;height:30px">Show list</button></div>
+<x-hush style="top:450px" id="hush" role="button" aria-label="Options seven"></x-hush>
+<form style="top:500px" method="post" action="/submit"><input aria-label="Address"><button>Place<br>order <x-icon></x-icon></button></form>
+<x-row style="left:300px;top:0" id="part" role="tab" aria-label="Tab eight"><span>Delete file</span></x-row>
+<button type="button" style="left:300px;top:50px" id="long">Read all of this first: ${LONG} then delete account</button>
+<button type="button" style="left:300px;top:100px" id="icon"><img width="20" height="20" alt="Delete"></button>
+<button type="button" style="left:300px;top:150px" id="worded"><label>Delete all</label></button>
+<p id="log" style="top:550px;width:600px">log:</p>
+<script>
+const part = (name, mode, html) => customElements.define(name, class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode}).innerHTML = html; }
+});
+const css = 'style="display:block;width:200px;height:30px;padding:0"';
+part('x-icon', 'open', '<svg width="10" height="10"></svg>');
+part('x-row', 'open', `<button type="button" ${css}><b style="pointer-events:none"><slot></slot></b></button>`);
+part('x-hush', 'closed', `<button type="button" ${css}>Erase, then remove</button>`);
+for (const e of document.querySelectorAll('body > [id]')) {
+  if (e.id !== 'log') e.addEventListener('click', () => { document.getElementById('log').textContent += ' ' + e.id; });
+}
+</script></body>"#;
+
+/// The label a click is judged by holds everything the control really pressed says: a line
+/// break or a gap between two words, what an `aria-label` hides, and the label of a button
+/// inside the element that was named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_click_is_judged_by_all_the_words_on_the_control_it_presses() {
+    if !have_browser() {
+        return;
+    }
+    use policy::KeepAsking::{Destroy, Publish};
+    let mut pages = HashMap::new();
+    pages.insert("/", LABELS.replace("${LONG}", &"words ".repeat(40)));
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    h.ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    let snap = h.ok("browser_snapshot", json!({"full": true})).await;
+    h.ok("browser_screenshot", json!({})).await;
+
+    let mut wrong = Vec::new();
+    for (x, y, keep, words) in [
+        (100, 15, Some(Publish), "Place order"),
+        (100, 65, Some(Publish), "Buy it"),
+        (100, 115, Some(Destroy), "Delete account"),
+        (100, 165, Some(Destroy), "Delete me"),
+        (100, 215, Some(Destroy), "Delete account"),
+        (100, 315, Some(Destroy), "Remove account"),
+        (100, 265, None, "More"),
+        (100, 365, Some(Destroy), "Remove list"),
+        (100, 415, None, "Show list"),
+        (100, 465, Some(Destroy), "Erase, then remove"),
+        (400, 15, Some(Destroy), "Delete file"),
+        (400, 58, Some(Destroy), "Read all of this"),
+        (400, 115, Some(Destroy), "Delete"),
+        (400, 165, Some(Destroy), "Delete all"),
+    ] {
+        let a = h.describe("browser_click", json!({"x": x, "y": y})).await;
+        let risk = if keep.is_some() {
+            policy::Risk::AlwaysAsk
+        } else {
+            policy::Risk::Normal
+        };
+        if (a.keep_asking, a.risk) != (keep, risk) || !a.preview.contains(words) {
+            wrong.push(format!(
+                "{x},{y}: {:?} {:?} {}",
+                a.keep_asking, a.risk, a.preview
+            ));
+        }
+    }
+    // The same controls by reference: the card is about what the click will press.
+    for (name, keep, words) in [
+        ("button \"Options one\"", Some(Destroy), "Delete account"),
+        ("button \"Options two\"", Some(Destroy), "Delete account"),
+        (
+            "button \"Options seven\"",
+            Some(Destroy),
+            "Erase, then remove",
+        ),
+        ("button \"Options three\"", None, "Options three"),
+        ("tab \"Tab four\"", Some(Destroy), "Remove account"),
+    ] {
+        let a = h
+            .describe("browser_click", json!({"ref": ref_of(&snap, name)}))
+            .await;
+        if a.keep_asking != keep || !a.preview.contains(words) {
+            wrong.push(format!("{name}: {:?} {}", a.keep_asking, a.preview));
+        }
+    }
+    // Enter in the form presses its button.
+    let address = ref_of(&snap, "textbox \"Address\"");
+    let a = h
+        .describe(
+            "browser_type",
+            json!({"ref": address, "text": "x", "submit": true}),
+        )
+        .await;
+    if a.keep_asking != Some(Publish) {
+        wrong.push(format!("Enter in the form: {:?}", a.keep_asking));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n---\n"));
+
+    // An element that is no button itself says nothing about the button it holds: a click
+    // that would press one that asks is refused, one that presses a harmless one is not.
+    for (query, needle, refused) in [
+        ("box five", "\"Box five\"", true),
+        ("tab eight", "\"Tab eight\"", true),
+        ("box six", "\"Box six\"", false),
+        ("options three", "\"Options three\"", false),
+    ] {
+        let found = h.ok("browser_find", json!({"query": query})).await;
+        let r = ref_of(&found, needle);
+        let (action, out) = h.run("browser_click", json!({"ref": r})).await;
+        assert_eq!(action.risk, policy::Risk::Normal, "{}", action.preview);
+        let text = out.joined_text();
+        assert_eq!(out.is_error, refused, "{needle}: {text}");
+        assert!(!refused || text.contains("presses the button"), "{text}");
+    }
+    let text = h.ok("browser_read_text", json!({})).await;
+    assert!(text.contains("log: plain more\n"), "{text}");
+    h.server.shutdown().await;
+}
+
+const CLOSED: &str = r#"<title>Closed</title><body style="margin:0">
+<style>body > * { position: absolute; left: 10px; width: 200px; height: 30px }</style>
+<x-closed id="order" style="top:0">Place order</x-closed>
+<x-closed id="nested" style="top:50px"><span>Delete</span></x-closed>
+<x-outer id="outer" style="top:100px">Remove it</x-outer>
+<button type="button" id="label" style="top:150px"><x-words></x-words></button>
+<x-closed id="keep" style="top:200px">Keep</x-closed>
+<x-plain id="plain" style="top:250px">Delete nothing</x-plain>
+<p id="log" style="top:300px;width:600px">log:</p>
+<script>
+const part = (name, html) => customElements.define(name, class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode: 'closed'}).innerHTML = html; }
+});
+const css = 'style="display:block;width:200px;height:30px;padding:0"';
+part('x-closed', `<button type="button" ${css}><b><slot></slot></b></button>`);
+part('x-outer', `<x-closed ${css}><i><slot></slot></i></x-closed>`);
+part('x-words', '<b>Pay now</b>');
+part('x-plain', '<p style="margin:0"><slot></slot></p>');
+for (const e of document.querySelectorAll('body > [id]')) {
+  if (e.id !== 'log') e.addEventListener('click', () => { document.getElementById('log').textContent += ' ' + e.id; });
+}
+</script></body>"#;
+
+/// Scripts cannot look into a closed shadow root, but a click goes through it: its button is
+/// what a click on the component's text presses, and what Enter presses once it has the focus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn buttons_inside_closed_shadow_roots_are_judged() {
+    if !have_browser() {
+        return;
+    }
+    use policy::KeepAsking::{Destroy, Publish};
+    let mut pages = HashMap::new();
+    pages.insert("/", CLOSED.to_string());
+    pages.insert(
+        "/framed",
+        "<title>Framed</title><iframe src=\"/\" width=700 height=500></iframe>".to_string(),
+    );
+    let site = start_site(routes(pages)).await;
+    let h = harness(&[site.port], Answer::Deny, ConnectionMode::Pipe);
+    h.ok("browser_navigate", json!({"url": site.url("/")}))
+        .await;
+    h.ok("browser_screenshot", json!({})).await;
+    let mut wrong = Vec::new();
+    for (y, keep, words) in [
+        (15, Some(Publish), "button \"Place order\""),
+        (65, Some(Destroy), "button \"Delete\""),
+        (115, Some(Destroy), "button \"Remove it\""),
+        (165, Some(Publish), "button \"Pay now\""),
+        (215, None, "button \"Keep\""),
+        (265, None, "element \"Delete nothing\""),
+    ] {
+        let a = h.describe("browser_click", json!({"x": 100, "y": y})).await;
+        // The middle of the text, where the hit is the element around the component's text.
+        let b = h.describe("browser_click", json!({"x": 110, "y": y})).await;
+        for a in [a, b] {
+            if a.keep_asking != keep || !a.preview.contains(words) {
+                wrong.push(format!("{y}: {:?} {}", a.keep_asking, a.preview));
+            }
+        }
+    }
+    for (query, needle, keep) in [
+        ("text Place order", "text \"Place order\"", Some(Publish)),
+        ("text Delete", "text \"Delete\"", Some(Destroy)),
+        ("text Remove it", "text \"Remove it\"", Some(Destroy)),
+        ("text Keep", "text \"Keep\"", None),
+    ] {
+        let found = h.ok("browser_find", json!({"query": query})).await;
+        let r = ref_of(&found, needle);
+        let (a, out) = h.run("browser_click", json!({"ref": r})).await;
+        if a.keep_asking != keep {
+            wrong.push(format!("{needle}: {:?} {}", a.keep_asking, a.preview));
+        }
+        assert!(!out.is_error, "{needle}: {}", out.joined_text());
+        // The click left the focus on the button, which Enter and Space press.
+        for key in ["Enter", "Space"] {
+            let a = h.describe("browser_press_key", json!({"key": key})).await;
+            if a.keep_asking != keep {
+                wrong.push(format!(
+                    "{key} after {needle}: {:?} {}",
+                    a.keep_asking, a.preview
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n---\n"));
+    let text = h.ok("browser_read_text", json!({})).await;
+    assert!(text.contains("log: order nested outer keep\n"), "{text}");
+
+    // The same inside a frame of the page.
+    h.ok("browser_navigate", json!({"url": site.url("/framed")}))
+        .await;
+    let found = h.ok("browser_find", json!({"query": "text Delete"})).await;
+    let r = ref_of(&found, "text \"Delete\"");
+    let (a, out) = h.run("browser_click", json!({"ref": r})).await;
+    assert_eq!(a.keep_asking, Some(Destroy), "{}", a.preview);
+    assert!(!out.is_error, "{}", out.joined_text());
+    let a = h
+        .describe("browser_press_key", json!({"key": "Enter"}))
+        .await;
+    assert_eq!(a.risk, policy::Risk::AlwaysAsk, "{}", a.preview);
+    assert!(a.keep_asking.is_some(), "{}", a.preview);
+    h.server.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn labels_never_show_what_a_field_holds_and_aria_disabled_still_asks() {
     if !have_browser() {
@@ -2681,6 +2922,7 @@ async fn a_fill_reports_what_a_checkbox_or_radio_really_became() {
         r#"<title>Boxes</title>
         <input type=radio name=size aria-label="Small" checked>
         <input type=radio name=size aria-label="Large">
+        <input aria-label="Name">
         <input type=checkbox aria-label="News" checked>
         <input type=checkbox aria-label="Stubborn" onclick="event.preventDefault()">"#
             .to_string(),
@@ -2696,6 +2938,36 @@ async fn a_fill_reports_what_a_checkbox_or_radio_really_became() {
     let (_, out) = h.run("browser_fill_form", one("Small", "false")).await;
     let text = out.joined_text();
     assert!(out.is_error && text.contains("radio button"), "{text}");
+    // The whole state of the form in one call: choosing Large is what clears Small.
+    let whole = |small: &str, large: &str, name: &str| {
+        json!({"fields": [
+            {"ref": r("Small"), "value": small},
+            {"ref": r("Large"), "value": large},
+            {"ref": r("Name"), "value": name},
+        ]})
+    };
+    let text = h
+        .ok("browser_fill_form", whole("false", "true", "Ada"))
+        .await;
+    for line in [
+        format!("{}: unchecked", r("Small")),
+        format!("{}: checked", r("Large")),
+        format!("{}: typed 3", r("Name")),
+    ] {
+        assert!(text.contains(&line), "{line} in {text}");
+    }
+    // None of the group is asked for: the others are filled, and the call says what is left.
+    let (_, out) = h
+        .run("browser_fill_form", whole("false", "false", "Grace"))
+        .await;
+    let text = out.joined_text();
+    assert!(
+        out.is_error
+            && text.contains(&format!("{} is a radio button", r("Large")))
+            && text.contains(&format!("{}: unchecked", r("Small")))
+            && text.contains(&format!("{}: typed 5", r("Name"))),
+        "{text}"
+    );
     let text = h.ok("browser_fill_form", one("Large", "true")).await;
     assert!(text.contains(&format!("{}: checked", r("Large"))), "{text}");
     let text = h.ok("browser_fill_form", one("Small", "false")).await;

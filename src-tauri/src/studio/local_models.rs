@@ -65,6 +65,7 @@ use crate::downloads::{
 use crate::dto::SetupChoice;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::voice::models::written_root;
 
 /// The model a local download, fit or set-up plan is for, as the webview names it:
 /// `{"catalog":{"entryId":…}}`, `{"search":{"repo":…,"commit":…,"file":…}}`,
@@ -178,9 +179,9 @@ impl InstalledFiles {
 /// uses (`used`: chat models, picture and video models other than this one, and voice models)
 /// is another revision's (`hub::download_destination`: the part then has a place of its own,
 /// never renamed over that file); a diffusers folder's parts land together under the engine's names
-/// ([`folder_place`]). A place that already has its part's pinned size counts as here. With
-/// every licence to show, and what the Studio engine needs (`engine`,
-/// `engine_cmd::engine_need`): its pack comes too, with its licence; an engine that is neither
+/// ([`folder_place`]; a folder file of another repository on its own, as any part). A place that
+/// already has its part's pinned size counts as here. With every licence to show, and what the
+/// Studio engine needs (`engine`, `engine_cmd::engine_need`): its pack comes too, with its licence; an engine that is neither
 /// here nor a pack changes nothing here (Get models tells it from the engine's state).
 /// Refused with `studio_no_checksum` for a Hub file with no published SHA-256 (it could not
 /// be checked), and with `studio_disk_too_small` when what it fetches is more than
@@ -193,20 +194,44 @@ pub fn plan_download(
     free_bytes: Option<u64>,
     used: &[UsedFile],
 ) -> AppResult<DownloadPlan> {
+    plan_download_again(entry, setup, models_dir, engine, free_bytes, used, &[])
+}
+
+/// [`plan_download`] for a model that may be installed already: `recorded` is the file its row
+/// keeps for each part, in the parts' order (none for a model not installed). A part whose
+/// recorded file is still there with its pinned size stays where it is
+/// ([`recorded_place`]), though the models folder changed since or its usual place is free
+/// again: it is checked there, never fetched again.
+fn plan_download_again(
+    entry: GenEntry,
+    setup: Option<&SetupPlan>,
+    models_dir: &Path,
+    engine: &EngineNeed,
+    free_bytes: Option<u64>,
+    used: &[UsedFile],
+    recorded: &[Option<PathBuf>],
+) -> AppResult<DownloadPlan> {
     let present = present_parts(&entry, setup)?;
-    let folder = folder_place(&entry, &present, models_dir, used)?;
+    let recorded: Vec<Option<&Path>> = entry
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| recorded_place(part, recorded.get(i)?.as_deref()?, models_dir, used))
+        .collect();
+    let folder = folder_place(&entry, &present, &recorded, models_dir, used)?;
     let mut files = Vec::with_capacity(entry.parts.len());
     let mut already_here = Vec::new();
     let mut to_fetch_bytes = 0;
-    for (part, here) in entry.parts.iter().zip(&present) {
+    for ((part, here), recorded) in entry.parts.iter().zip(&present).zip(recorded) {
         if here.is_some() {
             continue;
         }
         if part.sha256.is_empty() {
             return Err(errors::no_published_checksum());
         }
-        let dest = match (&part.folder, &folder) {
-            (Some(name), Some(root)) => in_folder(root, name)?,
+        let dest = match (&part.folder, &folder, recorded) {
+            (Some(name), Some(folder), _) if folder.holds(part) => in_folder(&folder.root, name)?,
+            (_, _, Some(recorded)) => recorded.to_path_buf(),
             _ => download_destination(
                 models_dir,
                 &part.repo,
@@ -266,36 +291,121 @@ pub fn plan_download(
     })
 }
 
+/// Whether another installed model (`used`) uses the file at `place` with another SHA-256 than
+/// `part`'s, or with one not known: `part` is then never put over it.
+fn another_models(part: &GenPart, place: &Path, used: &[UsedFile]) -> bool {
+    let spelled = place.display().to_string();
+    used.iter()
+        .filter(|u| crate::model_options::same_file(&u.path, &spelled))
+        .any(|u| {
+            u.sha256
+                .as_deref()
+                .is_none_or(|sha| !sha.eq_ignore_ascii_case(&part.sha256))
+        })
+}
+
+/// `file`, which an installed model's row keeps for its part `part`, when it is still there
+/// with the part's pinned size, where the app put it (its repository's place, in the models
+/// folder now or in an earlier one, or anywhere in the models folder now), and no other
+/// installed model uses it as another file ([`another_models`]). A part from this computer has
+/// none: it is present where it is.
+fn recorded_place<'a>(
+    part: &GenPart,
+    file: &'a Path,
+    models_dir: &Path,
+    used: &[UsedFile],
+) -> Option<&'a Path> {
+    let whole = std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() == part.size);
+    if part.local.is_some() || !whole || another_models(part, file, used) {
+        return None;
+    }
+    let inside = || {
+        let real = dunce::canonicalize(file).ok();
+        real.zip(dunce::canonicalize(models_dir).ok())
+            .is_some_and(|(real, root)| crate::downloads::inside_folder(&real, &root))
+    };
+    (written_root(file, Some(&part.repo)).is_some() || inside()).then_some(file)
+}
+
+/// Where a model's diffusers folder goes ([`folder_place`]).
+struct FolderPlace {
+    repo: String,
+    revision: String,
+    root: PathBuf,
+}
+
+impl FolderPlace {
+    /// Whether folder part `part` is one of this folder's files: of its repository and
+    /// revision.
+    fn holds(&self, part: &GenPart) -> bool {
+        part.repo == self.repo && part.revision == self.revision
+    }
+}
+
+/// The folder that holds the file at `file` under its engine name `name` (`vae/x.safetensors`
+/// in it), if it is under that name.
+fn folder_root(file: &Path, name: &str) -> Option<PathBuf> {
+    file.ends_with(name)
+        .then(|| file.ancestors().nth(name.split('/').count()))
+        .flatten()
+        .map(Path::to_path_buf)
+}
+
 /// Where the diffusers folder among `entry`'s parts to fetch goes, so the engine finds each
 /// file under its own name in one folder: `<models>/<owner>/<repo>`, then `@<commit, 12
 /// characters>` when another installed model (`used`) uses another file at any of its places
 /// (the whole folder moves, never a part of it), then `@fp16` for a folder of fp16 files (its
-/// files have the `.fp16` names in the repo), so the two precisions never share a file.
-/// `None` without folder parts.
+/// files have the `.fp16` names in the repo), so the two precisions never share a file. An
+/// installed model's folder stays where the files `recorded` for it are, when they are in one
+/// folder. The folder is the model part's repository at its revision (the first folder part's
+/// when the model part is in none): a folder file put in from another repository (*Set it up
+/// yourself*) is none of its files, and the engine takes it by its own flag. `None` without
+/// folder parts.
 fn folder_place(
     entry: &GenEntry,
     present: &[Option<PathBuf>],
+    recorded: &[Option<&Path>],
     models_dir: &Path,
     used: &[UsedFile],
-) -> AppResult<Option<PathBuf>> {
-    let parts: Vec<(&GenPart, &str)> = entry
+) -> AppResult<Option<FolderPlace>> {
+    let is_model = |p: &&GenPart| matches!(p.role, GenRole::Diffusion | GenRole::Model);
+    let in_folder_too = |p: &&GenPart| p.folder.is_some();
+    let model = entry.parts.iter().find(is_model).filter(in_folder_too);
+    let Some(first) = model.or_else(|| entry.parts.iter().find(in_folder_too)) else {
+        return Ok(None);
+    };
+    let place_at = |root: PathBuf| FolderPlace {
+        repo: first.repo.clone(),
+        revision: first.revision.clone(),
+        root,
+    };
+    let to_fetch: Vec<(&GenPart, &str, Option<&Path>)> = entry
         .parts
         .iter()
         .zip(present)
-        .filter(|(_, here)| here.is_none())
-        .filter_map(|(p, _)| Some((p, p.folder.as_deref()?)))
+        .zip(recorded)
+        .filter(|((_, here), _)| here.is_none())
+        .filter(|((p, _), _)| p.repo == first.repo && p.revision == first.revision)
+        .filter_map(|((p, _), recorded)| Some((p, p.folder.as_deref()?, *recorded)))
         .collect();
-    let Some((first, _)) = parts.first() else {
+    if to_fetch.is_empty() {
         return Ok(None);
-    };
-    if parts
-        .iter()
-        .any(|(p, _)| p.repo != first.repo || p.revision != first.revision)
-    {
-        return Err(AppError::internal(
-            "a folder's files from more than one revision",
-        ));
     }
+    let mut roots = to_fetch
+        .iter()
+        .filter_map(|(_, name, recorded)| Some(folder_root((*recorded)?, name)));
+    if let Some(Some(root)) = roots.next()
+        && roots.all(|r| r.as_ref() == Some(&root))
+    {
+        let mut free = true;
+        for (p, name, _) in &to_fetch {
+            free &= !another_models(p, &in_folder(&root, name)?, used);
+        }
+        if free {
+            return Ok(Some(place_at(root)));
+        }
+    }
+    let parts: Vec<(&GenPart, &str)> = to_fetch.iter().map(|(p, name, _)| (*p, *name)).collect();
     let place = |e: models::hf::HfError| AppError::internal(format!("a folder's place: {e}"));
     let fp16 = parts.iter().any(|(p, name)| !p.path.ends_with(name));
     let inside = |name: &str| {
@@ -334,7 +444,7 @@ fn folder_place(
     if fp16 {
         root.push(FP16_FOLDER);
     }
-    Ok(Some(root))
+    Ok(Some(place_at(root)))
 }
 
 /// The folder of a diffusers folder's fp16 files, inside its repo's place.
@@ -364,6 +474,8 @@ struct Resolved {
     entry: GenEntry,
     catalog_id: Option<String>,
     source: store::GenSource,
+    /// For an installed model, the file its row keeps for each part, in the parts' order.
+    recorded: Vec<Option<PathBuf>>,
 }
 
 /// The entry `source` names, with the catalog id and the origin its installed row records:
@@ -394,6 +506,7 @@ async fn resolve_with(
                 entry,
                 catalog_id: Some(entry_id.clone()),
                 source: store::GenSource::Catalog,
+                recorded: Vec::new(),
             })
         }
         LocalSource::Search { .. } | LocalSource::Disk { .. } => {
@@ -405,6 +518,7 @@ async fn resolve_with(
                     LocalSource::Disk { .. } => store::GenSource::Import,
                     _ => store::GenSource::Search,
                 },
+                recorded: Vec::new(),
             })
         }
         LocalSource::Installed { gen_model_id } => {
@@ -413,9 +527,17 @@ async fn resolve_with(
                 .await?
                 .ok_or_else(|| AppError::not_found("model"))?;
             Ok(Resolved {
+                // Its parts are the row's, in the row's order.
                 entry: entry_from_installed(&model, catalog)?,
                 catalog_id: model.catalog_id.clone(),
                 source: model.source,
+                recorded: model
+                    .parts
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| p.get("file")?.as_str().map(PathBuf::from))
+                    .collect(),
             })
         }
     }
@@ -858,7 +980,8 @@ pub(crate) async fn add_now_if_present(
 ///   Its group's parts are exactly the plan's: the Hub files it fetches, and those it takes
 ///   from this computer, `present`;
 /// - a catalog entry or an installed model (*Download again*), as 0.1.2 did: every Hub part
-///   checked, and fetched when it is missing or damaged. A `choice` other than none is for a
+///   checked, an installed model's where its files are, and fetched when it is missing or
+///   damaged. A `choice` other than none is for a
 ///   searched file only: `studio_not_supported_yet`;
 /// - a file on this computer is added, never downloaded: `studio_not_supported_yet`
 ///   (`import::prepare_import` adds it, with this group machinery for its companions).
@@ -870,7 +993,7 @@ pub(crate) async fn prepare_download(
     choice: Option<&SetupChoice>,
 ) -> AppResult<PreparedDownload> {
     let choice = choice.filter(|c| **c != SetupChoice::default());
-    let (entry, setup, catalog_id, origin) = match source {
+    let (entry, setup, catalog_id, origin, recorded) = match source {
         LocalSource::Disk { .. } => {
             return Err(errors::not_supported_yet(errors::A_DISK_FILE_IS_ADDED));
         }
@@ -887,6 +1010,7 @@ pub(crate) async fn prepare_download(
                 Some(planned.plan),
                 None,
                 store::GenSource::Search,
+                Vec::new(),
             )
         }
         LocalSource::Catalog { .. } | LocalSource::Installed { .. } => {
@@ -894,10 +1018,16 @@ pub(crate) async fn prepare_download(
                 return Err(errors::not_supported_yet(errors::PLAN_FOR_A_FILE_ONLY));
             }
             let resolved = resolve_with(deps.store, &deps.plan, source).await?;
-            (resolved.entry, None, resolved.catalog_id, resolved.source)
+            (
+                resolved.entry,
+                None,
+                resolved.catalog_id,
+                resolved.source,
+                resolved.recorded,
+            )
         }
     };
-    prepared_download(deps, entry, setup.as_ref(), catalog_id, origin)
+    prepared_download_again(deps, entry, setup.as_ref(), catalog_id, origin, &recorded)
 }
 
 /// The download group of `entry` (made by the set-up plan `setup`, if any; recorded as from
@@ -913,15 +1043,29 @@ pub(crate) fn prepared_download(
     catalog_id: Option<String>,
     origin: store::GenSource,
 ) -> AppResult<PreparedDownload> {
+    prepared_download_again(deps, entry, setup, catalog_id, origin, &[])
+}
+
+/// [`prepared_download`] for a model that may be installed already, with the file its row
+/// keeps for each part (`recorded`: [`plan_download_again`]).
+fn prepared_download_again(
+    deps: &DownloadDeps<'_>,
+    entry: GenEntry,
+    setup: Option<&SetupPlan>,
+    catalog_id: Option<String>,
+    origin: store::GenSource,
+    recorded: &[Option<PathBuf>],
+) -> AppResult<PreparedDownload> {
     // The files the other installed models use, which no part is renamed over.
     let used = deps.plan.installed.except(&entry.id, deps.models_dir);
-    let plan = plan_download(
+    let plan = plan_download_again(
         entry,
         setup,
         deps.models_dir,
         deps.engine,
         deps.free_bytes,
         &used,
+        recorded,
     )?;
     let diffusion = plan.entry.diffusion();
     let meta = GroupMeta {
@@ -1042,8 +1186,11 @@ pub(crate) async fn delete_unless_in_use(
 }
 
 /// Deletes the row `id`, then each part file no installed model (chat, picture or video) uses
-/// any more and no unfinished download writes (`busy`), then empty folders up to `models_dir`;
-/// returns the files removed. A file from this computer (a part with `local`) is the
+/// any more and no unfinished download writes (`busy`), then empty folders up to the models
+/// folder each was written under (`models_dir`, or an earlier one: [`removable_files`]);
+/// returns the files removed. One that stays though no installed model uses it (a download
+/// writes it, or removing it failed) is kept back, so that it is tried again
+/// ([`remove_kept_files`]). A file from this computer (a part with `local`) is the
 /// person's own and is never deleted, wherever it lies, the models folder included (ruling
 /// S7-local-delete); the one exception is the copy an import made under
 /// `<models>/@imported/` (`import::IMPORTED_FOLDER`), which Studio made. A model not
@@ -1059,25 +1206,62 @@ pub(crate) async fn delete_files_of(
         .await?
         .ok_or_else(|| AppError::not_found("model"))?;
     let files = removable_files(&model, models_dir);
-    remove_unused_files(store, models_dir, &files, busy).await
+    let removed = remove_each(store, models_dir, &files, busy).await?;
+    let left = left_over(store, models_dir, &files, &removed).await?;
+    if !left.is_empty() {
+        let _one = KEPT_LOCK.lock().await;
+        let mut kept: Vec<KeptFiles> = store.get_setting(KEPT_FILES).await?.unwrap_or_default();
+        keep(&mut kept, KeptFiles::new(model.id, &left));
+        store.set_setting(KEPT_FILES, &kept).await?;
+    }
+    Ok(removed)
 }
 
-/// The files of installed model `model` Studio may remove once nothing uses them: every
-/// part's, except a file from this computer (a part with `local`), the person's own, unless
-/// it is Studio's copy under `<models>/@imported/` ([`is_studios_copy`]; ruling
-/// S7-local-delete).
-pub(crate) fn removable_files(model: &store::GenModel, models_dir: &Path) -> Vec<PathBuf> {
+/// The files of installed model `model` Studio may remove once nothing uses them, each with the
+/// models folder it was written under: every part's, except a file from this computer (a part
+/// with `local`), the person's own, unless it is Studio's copy of an import
+/// ([`studios_copy_root`]; ruling S7-local-delete). A row keeps where its files are, so a model
+/// downloaded before the models folder changed has them in the folder of then
+/// (`voice::models::written_root`); a file whose place does not show one is taken to be in the
+/// models folder now (`models_dir`), and stays when it is not.
+fn removable_files(model: &store::GenModel, models_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     model
         .parts
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|p| {
-            let file = p.get("file")?.as_str()?;
-            let local = p.get("local").is_some_and(|l| !l.is_null());
-            (!local || is_studios_copy(models_dir, Path::new(file))).then(|| PathBuf::from(file))
+            let text = |key: &str| p.get(key).and_then(serde_json::Value::as_str);
+            let file = PathBuf::from(text("file")?);
+            let root = if p.get("local").is_some_and(|l| !l.is_null()) {
+                studios_copy_root(models_dir, &file, text("sha256"))?
+            } else {
+                text("repo")
+                    .and_then(|repo| written_root(&file, Some(repo)))
+                    .unwrap_or_else(|| models_dir.to_path_buf())
+            };
+            Some((file, root))
         })
         .collect()
+}
+
+/// The models folder Studio copied the file at `file` (SHA-256 `sha256`) into for an import:
+/// `models_dir` for one under its `@imported` ([`is_studios_copy`]), else an earlier models
+/// folder when the file is at `<folder>/@imported/<the first 16 characters of its SHA-256>/<its
+/// name>`, where only an import puts it (`import::copy_in`). `None` for the person's own file.
+pub(crate) fn studios_copy_root(
+    models_dir: &Path,
+    file: &Path,
+    sha256: Option<&str>,
+) -> Option<PathBuf> {
+    if is_studios_copy(models_dir, file) {
+        return Some(models_dir.to_path_buf());
+    }
+    let folder = file.parent()?.file_name()?.to_str()?;
+    let named = sha256
+        .and_then(|sha| sha.get(..16))
+        .is_some_and(|start| start == folder);
+    written_root(file, None).filter(|_| named)
 }
 
 /// Whether `file` is a copy an import made under `<models_dir>/@imported/`
@@ -1100,13 +1284,63 @@ const KEPT_FILES: &str = "studioKeptFiles";
 pub(crate) struct KeptFiles {
     pub model: String,
     pub files: Vec<String>,
+    /// The models folder each file was written under ([`removable_files`]), by its path as in
+    /// `files`; one not listed (kept by an earlier version) is in the models folder now.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub roots: BTreeMap<String, String>,
+}
+
+impl KeptFiles {
+    /// The files of installed model `model` that Studio may remove ([`removable_files`]).
+    pub(crate) fn of(model: &store::GenModel, models_dir: &Path) -> Self {
+        Self::new(model.id.clone(), &removable_files(model, models_dir))
+    }
+
+    /// Each of `files` with the models folder it was written under.
+    fn new(model: String, files: &[(PathBuf, PathBuf)]) -> Self {
+        let text = |p: &Path| p.display().to_string();
+        Self {
+            model,
+            files: files.iter().map(|(file, _)| text(file)).collect(),
+            roots: files
+                .iter()
+                .map(|(f, root)| (text(f), text(root)))
+                .collect(),
+        }
+    }
+
+    /// Its files, each with the models folder it was written under.
+    fn placed(&self, models_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+        self.files
+            .iter()
+            .map(|f| {
+                let root = self.roots.get(f).map(PathBuf::from);
+                (PathBuf::from(f), root.unwrap_or_else(|| models_dir.into()))
+            })
+            .collect()
+    }
+}
+
+/// Adds the files `more` to those `kept` back, each once.
+fn keep(kept: &mut Vec<KeptFiles>, more: KeptFiles) {
+    match kept.iter_mut().find(|k| k.model == more.model) {
+        Some(entry) => {
+            for file in more.files {
+                if !entry.files.contains(&file) {
+                    entry.files.push(file);
+                }
+            }
+            entry.roots.extend(more.roots);
+        }
+        None => kept.push(more),
+    }
 }
 
 /// One change to the kept files at a time: the list is read, changed and written back.
 static KEPT_LOCK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 /// Adds `replaced` (the files a replaced row used that Studio may remove:
-/// [`removable_files`]) to the files kept back, those no installed model uses now (the row
+/// [`KeptFiles::of`]) to the files kept back, those no installed model uses now (the row
 /// that replaced it among them), saved before anything is removed so none is forgotten; then
 /// removes every kept file nothing needs any more ([`remove_kept_files`]'s rules, a download
 /// other than `except_group`'s counting). Returns the files removed.
@@ -1131,16 +1365,7 @@ pub(crate) async fn keep_and_remove_files(
         None => None,
     };
     if let Some(replaced) = replaced.filter(|r| !r.files.is_empty()) {
-        match kept.iter_mut().find(|k| k.model == replaced.model) {
-            Some(entry) => {
-                for file in replaced.files {
-                    if !entry.files.contains(&file) {
-                        entry.files.push(file);
-                    }
-                }
-            }
-            None => kept.push(replaced),
-        }
+        keep(&mut kept, replaced);
         store.set_setting(KEPT_FILES, &kept).await?;
     }
     remove_kept(store, models_dir, kept, in_use, except_group).await
@@ -1152,11 +1377,11 @@ pub(crate) async fn keep_and_remove_files(
 ///   run may still open it, and Windows refuses to remove an open file;
 /// - as [`remove_unused_files`]: none an unfinished download writes or will use (other than
 ///   `except_group`'s), none an installed model uses (one that took it up since), none outside
-///   the models folder.
+///   the models folder it was written under.
 ///
 /// A file still wanted later (its model's run, a download, a removal that failed) stays kept,
 /// tried again at the next replacement of a row and at the next start; one an installed model
-/// uses now, one already gone and one outside the models folder are forgotten, never removed.
+/// uses now, one already gone and one outside that folder are forgotten, never removed.
 /// Returns the files removed.
 pub(crate) async fn remove_kept_files(
     store: &store::Store,
@@ -1183,7 +1408,6 @@ async fn remove_kept(
     }
     let writing = files_being_written(store, except_group).await?;
     let busy = |p: &Path| writing.contains(&p.display().to_string());
-    let root = dunce::canonicalize(models_dir).ok();
     let mut still = Vec::new();
     let mut removed = Vec::new();
     for entry in kept {
@@ -1192,27 +1416,12 @@ async fn remove_kept(
             still.push(entry);
             continue;
         }
-        let files: Vec<PathBuf> = entry.files.iter().map(PathBuf::from).collect();
-        let gone = remove_unused_files(store, models_dir, &files, &busy).await?;
-        let chat = store.list_models().await?;
-        let gen_files = crate::hub::app_model_files(store, models_dir).await?;
-        let left: Vec<String> = files
-            .iter()
-            .filter(|f| !gone.contains(f) && !crate::hub::used_elsewhere(&chat, &gen_files, f))
-            .filter(|f| {
-                let real = dunce::canonicalize(f).ok();
-                real.zip(root.as_ref()).is_some_and(|(real, root)| {
-                    real.is_file() && crate::downloads::inside_folder(&real, root)
-                })
-            })
-            .map(|f| f.display().to_string())
-            .collect();
+        let files = entry.placed(models_dir);
+        let gone = remove_each(store, models_dir, &files, &busy).await?;
+        let left = left_over(store, models_dir, &files, &gone).await?;
         removed.extend(gone);
         if !left.is_empty() {
-            still.push(KeptFiles {
-                model: entry.model,
-                files: left,
-            });
+            still.push(KeptFiles::new(entry.model, &left));
         }
     }
     if still.is_empty() {
@@ -1221,6 +1430,47 @@ async fn remove_kept(
         store.set_setting(KEPT_FILES, &still).await?;
     }
     Ok(removed)
+}
+
+/// [`remove_unused_files_under`] for each of `files`, with the models folder it was written
+/// under. Returns the files removed.
+async fn remove_each(
+    store: &store::Store,
+    models_dir: &Path,
+    files: &[(PathBuf, PathBuf)],
+    busy: &(dyn Fn(&Path) -> bool + Sync),
+) -> AppResult<Vec<PathBuf>> {
+    let mut removed = Vec::new();
+    for (file, root) in files {
+        let one = std::slice::from_ref(file);
+        removed.extend(remove_unused_files_under(store, models_dir, root, one, busy).await?);
+    }
+    Ok(removed)
+}
+
+/// Those of `files` still there, though not in `removed`, that Studio would remove later: ones
+/// no installed model uses now, inside the models folder each was written under.
+async fn left_over(
+    store: &store::Store,
+    models_dir: &Path,
+    files: &[(PathBuf, PathBuf)],
+    removed: &[PathBuf],
+) -> AppResult<Vec<(PathBuf, PathBuf)>> {
+    let chat = store.list_models().await?;
+    let gen_files = crate::hub::app_model_files(store, models_dir).await?;
+    Ok(files
+        .iter()
+        .filter(|(f, _)| !removed.contains(f))
+        .filter(|(f, _)| !crate::hub::used_elsewhere(&chat, &gen_files, f))
+        .filter(|(f, root)| {
+            let real = dunce::canonicalize(f).ok();
+            real.zip(dunce::canonicalize(root).ok())
+                .is_some_and(|(real, root)| {
+                    real.is_file() && crate::downloads::inside_folder(&real, &root)
+                })
+        })
+        .cloned()
+        .collect())
 }
 
 /// Removes each of `files` that no installed model uses (a chat model, a part of a picture or
@@ -1962,6 +2212,80 @@ pub(crate) mod tests {
                 .is_empty()
         );
         assert!(d.exists() && away.exists());
+    }
+
+    /// A model downloaded before the models folder changed has its files in the folder of then:
+    /// Delete removes them there, and Studio's own copy of an import, never the person's file.
+    #[tokio::test]
+    async fn deleting_a_model_removes_its_files_from_an_earlier_models_folder() {
+        let root = Scratch::new();
+        let earlier = root.0.join("earlier");
+        let now = root.0.join("models");
+        std::fs::create_dir_all(&now).unwrap();
+        let sha = "0123456789abcdef".repeat(4);
+        let model = earlier.join("acme").join("A-GGUF").join("a.gguf");
+        let copy = earlier
+            .join("@imported")
+            .join(&sha[..16])
+            .join("ae.safetensors");
+        let own = root.0.join("mine").join("t5.safetensors");
+        for f in [&model, &copy, &own] {
+            write(f, 10);
+        }
+        let text = |p: &Path| p.display().to_string();
+        let mut row = gen_model("a", &[]);
+        row.parts = json!([
+            {"role": "diffusion", "repo": "acme/A-GGUF", "file": text(&model)},
+            {"role": "vae", "repo": "", "sha256": sha, "local": text(&copy), "file": text(&copy)},
+            {"role": "t5xxl", "repo": "", "sha256": sha, "local": text(&own), "file": text(&own)},
+        ]);
+        let store = store::Store::open_in_memory().unwrap();
+        store.insert_gen_model(row).await.unwrap();
+        let removed = delete_files_of(&store, &now, "a", &|_| false)
+            .await
+            .unwrap();
+        assert_eq!(removed, [model.clone(), copy.clone()]);
+        assert!(!model.exists() && !copy.exists() && own.exists());
+        assert!(earlier.is_dir(), "never the models folder of then");
+        assert_eq!(std::fs::read_dir(&earlier).unwrap().count(), 0);
+        let kept: Option<Vec<KeptFiles>> = store.get_setting(KEPT_FILES).await.unwrap();
+        assert_eq!(kept, None);
+    }
+
+    /// A file Delete leaves because an unfinished download writes it is tried again once
+    /// nothing does (the download was cancelled), wherever the models folder is by then.
+    #[tokio::test]
+    async fn a_file_left_when_its_model_was_deleted_goes_later() {
+        let root = Scratch::new();
+        let dir = root.0.join("models");
+        let a = dir.join("acme").join("A-GGUF").join("a.gguf");
+        let q = dir.join("unsloth").join("Qwen3-4B-GGUF").join("q.gguf");
+        write(&a, 10);
+        write(&q, 10);
+        let store = store::Store::open_in_memory().unwrap();
+        let mut row = gen_model("a", &[]);
+        row.parts = json!([
+            {"role": "diffusion", "repo": "acme/A-GGUF", "file": a.display().to_string()},
+            {"role": "llm", "repo": "unsloth/Qwen3-4B-GGUF", "file": q.display().to_string()},
+        ]);
+        store.insert_gen_model(row).await.unwrap();
+        let busy = |p: &Path| p == q.as_path();
+        assert_eq!(
+            delete_files_of(&store, &dir, "a", &busy).await.unwrap(),
+            std::slice::from_ref(&a)
+        );
+        assert!(q.exists());
+        let moved = root.0.join("another folder");
+        std::fs::create_dir_all(&moved).unwrap();
+        assert_eq!(
+            remove_kept_files(&store, &moved, &|_| false, None)
+                .await
+                .unwrap(),
+            std::slice::from_ref(&q)
+        );
+        assert!(!q.exists() && dir.is_dir());
+        let kept: Option<Vec<KeptFiles>> = store.get_setting(KEPT_FILES).await.unwrap();
+        assert_eq!(kept, None);
     }
 
     /// 0.3.0 Voice: a file a voice model uses stays when a Studio model that shares it goes,
@@ -3307,6 +3631,110 @@ pub(crate) mod tests {
             ),
             [at(&own, unet), at(&own, vae)]
         );
+    }
+
+    /// *Repair* on a model downloaded before the models folder changed checks its files where
+    /// they are; only a file that is gone downloads, into the models folder now.
+    #[tokio::test]
+    async fn repairing_a_model_checks_its_files_where_they_are() {
+        let mut t = harness(Vec::new()).await;
+        let id = "z-image-turbo-q4";
+        t.install_catalog(id).await;
+        let files: Vec<PathBuf> = t
+            .store()
+            .get_gen_model(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .parts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| PathBuf::from(p["file"].as_str().unwrap()))
+            .collect();
+        let now = t.models().join("moved");
+        std::fs::create_dir_all(&now).unwrap();
+        t.deps.models_dir = now.clone();
+        // Nothing is fetched, so a disk with no room left is no reason to refuse.
+        t.deps.free_disk_bytes = Some(0);
+        let source = || LocalSource::Installed {
+            gen_model_id: id.into(),
+        };
+        let g = t.start(source(), None).await.unwrap();
+        let places = |rows: Vec<store::Download>| -> Vec<PathBuf> {
+            rows.into_iter()
+                .map(|r| PathBuf::from(r.dest_path))
+                .collect()
+        };
+        assert_eq!(places(t.rows(&g).await), files);
+        t.store().delete_download_group(g).await.unwrap();
+
+        std::fs::remove_file(&files[2]).unwrap();
+        t.deps.free_disk_bytes = None;
+        let g = t.start(source(), None).await.unwrap();
+        let again = places(t.rows(&g).await);
+        assert_eq!(again[..2], files[..2]);
+        assert!(again[2].starts_with(&now), "{again:?}");
+    }
+
+    /// *Repair* on a model in a diffusers folder: a folder file of another repository, put in
+    /// by *Set it up yourself*, has a place of its own, and a file of the folder that is gone
+    /// comes back into the folder where the others are.
+    #[test]
+    fn repairing_a_folder_keeps_it_together_and_other_repos_files_apart() {
+        let dir = Scratch::new();
+        let folder_part = |role: GenRole, repo: &str, name: &str| GenPart {
+            role,
+            repo: repo.into(),
+            revision: COMMIT.into(),
+            path: name.into(),
+            size: 10,
+            sha256: format!("{:0>64}", name.len()),
+            license: "apache-2.0".into(),
+            local: None,
+            folder: Some(name.into()),
+        };
+        let mut e = entry();
+        e.parts = vec![
+            folder_part(GenRole::Model, "o/x", "unet/m.safetensors"),
+            folder_part(GenRole::ClipL, "o/x", "text_encoder/m.safetensors"),
+            folder_part(GenRole::Vae, "o/y", "vae/m.safetensors"),
+        ];
+        let now = dir.0.join("now");
+        let earlier = dir.0.join("earlier");
+        let at = |root: &Path, repo: &str, name: &str| {
+            format!("{repo}/{name}")
+                .split('/')
+                .fold(root.to_path_buf(), |p, s| p.join(s))
+        };
+        let places = |recorded: &[Option<PathBuf>]| -> Vec<PathBuf> {
+            plan_download_again(
+                e.clone(),
+                None,
+                &now,
+                &EngineNeed::Found,
+                None,
+                &[],
+                recorded,
+            )
+            .unwrap()
+            .files
+            .into_iter()
+            .map(|(_, dest)| dest)
+            .collect()
+        };
+        let in_root = |root: &Path| {
+            [
+                at(root, "o/x", "unet/m.safetensors"),
+                at(root, "o/x", "text_encoder/m.safetensors"),
+                at(root, "o/y", "vae/m.safetensors"),
+            ]
+        };
+        assert_eq!(places(&[]), in_root(&now));
+        let recorded = in_root(&earlier);
+        write(&recorded[0], 10);
+        write(&recorded[2], 10);
+        assert_eq!(places(&recorded.clone().map(Some)), recorded);
     }
 
     /// The webview's word for a download's choice: none, or a set-up choice.

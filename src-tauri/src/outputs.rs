@@ -44,6 +44,9 @@ const MAX_NEXT_LINES: usize = 200;
 const FOOTER_ROOM: usize = 300;
 /// Characters of the `grep` text shown in a summary or a message.
 const GREP_SHOWN: usize = 120;
+/// Bytes a printed line can take besides its text: its number, the separators, the line
+/// break and a "…" on both sides.
+const ROW_EXTRA: usize = 16;
 
 // ---- After a call: store and say so ---------------------------------------------------
 
@@ -315,6 +318,42 @@ fn numbered(n: usize, sep: char, text: &str) -> String {
     format!("{n:>6}{sep} {text}\n")
 }
 
+/// At most about `room` bytes of `line` around the first place that has `wanted` (lower
+/// case), or its start when it does not have it, with "…" where text is left out.
+fn part_of_line(line: &str, wanted: &str, room: usize) -> String {
+    let (mut from, mut to) = (0, 0);
+    if let Some(at) = line.to_lowercase().find(wanted) {
+        // Lower case can take more or fewer bytes, so the place is counted off again.
+        let mut lower = 0;
+        for (i, c) in line.char_indices() {
+            if lower >= at + wanted.len() {
+                break;
+            }
+            if lower <= at {
+                from = i;
+            }
+            lower += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+            to = i + c.len_utf8();
+        }
+    }
+    let mut start = from
+        .saturating_sub(room.saturating_sub(to - from) / 2)
+        .min(line.len().saturating_sub(room));
+    while !line.is_char_boundary(start) {
+        start += 1;
+    }
+    let mut end = (start + room).min(line.len());
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        &line[start..end],
+        if end < line.len() { "…" } else { "" }
+    )
+}
+
 /// The call: the part of the chat's stored output `id` that was asked for, at most
 /// `budget` bytes. Only outputs of `chat` can be read.
 pub async fn read(
@@ -404,12 +443,22 @@ pub async fn read(
                 if hits.len() == 1 { "" } else { "s" },
                 if hits.len() == 1 { "s" } else { "" },
             );
+            // What one result has room for after its first line.
+            let block_room = room.saturating_sub(out.len());
             let mut shown_hits = 0;
             let mut printed_to = 0usize; // lines before this index are printed
             let mut cut_at = None;
             for (k, &hit) in hits.iter().enumerate() {
                 let from = hit.saturating_sub(context).max(printed_to);
                 let to = (hit + context + 1).min(total);
+                // Lines too long for any result: of each, the part around the match, or the
+                // start of a line without one.
+                let whole: usize = lines[from..to]
+                    .iter()
+                    .map(|l| l.text.len() + ROW_EXTRA)
+                    .sum();
+                let line_room = (whole > block_room)
+                    .then(|| (block_room / (to - from).max(1)).saturating_sub(ROW_EXTRA));
                 let mut block = String::new();
                 if printed_to > 0 && from > printed_to {
                     block.push_str("--\n");
@@ -420,7 +469,13 @@ pub async fn read(
                     } else {
                         '-'
                     };
-                    block.push_str(&numbered(i + 1, sep, line.text));
+                    match line_room {
+                        Some(room) if line.text.len() > room => {
+                            let part = part_of_line(line.text, &wanted, room);
+                            block.push_str(&numbered(i + 1, sep, &part));
+                        }
+                        _ => block.push_str(&numbered(i + 1, sep, line.text)),
+                    }
                 }
                 if shown_hits > 0 && out.len() + block.len() > room {
                     cut_at = Some(k);

@@ -97,20 +97,33 @@ export function Endpoints() {
   const refreshModelOptions = useApp((s) => s.refreshModelOptions);
   // A save on its way: a second press of Save would add the new endpoint twice.
   const savingRef = useRef(false);
+  // The list was read, so a row that is not in it is new.
+  const listedRef = useRef(false);
+  // Counts the new forms opened: a save answered late leaves a later one alone.
+  const newFormRef = useRef(0);
   const [saving, setSaving] = useState(false);
 
+  /** Reads the list again; `null` when it could not be read. */
   const load = useCallback(async () => {
     try {
-      setProviders(await ipc.listProviders());
+      const listed = await ipc.listProviders();
+      setProviders(listed);
+      listedRef.current = true;
+      return listed;
     } catch (err) {
       setError(toErrorInfo(err));
+      return null;
     }
   }, []);
   useEffect(() => {
     let alive = true;
     ipc
       .listProviders()
-      .then((p) => alive && setProviders(p))
+      .then((p) => {
+        if (!alive) return;
+        setProviders(p);
+        listedRef.current = true;
+      })
       .catch((err) => alive && setError(toErrorInfo(err)));
     return () => {
       alive = false;
@@ -133,6 +146,8 @@ export function Endpoints() {
     savingRef.current = true;
     setSaving(true);
     setError(null);
+    const known = listedRef.current ? new Set(providers.map((p) => p.id)) : null;
+    const opened = newFormRef.current;
     let id: number;
     try {
       const saved = await ipc.saveProvider({
@@ -149,8 +164,19 @@ export function Endpoints() {
       id = saved.id;
     } catch (err) {
       setError(toErrorInfo(err));
-      // A key the keychain refused leaves the rest of the endpoint saved: the list shows it.
-      await load();
+      // A key the keychain refused leaves the rest of the endpoint saved: the list shows it, and
+      // Save pressed again goes on with a new one there rather than adding it once more.
+      const listed = await load();
+      const url = form.baseUrl.trim().replace(/\/+$/u, "");
+      const added =
+        form.id === null && known
+          ? listed?.find((p) => !known.has(p.id) && p.kind === form.kind && p.baseUrl === url)
+          : undefined;
+      if (added && newFormRef.current === opened) {
+        setForm((now) =>
+          now?.id === null ? { ...now, id: added.id, keySaved: added.hasApiKey, savedUrl: added.baseUrl } : now,
+        );
+      }
       return;
     } finally {
       savingRef.current = false;
@@ -210,7 +236,10 @@ export function Endpoints() {
           !form ? (
             <button
               type="button"
-              onClick={() => setForm(newForm())}
+              onClick={() => {
+                newFormRef.current += 1;
+                setForm(newForm());
+              }}
               className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent hover:bg-bg-muted"
             >
               <Plus size={14} aria-hidden /> Add an endpoint

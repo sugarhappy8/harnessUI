@@ -615,7 +615,8 @@ export function ArtifactsTab(props: { chatId: number }) {
               const modelRef = chatDetail?.chat.id === chatId ? (chatDetail.chat.modelRef ?? null) : null;
               const noTools =
                 modelRef !== null &&
-                isLoadedNow(runtime, modelRef) &&
+                modelRef.startsWith("local:") &&
+                isLoadedNow(runtime, modelRef.slice("local:".length)) &&
                 runtime?.state === "ready" &&
                 !runtime.supportsTools;
               // The app writes one reply at a time: nothing is sent while any chat's is written.

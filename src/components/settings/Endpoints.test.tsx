@@ -487,6 +487,40 @@ describe("Settings → Endpoints: slow and failed changes", () => {
     expect(screen.getByRole("button", { name: "Edit Second" })).toBeTruthy();
   });
 
+  // The list holds an endpoint like it already (`provider({})`): that one is not touched.
+  it("Save pressed again after the keychain refused the key goes on with the endpoint just added", async () => {
+    ipcMock.saveProvider.mockImplementation(async (p) => {
+      const saved = provider({ ...(p as Partial<Provider>), id: p.id as number });
+      providers = providers.map((x) => (x.id === saved.id ? saved : x));
+      return saved;
+    });
+    ipcMock.saveProvider.mockImplementationOnce(async (p) => {
+      providers = [...providers, provider({ ...(p as Partial<Provider>), id: 2, baseUrl: "https://api.anthropic.com", hasApiKey: false })];
+      throw "The API key could not be saved to the system keychain.";
+    });
+    await show();
+    await click(/Add an endpoint/);
+    await type("Address", "https://api.anthropic.com/");
+    await type("API key", "sk-ant-test");
+    await submit();
+    expect(screen.getByRole("alert").textContent).toContain("system keychain");
+    expect(field("API key").value).toBe("sk-ant-test");
+    await submit();
+    expect(ipcMock.saveProvider.mock.calls.map(([p]) => p.id)).toEqual([null, 2]);
+    expect(providers.map((p) => p.id)).toEqual([1, 2]);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  it("a new endpoint refused before it was added is still new", async () => {
+    ipcMock.saveProvider.mockRejectedValue("The address is not valid.");
+    await show();
+    await click(/Add an endpoint/);
+    await type("API key", "sk-ant-test");
+    await submit();
+    await submit();
+    expect(ipcMock.saveProvider.mock.calls.map(([p]) => p.id)).toEqual([null, null]);
+  });
+
   it("says when an endpoint could not be removed", async () => {
     ipcMock.deleteProvider.mockRejectedValueOnce("The database is locked.");
     await show();

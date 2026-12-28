@@ -5,20 +5,25 @@
 //!   `BusyCounter` says the chat model is busy (`waitingForReply`).
 //! - Rebuilds a library's passages if the installed embedding model id changed.
 //! - Reads pending files, splits into passages, embeds 16 at a time, halves overlong passages
-//!   up to 3 times (`EmbedCallError::InputTooLong`), marks `Failed` after 2 engine failures,
+//!   up to 3 times (`EmbedCallError::InputTooLong`), marks `Failed` after 2 engine failures
+//!   (an engine that cannot start says nothing about the file: the queue waits),
 //!   skips with `Full` past 100,000 passages, and writes passages + ready mark atomically.
 //! - Runs `optimize_library_text_index()` once when idle after deletions or replacements.
 //! - Rate-limits progress callbacks to at most 4 events per second.
 //! - Rescans at 30 s after startup, every 30 min, when stale (>1 min on Library open, >10 min
 //!   before search), and on manual `rescan_now()`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use runtime::EMBED_BATCH_MAX;
-use store::{LibraryDocKind, LibraryDocState, LibrarySkipReason, NewLibraryChunk};
+use store::{
+    LibraryDocKind, LibraryDocState, LibrarySkipReason, NewLibraryChunk, PendingLibraryDoc,
+    StoreError,
+};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -69,6 +74,19 @@ struct Inner {
     last_emit: Mutex<Option<Instant>>,
     wake: Notify,
     stop: CancellationToken,
+    /// How many [`Held`] live: while any does, no file is read.
+    held: AtomicU32,
+}
+
+/// While it lives, the queue reads no more files ([`Queue::hold`]).
+#[must_use = "the queue is held only while this lives"]
+pub struct Held(Arc<Inner>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.held.fetch_sub(1, Ordering::AcqRel);
+        self.0.wake.notify_one();
+    }
 }
 
 /// Handle to the background library queue managed as Tauri state.
@@ -95,6 +113,7 @@ impl Queue {
             last_emit: Mutex::new(None),
             wake: Notify::new(),
             stop: CancellationToken::new(),
+            held: AtomicU32::new(0),
         });
         let queue = Arc::new(Self {
             inner: inner.clone(),
@@ -133,6 +152,7 @@ impl Queue {
                 last_emit: Mutex::new(None),
                 wake: Notify::new(),
                 stop: CancellationToken::new(),
+                held: AtomicU32::new(0),
             }),
             on_progress: Arc::new(|_| {}),
         })
@@ -185,7 +205,18 @@ impl Queue {
             .unwrap_or_default()
     }
 
-    /// Stops the background task cleanly.
+    /// Reads no more files while the returned guard lives; the one being read stays pending.
+    /// Dropped, the queue goes on by itself.
+    pub fn hold(&self) -> Held {
+        self.inner.held.fetch_add(1, Ordering::AcqRel);
+        Held(Arc::clone(&self.inner))
+    }
+
+    fn is_held(&self) -> bool {
+        self.inner.held.load(Ordering::Acquire) > 0
+    }
+
+    /// Stops the background task for good, as the app quits.
     pub fn shutdown(&self) {
         self.inner.stop.cancel();
         self.wake();
@@ -271,7 +302,7 @@ pub async fn run_rescan_once(
         return;
     };
     let mut missing = HashSet::new();
-    let mut budget = MAX_SCAN_FILES;
+    let mut budgets: HashMap<i64, usize> = HashMap::new();
     let mut any_deleted = false;
     let mut total_scanned = 0usize;
 
@@ -279,15 +310,17 @@ pub async fn run_rescan_once(
         if queue.inner.stop.is_cancelled() {
             return;
         }
-        let report = reader.scan(Path::new(&folder.path), budget).await;
+        // One budget for all folders of a library, so that no other library's files use it up.
+        let budget = budgets.entry(folder.library_id).or_insert(MAX_SCAN_FILES);
+        let report = reader.scan(Path::new(&folder.path), *budget).await;
         if report.root_missing {
             missing.insert(folder.id);
             continue;
         }
-        budget = budget.saturating_sub(report.files.len());
+        *budget = budget.saturating_sub(report.files.len());
         total_scanned += report.files.len();
 
-        let mut seen = Vec::with_capacity(report.files.len());
+        let mut seen = Vec::with_capacity(report.files.len() + report.unlisted.len());
         for f in report.files {
             seen.push(f.rel_path.clone());
             let _ = store
@@ -302,10 +335,17 @@ pub async fn run_rescan_once(
                 .await;
         }
 
-        // Only prune files under directories that were actually listed.
+        // Only prune files under directories that were actually listed, and neither a file that
+        // could not be looked at nor those below a directory that could not.
+        seen.extend(report.unlisted.iter().cloned());
         if !report.listed_dirs.is_empty()
             && let Ok(deleted) = store
-                .delete_missing_library_docs(folder.id, report.listed_dirs, seen)
+                .delete_missing_library_docs_except(
+                    folder.id,
+                    report.listed_dirs,
+                    report.unlisted,
+                    seen,
+                )
                 .await
             && deleted > 0
         {
@@ -339,6 +379,9 @@ pub async fn process_one_pending(
     busy: &Arc<BusyCounter>,
     queue: &Queue,
 ) -> bool {
+    if queue.is_held() {
+        return false;
+    }
     let (done, total) = total_counts(store).await;
     if is_paused(store).await {
         queue.update_progress(LibraryState::Paused, done, total, true);
@@ -403,33 +446,24 @@ pub async fn process_one_pending(
     let (text, paginated) = match outcome {
         ReadOutcome::Text { text, paginated } => (text, paginated),
         ReadOutcome::Skip(reason) => {
-            let _ = store
-                .mark_library_doc(doc.doc_id, LibraryDocState::Skipped, Some(reason))
-                .await;
-            let (d, t) = total_counts(store).await;
-            queue.update_progress(LibraryState::Reading, d, t, false);
-            return true;
+            let skipped = Some((LibraryDocState::Skipped, Some(reason)));
+            return done_with(store, generations, queue, &doc, skipped).await;
         }
     };
 
     let is_markdown = doc.kind == LibraryDocKind::Md;
     let passages = chunk_document(&text, paginated, is_markdown);
 
-    // Check 100,000-passage cap before embedding.
+    // Check 100,000-passage cap before embedding. The passages it has from before are replaced.
     let existing_passages = store
         .library_counts(doc.library_id)
         .await
         .map(|c| c.passages)
         .unwrap_or(0);
-    if existing_passages.saturating_add(passages.len() as u64) > MAX_PASSAGES_PER_LIBRARY {
-        let _ = store
-            .mark_library_doc(
-                doc.doc_id,
-                LibraryDocState::Skipped,
-                Some(LibrarySkipReason::Full),
-            )
-            .await;
-        return true;
+    let own_passages = store.library_doc_passages(doc.doc_id).await.unwrap_or(0);
+    if exceeds_cap(existing_passages, own_passages, passages.len() as u64) {
+        let full = Some((LibraryDocState::Skipped, Some(LibrarySkipReason::Full)));
+        return done_with(store, generations, queue, &doc, full).await;
     }
 
     let file_name = Path::new(&doc.rel_path)
@@ -443,7 +477,7 @@ pub async fn process_one_pending(
     // Embed 16 passages at a time, yielding whenever chat is busy or queue is paused.
     for batch in passages.chunks(EMBED_BATCH_MAX) {
         loop {
-            if queue.inner.stop.is_cancelled() {
+            if queue.inner.stop.is_cancelled() || queue.is_held() {
                 return false;
             }
             if is_paused(store).await {
@@ -507,9 +541,12 @@ pub async fn process_one_pending(
                             queue.update_progress(LibraryState::NeedsModel, d, t, true);
                             return false;
                         }
+                        Err(EmbedCallError::Stopped) => return false,
+                        Err(EmbedCallError::CannotStart(_)) => {
+                            return engine_cannot_start(store, queue).await;
+                        }
                         Err(_) => {
-                            record_doc_failure(store, doc.doc_id).await;
-                            return true;
+                            return record_doc_failure(store, generations, queue, &doc).await;
                         }
                     }
                 }
@@ -519,10 +556,10 @@ pub async fn process_one_pending(
                 queue.update_progress(LibraryState::NeedsModel, d, t, true);
                 return false;
             }
-            Err(_) | Ok(_) => {
-                record_doc_failure(store, doc.doc_id).await;
-                return true;
-            }
+            // The document stays pending; whoever stopped the engine wakes the queue again.
+            Err(EmbedCallError::Stopped) => return false,
+            Err(EmbedCallError::CannotStart(_)) => return engine_cannot_start(store, queue).await,
+            Err(_) | Ok(_) => return record_doc_failure(store, generations, queue, &doc).await,
         }
     }
 
@@ -536,17 +573,107 @@ pub async fn process_one_pending(
             .await;
     }
 
-    if store
+    match store
         .replace_library_chunks(doc.doc_id, chunks, doc.size_bytes, doc.mtime_ms)
         .await
-        .is_ok()
     {
-        generations.bump(doc.library_id);
-        queue.mark_fts_dirty();
+        Ok(()) => {
+            generations.bump(doc.library_id);
+            queue.mark_fts_dirty();
+            let (d, t) = total_counts(store).await;
+            queue.update_progress(LibraryState::Reading, d, t, false);
+            true
+        }
+        // Its folder was removed meanwhile.
+        Err(StoreError::NotFound { .. }) => true,
+        Err(e) => {
+            save_failed(store, generations, queue, &doc, &e).await;
+            false
+        }
+    }
+}
+
+/// The passages of `doc` could not be written. Read again at once it would only be embedded and
+/// fail again (the disk is full), and so would the next: the queue waits. It counts as a try, so
+/// that one document the database refuses does not hold up the others for good.
+async fn save_failed(
+    store: &store::Store,
+    generations: &Generations,
+    queue: &Queue,
+    doc: &PendingLibraryDoc,
+    e: &StoreError,
+) {
+    tracing::error!(
+        doc_id = doc.doc_id,
+        kind = error_kind(e),
+        "a library document could not be saved"
+    );
+    record_doc_failure(store, generations, queue, doc).await;
+    let (d, t) = total_counts(store).await;
+    queue.update_progress(LibraryState::Idle, d, t, true);
+}
+
+/// Whether a document's `new` passages take the library past [`MAX_PASSAGES_PER_LIBRARY`]. They
+/// replace the `own` ones it has, which are among the library's `existing` ones.
+fn exceeds_cap(existing: u64, own: u64, new: u64) -> bool {
+    existing.saturating_sub(own).saturating_add(new) > MAX_PASSAGES_PER_LIBRARY
+}
+
+/// The engine could not start: that says nothing about the document, which stays pending, and
+/// the next one would fare no better. The queue waits for a wake or the next rescan.
+async fn engine_cannot_start(store: &store::Store, queue: &Queue) -> bool {
+    tracing::warn!("the library engine could not start; reading waits");
+    let (d, t) = total_counts(store).await;
+    queue.update_progress(LibraryState::NeedsModel, d, t, true);
+    false
+}
+
+/// Ends the reading of `doc` with the state `mark`, which takes the passages of an earlier
+/// version of the file out of the index; with `None` it stays pending. Returns whether the queue
+/// goes on: not when the mark could not be written, or the document would be read again at once
+/// and without end.
+async fn done_with(
+    store: &store::Store,
+    generations: &Generations,
+    queue: &Queue,
+    doc: &PendingLibraryDoc,
+    mark: Option<(LibraryDocState, Option<LibrarySkipReason>)>,
+) -> bool {
+    if let Some((state, reason)) = mark {
+        let had = store.library_doc_passages(doc.doc_id).await.unwrap_or(1);
+        match store.mark_library_doc(doc.doc_id, state, reason).await {
+            // One that is only online keeps them.
+            Ok(()) if had > 0 && reason != Some(LibrarySkipReason::OnlineOnly) => {
+                generations.bump(doc.library_id);
+                queue.mark_fts_dirty();
+            }
+            // Its folder was removed meanwhile.
+            Ok(()) | Err(StoreError::NotFound { .. }) => {}
+            Err(e) => {
+                tracing::error!(
+                    doc_id = doc.doc_id,
+                    kind = error_kind(&e),
+                    "the state of a library document could not be saved"
+                );
+                let (d, t) = total_counts(store).await;
+                queue.update_progress(LibraryState::Idle, d, t, true);
+                return false;
+            }
+        }
     }
     let (d, t) = total_counts(store).await;
     queue.update_progress(LibraryState::Reading, d, t, false);
     true
+}
+
+/// What kind of error `e` is, for the log: never its text.
+fn error_kind(e: &StoreError) -> &'static str {
+    match e {
+        StoreError::Sqlite(_) => "sqlite",
+        StoreError::Io(_) => "io",
+        StoreError::Closed => "closed",
+        _ => "other",
+    }
 }
 
 /// Halves an overlong passage up to `MAX_HALVINGS` times; returns `Ok(None)` if still too long.
@@ -576,21 +703,24 @@ async fn embed_with_halving(
     Ok(None)
 }
 
-async fn record_doc_failure(store: &store::Store, doc_id: i64) {
+/// Counts a failure of the engine on `doc`, which is marked failed at the last try. Returns
+/// whether the queue goes on ([`done_with`]).
+async fn record_doc_failure(
+    store: &store::Store,
+    generations: &Generations,
+    queue: &Queue,
+    doc: &PendingLibraryDoc,
+) -> bool {
+    let doc_id = doc.doc_id;
     let tries = store
         .bump_library_doc_tries(doc_id)
         .await
         .unwrap_or(MAX_DOC_TRIES);
-    if tries >= MAX_DOC_TRIES {
-        let _ = store
-            .mark_library_doc(doc_id, LibraryDocState::Failed, None)
-            .await;
-        tracing::warn!(
-            doc_id,
-            tries,
-            "library document marked failed after retries"
-        );
+    let failed = (tries >= MAX_DOC_TRIES).then_some((LibraryDocState::Failed, None));
+    if failed.is_some() {
+        tracing::warn!(doc_id, tries, "library document failed after retries");
     }
+    done_with(store, generations, queue, doc, failed).await
 }
 
 async fn worker_loop(
@@ -673,7 +803,7 @@ mod tests {
     use super::super::read::ScanReport;
     use super::*;
     use async_trait::async_trait;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
     use store::DEFAULT_LIBRARY_ID;
 
     struct FakeReader {
@@ -833,6 +963,305 @@ mod tests {
         let c2 = store.library_counts(DEFAULT_LIBRARY_ID).await.unwrap();
         assert_eq!(c2.folders[0].pending, 0);
         assert_eq!(c2.folders[0].failed, 1);
+    }
+
+    /// Runs the queue once over the pending documents of `store`.
+    async fn step(
+        store: &store::Store,
+        reader: &dyn Reader,
+        embedder: &dyn Embedder,
+        generations: &Generations,
+        queue: &Queue,
+    ) -> bool {
+        let busy = Arc::new(BusyCounter::default());
+        process_one_pending(store, reader, embedder, generations, &busy, queue).await
+    }
+
+    async fn folder_with(store: &store::Store, path: &str, files: &[&str]) -> i64 {
+        let f = store
+            .add_library_folder(DEFAULT_LIBRARY_ID, path.into())
+            .await
+            .unwrap();
+        for rel in files {
+            store
+                .upsert_library_doc(f.id, (*rel).into(), LibraryDocKind::Txt, 10, 1, false)
+                .await
+                .unwrap();
+        }
+        f.id
+    }
+
+    fn passage(text: &str) -> NewLibraryChunk {
+        NewLibraryChunk {
+            ordinal: 0,
+            page: None,
+            text: text.into(),
+            vector: quantize_i8(&[1.0_f32; 32]),
+        }
+    }
+
+    fn hello() -> FakeReader {
+        FakeReader {
+            text: "hello world".into(),
+        }
+    }
+
+    /// An engine that cannot start fails no document: each is still there to be read once it
+    /// can, and the queue does not walk through all of them meanwhile.
+    #[tokio::test]
+    async fn an_engine_that_cannot_start_fails_no_file() {
+        struct NoStart;
+        #[async_trait]
+        impl Embedder for NoStart {
+            async fn model_info(&self) -> Option<EmbedModelInfo> {
+                FailingEmbedder.model_info().await
+            }
+            async fn embed(&self, _texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedCallError> {
+                Err(EmbedCallError::CannotStart("no memory".into()))
+            }
+        }
+        let store = store::Store::open_in_memory().unwrap();
+        folder_with(&store, "/tmp/lib", &["a.txt", "b.txt"]).await;
+        let (gens, queue) = (Generations::new(), Queue::new_unspawned());
+        for _ in 0..3 {
+            assert!(!step(&store, &hello(), &NoStart, &gens, &queue).await);
+        }
+        assert_eq!(queue.progress().state, LibraryState::NeedsModel);
+        let pending = store.pending_library_docs(10).await.unwrap();
+        assert_eq!(pending.iter().map(|d| d.tries).collect::<Vec<_>>(), [0, 0]);
+    }
+
+    #[tokio::test]
+    async fn a_document_that_cannot_be_saved_is_not_read_again_at_once() {
+        let store = store::Store::open_in_memory().unwrap();
+        folder_with(&store, "/tmp/lib", &["a.txt"]).await;
+        let (gens, queue) = (Generations::new(), Queue::new_unspawned());
+        let doc = store.pending_library_docs(1).await.unwrap().remove(0);
+        save_failed(&store, &gens, &queue, &doc, &StoreError::Closed).await;
+        assert_eq!(queue.progress().state, LibraryState::Idle);
+        let pending = store.pending_library_docs(1).await.unwrap();
+        assert_eq!(pending[0].tries, 1);
+        save_failed(&store, &gens, &queue, &doc, &StoreError::Closed).await;
+        assert!(store.pending_library_docs(1).await.unwrap().is_empty());
+    }
+
+    /// A file replaced by one that cannot be read is not quoted from its old text any more.
+    #[tokio::test]
+    async fn a_skipped_or_failed_file_leaves_the_index() {
+        struct Skips(LibrarySkipReason);
+        #[async_trait]
+        impl Reader for Skips {
+            async fn scan(&self, _root: &Path, _remaining: usize) -> ScanReport {
+                ScanReport::default()
+            }
+            async fn read_doc(
+                &self,
+                _root: &Path,
+                _rel: &str,
+                _kind: LibraryDocKind,
+                _size: u64,
+            ) -> ReadOutcome {
+                ReadOutcome::Skip(self.0)
+            }
+        }
+        let readers: [(Box<dyn Reader>, u64); 3] = [
+            (Box::new(Skips(LibrarySkipReason::Locked)), 0),
+            (Box::new(Skips(LibrarySkipReason::OnlineOnly)), 1),
+            (Box::new(hello()), 0),
+        ];
+        for (reader, left) in readers {
+            let store = store::Store::open_in_memory().unwrap();
+            let folder = folder_with(&store, "/tmp/lib", &["a.txt"]).await;
+            let doc = store.pending_library_docs(1).await.unwrap().remove(0);
+            store
+                .replace_library_chunks(doc.doc_id, vec![passage("old text")], 10, 1)
+                .await
+                .unwrap();
+            // The file changed.
+            store
+                .upsert_library_doc(folder, "a.txt".into(), LibraryDocKind::Txt, 20, 2, false)
+                .await
+                .unwrap();
+            let (gens, queue) = (Generations::new(), Queue::new_unspawned());
+            while !store.pending_library_docs(1).await.unwrap().is_empty() {
+                step(&store, reader.as_ref(), &FailingEmbedder, &gens, &queue).await;
+            }
+            let counts = store.library_counts(DEFAULT_LIBRARY_ID).await.unwrap();
+            assert_eq!(counts.passages, left);
+            assert_eq!(gens.current(DEFAULT_LIBRARY_ID) > 0, left == 0);
+        }
+    }
+
+    #[test]
+    fn the_cap_does_not_count_the_passages_that_are_replaced() {
+        let max = MAX_PASSAGES_PER_LIBRARY;
+        assert!(!exceeds_cap(max - 10, 50, 50));
+        assert!(!exceeds_cap(max, 50, 50));
+        assert!(exceeds_cap(max, 50, 51));
+        assert!(exceeds_cap(max - 10, 0, 11));
+    }
+
+    /// Answers each scan from `report`, given the folder and how many files may still come.
+    struct Scans<F>(F);
+
+    #[async_trait]
+    impl<F: Fn(&Path, usize) -> ScanReport + Send + Sync> Reader for Scans<F> {
+        async fn scan(&self, root: &Path, remaining: usize) -> ScanReport {
+            (self.0)(root, remaining)
+        }
+        async fn read_doc(
+            &self,
+            _root: &Path,
+            _rel: &str,
+            _kind: LibraryDocKind,
+            _size: u64,
+        ) -> ReadOutcome {
+            ReadOutcome::Skip(LibrarySkipReason::Unreadable)
+        }
+    }
+
+    fn scanned(rel: &str) -> super::super::read::ScannedFile {
+        super::super::read::ScannedFile {
+            rel_path: rel.into(),
+            kind: LibraryDocKind::Txt,
+            size_bytes: 10,
+            mtime_ms: 1,
+            online_only: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_file_is_tried_again_at_the_next_check() {
+        let store = store::Store::open_in_memory().unwrap();
+        folder_with(&store, "/tmp/lib", &["a.txt"]).await;
+        let (gens, queue) = (Generations::new(), Queue::new_unspawned());
+        for _ in 0..2 {
+            assert!(step(&store, &hello(), &FailingEmbedder, &gens, &queue).await);
+        }
+        assert!(store.pending_library_docs(1).await.unwrap().is_empty());
+        let reader = Scans(|_: &Path, _| ScanReport {
+            listed_dirs: vec![String::new()],
+            files: vec![scanned("a.txt")],
+            ..ScanReport::default()
+        });
+        run_rescan_once(&store, &reader, &gens, &queue).await;
+        assert_eq!(store.pending_library_docs(1).await.unwrap()[0].tries, 0);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_subfolder_keeps_its_passages() {
+        let store = store::Store::open_in_memory().unwrap();
+        let files = ["gone.txt", "sub/kept.txt", "busy.txt", "a.txt"];
+        folder_with(&store, "/tmp/lib", &files).await;
+        for doc in store.pending_library_docs(10).await.unwrap() {
+            store
+                .replace_library_chunks(doc.doc_id, vec![passage("text")], 10, 1)
+                .await
+                .unwrap();
+        }
+        let reader = Scans(|_: &Path, _| ScanReport {
+            listed_dirs: vec![String::new()],
+            unlisted: vec!["sub".into(), "busy.txt".into()],
+            files: vec![scanned("a.txt")],
+            ..ScanReport::default()
+        });
+        let queue = Queue::new_unspawned();
+        run_rescan_once(&store, &reader, &Generations::new(), &queue).await;
+        let counts = store.library_counts(DEFAULT_LIBRARY_ID).await.unwrap();
+        assert_eq!((counts.passages, counts.folders[0].ready), (3, 3));
+    }
+
+    /// The folders of one library share the file limit; those of another have their own.
+    #[tokio::test]
+    async fn the_file_limit_is_per_library() {
+        let store = store::Store::open_in_memory().unwrap();
+        folder_with(&store, "/tmp/one", &[]).await;
+        folder_with(&store, "/tmp/two", &[]).await;
+        let other = store.create_library("Other".into()).await.unwrap();
+        store
+            .add_library_folder(other, "/tmp/three".into())
+            .await
+            .unwrap();
+        let asked = Mutex::new(Vec::new());
+        let reader = Scans(|_: &Path, remaining| {
+            asked.lock().unwrap().push(MAX_SCAN_FILES - remaining);
+            ScanReport {
+                files: vec![scanned("a.txt")],
+                ..ScanReport::default()
+            }
+        });
+        let queue = Queue::new_unspawned();
+        run_rescan_once(&store, &reader, &Generations::new(), &queue).await;
+        assert_eq!(asked.into_inner().unwrap(), [0, 1, 0]);
+    }
+
+    /// Stopped by an update that then failed, the queue goes on once the hold is let go, and
+    /// the document it was reading is not counted as failed.
+    #[tokio::test]
+    async fn a_held_queue_goes_on_when_it_is_let_go() {
+        struct StoppedOnce(HalvingEmbedder);
+        #[async_trait]
+        impl Embedder for StoppedOnce {
+            async fn model_info(&self) -> Option<EmbedModelInfo> {
+                self.0.model_info().await
+            }
+            async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbedCallError> {
+                match self.0.calls.load(Ordering::Relaxed) {
+                    0 => {
+                        self.0.calls.fetch_add(1, Ordering::Relaxed);
+                        Err(EmbedCallError::Stopped)
+                    }
+                    _ => self.0.embed(texts).await,
+                }
+            }
+        }
+
+        let store = store::Store::open_in_memory().unwrap();
+        let f = store
+            .add_library_folder(DEFAULT_LIBRARY_ID, "/tmp/lib".into())
+            .await
+            .unwrap();
+        store
+            .upsert_library_doc(f.id, "a.txt".into(), LibraryDocKind::Txt, 10, 1, false)
+            .await
+            .unwrap();
+        let embedder = Arc::new(StoppedOnce(HalvingEmbedder {
+            max_len: 1000,
+            calls: AtomicUsize::new(0),
+        }));
+        let queue = Queue::start(
+            store.clone(),
+            Arc::new(FakeReader {
+                text: "hello world".into(),
+            }),
+            embedder.clone(),
+            Arc::new(Generations::new()),
+            Arc::new(BusyCounter::default()),
+            Arc::new(|_| {}),
+            false,
+        );
+        let folder = async || {
+            let mut counts = store.library_counts(DEFAULT_LIBRARY_ID).await.unwrap();
+            counts.folders.remove(0)
+        };
+        while embedder.0.calls.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let held = queue.hold();
+        queue.wake();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(folder().await.pending, 1);
+
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while folder().await.ready == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the queue goes on");
+        assert_eq!(folder().await.failed, 0);
+        queue.shutdown();
     }
 
     #[tokio::test]

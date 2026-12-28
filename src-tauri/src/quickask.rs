@@ -37,6 +37,35 @@ fn ensure_window(app: &AppHandle) -> AppResult<WebviewWindow> {
     crate::windows::build_lazy_window(app, QUICKASK_WINDOW)
 }
 
+/// What the box starts with now: [`QUICKASK_OPENED_EVENT`] tells it each time it opens, and a
+/// box that was still loading then asks for it (`quickask_opened_state`).
+pub async fn opened_state(app: &AppHandle) -> QuickAskOpenedPayload {
+    let Some(state) = app.try_state::<AppState>() else {
+        return QuickAskOpenedPayload {
+            include_copied: false,
+            model_ready: false,
+            model_name: None,
+        };
+    };
+    let include_copied = state
+        .store
+        .get_setting::<bool>(QUICKASK_INCLUDE_COPIED_SETTING)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    let status = state.runtime.status();
+    QuickAskOpenedPayload {
+        include_copied,
+        model_ready: matches!(status.state, crate::dto::RuntimeStateDto::Ready),
+        model_name: status.model_path.as_deref().and_then(|p| {
+            std::path::Path::new(p)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+        }),
+    }
+}
+
 /// Shows, centers, and focuses the Quick ask floating box, sending its current defaults.
 pub async fn show(app: &AppHandle) -> AppResult<()> {
     let win = ensure_window(app)?;
@@ -44,36 +73,8 @@ pub async fn show(app: &AppHandle) -> AppResult<()> {
     let _ = win.show();
     let _ = win.set_focus();
 
-    let (include_copied, model_ready, model_name) = if let Some(state) = app.try_state::<AppState>()
-    {
-        let include = state
-            .store
-            .get_setting::<bool>(QUICKASK_INCLUDE_COPIED_SETTING)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(false);
-        let status = state.runtime.status();
-        let ready = matches!(status.state, crate::dto::RuntimeStateDto::Ready);
-        let name = status.model_path.as_deref().and_then(|p| {
-            std::path::Path::new(p)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-        });
-        (include, ready, name)
-    } else {
-        (false, false, None)
-    };
-
-    let _ = app.emit_to(
-        QUICKASK_WINDOW,
-        QUICKASK_OPENED_EVENT,
-        QuickAskOpenedPayload {
-            include_copied,
-            model_ready,
-            model_name,
-        },
-    );
+    let opened = opened_state(app).await;
+    let _ = app.emit_to(QUICKASK_WINDOW, QUICKASK_OPENED_EVENT, opened);
     Ok(())
 }
 
@@ -84,17 +85,87 @@ pub fn hide(app: &AppHandle) {
     }
 }
 
-/// Hides the box if it is currently visible and focused; otherwise shows and focuses it.
+/// What the shortcut does to a box that is `visible` and `focused` now.
+#[derive(Debug, PartialEq, Eq)]
+enum Toggle {
+    Hide,
+    /// Only the keyboard moves to it: opening it anew would clear the answer in it.
+    Focus,
+    Open,
+}
+
+fn toggle_action(visible: bool, focused: bool) -> Toggle {
+    match (visible, focused) {
+        (true, true) => Toggle::Hide,
+        (true, false) => Toggle::Focus,
+        (false, _) => Toggle::Open,
+    }
+}
+
+/// Hides the box if it is currently visible and focused, focuses it if it is only visible and
+/// opens it otherwise.
 pub async fn toggle(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(QUICKASK_WINDOW) {
         let visible = win.is_visible().unwrap_or(false);
         let focused = win.is_focused().unwrap_or(false);
-        if visible && focused {
-            let _ = win.hide();
-            return;
+        match toggle_action(visible, focused) {
+            Toggle::Hide => {
+                let _ = win.hide();
+                return;
+            }
+            Toggle::Focus => {
+                let _ = win.set_focus();
+                return;
+            }
+            Toggle::Open => {}
         }
     }
     if let Err(err) = show(app).await {
         tracing::warn!("quick ask could not open: {err:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shortcut_only_focuses_a_box_that_is_open_behind_something() {
+        assert_eq!(toggle_action(true, true), Toggle::Hide);
+        assert_eq!(toggle_action(true, false), Toggle::Focus);
+        assert_eq!(toggle_action(false, false), Toggle::Open);
+        // A hidden window that still says it has the keyboard.
+        assert_eq!(toggle_action(false, true), Toggle::Open);
+    }
+
+    /// "Copy code" and "Copy table" in an answer write the clipboard; the box itself still reads
+    /// it only through `quickask_peek` and `quickask_ask`.
+    #[test]
+    fn the_box_may_write_the_clipboard_and_not_read_it() {
+        let caps: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/quickask.json")).unwrap();
+        let clipboard: Vec<&str> = caps["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().or(p["identifier"].as_str()).unwrap())
+            .filter(|p| p.starts_with("clipboard-manager:"))
+            .collect();
+        assert_eq!(clipboard, ["clipboard-manager:allow-write-text"]);
+    }
+
+    /// What src/quickask/QuickAsk.tsx reads from the event and from `quickask_opened_state`.
+    #[test]
+    fn the_opened_state_has_the_shape_the_box_reads() {
+        let v = serde_json::to_value(QuickAskOpenedPayload {
+            include_copied: true,
+            model_ready: false,
+            model_name: None,
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({ "includeCopied": true, "modelReady": false, "modelName": null })
+        );
     }
 }

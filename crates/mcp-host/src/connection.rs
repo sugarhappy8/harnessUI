@@ -249,6 +249,9 @@ pub(crate) enum Target {
         /// The config declares the legacy HTTP+SSE transport: a server that answers and
         /// refuses Streamable HTTP is reported as speaking only that.
         legacy_sse: bool,
+        /// A stored OAuth token is sent, or the last one was refused and has no successor: a
+        /// bare HTTP 401 ([`is_bare_401`]) then asks for a sign-in too.
+        oauth: bool,
     },
 }
 
@@ -497,6 +500,30 @@ fn http_error<'a>(
     error.downcast_ref()
 }
 
+/// Whether the server answered HTTP 401 without the `WWW-Authenticate` challenge that has
+/// to come with it, as some gateways do. rmcp reports only a 401 with one as
+/// `AuthRequired`; this one is text that starts with the status.
+fn is_bare_401(error: &StreamableHttpError<reqwest::Error>) -> bool {
+    match error {
+        StreamableHttpError::UnexpectedServerResponse(text) => text.starts_with("HTTP 401 "),
+        StreamableHttpError::HttpStatus(status) => status.status == 401,
+        _ => false,
+    }
+}
+
+/// [`is_bare_401`] for a failed handshake.
+fn init_is_bare_unauthorized(error: &ClientInitializeError) -> bool {
+    match error {
+        ClientInitializeError::TransportError { error, .. } => {
+            http_error(&*error.error).is_some_and(is_bare_401)
+        }
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => {
+            init_is_bare_unauthorized(fallback)
+        }
+        _ => false,
+    }
+}
+
 enum Attempt {
     Spawn(std::io::Error),
     Timeout,
@@ -517,7 +544,13 @@ impl Attempt {
                 "the server did not finish starting within {} seconds{tail}",
                 start_timeout.as_secs()
             )),
-            Self::Init(error, _) if error.is_authorization_required() => HostError::AuthRequired,
+            Self::Init(error, _)
+                if error.is_authorization_required()
+                    || (matches!(target, Target::Http { oauth: true, .. })
+                        && init_is_bare_unauthorized(&error)) =>
+            {
+                HostError::AuthRequired
+            }
             Self::Init(error, _)
                 if matches!(
                     target,
@@ -805,6 +838,14 @@ pub(crate) fn is_authorization_required(error: &ServiceError) -> bool {
         cause = current.source();
     }
     false
+}
+
+/// Whether a remote server refused a request with HTTP 401 and no challenge. That is about
+/// the sign-in when the connection sends an OAuth token; without one it may as well be about
+/// an API key in the config.
+pub(crate) fn is_bare_unauthorized(error: &ServiceError) -> bool {
+    matches!(error, ServiceError::TransportSend(sent)
+        if http_error(&*sent.error).is_some_and(is_bare_401))
 }
 
 /// Whether the error means that the client of a remote server has ended, so no later

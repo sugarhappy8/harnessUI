@@ -31,6 +31,7 @@ describe("useTranscribe", () => {
       totalSeconds: 0,
       segments: [],
       text: "",
+      partial: false,
       unsaved: false,
       error: null,
       notice: null,
@@ -73,6 +74,21 @@ describe("useTranscribe", () => {
     expect(useTranscribe.getState().segments).toEqual([]);
     expect(useTranscribe.getState().unsaved).toBe(false);
     expect(dictateApi.dictateHoldQuit).not.toHaveBeenCalledWith(true);
+  });
+
+  it("knows a transcript of only part of a recording, until the next one", async () => {
+    vi.mocked(dictateApi.onDictateFileProgress).mockResolvedValue(() => undefined);
+    const heard = { segments: [{ startS: 0, endS: 1, text: "Hello" }], text: "Hello", seconds: 1 };
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValueOnce({ ...heard, whole: false });
+    await useTranscribe.getState().start("/tmp/a.mp3");
+    expect(useTranscribe.getState().partial).toBe(true);
+    // A result that says nothing about it is of the whole recording.
+    vi.mocked(dictateApi.dictateTranscribeFile).mockResolvedValueOnce(heard);
+    await useTranscribe.getState().start("/tmp/b.mp3");
+    expect(useTranscribe.getState().partial).toBe(false);
+    useTranscribe.setState({ partial: true });
+    useTranscribe.getState().clear();
+    expect(useTranscribe.getState().partial).toBe(false);
   });
 
   it("does not clear unsaved state in save() if transcript changed while saving", async () => {

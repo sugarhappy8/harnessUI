@@ -126,8 +126,14 @@ pub fn confinement_failed_refusal() -> String {
 }
 
 /// [0.6.5 E3.12] Hint appended when a confined command fails with a permission or network
-/// error.
-pub fn confined_failure_hint() -> String {
+/// error. `had_internet`: whether the command could go online (allowed for this one, or Full
+/// access), which closes the credential folders to it (`spawn_confine/macos.rs`).
+pub fn confined_failure_hint(had_internet: bool) -> String {
+    if had_internet {
+        return format!(
+            "The command ran confined, with internet. Commands with internet cannot read the ssh, gpg, AWS, gcloud, Azure and Kubernetes credential folders or this app's own data, and cannot move or delete files in them; do not run it again with internet set to true. For git push and pull use the git tools. Outside Full access a command may also change files only in this chat's folders, the temporary folders and package caches, and never shell start-up files, ssh, gpg or git settings, or login items; to change one of those protected files, use the file tools, which ask the user. In every mode the app's own folders and skill folders stay closed to changes. If the command must do one of these things, tell the user: they can turn on {UNCONFINED_SWITCH_NAME} in Settings → Permissions."
+        );
+    }
     format!(
         "The command ran confined: it may change files only in this chat's folders and the temporary folders, never the app's own folders, skill folders, shell start-up files, ssh, gpg or git settings, or login items, and it had no internet. If it needs the internet, call run_command again with internet set to true; the user will be asked. To change one of those protected files, use the file tools, which ask the user. If it must change files elsewhere, tell the user: they can turn on {UNCONFINED_SWITCH_NAME} in Settings → Permissions."
     )
@@ -175,11 +181,24 @@ pub struct TerminalConfig {
     pub confinement_check: ConfinementCheck,
 }
 
+/// This process's environment. A variable that is not valid Unicode is left out
+/// (`std::env::vars` panics on one).
+pub fn process_env() -> BTreeMap<String, String> {
+    unicode_only(std::env::vars_os())
+}
+
+fn unicode_only(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> BTreeMap<String, String> {
+    vars.filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
 impl Default for TerminalConfig {
     fn default() -> Self {
         Self {
             shell: TerminalShell::platform_default(),
-            base_env: std::env::vars().collect(),
+            base_env: process_env(),
             pass_through: Vec::new(),
             confinement: TerminalConfinement::Chat,
             confinement_check: ConfinementCheck::System,
@@ -326,6 +345,12 @@ impl TerminalServer {
     fn env(&self) -> runtime::EnvSpec {
         let mut env = runtime::EnvSpec::empty();
         for (k, v) in &self.config.base_env {
+            // The folder the app was started in. A shell keeps this spelling of its own folder
+            // when it is a link to it, and `cd ..` then goes to where the link is, not to the
+            // folder the path check went by.
+            if k == "PWD" {
+                continue;
+            }
             if !looks_secret(k)
                 || self
                     .config
@@ -412,8 +437,7 @@ impl TerminalServer {
                 word
             };
             let written = reads::looks_like_path(path, windows);
-            if written
-                && folders.is_empty()
+            if folders.is_empty()
                 && let Err(e) = sb.check(path, None, &RealFs)
             {
                 return Some((word, e));
@@ -960,6 +984,11 @@ impl BuiltinServer for TerminalServer {
                         // Read-only programs are granted per program; their path arguments
                         // are held to approved folders.
                         if let Some((a, e)) = self.refused_read(c, &command, at.current(), &sb) {
+                            // No folder: a command before it may have changed to any.
+                            let e = match e {
+                                PathError::Relative => "the folder this part of the command runs in cannot be told, so give a full path or run it in a call of its own".to_string(),
+                                e => e.to_string(),
+                            };
                             return deny(format!(
                                 "{} reads {a}: {e}. Commands may read files in: {}. The user can approve another folder in the Tools panel.",
                                 c.program,
@@ -1255,12 +1284,8 @@ impl BuiltinServer for TerminalServer {
                 note(&format!("[{hint}]"));
             }
             // [0.6.5 E3.12] Plain-English guidance when confinement blocked a write or network call.
-            if ran_confined
-                && !ctx.chat.full_access
-                && (looks_like_write_denial(&text)
-                    || (!had_internet && looks_like_network_denial(&text)))
-            {
-                note(&format!("[{}]", confined_failure_hint()));
+            if ran_confined && looks_confined(&text, had_internet) {
+                note(&format!("[{}]", confined_failure_hint(had_internet)));
             }
         }
         let budget = shorten::budget_bytes(ctx.chat.result_cap_tokens);
@@ -1281,6 +1306,18 @@ impl BuiltinServer for TerminalServer {
             },
         }
     }
+}
+
+/// Whether a confined command's output says it failed by what its confinement closes. With
+/// internet, ssh cannot read its list of known hosts either and says only that it does not
+/// know the host.
+pub(crate) fn looks_confined(output: &str, had_internet: bool) -> bool {
+    looks_like_write_denial(output)
+        || if had_internet {
+            output.contains("Host key verification failed")
+        } else {
+            looks_like_network_denial(output)
+        }
 }
 
 /// [0.6.5 E3.12] Whether command output names a refused write from the macOS sandbox.
@@ -1426,6 +1463,25 @@ mod tests {
             result_cap_tokens: 2000,
             full_access: false,
         }
+    }
+
+    /// A variable a login script exported in another encoding is left out; it stops nothing.
+    #[test]
+    fn a_variable_that_is_not_unicode_is_left_out() {
+        use std::os::unix::ffi::OsStringExt;
+        let latin1 = std::ffi::OsString::from_vec(b"/caf\xe9".to_vec());
+        let env = unicode_only(
+            [
+                ("PATH".into(), "/bin".into()),
+                ("DOCS".into(), latin1.clone()),
+                (latin1, "x".into()),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            env,
+            BTreeMap::from([("PATH".to_string(), "/bin".to_string())])
+        );
     }
 
     fn server(extra_env: &[(&str, &str)]) -> TerminalServer {
@@ -1734,6 +1790,12 @@ mod tests {
             "cd .. && cat secret.txt".to_string(),
             "cd missing; cat ../secret.txt".to_string(),
             "cd src | cat ../secret.txt".to_string(),
+            // `(a || b) && c`: what `||` skips leaves the shell where it was.
+            "ls || cd src && cat ../secret.txt".to_string(),
+            "cd src || cd nope && cat ../../secret.txt".to_string(),
+            "ls || cd src && true && cat ../secret.txt".to_string(),
+            "cd src && cd nope || cat ../../secret.txt".to_string(),
+            "true || cd src | true && cat ../secret.txt".to_string(),
         ] {
             let a = describe(&s, &c, json!({ "command": command })).await;
             let why = a
@@ -1741,6 +1803,47 @@ mod tests {
                 .unwrap_or_else(|| panic!("{command} was let through"));
             assert!(why.contains("outside the approved folders"), "{why}");
         }
+        // Where the folder cannot be told, no relative name is read, not even a bare one.
+        for command in [
+            "cd - && cat secret.txt",
+            "cd - ; cat ./secret.txt",
+            "repeat 2 cd ..; cat secret.txt",
+            "eval 'cd ..'; cat secret.txt",
+        ] {
+            let a = describe(&s, &c, json!({ "command": command })).await;
+            let why = a
+                .hard_limit
+                .unwrap_or_else(|| panic!("{command} was let through"));
+            assert!(why.contains("cannot be told"), "{why}");
+        }
+        let readme = root.join("ok/README.md").display().to_string();
+        for command in [
+            format!("source env.sh && cat {readme}"),
+            "source env.sh && make | tail -n 20".to_string(),
+        ] {
+            let a = describe(&s, &c, json!({ "command": command })).await;
+            assert!(a.hard_limit.is_none(), "{command}: {:?}", a.hard_limit);
+        }
+    }
+
+    /// The app may have been started from a folder that is a link to the command's: `cd ..`
+    /// must not go to where that link is.
+    #[tokio::test]
+    async fn a_command_does_not_start_in_the_apps_own_spelling_of_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("w/ok")).unwrap();
+        std::fs::create_dir_all(root.join("private")).unwrap();
+        std::os::unix::fs::symlink(root.join("w/ok"), root.join("private/link")).unwrap();
+        let s = server(&[("PWD", &root.join("private/link").display().to_string())]);
+        let c = chat(&root.join("w/ok"));
+        let out = run(&s, &c, json!({"command": "cd .. && pwd"})).await;
+        let text = out.joined_text();
+        assert!(
+            text.contains(&root.join("w").display().to_string()),
+            "{text}"
+        );
+        assert!(!text.contains("private"), "{text}");
     }
 
     /// PowerShell's commands expand a leading `~`, in single quotes too.
@@ -2445,12 +2548,25 @@ mod confinement_tests {
     #[test]
     fn the_confinement_words_name_the_switch_and_hold_no_ctrl() {
         let refusal = confinement_failed_refusal();
-        let hint = confined_failure_hint();
-        for text in [&refusal, &hint, BENCHMARK_NO_INTERNET_REFUSAL] {
+        let hint = confined_failure_hint(false);
+        let online_hint = confined_failure_hint(true);
+        for text in [&refusal, &hint, &online_hint, BENCHMARK_NO_INTERNET_REFUSAL] {
             assert!(!text.contains("Ctrl+"), "found literal Ctrl+ in: {text}");
         }
         assert!(refusal.contains(UNCONFINED_SWITCH_NAME), "{refusal}");
         assert!(hint.contains(UNCONFINED_SWITCH_NAME), "{hint}");
+        assert!(
+            online_hint.contains(UNCONFINED_SWITCH_NAME),
+            "{online_hint}"
+        );
+        // A command that had the internet is not told it had none, nor to ask for it again.
+        assert!(hint.contains("it had no internet"), "{hint}");
+        assert!(!online_hint.contains("no internet"), "{online_hint}");
+        assert!(
+            online_hint.contains("do not run it again with internet set to true"),
+            "{online_hint}"
+        );
+        assert!(online_hint.contains("use the git tools"), "{online_hint}");
     }
 
     #[tokio::test]
@@ -2724,6 +2840,17 @@ mod confinement_tests {
         ));
         assert!(looks_like_network_denial("npm ERR! code EAI_AGAIN"));
         assert!(!looks_like_network_denial("Exit code 1\nbuild failed"));
+
+        // The hint: a read refused to a command with internet, and ssh without its known hosts.
+        let key =
+            "Load key \"/Users/me/.ssh/id_ed25519\": Operation not permitted\nPermission denied";
+        assert!(looks_confined(key, true) && looks_confined(key, false));
+        let host = "Host key verification failed.\nfatal: Could not read from remote repository.";
+        assert!(looks_confined(host, true) && !looks_confined(host, false));
+        // Online, a failed connection is the network's own.
+        let refused = "curl: (7) Failed to connect to localhost port 1: Connection refused";
+        assert!(!looks_confined(refused, true) && looks_confined(refused, false));
+        assert!(!looks_confined("build failed", true));
     }
 
     #[cfg(target_os = "macos")]
@@ -2778,7 +2905,7 @@ mod confinement_tests {
             .await;
         assert!(out.is_error, "{out:?}");
         assert!(!target.exists());
-        assert!(out.joined_text().contains(&confined_failure_hint()));
+        assert!(out.joined_text().contains(&confined_failure_hint(false)));
 
         // Skill root inside the project stays closed.
         let skill_file = skills.join("evil.md");

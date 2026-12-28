@@ -55,8 +55,8 @@ pub use audit::{
     audit_rows_to_jsonl,
 };
 pub use books::{
-    BookState, ChapterState, PartState, PronunciationRule, VoiceBookChapterRow, VoiceBookFull,
-    VoiceBookPartRow, VoiceBookRow,
+    BookState, ChapterState, FinishedVoiceBookChapter, PartState, PronunciationRule,
+    VoiceBookChapterRow, VoiceBookFull, VoiceBookPartRow, VoiceBookRow,
 };
 pub use chats::{
     Chat, ChatPatch, ChatSummary, ListChats, Message, MessagePatch, MessageStatus, MessagesAfter,

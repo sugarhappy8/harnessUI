@@ -263,10 +263,21 @@ fn runs_are_saved_listed_and_loaded_by_safe_ids_only() {
             completed,
             ..Totals::default()
         },
+        not_saved: false,
     };
     save(dir.path(), &run("20260101-000000-aaaa", 1)).unwrap();
     save(dir.path(), &run("20260102-000000-bbbb", 2)).unwrap();
     assert!(save(dir.path(), &run("../evil", 0)).is_err());
+    // Said only of a run that could not be saved; a run saved before has no such field.
+    let mut lost = run("20260103-000000-cccc", 0);
+    assert!(
+        serde_json::to_value(&lost)
+            .unwrap()
+            .get("notSaved")
+            .is_none()
+    );
+    lost.not_saved = true;
+    assert_eq!(serde_json::to_value(&lost).unwrap()["notSaved"], true);
     let listed = list(dir.path());
     assert_eq!(
         listed.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),

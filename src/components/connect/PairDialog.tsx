@@ -140,7 +140,8 @@ export function PairDialog() {
   const windowEnded =
     hostRefusal !== null &&
     (WINDOW_ENDED.includes(hostRefusal) ||
-      (hostAsked && WINDOW_ENDED_ONCE_ASKED.includes(hostRefusal)));
+      // Told outright that the question still waits, it was yet another computer that dropped off.
+      (hostAsked && activeResult?.requestEnded !== false && WINDOW_ENDED_ONCE_ASKED.includes(hostRefusal)));
   const expired = windowData !== null && nowSec >= windowData.expiresAt;
   const showOwnRelayReminder = status?.relay?.kind === "own" && Boolean(status?.thisId);
 

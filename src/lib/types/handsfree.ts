@@ -24,6 +24,8 @@ export interface HandsFreeConfirm {
 
 export interface HandsFreeSettings {
   shortcut: string | null;
+  /** Why the shortcut does nothing, when it could not be registered. */
+  shortcutError?: string | null;
   defaultMode: HandsFreeMode;
   speed: HandsFreeSpeed;
   pauseOnMouseMove: boolean;

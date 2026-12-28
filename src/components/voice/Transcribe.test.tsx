@@ -98,6 +98,13 @@ describe("TranscribeView", () => {
     expect(clear).toHaveBeenCalledTimes(1);
   });
 
+  it("says when part of the recording could not be read", async () => {
+    await show(DONE);
+    expect(screen.queryByText(TRANSCRIBE_WORDS.partial)).toBeNull();
+    act(() => useTranscribe.setState({ partial: true }));
+    expect(screen.getByText(TRANSCRIBE_WORDS.partial)).toBeTruthy();
+  });
+
   it("asks nothing once it is saved", async () => {
     await show({ ...DONE, unsaved: false });
     await press(TRANSCRIBE_WORDS.clear);

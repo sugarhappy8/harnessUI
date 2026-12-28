@@ -44,6 +44,8 @@ enum Mode {
 struct Script {
     /// The only bearer token accepted; anything else gets a 401 with a challenge.
     token: Option<&'static str>,
+    /// The 401 comes without a challenge.
+    bare: bool,
     /// `token` is asked for on `tools/call` only.
     calls_only: bool,
     /// The status (and an HTML page) for each `tools/call`, one per call.
@@ -151,12 +153,9 @@ fn scripted_reply(
         && (is_call || !script.calls_only)
         && headers.get("authorization") != Some(&format!("Bearer {token}"))
     {
-        return Some(reply(
-            401,
-            "Unauthorized",
-            &[("www-authenticate", "Bearer error=\"invalid_token\"")],
-            "",
-        ));
+        let challenge = [("www-authenticate", "Bearer error=\"invalid_token\"")];
+        let headers = if script.bare { &[] } else { &challenge[..] };
+        return Some(reply(401, "Unauthorized", headers, ""));
     }
     if is_call && !script.call_failures.is_empty() {
         let status = script.call_failures.remove(0);
@@ -591,6 +590,70 @@ async fn a_token_that_cannot_be_renewed_asks_for_a_sign_in() {
         assert_eq!(state(&host), ServerState::NeedsSignIn, "{calls_only}");
         host.shutdown().await;
     }
+}
+
+/// Some gateways answer an expired token with a 401 that has no `WWW-Authenticate` header.
+#[tokio::test]
+async fn a_401_without_a_challenge_renews_the_token_or_asks_for_a_sign_in() {
+    let server = start(Mode::Mcp, None).await;
+    {
+        let mut script = server.script.lock().unwrap();
+        script.token = Some("old");
+        script.bare = true;
+    }
+    let host = connected(
+        &server,
+        BTreeMap::new(),
+        Some(tokens(Some("old"), Some("new"))),
+    )
+    .await;
+    server.script.lock().unwrap().token = Some("new");
+    let out = greet(&host).await;
+    assert_eq!(out.joined_text(), "hello Ada", "{out:?}");
+    assert_eq!(state(&host), ServerState::Ready);
+    // Refused at a start: renewed as well.
+    let started = host.restart("web").await;
+    assert_eq!(
+        started,
+        Ok(()),
+        "the old token is refused, the new one is not"
+    );
+
+    // Nothing to renew it with.
+    for calls_only in [false, true] {
+        {
+            let mut script = server.script.lock().unwrap();
+            script.token = Some("old");
+            script.calls_only = calls_only;
+        }
+        let host = connected(&server, BTreeMap::new(), Some(tokens(Some("old"), None))).await;
+        server.script.lock().unwrap().token = Some("newer");
+        let out = greet(&host).await;
+        assert!(out.is_error);
+        assert_eq!(state(&host), ServerState::NeedsSignIn, "{calls_only}");
+        host.shutdown().await;
+    }
+    host.shutdown().await;
+}
+
+/// Without an OAuth token the 401 may be about anything, such as an API key: the server
+/// stays usable, is asked once, and no sign-in is offered.
+#[tokio::test]
+async fn a_401_without_a_challenge_or_a_token_is_an_ordinary_failure() {
+    let server = start(Mode::Mcp, None).await;
+    let host = connected(&server, BTreeMap::new(), Some(tokens(None, None))).await;
+    {
+        let mut script = server.script.lock().unwrap();
+        script.token = Some("other");
+        script.bare = true;
+    }
+    let out = greet(&host).await;
+    assert!(out.joined_text().contains("HTTP 401"), "{out:?}");
+    assert_eq!(server.count("tools/call"), 1);
+    assert_eq!(state(&host), ServerState::Ready);
+    assert!(host.restart("web").await.is_err());
+    assert!(matches!(state(&host), ServerState::Failed { .. }));
+    host.shutdown().await;
 }
 
 #[tokio::test]

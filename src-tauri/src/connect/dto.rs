@@ -382,6 +382,10 @@ pub struct PairResultDto {
     pub reason: Option<ConnectPairReasonDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// Whether an emitted result ends the question on this computer's screen
+    /// ([`EVENT_PAIR_REQUEST`]); `None` for one that is only returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_ended: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

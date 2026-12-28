@@ -761,17 +761,25 @@ fn sanitize_rows(conn: &mut Connection, places: &RestorePlaces) -> Result<u32, R
             }
         }
     }
-    // A backup holds no audiobook audio, so a finished chapter may have no file here, and a
-    // finished chapter is never made again. Finished books come back paused: resuming puts
-    // the chapters together from the parts whose files are still on this computer, and reads
-    // the others aloud again. A part keeps only the file the app itself would have given it.
+    // A chapter and a part keep only the file the app itself would have given them; without it
+    // they are made again, so a finished book with such a chapter comes back paused. A backup
+    // holds no audiobook audio: whether a file is still on this computer is looked at after
+    // the next start (`Books::drop_lost_chapters`), which knows the Voice folder.
+    const OWN_CHAPTER_FILE: &str = "printf('books/%s/chapter-%03d.wav', book_id, idx + 1)";
     tx.execute(
-        "UPDATE voice_books SET state = 'paused' WHERE state IN ('done', 'working')",
+        &format!(
+            "UPDATE voice_books SET state = 'paused' WHERE state = 'working' OR (state = 'done' \
+             AND EXISTS (SELECT 1 FROM voice_book_chapters c WHERE c.book_id = voice_books.id \
+             AND c.state = 'done' AND c.skipped = 0 AND c.file IS NOT {OWN_CHAPTER_FILE}))"
+        ),
         [],
     )?;
     tx.execute(
-        "UPDATE voice_book_chapters SET file = NULL, \
-         state = CASE WHEN state IN ('done', 'working') THEN 'pending' ELSE state END",
+        &format!(
+            "UPDATE voice_book_chapters SET file = NULL, \
+             state = CASE WHEN state IN ('done', 'working') THEN 'pending' ELSE state END \
+             WHERE state <> 'done' OR file IS NOT {OWN_CHAPTER_FILE}"
+        ),
         [],
     )?;
     tx.execute(
@@ -1246,6 +1254,32 @@ mod tests {
                 ("pending".into(), None),
             ]
         );
+    }
+
+    /// Its audio may still be on this computer, and then it plays without being read again.
+    #[test]
+    fn a_restored_audiobook_keeps_the_chapter_files_the_app_gave_it() {
+        let dir = TempDir::new().unwrap();
+        let own = format!("books/{BOOK}/chapter-001.wav");
+        let conn = restore_book(dir.path(), (BOOK, CHAPTER, PART), &own, &[]).unwrap();
+        let row: (String, String, Option<String>) = conn
+            .query_row(
+                "SELECT b.state, c.state, c.file FROM voice_books b \
+                 JOIN voice_book_chapters c ON c.book_id = b.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("done".into(), "done".into(), Some(own)));
+
+        // Another chapter's file is not its own.
+        let dir = TempDir::new().unwrap();
+        let other = format!("books/{BOOK}/chapter-002.wav");
+        let conn = restore_book(dir.path(), (BOOK, CHAPTER, PART), &other, &[]).unwrap();
+        let file: Option<String> = conn
+            .query_row("SELECT file FROM voice_book_chapters", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(file, None);
     }
 
     #[test]

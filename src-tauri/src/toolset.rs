@@ -390,7 +390,12 @@ async fn git_config(
     }
 }
 
-async fn user_credential_helpers(git: &std::path::Path, env: &[(String, String)]) -> Vec<String> {
+/// The credential helpers of the user's own git settings as key and value, in git's order:
+/// the general ones and those set for one site (`gh auth login` writes these).
+async fn user_credential_helpers(
+    git: &std::path::Path,
+    env: &[(String, String)],
+) -> Vec<(String, String)> {
     use tokio::io::AsyncReadExt;
     let mut spec_env = runtime::EnvSpec::empty();
     for (k, v) in env {
@@ -398,7 +403,12 @@ async fn user_credential_helpers(git: &std::path::Path, env: &[(String, String)]
     }
     // Run outside any repository so only system and global config are read.
     let spec = runtime::SpawnSpec::new(git, std::env::temp_dir())
-        .args(["config", "--get-all", "credential.helper"])
+        .args([
+            "config",
+            "-z",
+            "--get-regexp",
+            r"^credential\.(.*\.)?helper$",
+        ])
         .env(spec_env)
         .stdin(runtime::StdioMode::Null)
         .stdout(runtime::StdioMode::Piped)
@@ -414,18 +424,22 @@ async fn user_credential_helpers(git: &std::path::Path, env: &[(String, String)]
         child.wait().await
     };
     match tokio::time::timeout(std::time::Duration::from_secs(5), read).await {
-        Ok(Ok(status)) if status.success() => out
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
+        Ok(Ok(status)) if status.success() => parse_helpers(&out),
         Ok(_) => Vec::new(),
         Err(_) => {
             let _ = child.kill().await;
             Vec::new()
         }
     }
+}
+
+/// Parses `git config -z --get-regexp`: `key`, a line break and the value, each entry ended
+/// by a NUL. An empty value is kept: it switches off the helpers before it.
+fn parse_helpers(out: &str) -> Vec<(String, String)> {
+    out.split('\0')
+        .filter_map(|entry| entry.split_once('\n'))
+        .map(|(key, value)| (key.to_string(), value.trim().to_string()))
+        .collect()
 }
 
 /// The login shell's environment on macOS (an app started from Finder gets a minimal
@@ -504,13 +518,15 @@ pub async fn reload_skills(app: &AppHandle) {
     if shared && let Ok(home) = app.path().home_dir() {
         roots.push(home.join(".agents").join("skills"));
     }
-    let disabled: Vec<String> = state
-        .store
-        .get_setting("disabledSkills")
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    // Without the list, every skill the user turned off would be offered: the skills stay as
+    // they are.
+    let disabled: Vec<String> = match state.store.get_setting("disabledSkills").await {
+        Ok(list) => list.unwrap_or_default(),
+        Err(e) => {
+            tracing::warn!("the list of turned-off skills could not be read: {e}");
+            return;
+        }
+    };
     let mut all = Vec::new();
     for root in roots {
         let (skills, errors) = tokio::task::spawn_blocking(move || tools::skills::load_all(&root))
@@ -665,6 +681,45 @@ mod tests {
         let config = super::git_config(Some(&captured)).await;
         assert_eq!(config.git, None);
         assert!(config.credential_helpers.is_empty());
+    }
+
+    /// The helpers of one site and the empty entries that switch earlier ones off are kept, in
+    /// order (what `gh auth login` and Git Credential Manager write).
+    #[tokio::test]
+    async fn credential_helpers_of_a_site_and_resets_are_read() {
+        let Some(git) = super::system_git(std::env::var("PATH").ok().as_deref()).await else {
+            return;
+        };
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join(".gitconfig"),
+            "[credential]\n\thelper = store\n\thelper =\n\thelper = manager\n\
+             [credential \"https://github.com\"]\n\thelper =\n\
+             \thelper = !gh auth git-credential\n\tusername = me\n",
+        )
+        .unwrap();
+        let home_dir = home.path().display().to_string();
+        let mut env: Vec<(String, String)> = std::env::var("PATH")
+            .ok()
+            .map(|p| ("PATH".to_string(), p))
+            .into_iter()
+            .collect();
+        for key in ["HOME", "USERPROFILE"] {
+            env.push((key.to_string(), home_dir.clone()));
+        }
+        env.push(("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()));
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let site = "credential.https://github.com.helper";
+        assert_eq!(
+            super::user_credential_helpers(&git, &env).await,
+            [
+                pair("credential.helper", "store"),
+                pair("credential.helper", ""),
+                pair("credential.helper", "manager"),
+                pair(site, ""),
+                pair(site, "!gh auth git-credential"),
+            ]
+        );
     }
 
     #[test]

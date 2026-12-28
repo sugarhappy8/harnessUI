@@ -93,6 +93,8 @@ export const NO_REPLY_WORDS = {
 
 /** [WW2] The chat's own words that are not the message box's. */
 export const CHAT_WORDS = {
+  /** A link in an answer, when the browser could not be opened: said under the link's address. */
+  linkNotOpened: "The page could not be opened in your browser. Copy the address above and open it there.",
   /** [R2-17] The message box after the chat's own model failed to load: the failure's own next
    *  step (`nextStep`), else what the header offers for it. */
   loadFailed: (nextStep: string) => `The model didn't load. ${nextStep}`,
@@ -506,7 +508,7 @@ export const EXPORT_WORDS = {
   backupHint: "One file with your chats, the files attached to them and your voices.",
   backupNote: "This file holds your chats and voices without a password. Keep it somewhere private.",
   backupLeavesOut:
-    "Downloaded models, imported skills and saved keys (in your system's keychain) are not in the backup. You may need to add keys again after restoring.",
+    "Downloaded models, audiobook recordings, imported skills and saved keys (in your system's keychain) are not in the backup. You may need to add keys again after restoring.",
   includeGallery: (size: string | null) =>
     size ? `Include Studio pictures and videos (${size})` : "Include Studio pictures and videos",
   save: "Save backup…",
@@ -812,7 +814,8 @@ export const CONFINE = {
   switchLabel: "Run terminal commands unconfined",
   switchHelp:
     "When this is off, a command can change files only in this chat's folders and the temporary folders, and goes online only when you allow it for that command. When it is on, commands can change any of your files and use the internet. Turn it on only for a tool that does not work confined.",
-  readsNote: "Confined commands can still read your files.",
+  readsNote:
+    "Confined commands can still read your files. Commands with internet can't read your SSH, GPG and cloud credential folders.",
   notOnThisSystem:
     "On this system terminal commands are not confined: they can change any of your files and use the internet.",
   badge: "Unconfined",
@@ -1008,6 +1011,9 @@ export const SCHEDULES = {
     busy: "another reply was running",
     closed: "harnessUI was closed or the computer was asleep",
     model_missing: "the model file is missing",
+    stepCap: "the model reached the step limit",
+    mistakes: "the model made too many mistakes with its tools",
+    loop: "the model kept repeating the same step",
   } as Record<string, string>,
   skippedOther: "it could not start",
   approvalReason: "Started by a scheduled task — actions outside read-only access wait for your approval.",
@@ -1059,6 +1065,7 @@ export const QUICK_ASK = {
   shortcutRecord: "Set shortcut",
   shortcutRecording: "Press keys…",
   shortcutClear: "Turn off",
+  shortcutNotWorking: "This shortcut does not work right now. Another app may be using it. Choose a different one.",
   defaultCopiedLabel: "Include what I copied by default",
   defaultCopiedHelp: "When turned on, opening Quick ask previews what is on your clipboard so you can ask about it immediately.",
   tryIt: "Open Quick ask now",

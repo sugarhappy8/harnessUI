@@ -12,8 +12,9 @@
 //! - **Which endpoints.** Only OpenRouter and OpenAI endpoints make pictures or video
 //!   ([`media_company`]); Anthropic, abliteration.ai and servers people run themselves get
 //!   nothing.
-//! - **Deleted endpoints.** [`forget`] removes an endpoint's lists, and lists that arrive
-//!   after the endpoint was deleted are not saved.
+//! - **Deleted and changed endpoints.** [`forget`] removes an endpoint's lists, and lists that
+//!   arrive after the endpoint was deleted, or was given another company or address, are not
+//!   saved ([`still_asked`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,7 +96,7 @@ pub struct PricedModel {
 
 /// Fetches an endpoint's picture and video lists and saves them, keeping the saved prices
 /// of the pictures the new lists still have. A failure saves nothing, so the lists saved
-/// before stay.
+/// before stay; so does an endpoint deleted or given another company or address meanwhile.
 pub async fn refresh(
     store: &store::Store,
     id: store::ProviderId,
@@ -104,7 +105,7 @@ pub async fn refresh(
 ) -> Result<(), MediaError> {
     let raw = media.fetch_catalog().await?;
     let _writes = WRITES.lock().await;
-    if store.get_provider(id).await.map_err(not_saved)?.is_none() {
+    if !still_asked(store, id, media).await? {
         return Ok(());
     }
     let listed = picture_ids(media.company(), &raw);
@@ -148,6 +149,9 @@ pub async fn refresh_price(
         return Ok(());
     }
     let _writes = WRITES.lock().await;
+    if !still_asked(store, id, media).await? {
+        return Ok(());
+    }
     // Lists removed meanwhile (the endpoint was deleted) are not brought back.
     let Some(mut saved) = read(store, id).await else {
         return Ok(());
@@ -163,6 +167,21 @@ pub async fn refresh_price(
         .set_setting(&cache_key(id), &saved)
         .await
         .map_err(not_saved)
+}
+
+/// Whether endpoint `id` is still the one `media` asked: not deleted, and of the same company
+/// at the same address, so one company's answer is never saved as another's. Asked while
+/// [`WRITES`] is held.
+async fn still_asked(
+    store: &store::Store,
+    id: store::ProviderId,
+    media: &dyn MediaProvider,
+) -> Result<bool, MediaError> {
+    let now = store.get_provider(id).await.map_err(not_saved)?;
+    Ok(now.is_some_and(|provider| {
+        media_company(kind_of(&provider.kind)) == Some(media.company())
+            && agent::endpoint_host(&provider.base_url).as_deref() == Some(media.host().as_str())
+    }))
 }
 
 /// Removes an endpoint's saved lists. A failure is only logged.
@@ -404,7 +423,10 @@ mod tests {
         }
 
         fn host(&self) -> String {
-            "openrouter.ai".into()
+            match self.company {
+                Company::OpenAi => "api.openai.com".into(),
+                _ => "openrouter.ai".into(),
+            }
         }
 
         async fn fetch_catalog(&self) -> Result<RawCatalog, MediaError> {
@@ -727,6 +749,46 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(saved(&store, provider.id).await, None);
+    }
+
+    /// Lists (or a price) that arrive after the endpoint was changed to another company, or to
+    /// another address, are not saved under it.
+    #[tokio::test]
+    async fn nothing_is_saved_for_an_endpoint_changed_meanwhile() {
+        for (kind, base_url) in [
+            ("openai", "https://api.openai.com/v1"),
+            ("openrouter", "https://openrouter.example.com/api/v1"),
+        ] {
+            let store = store::Store::open_in_memory().unwrap();
+            let provider = openrouter(&store).await;
+            store
+                .upsert_provider(store::ProviderInput {
+                    id: Some(provider.id),
+                    name: provider.name.clone(),
+                    kind: kind.into(),
+                    base_url: base_url.into(),
+                    secret_ref: None,
+                    enabled: true,
+                })
+                .await
+                .unwrap();
+            forget(&store, provider.id).await;
+            refresh(&store, provider.id, &Fake::openrouter(), 500)
+                .await
+                .unwrap();
+            assert_eq!(saved(&store, provider.id).await, None, "{base_url}");
+
+            let lists = CachedCatalog {
+                fetched_at: 600,
+                raw: recorded_lists(),
+                image_prices: BTreeMap::new(),
+            };
+            save(&store, provider.id, &lists).await;
+            refresh_price(&store, provider.id, &Fake::openrouter(), FLUX, 700)
+                .await
+                .unwrap();
+            assert_eq!(saved(&store, provider.id).await, Some(lists), "{base_url}");
+        }
     }
 
     #[test]

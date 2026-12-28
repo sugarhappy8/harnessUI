@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 
 use crate::error::{AppError, AppResult};
-use crate::state::{AppState, BusyKind};
+use crate::state::{AppState, BusyCounter, BusyGuard, BusyKind};
 
 /// Setting key storing whether saved chat KV snapshots are enabled (false by default).
 pub const ENABLED_SETTING: &str = "chatMemoryEnabled";
@@ -128,8 +128,17 @@ struct Inner {
     load_gen: u64,
     active_key: Option<SnapshotKey>,
     last_restored: Option<(u64, i64)>,
-    last_active_chat: Option<(i64, u64)>,
+    last_active_chat: Option<ActiveChat>,
     last_saved_ms: HashMap<i64, i64>,
+}
+
+/// The long chat whose reply the server's one slot was left with.
+#[derive(Debug, Clone, Copy)]
+struct ActiveChat {
+    chat_id: i64,
+    prompt_tokens: u64,
+    /// [`crate::state::BusyCounter::uses`] when it was noted.
+    uses: u64,
 }
 
 impl ChatMemoryState {
@@ -152,9 +161,34 @@ impl ChatMemoryState {
         }
     }
 
-    /// Returns the most recently active chat and its prompt tokens, if any.
-    pub fn last_active_chat(&self) -> Option<(i64, u64)> {
-        self.inner.lock().ok().and_then(|g| g.last_active_chat)
+    /// Notes that the slot holds `chat_id`, as of the model's use number `uses`.
+    fn note_active(&self, chat_id: i64, prompt_tokens: u64, uses: u64) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.last_active_chat = Some(ActiveChat {
+                chat_id,
+                prompt_tokens,
+                uses,
+            });
+        }
+    }
+
+    /// The chat whose cache the slot still holds and its prompt tokens. `None` once anything
+    /// else (a short or stopped reply in any chat, a model check, another app) used the
+    /// model since: the slot is that one's then.
+    fn slot_chat(&self, uses: u64) -> Option<(i64, u64)> {
+        let active = self.inner.lock().ok()?.last_active_chat?;
+        (active.uses == uses).then_some((active.chat_id, active.prompt_tokens))
+    }
+
+    /// Marks the model as in use for saving `chat_id`. `None` when the slot is no longer that
+    /// chat's: another chat's cache would be saved under its name. The save is a use of the
+    /// model too, but it leaves the slot as it is.
+    fn hold_for_save(&self, busy: &Arc<BusyCounter>, chat_id: i64) -> Option<BusyGuard> {
+        let before = busy.uses();
+        let (_, prompt_tokens) = self.slot_chat(before).filter(|(id, _)| *id == chat_id)?;
+        let guard = busy.hold(BusyKind::ModelCheck);
+        self.note_active(chat_id, prompt_tokens, before + 1);
+        Some(guard)
     }
 
     /// Returns `(load_gen, active_key)` if a local model is currently loaded.
@@ -368,8 +402,30 @@ pub async fn restore_if_ready(app: &AppHandle, state: &AppState, chat_id: i64) {
     }
 }
 
-/// Saves a chat's KV snapshot after a reply (>4,096 prompt tokens, throttled to 1/min unless `force`).
-pub async fn save_if_eligible(
+/// Saves the chat after its reply, on its own: writing and hashing gigabytes must not keep the
+/// chat busy. Called while the turn still counts as using the model, so what is noted is what
+/// the slot holds; [`save_if_eligible`] leaves out a chat whose slot was taken over meanwhile.
+pub fn save_after_turn(app: &AppHandle, chat_id: i64, prompt_tokens: u64) {
+    if prompt_tokens < MIN_PROMPT_TOKENS {
+        return;
+    }
+    let (Some(mem), Some(state)) = (
+        app.try_state::<ChatMemoryState>(),
+        app.try_state::<AppState>(),
+    ) else {
+        return;
+    };
+    mem.note_active(chat_id, prompt_tokens, state.model_busy.uses());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        save_if_eligible(&app, &state, chat_id, prompt_tokens, false).await;
+    });
+}
+
+/// Saves a chat's KV snapshot after a reply (>4,096 prompt tokens, throttled to 1/min unless
+/// `force`), as long as the slot still holds that chat.
+async fn save_if_eligible(
     app: &AppHandle,
     state: &AppState,
     chat_id: i64,
@@ -390,7 +446,6 @@ pub async fn save_if_eligible(
         let Ok(mut g) = mem.inner.lock() else {
             return;
         };
-        g.last_active_chat = Some((chat_id, prompt_tokens));
         if !force
             && let Some(&prev) = g.last_saved_ms.get(&chat_id)
             && now_ms.saturating_sub(prev) < MIN_SAVE_INTERVAL_MS
@@ -409,18 +464,37 @@ pub async fn save_if_eligible(
         return;
     };
     let filename = key.filename(chat_id);
-    let _busy = state.model_busy.hold(BusyKind::ModelCheck);
+    let Some(_busy) = mem.hold_for_save(&state.model_busy, chat_id) else {
+        return;
+    };
     if let Err(err) = call_slot_action(&base_url, &api_key, "save", &filename).await {
         tracing::debug!("chat memory save skipped for chat {chat_id}: {err}");
         return;
     }
+    record_snapshot(&dir, &state.store, chat_id, filename, prompt_tokens, now_ms).await;
+}
+
+/// Records the snapshot the server just wrote for `chat_id`. One of a chat deleted in the
+/// meantime is removed again.
+async fn record_snapshot(
+    dir: &Path,
+    store: &store::Store,
+    chat_id: i64,
+    filename: String,
+    prompt_tokens: u64,
+    now_ms: i64,
+) {
     let path = dir.join(&filename);
-    let Ok((bytes, sha256)) = hash_file(&path) else {
+    let hashed = {
+        let path = path.clone();
+        tokio::task::spawn_blocking(move || hash_file(&path)).await
+    };
+    let Ok(Ok((bytes, sha256))) = hashed else {
         return;
     };
     let rec_key = record_key(chat_id);
     // Remove an older file for the same chat if its fingerprint changed.
-    if let Ok(Some(old)) = state.store.get_setting::<ChatMemoryRecord>(&rec_key).await
+    if let Ok(Some(old)) = store.get_setting::<ChatMemoryRecord>(&rec_key).await
         && old.file != filename
         && is_valid_filename(&old.file)
     {
@@ -433,16 +507,21 @@ pub async fn save_if_eligible(
         tokens: prompt_tokens,
         saved_at_ms: now_ms,
     };
-    let _ = state.store.set_setting(&rec_key, &record).await;
-    let _ = enforce_cap(&dir, &state.store, MAX_TOTAL_BYTES).await;
+    let _ = store.set_setting(&rec_key, &record).await;
+    // Checked after the record is there: a chat deleted from here on takes both with it.
+    if matches!(store.get_chat(store::ChatId(chat_id)).await, Ok(None)) {
+        let _ = std::fs::remove_file(&path);
+        let _ = store.delete_setting(&rec_key).await;
+    }
+    let _ = enforce_cap(dir, store, MAX_TOTAL_BYTES).await;
 }
 
-/// Saves the currently active long chat (if any) before an unload or shutdown.
+/// Saves the long chat the slot holds (if it still does) before an unload or shutdown.
 pub async fn save_active_before_unload(app: &AppHandle, state: &AppState) {
     let Some(mem) = app.try_state::<ChatMemoryState>() else {
         return;
     };
-    if let Some((chat_id, tokens)) = mem.last_active_chat() {
+    if let Some((chat_id, tokens)) = mem.slot_chat(state.model_busy.uses()) {
         save_if_eligible(app, state, chat_id, tokens, true).await;
     }
 }
@@ -461,7 +540,7 @@ pub async fn delete_chat_snapshot(app: &AppHandle, store: &store::Store, chat_id
         && let Ok(mut g) = mem.inner.lock()
     {
         g.last_saved_ms.remove(&chat_id);
-        if g.last_active_chat.is_some_and(|(id, _)| id == chat_id) {
+        if g.last_active_chat.is_some_and(|a| a.chat_id == chat_id) {
             g.last_active_chat = None;
         }
     }
@@ -617,6 +696,56 @@ mod tests {
         std::fs::write(&path, b"tampered kv byte").unwrap();
         assert!(!verify_snapshot_file(&dir, &name, &rec));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What an unload saves is the chat the slot holds: after any other use of the model
+    /// (a short chat, a stopped reply, a model check) there is nothing to save, or that
+    /// one's cache would replace the long chat's good snapshot.
+    #[test]
+    fn another_use_of_the_model_ends_what_the_slot_holds() {
+        let busy = Arc::new(BusyCounter::default());
+        let mem = ChatMemoryState::default();
+        drop(busy.hold(BusyKind::ChatTurn));
+        mem.note_active(7, 9_000, busy.uses());
+        assert_eq!(mem.slot_chat(busy.uses()), Some((7, 9_000)));
+        for kind in [
+            BusyKind::ChatTurn,
+            BusyKind::ModelCheck,
+            BusyKind::OtherApp,
+            BusyKind::PairedComputer,
+        ] {
+            mem.note_active(7, 9_000, busy.uses());
+            let used = busy.hold(kind);
+            assert_eq!(mem.slot_chat(busy.uses()), None, "{kind:?} is using it");
+            drop(used);
+            assert_eq!(mem.slot_chat(busy.uses()), None, "{kind:?} used it");
+            assert!(mem.hold_for_save(&busy, 7).is_none());
+        }
+        // Its own save leaves the slot to the chat; another chat is not saved from it.
+        mem.note_active(7, 9_000, busy.uses());
+        assert!(mem.hold_for_save(&busy, 8).is_none());
+        assert!(mem.hold_for_save(&busy, 7).is_some());
+        assert_eq!(mem.slot_chat(busy.uses()), Some((7, 9_000)));
+    }
+
+    /// A chat deleted while its snapshot was written leaves neither file nor record.
+    #[tokio::test]
+    async fn a_snapshot_of_a_deleted_chat_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store::Store::open_in_memory().unwrap();
+        let kept = store.create_chat(store::NewChat::default()).await.unwrap();
+        let gone = store.create_chat(store::NewChat::default()).await.unwrap();
+        store.delete_chat(gone).await.unwrap();
+        for id in [kept.0, gone.0] {
+            let name = sample_key().filename(id);
+            let path = dir.path().join(&name);
+            std::fs::write(&path, b"kv bytes").unwrap();
+            record_snapshot(dir.path(), &store, id, name, 5_000, 1).await;
+            let record: Option<ChatMemoryRecord> =
+                store.get_setting(&record_key(id)).await.unwrap();
+            assert_eq!(path.exists(), id == kept.0);
+            assert_eq!(record.is_some(), id == kept.0);
+        }
     }
 
     #[tokio::test]

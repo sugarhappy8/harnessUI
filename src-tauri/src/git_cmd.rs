@@ -143,20 +143,42 @@ pub async fn set_git_token(
 
 #[tauri::command]
 pub async fn remove_git_token(state: State<'_, AppState>, host: String) -> AppResult<Vec<String>> {
-    let _ = state.secrets.delete(&token_key(&host));
-    let mut hosts: Vec<String> = state
-        .store
-        .get_setting(TOKEN_HOSTS)
-        .await?
-        .unwrap_or_default();
-    hosts.retain(|h| h != &host);
-    state.store.set_setting(TOKEN_HOSTS, &hosts).await?;
+    remove_token_in(&state.store, state.secrets.as_ref(), &host).await
+}
+
+/// Deletes the token of `host`, then takes the host off the list. A token the keychain keeps
+/// is still sent to its host, so its host stays on the list too.
+async fn remove_token_in(
+    store: &store::Store,
+    secrets: &dyn store::secrets::SecretStore,
+    host: &str,
+) -> AppResult<Vec<String>> {
+    secrets.delete(&token_key(host)).map_err(|e| {
+        AppError::new(
+            "keychain",
+            "The token could not be removed from the system keychain.",
+            "Check that the keychain is unlocked and try again.",
+            e.to_string(),
+        )
+    })?;
+    let mut hosts: Vec<String> = store.get_setting(TOKEN_HOSTS).await?.unwrap_or_default();
+    hosts.retain(|h| h != host);
+    store.set_setting(TOKEN_HOSTS, &hosts).await?;
     Ok(hosts)
 }
 
 /// Saves the commit identity and rebuilds the git server with it.
 #[tauri::command]
 pub async fn set_git_identity(state: State<'_, AppState>, identity: GitIdentity) -> AppResult<()> {
+    let clean = clean_identity(&identity)?;
+    state.store.set_setting(IDENTITY, &clean).await?;
+    crate::toolset::rebuild_git(&state, &clean).await;
+    Ok(())
+}
+
+/// The identity as it is saved. Git needs both parts ([`GitIdentity::env`] uses neither
+/// without the other), so one alone is refused.
+fn clean_identity(identity: &GitIdentity) -> AppResult<GitIdentity> {
     let clean = GitIdentity {
         name: identity
             .name
@@ -176,9 +198,12 @@ pub async fn set_git_identity(state: State<'_, AppState>, identity: GitIdentity)
     if !clean.email.is_empty() && !clean.email.contains('@') {
         return Err(AppError::bad_request("That email address is not valid."));
     }
-    state.store.set_setting(IDENTITY, &clean).await?;
-    crate::toolset::rebuild_git(&state, &clean).await;
-    Ok(())
+    if clean.name.is_empty() != clean.email.is_empty() {
+        return Err(AppError::bad_request(
+            "Enter both a name and an email, or leave both empty.",
+        ));
+    }
+    Ok(clean)
 }
 
 #[cfg(test)]
@@ -201,6 +226,52 @@ mod tests {
             Some("xn--bcher-kva.example")
         );
         assert_eq!(normalise_host(""), None);
+    }
+
+    #[test]
+    fn an_identity_with_one_part_is_refused() {
+        let id = |name: &str, email: &str| {
+            clean_identity(&GitIdentity {
+                name: name.into(),
+                email: email.into(),
+            })
+        };
+        assert!(id("Ada", " ").is_err());
+        assert!(id("", "ada@example.com").is_err());
+        assert!(id("Ada", "ada").is_err());
+        assert_eq!(id(" ", "").unwrap(), GitIdentity::default());
+        assert_eq!(id(" Ada ", "ada@example.com").unwrap().name, "Ada");
+    }
+
+    /// A keychain that refuses to delete says so, and the host stays on the list.
+    #[tokio::test]
+    async fn a_token_the_keychain_keeps_stays_on_the_list() {
+        use store::secrets::{MemorySecretStore, SecretError, SecretStore};
+        struct Locked(MemorySecretStore);
+        impl SecretStore for Locked {
+            fn get(&self, key: &str) -> Result<Option<String>, SecretError> {
+                self.0.get(key)
+            }
+            fn set(&self, key: &str, value: &str) -> Result<(), SecretError> {
+                self.0.set(key, value)
+            }
+            fn delete(&self, _key: &str) -> Result<(), SecretError> {
+                Err(SecretError::Platform("locked".into()))
+            }
+        }
+        let store = store::Store::open_in_memory().unwrap();
+        let hosts = vec!["github.com".to_owned(), "gitlab.com".to_owned()];
+        store.set_setting(TOKEN_HOSTS, &hosts).await.unwrap();
+        let locked = Locked(MemorySecretStore::default());
+        locked.set(&token_key("github.com"), "t").unwrap();
+        let err = remove_token_in(&store, &locked, "github.com").await;
+        assert_eq!(err.unwrap_err().code, "keychain");
+        let kept: Option<Vec<String>> = store.get_setting(TOKEN_HOSTS).await.unwrap();
+        assert_eq!(kept, Some(hosts));
+
+        let left = remove_token_in(&store, &locked.0, "github.com").await;
+        assert_eq!(left.unwrap(), ["gitlab.com"]);
+        assert_eq!(locked.0.get(&token_key("github.com")).unwrap(), None);
     }
 
     #[test]

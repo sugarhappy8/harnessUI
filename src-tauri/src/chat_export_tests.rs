@@ -643,6 +643,120 @@ async fn html_embeds_pictures_as_data_urls() {
     assert!(html.contains("Picture left out (too big): big2.png"));
 }
 
+/// The app's folders are taken out of the page's text, and the pictures come out byte for
+/// byte, each in its place: even one whose data happens to read like a folder.
+#[tokio::test]
+async fn pictures_are_put_in_whole_after_the_folders_are_taken_out() {
+    let store = Store::open_in_memory().unwrap();
+    let chat_id = make_chat(&store, "Pictures", None).await;
+    add_msg(
+        &store,
+        chat_id,
+        None,
+        Role::User,
+        json!([
+            { "type": "text", "text": "See /AppData/x and /appdata/y" },
+            { "type": "image", "attachment_id": 1 },
+            { "type": "image", "attachment_id": 2 },
+        ]),
+        None,
+    )
+    .await;
+    let chat = store.get_chat(chat_id).await.unwrap().unwrap();
+    let path = store.current_path(chat_id).await.unwrap();
+    let picture = |name: &str, data: &str| PartFile {
+        name: name.into(),
+        mime: "image/png".into(),
+        src: PathBuf::new(),
+        link: name.into(),
+        data_url: Some(format!("data:image/png;base64,{data}")),
+        too_big: false,
+    };
+    let parts = ExportParts {
+        attachments: HashMap::from([
+            (1, picture("one.png", "AAA/AppData/AAA")),
+            (2, picture("two.png", "BBBB")),
+        ]),
+        artifacts: Vec::new(),
+        sources: Vec::new(),
+        files_folder: None,
+        app_folders: vec!["/AppData".into()],
+        tz: jiff::tz::TimeZone::UTC,
+    };
+    let words = ExportWords::for_tests();
+    let html = to_html(&chat, &path, &parts, &default_opts(), &words);
+    let one = html
+        .find("src=\"data:image/png;base64,AAA/AppData/AAA\" alt=\"one.png\"")
+        .expect("the first picture, unchanged");
+    let two = html
+        .find("src=\"data:image/png;base64,BBBB\" alt=\"two.png\"")
+        .expect("the second");
+    assert!(one < two);
+    assert!(!html.contains("See /AppData"));
+    assert!(html.ends_with("</html>\n"));
+}
+
+#[test]
+fn folders_are_found_in_any_letter_case() {
+    let replace =
+        |text: &str, needle: &str| scrub_folders_with_case(text, &[needle.to_owned()], "#", true);
+    assert_eq!(replace("a C:\\X c:\\x C:\\xy", "c:\\X"), "a # # #y");
+    assert_eq!(replace("aaaa", "AA"), "##");
+    assert_eq!(replace("/ÉTÉ/é", "/été"), "#/é");
+    assert_eq!(replace("/İx/İ", "/i\u{307}x"), "#/İ");
+    assert_eq!(replace("short", "longer than it"), "short");
+    assert_eq!(replace("aab", "ab"), "a#");
+}
+
+/// The first line of a chat made by "Summarise and continue in a new chat" is the app's: no
+/// export puts it in the person's mouth.
+#[tokio::test]
+async fn the_note_about_the_earlier_chat_is_not_the_persons() {
+    let store = Store::open_in_memory().unwrap();
+    let chat_id = make_chat(&store, "Trip (continued)", None).await;
+    let note = "This chat carries on from \u{201c}A <b> trip\u{201d}.";
+    let first = add_msg(
+        &store,
+        chat_id,
+        None,
+        Role::User,
+        json!([{ "type": "text", "text": note, "carried_from": "A <b> trip" }]),
+        None,
+    )
+    .await;
+    let chat = store.get_chat(chat_id).await.unwrap().unwrap();
+    let parts = ExportParts {
+        attachments: HashMap::new(),
+        artifacts: Vec::new(),
+        sources: Vec::new(),
+        files_folder: None,
+        app_folders: Vec::new(),
+        tz: jiff::tz::TimeZone::UTC,
+    };
+    let (opts, words) = (default_opts(), ExportWords::for_tests());
+    let path = store.current_path(chat_id).await.unwrap();
+    let md = to_markdown(&chat, &path, &parts, &opts, &words);
+    assert!(md.contains(&format!("*{note}*")), "{md}");
+    assert!(!md.contains("**You**"));
+    let html = to_html(&chat, &path, &parts, &opts, &words);
+    assert!(html.contains("A &lt;b&gt; trip"), "{html}");
+    assert!(!html.contains("class=\"role\""));
+
+    // What the person then says is theirs.
+    add_msg(
+        &store,
+        chat_id,
+        Some(first),
+        Role::User,
+        text_json("Go"),
+        None,
+    )
+    .await;
+    let path = store.current_path(chat_id).await.unwrap();
+    let md = to_markdown(&chat, &path, &parts, &opts, &words);
+    assert_eq!(md.matches("**You**").count(), 1);
+}
+
 // 9
 #[tokio::test]
 async fn citations_link_to_the_source_list() {

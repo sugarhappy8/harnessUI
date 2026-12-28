@@ -197,9 +197,17 @@ struct RuntimeModel(Arc<RuntimeManager>);
 #[async_trait::async_trait]
 impl proxy::ModelSource for RuntimeModel {
     async fn current(&self) -> proxy::Upstream {
+        let now = self.peek().await;
+        if matches!(now, proxy::Upstream::Ready { .. }) {
+            self.0.keep_awake();
+        }
+        now
+    }
+
+    async fn peek(&self) -> proxy::Upstream {
         use crate::dto::RuntimeStateDto;
         match self.0.status().state {
-            RuntimeStateDto::Ready => match self.0.endpoint().await {
+            RuntimeStateDto::Ready => match self.0.peek_endpoint() {
                 Some((base_url, key, model, n_ctx)) => proxy::Upstream::Ready {
                     base_url,
                     key,
@@ -374,7 +382,7 @@ impl Sharing {
     async fn status_of(&self, env: &Env, inner: &Inner) -> ShareStatus {
         let saved = self.saved(env).await;
         let listening = inner.running.as_ref().is_some_and(|r| !r.is_finished());
-        let model_ctx = match env.model.current().await {
+        let model_ctx = match env.model.peek().await {
             proxy::Upstream::Ready { n_ctx, .. } => Some(n_ctx),
             _ => None,
         };
@@ -558,7 +566,7 @@ impl Sharing {
             ));
         };
         let key = self.ensure_key(env).await?;
-        let ctx = match env.model.current().await {
+        let ctx = match env.model.peek().await {
             proxy::Upstream::Ready { n_ctx, .. } => Some(n_ctx),
             _ => None,
         };

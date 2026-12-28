@@ -525,8 +525,8 @@ function Status(props: { quiet?: boolean } = {}) {
     const splitLoadingText =
       split?.state === "connecting"
         ? CONNECT.splitConnecting(split.peerName)
-        : split?.state === "active" && split.localPercent != null && split.remotePercent != null
-          ? CONNECT.splitLoading(split.localPercent, split.peerName, split.remotePercent)
+        : split?.state === "active"
+          ? CONNECT.splitLoading(split.localPercent ?? null, split.peerName, split.remotePercent ?? null)
           : null;
     const splitDetail =
       split?.state === "active" && split.localPercent != null && split.remotePercent != null
@@ -537,7 +537,9 @@ function Status(props: { quiet?: boolean } = {}) {
             split.remotePercent,
             split.remoteFreeBytes ? formatBytes(split.remoteFreeBytes) : null,
           )
-        : null;
+        : split?.state === "active"
+          ? CONNECT.splitActiveFitted(split.peerName)
+          : null;
     const stage = splitLoadingText
       ? ` · ${splitLoadingText}`
       : mine && runtime.loadStage
@@ -614,8 +616,8 @@ function Status(props: { quiet?: boolean } = {}) {
     const usedByLines = usingComputers.map((u) => CONNECT.usedBy(u.name));
     const split = runtime.split ?? null;
     const splitActiveChip =
-      split?.state === "active" && split.localPercent != null && split.remotePercent != null
-        ? CONNECT.splitActiveChip(split.peerName, split.localPercent, split.remotePercent)
+      split?.state === "active"
+        ? CONNECT.splitActiveChip(split.peerName, split.localPercent ?? null, split.remotePercent ?? null)
         : null;
     const splitActiveDetail =
       split?.state === "active" && split.localPercent != null && split.remotePercent != null
@@ -626,7 +628,9 @@ function Status(props: { quiet?: boolean } = {}) {
             split.remotePercent,
             split.remoteFreeBytes ? formatBytes(split.remoteFreeBytes) : null,
           )
-        : null;
+        : split?.state === "active"
+          ? CONNECT.splitActiveFitted(split.peerName)
+          : null;
     const splitFallbackLine =
       split?.state === "fallback" ? CONNECT.splitFallback(split.peerName, split.fallbackReason) : null;
     // [0.3.0 P1] The waiting line and Studio's wait are one line each.

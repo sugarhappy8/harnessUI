@@ -763,8 +763,9 @@ function Controls(props: {
   const fasterWith = info.measuredSpeed?.fasterRepliesWith ?? null;
   const fasterWithout = info.measuredSpeed?.fasterRepliesWithout ?? null;
 
-  // More options: which graphics card (more than one), how long it may think (thinking models).
-  const showDevice = info.devices.length > 1;
+  // More options: which graphics card (more than one, or one chosen that is gone now), how long it may think (thinking models).
+  const gone = (c: DeviceChoice) => typeof c === "object" && !info.devices.some((x) => x.name === c.named);
+  const showDevice = info.devices.length > 1 || gone(draft.device) || gone(info.overrides.device);
   const defaultDevice =
     d.device === null
       ? "Automatic"

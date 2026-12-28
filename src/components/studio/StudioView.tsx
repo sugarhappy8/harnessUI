@@ -64,16 +64,21 @@ function useWideWindow(): boolean {
 /** How a run ends. */
 const ENDED: ReadonlySet<Run["status"]> = new Set<Run["status"]>(["done", "failed", "blocked", "cancelled", "interrupted"]);
 
+/** The runs of `live` that have ended. */
+const endedOf = (live: Record<string, Run>): ReadonlySet<string> =>
+  new Set(Object.values(live).flatMap((r) => (ENDED.has(r.status) ? [r.id] : [])));
+
 /** The card stream of `tab`: the gallery's runs with each run's newest state, and the runs
  *  reported since (`live`) that it has not read, oldest first (the newest just above the composer).
- *  Of those, one that has ended shows only when the gallery's search and Starred let it through,
- *  or it is `started`, the run started since they were set. */
-function streamOf(runs: Run[], live: Record<string, Run>, tab: StudioTab, filter: RunsFilter, started: string | null): Run[] {
+ *  Of those, one that had ended (`over`) when the gallery's search and Starred were set shows only
+ *  when they let it through. One that was being made then, or started since, keeps its card, with
+ *  how it ended. */
+function streamOf(runs: Run[], live: Record<string, Run>, tab: StudioTab, filter: RunsFilter, over: ReadonlySet<string>): Run[] {
   const read = new Set(runs.map((r) => r.id));
   const shown = (run: Run) =>
     read.has(run.id) ||
     !ENDED.has(run.status) ||
-    run.id === started ||
+    !over.has(run.id) ||
     (matches(run, { ...filter, kind: tab }) && (!filter.starred || run.outputs.some((o) => o.starred)));
   const byId = new Map<string, Run>();
   for (const run of [...Object.values(live).filter(shown), ...runs]) {
@@ -103,12 +108,12 @@ export function StudioView() {
   const openViewer = useStudio((s) => s.openViewer);
   const more = useStudio((s) => s.next !== null);
   const startedRun = useStudio((s) => s.startedRun);
-  // The gallery's filter, and the run started last when it was set: one started since keeps its card.
+  // The gallery's filter, and the runs that had ended when it was set.
   const filter = useStudio((s) => s.filter);
-  const [seenFilter, setSeenFilter] = useState({ filter, startedRun });
-  if (seenFilter.filter !== filter) setSeenFilter({ filter, startedRun });
-  const startedSince = startedRun === seenFilter.startedRun ? null : startedRun;
-  const stream = useMemo(() => streamOf(runs, live, tab, filter, startedSince), [runs, live, tab, filter, startedSince]);
+  const [seenFilter, setSeenFilter] = useState(() => ({ filter, over: endedOf(live) }));
+  if (seenFilter.filter !== filter) setSeenFilter({ filter, over: endedOf(live) });
+  const over = seenFilter.over;
+  const stream = useMemo(() => streamOf(runs, live, tab, filter, over), [runs, live, tab, filter, over]);
   const scroller = useRef<HTMLElement>(null);
   // [0.5.0 E1.1] In a short window (under 28rem: the smallest window at 150% is 320 px tall) the
   // results and the composer scroll as one column (below), as the composer alone took most of the

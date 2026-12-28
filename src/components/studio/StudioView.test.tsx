@@ -883,6 +883,32 @@ describe("StudioView", () => {
     expect(cards()).toEqual(["making"]);
   });
 
+  it("with Starred on, every run being made or started since keeps its card, with how it ended", async () => {
+    const cards = () => [...document.querySelectorAll("[data-run-card]")].map((c) => c.getAttribute("data-run-card"));
+    const made = (id: string, at: number): Run => ({ ...RUN, id, seq: 1, status: "running", outputs: [], finishedAt: null, createdAt: RUN.createdAt + at });
+    const end = (run: Run, status: Run["status"]) => useStudio.getState().applyProgress({ ...run, seq: 2, status, finishedAt: Date.now() });
+    await show({ runs: [] });
+    act(() => useStudio.setState({ live: { before: made("before", 1) } }));
+    await act(async () => useStudio.getState().setFilter({ starred: true }));
+    await flush();
+    act(() => {
+      useStudio.getState().applyProgress(made("bigger", 2));
+      useStudio.getState().applyProgress(made("last", 3));
+      useStudio.setState({ startedRun: "last" });
+    });
+    act(() => {
+      end(made("before", 1), "done");
+      end(made("bigger", 2), "failed");
+      end(made("last", 3), "done");
+    });
+    await flush();
+    expect(cards()).toEqual(["before", "bigger", "last"]);
+    // Set again, the filter counts for them too.
+    await act(async () => useStudio.getState().setFilter({ starred: true }));
+    await flush();
+    expect(cards()).toEqual([]);
+  });
+
   it("the grid's date does not stay on the cards when Add to Remix leaves the grid", async () => {
     await show({ runs: [RUN] });
     await act(async () => useStudio.getState().setGrid(true));

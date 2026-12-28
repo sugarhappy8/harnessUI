@@ -87,6 +87,23 @@ describe("HandsFreeSettings", () => {
     });
   });
 
+  it("says when the saved shortcut could not be registered, until another one works", async () => {
+    vi.mocked(ipc.handsfreeSettings).mockResolvedValue({
+      shortcut: "Control+Shift+H",
+      shortcutError: "Another app uses that shortcut.",
+      defaultMode: "act",
+      speed: "balanced",
+      pauseOnMouseMove: true,
+      confirmSensitive: false,
+      speakStatus: true,
+      customInstructions: "",
+    });
+    render(<HandsFreeSettings />);
+    expect((await screen.findByRole("alert")).textContent).toBe(HANDS_FREE.shortcutNotWorking);
+    fireEvent.click(screen.getByRole("button", { name: "Alt+Space" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
   it("opens the floating capsule when clicking Open Hands free", async () => {
     render(<HandsFreeSettings />);
     fireEvent.click(screen.getByRole("button", { name: "Open Hands free" }));

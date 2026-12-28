@@ -41,6 +41,15 @@ describe("SplitLoadControl (FE-H15)", () => {
     expect(screen.getByRole("alert").textContent).toContain("Peer unreachable");
   });
 
+  it("shows no estimated shares for a split the engine worked out itself", async () => {
+    const { container } = render(
+      <SplitLoadSettingsCard loaded split={{ state: "active", peerName: "Mac Mini" }} onRestart={() => undefined} />,
+    );
+    await act(async () => undefined);
+    expect(screen.getByText(CONNECT.splitActiveFitted("Mac Mini"))).toBeTruthy();
+    expect(container.textContent).not.toMatch(/\d%/);
+  });
+
   it("asks for a restart only while the loaded model was started with another choice", async () => {
     vi.spyOn(useConnect.getState(), "setDeviceAllowed").mockImplementation((args) => {
       useConnect.setState((s) => ({

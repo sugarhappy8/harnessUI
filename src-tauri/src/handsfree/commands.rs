@@ -223,8 +223,10 @@ pub async fn handsfree_start_task(
             "Keep your request under 4,000 characters.",
         ));
     }
+    // Stop pressed from here on also counts for a task that has not begun yet.
+    let mark = app.state::<HandsFreeManager>().run_mark();
     let settings = load_settings(&state).await;
-    loop_runner::spawn_for_app(app, trimmed.to_string(), mode, speed, settings).await
+    loop_runner::spawn_for_app(app, mark, trimmed.to_string(), mode, speed, settings).await
 }
 
 #[tauri::command]
@@ -378,14 +380,7 @@ pub async fn handsfree_load_vision_model(
     crate::models_cmd::load_local_model_for_connect(&app, path).await?;
     let (model_name, supports_vision) = hf_window::current_vision_readiness(&app);
     let mgr = app.state::<HandsFreeManager>();
-    let status = {
-        let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.status.model_name = model_name;
-        g.status.supports_vision = supports_vision;
-        g.status.error = None;
-        g.status.error_code = None;
-        g.status.clone()
-    };
+    let status = mgr.model_loaded(model_name, supports_vision);
     emit_state(&app, &status);
     Ok(status)
 }
@@ -547,9 +542,12 @@ pub async fn handsfree_speak_cancel(
 pub async fn handsfree_settings(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    hotkey: State<'_, Hotkey>,
 ) -> AppResult<HandsFreeSettingsDto> {
     crate::commands::only_main_window(window.label())?;
-    Ok(load_settings(&state).await)
+    let mut settings = load_settings(&state).await;
+    settings.shortcut_error = hotkey.handsfree_error();
+    Ok(settings)
 }
 
 #[tauri::command]
@@ -558,6 +556,7 @@ pub async fn handsfree_set_settings(
     app: AppHandle,
     state: State<'_, AppState>,
     mgr: State<'_, HandsFreeManager>,
+    hotkey: State<'_, Hotkey>,
     settings: HandsFreeSettingsDto,
 ) -> AppResult<HandsFreeSettingsDto> {
     crate::commands::only_main_window(window.label())?;
@@ -576,10 +575,12 @@ pub async fn handsfree_set_settings(
         .ok()
         .flatten()
         .filter(|s| !s.trim().is_empty());
+    sanitized.shortcut_error = None;
     state
         .store
         .set_setting(HANDSFREE_SETTINGS_SETTING, &sanitized)
         .await?;
+    sanitized.shortcut_error = hotkey.handsfree_error();
     let snapshot = {
         let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.status.speak_status = sanitized.speak_status;
@@ -610,5 +611,7 @@ pub async fn handsfree_set_hotkey(
 ) -> AppResult<HandsFreeSettingsDto> {
     crate::commands::only_main_window(window.label())?;
     crate::hotkey::set_handsfree_hotkey(&app, &state, &hotkey, combo).await?;
-    Ok(load_settings(&state).await)
+    let mut settings = load_settings(&state).await;
+    settings.shortcut_error = hotkey.handsfree_error();
+    Ok(settings)
 }

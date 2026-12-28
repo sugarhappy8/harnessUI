@@ -400,6 +400,32 @@ describe("ArtifactsTab remembers what was open", () => {
     }
   });
 
+  it("says when the chat's model, loaded now, can't change artifacts", async () => {
+    const before = useApp.getState();
+    const loaded = (over: object) => ({ state: "ready", modelPath: "/m/a.gguf", supportsTools: false, ...over });
+    useApp.setState({ detail: { chat: { id: 7, modelRef: "local:/m/a.gguf" } }, runtime: loaded({}) } as never);
+    try {
+      hold(7, 1);
+      await draw(7);
+      await heading("Notes 1");
+      fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+      const source = screen.getByRole("textbox", { name: "Source of Notes 1" }) as HTMLTextAreaElement;
+      source.focus();
+      source.setSelectionRange(0, 4);
+      fireEvent.select(source);
+      const shorter = () => screen.getByRole("button", { name: ARTIFACT_EDIT.shorter }) as HTMLButtonElement;
+      expect(shorter().disabled).toBe(true);
+      expect(screen.getByText(ARTIFACT_EDIT.noTools)).toBeTruthy();
+      // Another model is loaded: what it can do says nothing about this chat's.
+      act(() => useApp.setState({ runtime: loaded({ modelPath: "/m/b.gguf" }) } as never));
+      expect(shorter().disabled).toBe(false);
+      act(() => useApp.setState({ runtime: loaded({ supportsTools: true }) } as never));
+      expect(shorter().disabled).toBe(false);
+    } finally {
+      act(() => useApp.setState(before, true));
+    }
+  });
+
   describe("Run scripts notice (0.6.5 E5.5)", () => {
     function setupHeldHtml() {
       held[7] = [dto(7, 42, { title: "Interactive page", kind: "html", versions: 1, latestVersion: 1 })];

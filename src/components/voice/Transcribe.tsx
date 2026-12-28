@@ -54,6 +54,7 @@ export function TranscribeView() {
   const doneSeconds = useTranscribe((s) => s.doneSeconds);
   const segments = useTranscribe((s) => s.segments);
   const text = useTranscribe((s) => s.text);
+  const partial = useTranscribe((s) => s.partial);
   const unsaved = useTranscribe((s) => s.unsaved);
   const error = useTranscribe((s) => s.error);
   const notice = useTranscribe((s) => s.notice);
@@ -179,6 +180,12 @@ export function TranscribeView() {
               </button>
             </div>
           </div>
+
+          {partial && (
+            <p role="status" className="text-xs text-warning">
+              {TRANSCRIBE_WORDS.partial}
+            </p>
+          )}
 
           <div className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
             {segments.map((seg, i) => (

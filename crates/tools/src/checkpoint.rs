@@ -745,7 +745,8 @@ impl Checkpoints {
     }
 
     /// Produces a read-only unified diff for one file changed by the reply (0.6.5 B8.4).
-    /// Only paths recorded in that reply's own list are accepted.
+    /// Only paths recorded in that reply's own list are accepted, as they are or as the
+    /// window shows them (`policy::sanitize::visible`: an emoji in a name becomes an escape).
     pub fn diff(&self, chat: i64, first_message_id: i64, path: &str) -> Result<String, DiffError> {
         let _inner = self.lock();
         let (dir, record) = self
@@ -756,6 +757,11 @@ impl Checkpoints {
         let entry = record
             .shown()
             .find(|e| e.path == path)
+            .or_else(|| {
+                record
+                    .shown()
+                    .find(|e| policy::sanitize::visible(&e.path) == path)
+            })
             .ok_or(DiffError::NotInReply)?;
 
         let old_bytes = match &entry.before {
@@ -1069,6 +1075,24 @@ mod tests {
 
     fn turn_dirs(e: &Env, chat: i64) -> Vec<PathBuf> {
         e.cp.turns_of(chat).into_iter().map(|(d, _)| d).collect()
+    }
+
+    /// The window asks for a file by the path it was given, in which an emoji's invisible
+    /// part is written out.
+    #[test]
+    fn a_diff_is_found_by_the_path_as_it_is_shown() {
+        let e = env();
+        let f = e.work.join("notes \u{2764}\u{FE0F}.txt");
+        std::fs::write(&f, "one\n").unwrap();
+        let _g = e.cp.begin_turn(1, 10);
+        e.cp.set_first_message(1, 11);
+        change(&e, 1, &f, Some("two\n"));
+        let raw = f.display().to_string();
+        let shown = policy::sanitize::visible(&raw);
+        assert_ne!(shown, raw);
+        let diff = e.cp.diff(1, 11, &shown).unwrap();
+        assert!(diff.contains("-one") && diff.contains("+two"), "{diff}");
+        assert_eq!(e.cp.diff(1, 11, &raw).unwrap(), diff);
     }
 
     #[test]

@@ -1519,6 +1519,8 @@ pub struct Footprint {
     pub layers: Option<std::sync::Arc<models::LayerSizes>>,
     /// The image projector loaded with it (not in llama.cpp's memory report).
     pub projector_bytes: u64,
+    /// The speed-up file loaded with it (not in that report either); 0 for none.
+    pub speedup_bytes: u64,
     /// The most the saved copies of a long chat take in the computer's memory: the load's
     /// [`ResolvedLoad::ctx_checkpoints`] copies at its context (0.0.7 review M1).
     pub copies: u64,
@@ -2132,9 +2134,28 @@ pub fn validate(
     validate_fine(&overrides.fine, None)
 }
 
+/// [`validate_for`] for choices that may keep a graphics card the model already has saved
+/// (`saved`): that card may be gone since (unplugged, or another backend chosen), a load then
+/// takes another one, and it must not keep any other choice from being saved. Every command
+/// that saves, previews or measures overrides uses this.
+pub fn validate_change(
+    overrides: &ModelLoadSettings,
+    saved: &ModelLoadSettings,
+    facts: &ModelFacts,
+    machine: &Machine,
+) -> Result<(), &'static str> {
+    if overrides.device != saved.device {
+        return validate_for(overrides, facts, machine);
+    }
+    let rest = ModelLoadSettings {
+        device: DeviceChoice::Default,
+        ..overrides.clone()
+    };
+    validate_for(&rest, facts, machine)
+}
+
 /// [`validate`] with the model file's facts: Fine control is also checked against the
-/// model's layers and expert parts ([`validate_fine`]). Every command that saves,
-/// previews or measures overrides uses this.
+/// model's layers and expert parts ([`validate_fine`]).
 pub fn validate_for(
     overrides: &ModelLoadSettings,
     facts: &ModelFacts,
@@ -2190,7 +2211,8 @@ impl Plan {
                 .and_then(|f| f.layers.as_ref())
                 .and_then(|l| l.sizes.clone())
                 .map(std::sync::Arc::new),
-            projector_bytes: input.projector_bytes.saturating_add(input.speedup_bytes),
+            projector_bytes: input.projector_bytes,
+            speedup_bytes: input.speedup_bytes,
             copies: input.kv.checkpoints_at(ctx, self.resolved.ctx_checkpoints),
         }
     }
@@ -3434,6 +3456,48 @@ mod tests {
             ..ModelLoadSettings::default()
         };
         assert!(validate(&o, Some(40_960), &cpu).is_err());
+    }
+
+    /// The card saved for a model is gone (unplugged, or the backend was changed): its other
+    /// choices can still be saved with it, and only a new pick must be in the list.
+    #[test]
+    fn a_saved_card_that_is_gone_does_not_block_other_choices() {
+        let m = Machine::from_probes(
+            &[probe(runtime::BackendKind::Cpu, &[("CPU", "CPU", 0, 0)])],
+            None,
+            None,
+            8 * GB,
+            &Freed::default(),
+        );
+        let facts = facts();
+        let saved = ModelLoadSettings {
+            device: DeviceChoice::Named("Vulkan1".into()),
+            ..ModelLoadSettings::default()
+        };
+        let draft = ModelLoadSettings {
+            save_memory: Toggle::On,
+            ..saved.clone()
+        };
+        assert!(validate_for(&draft, &facts, &m).is_err());
+        assert_eq!(validate_change(&draft, &saved, &facts, &m), Ok(()));
+        // Another card that is not there, and one where none was saved, are refused.
+        let other = ModelLoadSettings {
+            device: DeviceChoice::Named("Vulkan2".into()),
+            ..saved.clone()
+        };
+        assert!(validate_change(&other, &saved, &facts, &m).is_err());
+        assert!(validate_change(&draft, &ModelLoadSettings::default(), &facts, &m).is_err());
+        // The other choices are still checked.
+        let bad = ModelLoadSettings {
+            context: ContextChoice::Fixed(12_345),
+            ..saved.clone()
+        };
+        assert!(validate_change(&bad, &saved, &facts, &m).is_err());
+
+        // Every command that takes the panel's choices compares them with the saved ones.
+        let commands = include_str!("models_cmd.rs");
+        assert_eq!(commands.matches("load::validate_change(").count(), 3);
+        assert_eq!(commands.matches("load::validate_for(").count(), 0);
     }
 
     #[tokio::test]

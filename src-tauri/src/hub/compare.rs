@@ -231,7 +231,7 @@ fn installed_is(rec: &Installed, repo: &str, file: &str, shas: &Shas) -> bool {
 }
 
 /// Whether an installed model is exactly this catalog entry.
-fn installed_is_entry(rec: &Installed, id: &str, e: &Entry) -> bool {
+pub(super) fn installed_is_entry(rec: &Installed, id: &str, e: &Entry) -> bool {
     let first = &e.files[0];
     installed_is(rec, &e.repo, &first.path, &entry_shas(e))
         || (rec.stored.catalog_id.as_deref() == Some(id)
@@ -278,7 +278,7 @@ pub fn catalog_click_convention_of(
 
 /// The installed model that is exactly this repository file (Compare's rule, [`installed_is`]),
 /// whose files have the SHA-256 values `shas` (empty when not known).
-fn installed_file<'a>(
+pub(super) fn installed_file<'a>(
     installed: &'a [Installed],
     repo: &str,
     file: &str,

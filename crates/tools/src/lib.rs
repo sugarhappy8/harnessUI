@@ -25,5 +25,5 @@ pub use git::{GitBackend, GitConfig, GitServer, TokenSource};
 pub use skills::{Skill, SkillsServer};
 pub use terminal::{
     ConfinementCheck, TerminalConfig, TerminalConfinement, TerminalServer, TerminalShell,
-    UNCONFINED_SWITCH_NAME,
+    UNCONFINED_SWITCH_NAME, process_env,
 };

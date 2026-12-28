@@ -187,6 +187,39 @@ describe("LibrarySettings (0.6.5 C1.7)", () => {
     }
   });
 
+  it("a download that does not move is asked for less and less often, and never has the folders looked through", async () => {
+    vi.useFakeTimers();
+    try {
+      libraryStatusMock.mockResolvedValue(makeStatus({ reranker: { state: "downloading", pct: 40 } }));
+      await act(async () => {
+        render(<LibrarySettings />);
+      });
+      libraryStatusMock.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      });
+      const asked = libraryStatusMock.mock.calls;
+      expect(asked.length).toBeGreaterThan(5);
+      expect(asked.length).toBeLessThan(25);
+      // The second word is "and look through the folders again if the last look is old".
+      expect(asked.every(([, rescan]) => rescan === false)).toBe(true);
+      // It moves again: it is followed closely again.
+      libraryStatusMock.mockImplementation(async () =>
+        makeStatus({ reranker: { state: "downloading", pct: libraryStatusMock.mock.calls.length % 100 } }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      libraryStatusMock.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(libraryStatusMock.mock.calls.length).toBeGreaterThanOrEqual(7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lists every failed file, page by page, after the skipped ones", async () => {
     libraryStatusMock.mockResolvedValue(makeStatus());
     const all = (state: "skipped" | "failed", n: number) =>

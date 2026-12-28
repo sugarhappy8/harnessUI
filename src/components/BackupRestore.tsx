@@ -13,20 +13,11 @@ import { SECONDARY_BUTTON } from "./studio/styles";
 // "Your chats and data". Dialogs open native file pickers in Rust; restore receives only
 // an opaque inspect token and keeps the dialog locked while staging runs.
 
+/** The local day, as in the backup's file name. */
 function formatBackupDate(iso: string): string {
-  const day = iso.slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-    const parsed = new Date(`${day}T00:00:00Z`);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      });
-    }
-  }
-  return iso;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }
 
 function backupErrorText(err: ErrorInfo): string {

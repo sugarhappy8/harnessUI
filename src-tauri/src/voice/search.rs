@@ -8,7 +8,8 @@
 //!   most [`READS_AT_ONCE`] are asked at a time, none after one shared wait, and none while
 //!   Hugging Face limits this network (`hub::RATE_LIMIT`, which a refusal sets). A read that
 //!   was not asked or not answered in time leaves the verdict unknown; a refusal (a gated
-//!   repository, a file not there) or bytes that are no header say it could not be read.
+//!   repository, a file not there) or bytes that are no header say it could not be read. Of a
+//!   file not named an mmproj, bytes that are no header say it is no speech part.
 //! - **Gated repositories** are not read without a token: a result's verdict stays unknown and
 //!   a page says it could not be read, with `gated` set, so the webview shows the gate line
 //!   with *Open Settings* (Task F4's state).
@@ -141,6 +142,14 @@ fn not_read() -> VoiceVerdict {
     }
 }
 
+/// A verdict that says there is no speech part.
+fn no_speech_part() -> VoiceVerdict {
+    VoiceVerdict::CantRun {
+        reason: CantRun::NoSpeechPart,
+        projector: None,
+    }
+}
+
 /// A verdict this session read before for `file` of `repo` at `commit`.
 fn cached_verdict(live: &LiveHub, repo: &str, commit: &str, file: &str) -> Option<VoiceVerdict> {
     let key = live.key(repo, &["voice", commit, file])?;
@@ -175,20 +184,30 @@ async fn read_verdict(
     Ok(verdict)
 }
 
-/// What one mmproj's header says when it is read by `deadline`: `None` when its turn comes
+/// What one speech part's header says when it is read by `deadline`: `None` when its turn comes
 /// after the wait or while Hugging Face limits this network (not asked), or when it was not
 /// answered in time, or the network failed; [`CantRun::NotRead`] when Hugging Face refused it
-/// (a gated repository, a file not there). A refusal for too many requests is remembered
-/// (`limit`), as the repository page's file checks do.
+/// (a gated repository, a file not there) or its bytes are no header. With `other_name` (a file
+/// not named an mmproj, [`fallback_speech_candidates`]) bytes that are no header are no speech
+/// part. A refusal for too many requests is remembered (`limit`), as the repository page's file
+/// checks do.
 async fn verdict_by(
     client: &HfClient,
     live: &LiveHub,
     limit: &RateLimit,
     (repo, commit, file): (&str, &str, &str),
+    other_name: bool,
     deadline: tokio::time::Instant,
 ) -> Option<VoiceVerdict> {
+    let as_read = |verdict: VoiceVerdict| {
+        if other_name && verdict == not_read() {
+            no_speech_part()
+        } else {
+            verdict
+        }
+    };
     if let Some(verdict) = cached_verdict(live, repo, commit, file) {
-        return Some(verdict);
+        return Some(as_read(verdict));
     }
     let now = tokio::time::Instant::now();
     if now >= deadline || limit.limits(now) {
@@ -198,7 +217,7 @@ async fn verdict_by(
         .await
         .ok()?;
     match limit.noted(read) {
-        Ok(verdict) => Some(verdict),
+        Ok(verdict) => Some(as_read(verdict)),
         Err(
             HfError::NeedsToken | HfError::NeedsTerms | HfError::NotFound | HfError::FileNotFound,
         ) => Some(not_read()),
@@ -299,47 +318,52 @@ async fn search_verdict(
             live,
             limit,
             (&hit.summary.id, commit, &mmproj.path),
+            false,
             deadline,
         )
         .await;
     }
     // 0.7.0 C11: when no file is named mmproj, inspect up to 4 small `.gguf` headers in case
-    // the speech part uses another name.
+    // the speech part uses another name. Only when each was read and none is one is there none.
     let candidates = fallback_speech_candidates(&hit.files);
     if candidates.is_empty() {
-        return Some(VoiceVerdict::CantRun {
-            reason: CantRun::NoSpeechPart,
-            projector: None,
-        });
+        return Some(no_speech_part());
     }
     if !may_read(client, hit.summary.gated) {
         return None;
     }
     let commit = hit.commit.as_deref().unwrap_or("main");
+    let (mut unanswered, mut refused) = (false, false);
     for cand in candidates {
-        if let Some(v) = verdict_by(
+        match verdict_by(
             client,
             live,
             limit,
             (&hit.summary.id, commit, &cand.path),
+            true,
             deadline,
         )
         .await
-            && !matches!(
-                v,
-                VoiceVerdict::CantRun {
-                    reason: CantRun::NoSpeechPart | CantRun::NotRead,
-                    ..
-                }
-            )
         {
-            return Some(v);
+            None => unanswered = true,
+            Some(VoiceVerdict::CantRun {
+                reason: CantRun::NotRead,
+                ..
+            }) => refused = true,
+            Some(VoiceVerdict::CantRun {
+                reason: CantRun::NoSpeechPart,
+                ..
+            }) => {}
+            Some(verdict) => return Some(verdict),
         }
     }
-    Some(VoiceVerdict::CantRun {
-        reason: CantRun::NoSpeechPart,
-        projector: None,
-    })
+    if unanswered {
+        None
+    } else if refused {
+        Some(not_read())
+    } else {
+        Some(no_speech_part())
+    }
 }
 
 /// A repository's smallest mmproj (`models::classify`'s projectors): by size when the listing
@@ -387,23 +411,16 @@ pub(crate) async fn repo_detail(
     } else {
         classified.projectors.clone()
     };
-    let mut verdicts = mmproj_verdicts(client, &live, limit, &detail, &projectors, wait).await;
-    if using_fallback {
-        for v in &mut verdicts {
-            if matches!(
-                v,
-                Some(VoiceVerdict::CantRun {
-                    reason: CantRun::NotRead,
-                    ..
-                })
-            ) {
-                *v = Some(VoiceVerdict::CantRun {
-                    reason: CantRun::NoSpeechPart,
-                    projector: None,
-                });
-            }
-        }
-    }
+    let verdicts = mmproj_verdicts(
+        client,
+        &live,
+        limit,
+        &detail,
+        &projectors,
+        using_fallback,
+        wait,
+    )
+    .await;
     let discovered_speech_paths: std::collections::HashSet<&str> = projectors
         .iter()
         .zip(&verdicts)
@@ -446,13 +463,15 @@ pub(crate) async fn repo_detail(
 
 /// The verdict of each of `projectors` of `detail`, in their order: what this session read
 /// before, then the rest read [`READS_AT_ONCE`] at a time within one `wait` ([`verdict_by`]).
-/// `None` for one not read. None is read in a gated repository without a token.
+/// `None` for one not read. None is read in a gated repository without a token. `other_name`:
+/// they are not named mmprojs.
 async fn mmproj_verdicts(
     client: &HfClient,
     live: &LiveHub,
     limit: &RateLimit,
     detail: &RepoDetail,
     projectors: &[RepoFile],
+    other_name: bool,
     wait: Duration,
 ) -> Vec<Option<VoiceVerdict>> {
     use futures_util::StreamExt as _;
@@ -468,6 +487,7 @@ async fn mmproj_verdicts(
                 live,
                 limit,
                 (&detail.id, &detail.commit, &file.path),
+                other_name,
                 deadline,
             )
         })
@@ -643,8 +663,9 @@ pub(crate) struct Pick<'a> {
 /// The body of `voice_download_repo`: the download of `pick` into `models_dir`, planned and not
 /// started ([`plan_group`]). The listing at the commit is the page's (remembered for the
 /// session), else asked for. Refused when the revision is not a commit, the files are not a
-/// single-file backbone and an mmproj of it, a file has no SHA-256, or the mmproj's header
-/// says Voice can't run it.
+/// single-file backbone and a speech part of it (an mmproj or, with no file named one, one the
+/// page finds by its header), a file has no SHA-256, or the speech part's header says Voice
+/// can't run it.
 pub(crate) async fn plan_repo_download(
     client: &HfClient,
     limit: &RateLimit,
@@ -666,10 +687,15 @@ pub(crate) async fn plan_repo_download(
         .iter()
         .find(|v| !v.is_split() && v.first_file().path == pick.backbone)
         .ok_or_else(errors::pair_not_in_model)?;
-    let mmproj = classified
-        .projectors
+    let other_name = classified.projectors.is_empty();
+    let speech_parts = if other_name {
+        fallback_speech_candidates(&detail.files)
+    } else {
+        classified.projectors.clone()
+    };
+    let mmproj = speech_parts
         .iter()
-        .find(|f| f.path == pick.mmproj)
+        .find(|f| f.path == pick.mmproj && f.path != pick.backbone)
         .ok_or_else(errors::pair_not_in_model)?;
     let part = |f: &RepoFile| {
         f.sha256
@@ -688,6 +714,7 @@ pub(crate) async fn plan_repo_download(
         &live,
         limit,
         (&detail.id, &detail.commit, &mmproj.path),
+        other_name,
         deadline,
     )
     .await;

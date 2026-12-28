@@ -31,7 +31,7 @@ pub fn system_prompt(
     let (pt_ex, box_ex, from_ex, to_ex) = if convention == Convention::Box1000Yx {
         ("[y,x]", "[y1,x1,y2,x2]", "[y1,x1]", "[y2,x2]")
     } else {
-        ("[x,y]", "[x1,y1,x2,x2]", "[x1,y1]", "[x2,y2]")
+        ("[x,y]", "[x1,y1,x2,y2]", "[x1,y1]", "[x2,y2]")
     };
     let schema = match mode {
         HandsFreeMode::Act => {
@@ -317,5 +317,6 @@ mod tests {
             false,
         );
         assert!(sys_grid.contains(r#""coord":[x,y]"#), "{sys_grid}");
+        assert!(sys_grid.contains("[x1,y1,x2,y2]"), "{sys_grid}");
     }
 }

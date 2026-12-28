@@ -392,7 +392,28 @@ fn list(conn: &Connection, chat: ChatId) -> Result<Vec<Source>, StoreError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Gives `to` the sources of `from` with their numbers. `to` has none of its own yet.
+fn copy_all(conn: &Connection, from: ChatId, to: ChatId) -> Result<(), StoreError> {
+    ensure_chat(conn, to)?;
+    conn.execute(
+        "INSERT INTO sources (chat_id, n, url, title, site, snippet, excerpt, content_sha256, \
+         official, version_note, query, fetched_at, created_at, kind, chunk_id, page) \
+         SELECT ?2, n, url, title, site, snippet, excerpt, content_sha256, official, \
+         version_note, query, fetched_at, created_at, kind, chunk_id, page \
+         FROM sources WHERE chat_id = ?1 ORDER BY n",
+        params![from, to],
+    )?;
+    Ok(())
+}
+
 impl Store {
+    /// Copies every source of `from` into the new chat `to`, each under its own number, so
+    /// the citations in messages copied along keep their meaning and a later search in `to`
+    /// counts on from there.
+    pub async fn copy_sources(&self, from: ChatId, to: ChatId) -> Result<(), StoreError> {
+        self.call(move |c| copy_all(c, from, to)).await
+    }
+
     /// Stores the hits of one search for a chat and returns them with their numbers, in
     /// the order given. An address the chat already has keeps its number: its row takes
     /// the new text in addition to what it holds, and remembers this search as well. A

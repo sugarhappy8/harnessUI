@@ -314,10 +314,11 @@ export const CONNECT = {
   splitNotLanHint: "Connect on the same home network to split",
   splitOffHint: "Switch on sharing on both computers",
   splitConnecting: (peer: string) => `Connecting to ${peer} to share model load…`,
-  splitLoading: (localPct: number, peer: string, remotePct: number) =>
-    `Split ${localPct}/${remotePct}% with ${peer}`,
-  splitActiveChip: (peer: string, localPct: number, remotePct: number) =>
-    `Split · ${peer} ${localPct}/${remotePct}%`,
+  /** The shares are `null` when the engine works out the split itself (As much as fits). */
+  splitLoading: (localPct: number | null, peer: string, remotePct: number | null) =>
+    localPct === null || remotePct === null ? `Split with ${peer}` : `Split ${localPct}/${remotePct}% with ${peer}`,
+  splitActiveChip: (peer: string, localPct: number | null, remotePct: number | null) =>
+    localPct === null || remotePct === null ? `Split · ${peer}` : `Split · ${peer} ${localPct}/${remotePct}%`,
   splitActiveDetail: (
     localPct: number,
     localMem: string | null,
@@ -326,6 +327,7 @@ export const CONNECT = {
     remoteMem: string | null,
   ) =>
     `Auto-balanced by free memory: This computer ${localPct}%${localMem ? ` (${localMem} free)` : ""} · ${peer} ${remotePct}%${remoteMem ? ` (${remoteMem} free)` : ""}`,
+  splitActiveFitted: (peer: string) => `The engine shares this model between this computer and ${peer} as it fits.`,
   splitFallbackChip: (peer: string) => `Loaded locally · ${peer} unavailable`,
   splitFallback: (peer: string, reason: string | null | undefined) => {
     switch (reason) {

@@ -196,6 +196,28 @@ async fn a_slow_but_finished_sample_unsticks_the_reader() {
     assert_eq!(r.threads_started(), 1, "no replacement needed");
 }
 
+/// A sample that finished just as its request ran out of time (a laptop that wakes) does not
+/// mark the reader stuck: nothing would ever clear the mark.
+#[test]
+fn a_sample_that_finished_as_its_time_ran_out_leaves_the_reader_usable() {
+    let (requests, _received) = mpsc::channel();
+    let mut worker = Worker {
+        id: 1,
+        requests,
+        sampling_since: Arc::new(Mutex::new(None)),
+        finished: Arc::new(AtomicU64::new(5)),
+        timed_out_at: None,
+    };
+    worker.finished.fetch_add(1, Ordering::SeqCst);
+    worker.ran_out(5);
+    assert!(!worker.stuck(Duration::from_secs(2)));
+    // One that is still running does, until it finishes.
+    worker.ran_out(6);
+    assert!(worker.stuck(Duration::from_secs(2)));
+    worker.finished.fetch_add(1, Ordering::SeqCst);
+    assert!(!worker.stuck(Duration::from_secs(2)));
+}
+
 #[test]
 fn computer_memory_comes_from_the_system() {
     let sample = Sample {

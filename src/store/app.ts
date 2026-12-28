@@ -212,6 +212,20 @@ const SUMMARISING_NOTE = "Summarising earlier messages to make room.";
 const SUMMARY_FAILED_NOTE =
   "Could not summarise earlier messages. The reply goes on, but this chat may run out of room soon.";
 
+/** The model a new chat starts with: the open chat's, else the one that is loaded, else the most recent. */
+export function newChatModel(s: Pick<AppState, "modelOptions" | "runtime" | "detail">): string | null {
+  const rt = s.runtime;
+  const loaded =
+    rt && rt.modelPath && (rt.state === "ready" || rt.state === "starting") ? `local:${rt.modelPath}` : null;
+  // [0.3.0 F2] One local model is loaded at a time. The open chat's local model, when another
+  // one is loaded, could not answer in the new chat either (a send to it is refused): the
+  // new chat takes the loaded one. An endpoint's model needs no load and is kept.
+  const open = s.detail?.chat.modelRef ?? null;
+  const notLoaded = open !== null && open.startsWith("local:") && loaded !== null && open !== loaded;
+  // The most recent that this version can open: a chat started on one it cannot is stuck.
+  return (notLoaded ? null : open) ?? loaded ?? s.modelOptions.find((o) => !o.cantOpen)?.ref ?? null;
+}
+
 /** [0.0.5 memory] `notes` without the newest "Summarising…" note: what happened takes its place. */
 function withoutSummarising(notes: string[]): string[] {
   const at = notes.lastIndexOf(SUMMARISING_NOTE);
@@ -800,19 +814,7 @@ export const useApp = create<AppState>((set, get) => {
       // [0.3.0 F3] From the first screen (no chat open), the new chat is the one the message
       // box was written for: it takes that draft. Made from another chat, it starts empty.
       const fromFirstScreen = get().activeChatId === null;
-      const options = get().modelOptions;
-      // The open chat's model, else the one that is loaded, else the most recent.
-      const rt = get().runtime;
-      const loaded =
-        rt && rt.modelPath && (rt.state === "ready" || rt.state === "starting") ? `local:${rt.modelPath}` : null;
-      // [0.3.0 F2] One local model is loaded at a time. The open chat's local model, when another
-      // one is loaded, could not answer in the new chat either (a send to it is refused): the
-      // new chat takes the loaded one. An endpoint's model needs no load and is kept.
-      const open = get().detail?.chat.modelRef ?? null;
-      const notLoaded = open !== null && open.startsWith("local:") && loaded !== null && open !== loaded;
-      // The most recent that this version can open: a chat started on one it cannot is stuck.
-      const lastUsed = (notLoaded ? null : open) ?? loaded ?? options.find((o) => !o.cantOpen)?.ref ?? null;
-      const chat = await ipc.createChat(lastUsed);
+      const chat = await ipc.createChat(newChatModel(get()));
       await get().refreshChats();
       await get().openChat(chat.id);
       if (fromFirstScreen) adoptNewChatDraft(chat.id);

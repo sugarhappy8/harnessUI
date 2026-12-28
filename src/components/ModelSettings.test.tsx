@@ -610,6 +610,27 @@ describe("ModelSettings: one model's load settings in plain words", () => {
     });
   });
 
+  it("lets the user leave a chosen graphics card that is gone, with one card or none left", async () => {
+    const info = sample();
+    info.devices = [];
+    info.overrides = { ...DEFAULTS, saveMemory: "on", device: { named: "Vulkan1" } };
+    await openPanel(info);
+    expect(optionTexts("Which graphics card")).toEqual([
+      "Same as default (Automatic)",
+      "Automatic",
+      "A graphics card that is not connected now",
+    ]);
+    await choose("Which graphics card", "auto");
+    // It stays there until the choice is saved.
+    expect(optionTexts("Which graphics card")).toEqual(["Same as default (Automatic)", "Automatic"]);
+    await click("Save");
+    expect(ipcMock.setModelLoadSettings).toHaveBeenCalledWith("/models/model.gguf", {
+      ...DEFAULTS,
+      saveMemory: "on",
+      device: "auto",
+    });
+  });
+
   it("shows the file name and graphics card names with hidden and right-to-left characters as codes", async () => {
     const info = sample("/models/X-\u202Efuug.Q4_K_M.gguf");
     info.devices = [

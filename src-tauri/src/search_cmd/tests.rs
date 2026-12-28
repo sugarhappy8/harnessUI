@@ -1058,6 +1058,57 @@ async fn reading_a_source_gives_passages_the_model_did_not_have_and_keeps_them()
     assert!(stored.excerpt.ends_with("A rewritten introduction."));
 }
 
+/// A page longer than what the app keeps of one: reading on ends with a message, and never
+/// gives the same passages again and again. A question still finds passages.
+#[tokio::test]
+async fn reading_on_ends_when_no_more_of_the_page_is_kept() {
+    let store = store::Store::open_in_memory().unwrap();
+    let chat_id = chat(&store).await;
+    let docs = read_hit(
+        "Guide",
+        "https://docs.example.com/guide",
+        vec![passage(0, "The first words of the guide.", 1.0)],
+    );
+    run_web_search(
+        &store,
+        &Canned::new(vec![docs], None),
+        chat_id,
+        call("guide"),
+    )
+    .await;
+    let passages: Vec<Passage> = (1..=120)
+        .map(|i| {
+            passage(
+                i,
+                &format!("Part {i}: {}", format!("word{i} ").repeat(110)),
+                1.0,
+            )
+        })
+        .collect();
+    let reader = page(passages, "hash");
+    let mut given = std::collections::HashSet::new();
+    let mut ended = None;
+    for _ in 0..40 {
+        let (out, more) = run_read_source(&store, &reader, chat_id, 1, None, 20_000).await;
+        assert!(!out.is_error);
+        let out = text(&out);
+        if !more {
+            ended = Some(out);
+            break;
+        }
+        assert!(given.insert(out), "the same passages again");
+    }
+    let ended = ended.expect("reading on ends");
+    assert!(ended.contains("cannot be read on"), "{ended}");
+    assert!(ended.contains("with a query"), "{ended}");
+    let (out, _) = run_read_source(&store, &reader, chat_id, 1, Some("part"), 20_000).await;
+    assert!(
+        text(&out).contains("More of this page, for: part"),
+        "{}",
+        text(&out)
+    );
+}
+
 #[tokio::test]
 async fn reading_a_source_that_does_not_exist_or_cannot_be_read() {
     let store = store::Store::open_in_memory().unwrap();
@@ -1155,7 +1206,7 @@ fn the_projects_manifests_are_read_only_inside_approved_folders() {
     .unwrap();
     std::fs::write(
         project.join("Cargo.lock"),
-        "[[package]]\nname = \"tokio\"\nversion = \"1.38.2\"\n",
+        "[[package]]\nname = \"tokio\"\nversion = \"1.38.2\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
     )
     .unwrap();
     std::fs::write(

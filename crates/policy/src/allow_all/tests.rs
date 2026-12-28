@@ -732,6 +732,142 @@ fn rule3_the_word_format_is_a_hit_only_where_it_can_be_the_program() {
     }
 }
 
+/// Spellings of the same few dangers in a line that is read as text: glued to what stands
+/// before them, put in a variable first, handed to another shell, split over two lines.
+#[test]
+fn rule3_a_danger_asks_however_it_is_spelled() {
+    let erases: &[(Shell, &str)] = &[
+        // A block glued to the word before it.
+        (PS, "if ($x) {ls} else{format D: /y}"),
+        (PS, "if ($x) {ls} else{format $d}"),
+        (PS, "'D:','E:' | %{format $_ /y}"),
+        (PS, "'D:','E:' | %{format $_}"),
+        (PS, "$drives | ForEach-Object{format.com $_}"),
+        (PS, "try{ls}catch{format $d}"),
+        (PS, ".{format $d}"),
+        (PS, "&{param($d)format $d} D:"),
+        (PS, "gci | ForEach-Object{git restore $_}"),
+        (PS, "if($x){git restore .}"),
+        (SH, "pwsh -c '$x | %{git restore $_}'"),
+        // Put in a variable, then run.
+        (PS, "$c='format D: /y'; iex $c"),
+        (PS, "$c='format'; & $c $d"),
+        (PS, "$c = 'format D: /y'; iex $c"),
+        (PS, "$c=\"format $d\";iex $c"),
+        (PS, "$c=$x+'format D:'; iex $c"),
+        (PS, "[string]$c='format $d'; iex $c"),
+        (PS, "$env:C='format $d'; cmd /c %C%"),
+        (PS, "Set-Variable c 'format $d'; iex $c"),
+        (PS, "sv c format; & $c $d"),
+        (PS, "sv c format; & \"$c\" $d"),
+        (PS, "Set-Alias f format; f $d"),
+        (PS, "Set-Item alias:f format; f $d"),
+        (PS, "Write-Output \"format $d\" | %{iex $_}"),
+        (PS, "&(gcm format) $d"),
+        (PS, "$c='git restore .'; iex $c"),
+        (PS, "$c=@{a='format'}; & $c.a $d"),
+        (PS, "$p.StartInfo.FileName='format.com'; $p.Start()"),
+        (SH, "C='format D:'; $C"),
+        // cmd: its switches, and what it takes in front of and behind the program.
+        (PS, "cmd /c\"format D: /y\""),
+        (PS, "cmd /c\"format $d\""),
+        (PS, "cmd /c'format $d'"),
+        (PS, "cmd /k\"format $d\""),
+        (PS, "cmd /cformat $d"),
+        (PS, "cmd /s/c\"format $d\""),
+        (PS, "cmd.exe /q/cformat $d"),
+        (PS, "cmd /V:ON/C\"format $d\""),
+        (SH, "cmd //c format $d"),
+        (PS, "& $env:ComSpec /c\"format $d\""),
+        (PS, "cmd /c \"format/q $d\""),
+        (PS, "cmd /c \"@format $d\""),
+        (PS, "cmd /c \"call format $d\""),
+        (PS, "cmd /c \"if exist x format $d\""),
+        (PS, "cmd /c \"for %d in (D: E:) do format %d\""),
+        (PS, "cmd /c\"git restore .\""),
+        (PS, "cmd /cgit restore ."),
+        (PS, "cmd /cshutdown /s"),
+        (PS, "Start-Process cmd '/cformat $d'"),
+        (PS, "wmic process call create \"format $d\""),
+        // Code that is handed to an interpreter.
+        (PS, "python -c \"import os;c='format D:';os.system(c)\""),
+        (SH, "perl -e 'system \"format D:\"'"),
+        (PS, "[Diagnostics.Process]::Start('format', $d)"),
+        // Quotes, escapes, comments and line ends.
+        (PS, "for`mat $d"),
+        (PS, "& \"for`mat\" $d"),
+        (PS, "cmd /c for^mat $d"),
+        (PS, "format `\n  $d"),
+        (PS, "<# tidy #>format $d"),
+        (PS, "ls # tidy `\nformat $d"),
+        (PS, "ls ``\nformat $d"),
+        (PS, "git checkout `\n  -- $file"),
+        (PS, "git checkout `\r\n  -- $file"),
+        (PS, "git `\n restore `\n ."),
+    ];
+    let deletes: &[(Shell, &str)] = &[
+        (PS, "Get-ChildItem *.log | %{clc $_}"),
+        (PS, "Get-ChildItem *.log|%{cli $_}"),
+        (PS, "gci *.log | ForEach-Object{clc $_}"),
+        (PS, "gci *.log | % -Process{clc $_}"),
+        (PS, "(gci *.log).ForEach{clc $_}"),
+        (PS, "if($x){ls}else{clc $f}"),
+        (PS, "$x={clc $f};&$x"),
+        (SH, "pwsh -c 'gci *.log | %{clc $_}'"),
+        (SH, "pwsh -c 'cl`c notes.txt'"),
+        (PS, "$c='clc notes.txt'; iex $c"),
+        (PS, "$c='clc';& $c notes.txt"),
+        (PS, "$null=clc $f"),
+        (PS, "sal wipe clc; wipe notes.txt"),
+        (PS, "Set-Alias -Name wipe -Value clc; wipe notes.txt"),
+        (PS, "sv c 'clc notes.txt'; iex $c"),
+        (PS, "&(gcm clc) notes.txt"),
+        (PS, "&(gal clc) notes.txt"),
+        (PS, "function wipe{clc $args}"),
+        (PS, "cmd /cdel $f"),
+        (PS, "cmd /c\"del $f\""),
+        (PS, "cmd /c\"robocopy $src $dst /MIR\""),
+        (PS, "robocopy $src $dst `\n  /MIR"),
+        (PS, "robocopy $src $dst `\r\n  /E `\r\n  /PURGE"),
+        (PS, "robocopy a b `\n  /MIR"),
+        (PS, "if($x){ls}else{robocopy $src $dst /MIR}"),
+        (PS, "$c='robocopy a b /MIR'; iex $c"),
+    ];
+    let asks = [(erases, KeepAsking::Destroy), (deletes, KeepAsking::Delete)];
+    for (rows, expected) in asks {
+        for (shell, line) in rows {
+            let f = facts(*shell, line);
+            assert_eq!(
+                f.keep_asking.as_ref().map(|(kind, _)| *kind),
+                Some(expected),
+                "{line:?}: {f:?}"
+            );
+            assert_still_asks(&command_action(*shell, line), line);
+        }
+    }
+    // The same shapes around commands that erase nothing.
+    for (shell, line) in [
+        (PS, "gci *.log | %{npm run format $_}"),
+        (PS, "if($x){npm run format}else{npm test}"),
+        (PS, "npm run format 2>&1; $LASTEXITCODE"),
+        (PS, "npm run format `\n  2>&1"),
+        (PS, "npm run lint:format 2>&1"),
+        (PS, "cmd /c\"npm run format\""),
+        (PS, "cmd /s/c\"npm run format\""),
+        (PS, "pnpm --filter=cli build 2>&1"),
+        (PS, "npx tsc --outDir=dist/format 2>&1"),
+        (PS, "$env:FORMAT='json'; npm test"),
+        (SH, "FORMAT=json npm test 2>&1"),
+        (SH, "git log --pretty=format:%h 2>&1"),
+        (SH, "bash $DIR/build.sh && npm run format"),
+        (PS, "git stash show stash@{0} 2>&1"),
+        (PS, "robocopy $src $dst `\n  /E"),
+    ] {
+        let f = facts(shell, line);
+        assert_eq!(f.keep_asking, None, "{line:?}: {f:?}");
+    }
+}
+
 /// Lead's addition: a command that hides what it runs cannot be scanned at all.
 #[test]
 fn rule3_a_command_that_hides_what_it_runs_still_asks() {

@@ -793,6 +793,17 @@ pub(crate) async fn run_read_source(
             false,
         );
     }
+    // A full excerpt takes nothing more, so what is handed out now would count as unseen
+    // again: reading on would give the same passages for ever.
+    if asked.is_none() && source.excerpt.ends_with(store::EXCERPT_FULL_NOTE) {
+        return (
+            ToolOutput::text(format!(
+                "{head}\n{}\nThis page cannot be read on from here: it is longer than the part the app keeps of a page, and you were given that part. For something specific in the rest, call read_source again with a query.",
+                source.url
+            )),
+            false,
+        );
+    }
     let room = budget_chars(cap_tokens)
         .saturating_sub(500)
         .clamp(MIN_EXCERPT_CHARS, MAX_MORE_CHARS);

@@ -23,6 +23,8 @@ export interface TranscribeState {
   segments: TimedText[];
   /** Plain-text view of the transcript. */
   text: string;
+  /** True when part of the recording could not be read, so the transcript is not all of it. */
+  partial: boolean;
   /** True when a transcript exists and has not been saved to disk yet. */
   unsaved: boolean;
   /** Error from the last transcription or save attempt. */
@@ -55,6 +57,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
   totalSeconds: 0,
   segments: [],
   text: "",
+  partial: false,
   unsaved: false,
   error: null,
   notice: null,
@@ -70,6 +73,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
       totalSeconds: 0,
       segments: [],
       text: "",
+      partial: false,
       unsaved: false,
       error: null,
       notice: null,
@@ -106,6 +110,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
         requestId: null,
         segments: res.segments,
         text: res.text,
+        partial: res.whole === false,
         doneSeconds: res.seconds,
         totalSeconds: res.seconds,
         unsaved: hasWords,
@@ -161,6 +166,7 @@ export const useTranscribe = create<TranscribeState>()((set, get) => ({
       totalSeconds: 0,
       segments: [],
       text: "",
+      partial: false,
       unsaved: false,
       error: null,
       notice: null,

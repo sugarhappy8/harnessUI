@@ -500,12 +500,12 @@ pub(crate) async fn register_present_gen_model(
 /// Adds `new` to Studio's installed models, replacing the row with its id (same id, `INSERT
 /// OR REPLACE`). The files the replaced row used that Studio may remove (a file from this
 /// computer is the person's own and stays, unless it is Studio's copy of an import:
-/// `local_models::removable_files`) are kept back, then removed once nothing needs them
+/// `local_models::KeptFiles::of`) are kept back, then removed once nothing needs them
 /// (`local_models::keep_and_remove_files`): never while a run on this computer holds the
 /// model (`in_use`), nor while a download other than `group` writes or will use one, nor one an
-/// installed model uses, nor one outside the models folder. What stays kept is tried again at
-/// the next replacement and the next start. A failure there is logged and does not fail the
-/// change.
+/// installed model uses, nor one outside the models folder it was written under. What stays
+/// kept is tried again at the next replacement and the next start. A failure there is logged
+/// and does not fail the change.
 async fn insert_replacing(
     store: &store::Store,
     models_dir: &Path,
@@ -515,13 +515,7 @@ async fn insert_replacing(
 ) -> AppResult<()> {
     let old = store.get_gen_model(&new.id).await?;
     store.insert_gen_model(new).await?;
-    let replaced = old.map(|old| crate::studio::local_models::KeptFiles {
-        files: crate::studio::local_models::removable_files(&old, models_dir)
-            .iter()
-            .map(|f| f.display().to_string())
-            .collect(),
-        model: old.id,
-    });
+    let replaced = old.map(|old| crate::studio::local_models::KeptFiles::of(&old, models_dir));
     let removed = crate::studio::local_models::keep_and_remove_files(
         store, models_dir, replaced, in_use, group,
     )
@@ -952,6 +946,10 @@ pub struct DownloadGroupDto {
     /// 0.2.0 (Task S10): the id of the LoRA this group downloads ([`LoraGroup::id`]), so a
     /// finished LoRA download can be offered for use; `None` for any other group.
     pub lora_id: Option<String>,
+    /// The id of the upscaler this group downloads (`hf:<owner>/<repo>:<file>`, the id its
+    /// installed row gets), so two of one file name in a repository keep apart; `None` for any
+    /// other group.
+    pub upscaler_id: Option<String>,
     /// 0.3.0 (Voice): the id of the voice model this group downloads
     /// ([`VoiceGroup::voice_model_id`](crate::voice::models::VoiceGroup)), so Voice shows its
     /// progress on that suggestion and Downloads names it a voice model; `None` for any other
@@ -1602,6 +1600,19 @@ pub(crate) async fn forget_finished_group(store: &store::Store, group: &str) -> 
     Ok(())
 }
 
+/// Whether the last step of the group `meta` refused its file for what it is, so trying that
+/// step again could not help: the group then says the refusal itself.
+fn refused_for_good(meta: &GroupMeta, e: &AppError) -> bool {
+    [
+        studio_errors::NOT_THAT_MODEL,
+        studio_errors::NOT_A_LORA,
+        crate::voice::errors::CANT_RUN,
+    ]
+    .contains(&e.code.as_str())
+        // Of an upscaler only: a model whose recipe this version lacks keeps its files.
+        || (meta.upscaler.is_some() && e.code == studio_errors::not_supported_yet("").code)
+}
+
 /// What the group `meta` says when its files are all there but its last step failed: adding
 /// the model to Installed (0.1.0: a picture or video model to Studio), or recording the image
 /// file on its model. Resume tries that step again without downloading anything.
@@ -1614,6 +1625,8 @@ fn last_step_error(meta: &GroupMeta, e: &AppError) -> AppError {
         "The model was downloaded, but it could not be added to Studio."
     } else if meta.lora.is_some() {
         "The LoRA was downloaded, but it could not be added to Studio."
+    } else if meta.upscaler.is_some() {
+        "The upscaler was downloaded, but it could not be added to Studio."
     } else if meta.voice.is_some() {
         "The voice model was downloaded, but it could not be added to Voice."
     } else {
@@ -1925,6 +1938,10 @@ impl DownloadManager {
                 .as_ref()
                 .and_then(|m| m.lora.as_ref())
                 .map(|l| l.id.clone()),
+            upscaler_id: meta
+                .as_ref()
+                .and_then(|m| m.upscaler.as_ref())
+                .map(|u| u.id.clone()),
             voice_model_id: meta
                 .as_ref()
                 .and_then(|m| m.voice.as_ref())
@@ -2346,12 +2363,8 @@ impl DownloadManager {
             // are gone, so Resume would download them again. 0.2.0: so does a LoRA's file that
             // is not a LoRA.
             // 0.3.0: so does a voice model Voice can't run.
-            let refused = [
-                studio_errors::NOT_THAT_MODEL,
-                studio_errors::NOT_A_LORA,
-                crate::voice::errors::CANT_RUN,
-            ];
-            let err = if refused.contains(&e.code.as_str()) {
+            // And an upscaler's file that is not one.
+            let err = if refused_for_good(&meta, &e) {
                 e
             } else {
                 last_step_error(&meta, &e)
@@ -2373,6 +2386,9 @@ impl DownloadManager {
         }
         // Its files belong to the model now: no Cancel will look for them.
         let _ = state.store.delete_setting(&written_key(group)).await;
+        if meta.file_only {
+            crate::library::file_downloaded(app, &catalog, &meta.repo).await;
+        }
         Ok(())
     }
 

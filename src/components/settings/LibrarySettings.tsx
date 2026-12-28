@@ -14,8 +14,9 @@ import { SettingsCard } from "./SettingsPage";
 
 const SKIPPED_PAGE_SIZE = 200;
 
-/** How often the page asks how far a library model's download is. */
+/** How often the page asks how far a library model's download is, and at most how seldom. */
 const DOWNLOAD_POLL_MS = 2500;
+const DOWNLOAD_POLL_MAX_MS = 20_000;
 
 /** How many of the skipped, or of the failed, files are listed, and whether there are more. */
 interface Listed {
@@ -335,21 +336,35 @@ export function LibrarySettings() {
   }, [loadStatus]);
 
   // The library says nothing of its models' downloads: how far one is, and its end, are asked for.
+  // Less and less often while it does not move (paused, or waiting its turn).
   const downloading = status?.model.state === "downloading" || status?.reranker.state === "downloading";
   useEffect(() => {
     if (!downloading) return;
+    // `rescan` false: opening the page has the folders looked through again when the last look is a
+    // minute old; asking how far a download is does not.
     let alive = true;
-    const timer = window.setInterval(() => {
+    let timer = 0;
+    let wait = DOWNLOAD_POLL_MS;
+    let before = "";
+    const ask = () => {
       ipc
-        .libraryStatus()
+        .libraryStatus(undefined, false)
         .then((next) => {
-          if (alive) setStatus(next);
+          if (!alive) return;
+          setStatus(next);
+          const far = JSON.stringify([next.model, next.reranker]);
+          wait = far === before ? Math.min(wait * 2, DOWNLOAD_POLL_MAX_MS) : DOWNLOAD_POLL_MS;
+          before = far;
         })
-        .catch(() => undefined);
-    }, DOWNLOAD_POLL_MS);
+        .catch(() => undefined)
+        .finally(() => {
+          if (alive) timer = window.setTimeout(ask, wait);
+        });
+    };
+    timer = window.setTimeout(ask, wait);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
   }, [downloading]);
 

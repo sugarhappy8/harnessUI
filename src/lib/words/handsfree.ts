@@ -83,6 +83,7 @@ export const HANDS_FREE = {
   shortcutRecord: "Record shortcut",
   shortcutRecording: "Press keys… (Esc cancels)",
   shortcutClear: "Clear",
+  shortcutNotWorking: "This shortcut does not work right now. Another app may be using it. Choose a different one.",
   behaviorHeading: "Default behavior & speed",
   defaultModeLabel: "Starting mode",
   speedLabel: "Response speed",

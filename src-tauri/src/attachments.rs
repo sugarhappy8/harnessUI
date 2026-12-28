@@ -1032,6 +1032,33 @@ pub async fn take_back(store: &store::Store, parts: &[serde_json::Value]) {
     }
 }
 
+/// Deletes the files a deleted chat was the last to use (`store::Store::delete_chat` returns
+/// them). Only a file of its own directly inside the attachments folder `dir` goes: a row of
+/// a restored database could name any path. One that was attached again meanwhile stays.
+pub(crate) async fn remove_unused(store: &store::Store, dir: PathBuf, paths: Vec<String>) {
+    for path in paths {
+        if !matches!(store.attachment_file_in_use(&path).await, Ok(false)) {
+            continue;
+        }
+        let dir = dir.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            let path = std::path::Path::new(&path);
+            let folder = path.parent().and_then(|p| p.canonicalize().ok());
+            let inside = folder.is_some() && folder == dir.canonicalize().ok();
+            let is_file = path.symlink_metadata().is_ok_and(|m| m.is_file());
+            if inside && is_file {
+                std::fs::remove_file(path)
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        if let Ok(Err(e)) = removed {
+            tracing::warn!(error = %e, "an attached file of a deleted chat could not be removed");
+        }
+    }
+}
+
 /// Largest text or PDF document accepted.
 pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
 /// Bytes of text kept from one document at most, whatever the context (a last guard for
@@ -3090,6 +3117,59 @@ pub(crate) mod tests {
             shared_by: 2,
             counter: None,
         }
+    }
+
+    /// The files of a deleted chat go with it, except the ones another chat still uses and
+    /// whatever is not a file of the attachments folder.
+    #[tokio::test]
+    async fn a_deleted_chat_takes_its_own_files_with_it() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("attachments");
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        let store = store::Store::open_in_memory().unwrap();
+        let chat = store.create_chat(store::NewChat::default()).await.unwrap();
+        let other = store.create_chat(store::NewChat::default()).await.unwrap();
+        let (own, shared) = (dir.join("own.pdf"), dir.join("shared.png"));
+        let outside = base.path().join("outside.txt");
+        let up = dir.join("folder").join("..").join("..").join("outside.txt");
+        for file in [&own, &shared, &outside] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let link = dir.join("link.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        for (chat_id, path) in [
+            (chat, &own),
+            (chat, &shared),
+            (other, &shared),
+            (chat, &outside),
+            (chat, &up),
+            (chat, &link),
+            (chat, &dir.join("folder")),
+            (chat, &dir.join("missing.txt")),
+        ] {
+            store
+                .insert_attachment(store::NewAttachment {
+                    chat_id,
+                    sha256: "0".repeat(64),
+                    mime: "text/plain".into(),
+                    file_name: "f".into(),
+                    size_bytes: 1,
+                    bytes_path: path.display().to_string(),
+                    extracted_text: None,
+                })
+                .await
+                .unwrap();
+        }
+        let unused = store.delete_chat(chat).await.unwrap();
+        assert_eq!(unused.len(), 6, "{unused:?}");
+        remove_unused(&store, dir.clone(), unused).await;
+        assert!(!own.exists());
+        assert!(shared.exists() && outside.exists() && dir.join("folder").exists());
+
+        let unused = store.delete_chat(other).await.unwrap();
+        remove_unused(&store, dir, unused).await;
+        assert!(!shared.exists());
     }
 
     /// Task M1: a send refused for its second picture keeps nothing of the first: no

@@ -451,11 +451,14 @@ pub(crate) async fn restore_starters_in(
     Ok(filter_view_tools(stored, &switches))
 }
 
+/// A new chat with the prompt's model, instructions and tools. A prompt without a model
+/// starts with `fallback_model`, the one a new chat would take now.
 pub(crate) async fn start_chat_in(
     store: &store::Store,
     host: &mcp_host::Host,
     listed_models: &HashSet<String>,
     id: &str,
+    fallback_model: Option<String>,
 ) -> AppResult<ChatDto> {
     let stored = load_or_seed_stored(store).await?;
     let prompt = stored
@@ -472,7 +475,7 @@ pub(crate) async fn start_chat_in(
     let chat_id = store
         .create_chat(store::NewChat {
             title: "New chat".to_owned(),
-            model_ref: prompt.model_ref,
+            model_ref: prompt.model_ref.or(fallback_model),
             system_prompt: prompt.system_prompt,
         })
         .await?;
@@ -552,11 +555,19 @@ pub async fn start_chat_with_prompt(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
+    fallback_model_ref: Option<String>,
 ) -> AppResult<ChatDto> {
     crate::commands::only_main_window(window.label())?;
     let connect = app.try_state::<Arc<crate::connect::ConnectState>>();
     let listed = crate::models_cmd::listed_model_refs(&state, connect.as_deref()).await?;
-    start_chat_in(&state.store, &state.host, &listed, &id).await
+    start_chat_in(
+        &state.store,
+        &state.host,
+        &listed,
+        &id,
+        fallback_model_ref.filter(|m| !m.is_empty()),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -761,7 +772,7 @@ mod tests {
             .await
             .expect("seed");
         let empty_models = HashSet::new();
-        let err = start_chat_in(&store, &host, &empty_models, "sp_000000000001")
+        let err = start_chat_in(&store, &host, &empty_models, "sp_000000000001", None)
             .await
             .expect_err("must refuse missing model");
         assert!(err.message.contains("no longer available"));
@@ -788,7 +799,7 @@ mod tests {
             .await
             .expect("seed");
 
-        let dto = start_chat_in(&store, &host, &HashSet::new(), "sp_000000000001")
+        let dto = start_chat_in(&store, &host, &HashSet::new(), "sp_000000000001", None)
             .await
             .expect("start chat");
         assert_eq!(dto.system_prompt.as_deref(), Some("Be brief."));
@@ -812,6 +823,50 @@ mod tests {
         assert_eq!(default_tools.as_deref(), Some(&["list_dir".to_owned()][..]));
     }
 
+    /// A prompt without a model starts with the one the window gives; its own model wins.
+    #[tokio::test]
+    async fn a_prompt_without_a_model_takes_the_current_one() {
+        let (_dir, store, host) = test_env();
+        let prompt = |id: &str, model: Option<&str>| SavedPrompt {
+            id: id.into(),
+            name: id.into(),
+            text: "Read this".into(),
+            model_ref: model.map(str::to_owned),
+            system_prompt: Some("Be brief.".into()),
+            tools: None,
+            starter_key: None,
+        };
+        store
+            .set_setting(
+                SAVED_PROMPTS_KEY,
+                &vec![
+                    prompt("sp_000000000001", None),
+                    prompt("sp_000000000002", Some("local:/own.gguf")),
+                ],
+            )
+            .await
+            .expect("seed");
+        let listed = HashSet::from(["local:/own.gguf".to_owned()]);
+        for (id, current, expected) in [
+            (
+                "sp_000000000001",
+                Some("local:/now.gguf"),
+                Some("local:/now.gguf"),
+            ),
+            ("sp_000000000001", None, None),
+            (
+                "sp_000000000002",
+                Some("local:/now.gguf"),
+                Some("local:/own.gguf"),
+            ),
+        ] {
+            let chat = start_chat_in(&store, &host, &listed, id, current.map(str::to_owned))
+                .await
+                .expect("start chat");
+            assert_eq!(chat.model_ref.as_deref(), expected, "{id} {current:?}");
+        }
+    }
+
     #[tokio::test]
     async fn start_chat_with_prompt_turns_on_only_tools_the_app_offers() {
         let (_dir, store, host) = test_env();
@@ -829,7 +884,7 @@ mod tests {
             .await
             .expect("seed");
 
-        let dto = start_chat_in(&store, &host, &HashSet::new(), "sp_000000000001")
+        let dto = start_chat_in(&store, &host, &HashSet::new(), "sp_000000000001", None)
             .await
             .expect("start chat");
         let chat = store

@@ -100,6 +100,8 @@ export interface BenchRun {
   cancelled: boolean;
   tasks: TaskResult[];
   totals: BenchTotals;
+  /** The results could not be saved, so they are gone once the page closes. Sent only then. */
+  notSaved?: boolean;
 }
 
 export interface BenchSummary {

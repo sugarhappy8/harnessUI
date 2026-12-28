@@ -377,6 +377,49 @@ describe("HandsFreePill", () => {
     expect(ipc.handsfreeClose).toHaveBeenCalledTimes(1);
   });
 
+  it("stops a task that was sent and has not begun when the pill is closed on it", async () => {
+    vi.mocked(ipc.handsfreeStop).mockResolvedValue(readyStatus);
+    let answer!: (s: HandsFreeStatus) => void;
+    vi.mocked(ipc.handsfreeStartTask).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    render(<HandsFreePill initialStatus={readyStatus} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Open Notes" } });
+    fireEvent.submit(input.closest("form")!);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close Hands free" }));
+    });
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+    // Answered (stopped): nothing is left to stop.
+    await act(async () => answer(readyStatus));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close Hands free" }));
+    });
+    expect(ipc.handsfreeStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the last task's result out again after a start that was refused", async () => {
+    const done: HandsFreeStatus = { ...readyStatus, phase: "done", goal: "Open Notes", caption: "Notes is open." };
+    vi.mocked(ipc.handsfreeStatus).mockImplementation(async () => ({ ...done }));
+    vi.mocked(ipc.handsfreeStartTask).mockRejectedValue({ code: "vision_required", message: "Load a vision model first." });
+    render(<HandsFreePill />);
+    await waitFor(() => expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1));
+    const submit = async (goal: string) => {
+      const input = screen.getByRole("textbox");
+      fireEvent.change(input, { target: { value: goal } });
+      await act(async () => void fireEvent.submit(input.closest("form")!));
+    };
+    await submit("Open Mail");
+    expect(screen.getByText("Load a vision model first.")).toBeTruthy();
+    const read = vi.mocked(ipc.handsfreeStatus).mock.calls.length;
+    await act(async () => void fireEvent.focus(window));
+    expect(ipc.handsfreeStatus).toHaveBeenCalledTimes(read + 1);
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1);
+    // Taken, the same goal with the same result is read out.
+    vi.mocked(ipc.handsfreeStartTask).mockResolvedValue({ ...done });
+    await submit("Open Notes");
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(2);
+  });
+
   it("reads again whether a vision model is loaded when it gets the focus back", async () => {
     vi.mocked(ipc.handsfreeStatus).mockResolvedValue({ ...readyStatus, supportsVision: false });
     render(<HandsFreePill />);

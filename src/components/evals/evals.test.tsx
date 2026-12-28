@@ -428,6 +428,19 @@ describe("a run that outlives its Settings page", () => {
     expect(screen.queryByRole("table", { name: "Benchmark results" })).toBeNull();
   });
 
+  it("says when the results of a benchmark could not be saved, and still shows them", async () => {
+    const ended = { ...run("20261112-100000-bbbb", ["passed"]), notSaved: true };
+    ipcMock.startBenchmark.mockResolvedValueOnce(ended);
+    await open(<Benchmarks />);
+    await begin("Run the benchmark", "Start the benchmark");
+    expect(screen.getByRole("alert").textContent).toContain("These results could not be saved on this computer.");
+    expect(screen.getByRole("table", { name: "Benchmark results" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("a model check can still be ended, and says why it failed", async () => {
     let fail: (e: unknown) => void = () => undefined;
     ipcMock.startCapabilityCheck.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));

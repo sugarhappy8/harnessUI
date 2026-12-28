@@ -1175,6 +1175,29 @@ async fn a_failed_last_step_shows_its_error_and_resumes_without_downloading() {
         studio_step.message,
         "The model was downloaded, but it could not be added to Studio. Something went wrong inside the app."
     );
+    // 0.7.0: an upscaler too. One that is no upscaler this version runs is refused in its own
+    // words: its file is gone, so Resume could only fetch it to be refused again.
+    let upscaler = GroupMeta {
+        upscaler: Some(crate::studio::upscalers::UpscalerGroup {
+            id: "a".into(),
+            name: "A".into(),
+            scale: 4,
+            repo: "someone/A".into(),
+            revision: "c".repeat(40),
+            path: "a.safetensors".into(),
+            size: 1,
+            sha256: "a".repeat(64),
+        }),
+        ..group_meta(None)
+    };
+    assert_eq!(
+        last_step_error(&upscaler, &AppError::internal("locked")).message,
+        "The upscaler was downloaded, but it could not be added to Studio. Something went wrong inside the app."
+    );
+    let refusal = studio_errors::not_supported_yet(studio_errors::NOT_A_RUNNABLE_FILE);
+    assert!(refused_for_good(&upscaler, &refusal));
+    assert!(!refused_for_good(&upscaler, &AppError::internal("locked")));
+    assert!(!refused_for_good(&group_meta(None), &refusal));
 }
 
 /// P6b round 2 (verification H, H2, H3): a group left with a cancelled row (its cancel
@@ -1934,6 +1957,57 @@ async fn a_standalone_file_keeps_its_destination_across_a_restart() {
 /// 0.2.0 (Task S10): a LoRA's group says which LoRA it downloads, so a finished LoRA
 /// download can be offered for use; any other group says none. A second download of the
 /// same LoRA joins the first; another LoRA whose name meets the first's file never does.
+/// Two upscalers of one file name in different folders of a repository read apart by their ids.
+#[tokio::test]
+async fn an_upscaler_group_says_which_upscaler_it_downloads() {
+    let dir = Scratch::new();
+    let store = store::Store::open_in_memory().unwrap();
+    let manager = DownloadManager::default();
+    for folder in ["a", "b"] {
+        let file = dir.path().join(format!("@upscalers/o/r/{folder}/4x.pth"));
+        recorded(&store, folder, &file, 100, S::Downloading).await;
+        let upscaler = GroupMeta {
+            label: "4x".into(),
+            upscaler: Some(crate::studio::upscalers::UpscalerGroup {
+                id: format!("hf:o/r:{folder}/4x.pth"),
+                name: "4x".into(),
+                scale: 4,
+                repo: "o/r".into(),
+                revision: "4".repeat(40),
+                path: format!("{folder}/4x.pth"),
+                size: 100,
+                sha256: "ab".repeat(32),
+            }),
+            ..meta()
+        };
+        store
+            .set_setting(&meta_key(folder), &upscaler)
+            .await
+            .unwrap();
+        let shown = manager.group_dto(&store, folder).await.unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(&shown).unwrap()["upscalerId"],
+            format!("hf:o/r:{folder}/4x.pth")
+        );
+        assert_eq!((shown.lora_id, shown.gen_model_id), (None, None));
+    }
+    // Any other group says that it has none: left out, the page would go by the names.
+    recorded(
+        &store,
+        "chat",
+        &dir.path().join("m.gguf"),
+        100,
+        S::Downloading,
+    )
+    .await;
+    store.set_setting(&meta_key("chat"), &meta()).await.unwrap();
+    let chat = manager.group_dto(&store, "chat").await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&chat).unwrap().get("upscalerId"),
+        Some(&serde_json::Value::Null)
+    );
+}
+
 #[tokio::test]
 async fn a_lora_group_says_which_lora_it_downloads() {
     let dir = Scratch::new();

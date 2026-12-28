@@ -362,6 +362,8 @@ export function SplitLoadSettingsCard(props: {
           localFreeBytes={split.localFreeBytes}
           remoteFreeBytes={split.remoteFreeBytes}
         />
+      ) : props.loaded && split?.state === "active" ? (
+        <p className="text-xs text-fg-muted">{CONNECT.splitActiveFitted(split.peerName)}</p>
       ) : enabled ? (
         (() => {
           const localFree = connectStatus?.localFreeMemoryBytes;

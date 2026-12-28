@@ -41,7 +41,7 @@ import { COMPOSE_IMAGES_EVENT, type ComposeImagesDetail } from "../lib/composeIm
 import * as ipc from "../lib/ipc";
 import { CHAT_WORDS, COMPOSER_ACTION_WORDS, COMPOSER_WORDS, DICTATE, SAVED_PROMPT_WORDS } from "../lib/words";
 import { useLoadEta } from "../lib/useLoadEta";
-import { toErrorInfo, useApp } from "../store/app";
+import { newChatModel, toErrorInfo, useApp } from "../store/app";
 import { useDictate } from "../store/dictate";
 import { openToolsPanel } from "../store/header";
 import { useTalk } from "../store/talk";
@@ -597,7 +597,7 @@ export function Composer(props: {
     if (isPersona) {
       const startChatWithPrompt = ipcFn("startChatWithPrompt");
       if (!startChatWithPrompt) return;
-      void startChatWithPrompt(prompt.id)
+      void startChatWithPrompt(prompt.id, newChatModel(useApp.getState()))
         .then(async (chat) => {
           editDraft(chat.id, (d) => ({ ...d, text: filledText }));
           const app = useApp.getState();

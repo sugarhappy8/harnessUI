@@ -26,4 +26,11 @@ describe("QuickAskSettings", () => {
     await waitFor(() => expect(ipcMock.setQuickaskHotkey).toHaveBeenCalledWith("Alt+Space"));
     expect(await screen.findByText("Alt+Space")).toBeTruthy();
   });
+
+  it("says when the saved shortcut could not be registered", async () => {
+    const saved = { shortcut: "Alt+Space", includeCopied: false, shortcutError: "Another app uses that shortcut." };
+    ipcMock.quickaskSettings.mockResolvedValueOnce(saved as never);
+    render(<QuickAskSettings />);
+    expect((await screen.findByRole("alert")).textContent).toBe(QUICK_ASK.shortcutNotWorking);
+  });
 });

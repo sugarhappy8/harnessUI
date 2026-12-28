@@ -219,6 +219,20 @@ fn element_words(info: &ElementInfo) -> String {
     }
 }
 
+/// The card's line for what a control says besides its label (an `aria-label` may hide the
+/// words on it), or nothing.
+fn also_says(info: &ElementInfo) -> String {
+    let beyond = info.beyond_label();
+    if beyond.is_empty() {
+        return String::new();
+    }
+    let texts: Vec<String> = beyond
+        .iter()
+        .map(|t| format!("\"{}\"", crate::snapshot::clean_text(t, 300)))
+        .collect();
+    format!("\nIt also says: {}", texts.join(", "))
+}
+
 /// The submit intent for an action with `reason` on an element described by `info`, in
 /// a frame of `origin`: a form's action and method when there is a form, else the frame's
 /// own origin with any method.
@@ -795,7 +809,8 @@ impl BrowserServer {
         let what = element_words(&info);
         let host = host_of(&origin);
         let mut preview = format!(
-            "Click the {what}\nPage: {}\nSite: {origin}",
+            "Click the {what}{}\nPage: {}\nSite: {origin}",
+            also_says(&info),
             one_line(&href, 500)
         );
         if let Some((x, y)) = point {
@@ -1051,7 +1066,8 @@ impl BrowserServer {
             .map(element_words)
             .unwrap_or_else(|| "page".into());
         let mut preview = format!(
-            "Press {shown_key} on the {target_words}\nPage: {}\nSite: {origin}",
+            "Press {shown_key} on the {target_words}{}\nPage: {}\nSite: {origin}",
+            info.map(also_says).unwrap_or_default(),
             one_line(&href, 500)
         );
         if frame != tab {
@@ -1701,7 +1717,23 @@ impl BrowserServer {
                         }
                         _ => {
                             let (x, y) = b.point_of(&target).await?;
-                            b.check_not_covered(tab, &target, x, y).await?;
+                            let hit = b.check_not_covered(tab, &target, x, y).await?;
+                            if hit != target {
+                                // Something inside the element takes the click. It may be a
+                                // control of its own, which the card said nothing about.
+                                let (inner, _) = b.element_info(&hit).await?;
+                                let typed = b.lock().typed_on(tab);
+                                if (action.risk == Risk::Normal
+                                    && intent::click_intent(&inner, typed).is_some())
+                                    || (action.keep_asking.is_none()
+                                        && intent::click_keeps_asking(&inner).is_some())
+                                {
+                                    return Err(format!(
+                                        "Refused: a click there presses the {} inside that element, which has to be approved as such. Click that one instead.",
+                                        element_words(&inner)
+                                    ));
+                                }
+                            }
                             (x, y)
                         }
                     };
@@ -1752,6 +1784,9 @@ impl BrowserServer {
                 "browser_fill_form" => {
                     let fields = p.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
                     let mut done: Vec<String> = Vec::new();
+                    // Radio buttons to clear, and their place in `done`: only choosing another
+                    // one of the group does that, which a later field may do.
+                    let mut to_clear: Vec<(usize, &str, RefTarget)> = Vec::new();
                     let filled: Result<(), String> = async {
                         for f in &fields {
                             let target = target_from(f).ok_or("internal error: a field was not approved")?;
@@ -1771,9 +1806,9 @@ impl BrowserServer {
                             let want = kind == Some("check")
                                 && matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1" | "checked");
                             if kind == Some("check") && !want && checked == Some(true) && info.input_type == "radio" {
-                                return Err(format!(
-                                    "{r} is a radio button, which a click cannot clear. Choose another option of its group instead."
-                                ));
+                                to_clear.push((done.len(), r, target));
+                                done.push(format!("{r}: still checked"));
+                                continue;
                             }
                             // Marked before each field changes: a fill that fails or is stopped
                             // later leaves what it filled on the page.
@@ -1805,6 +1840,9 @@ impl BrowserServer {
                     }
                     .await;
                     if let Err(e) = filled {
+                        for (at, ..) in to_clear.iter().rev() {
+                            done.remove(*at);
+                        }
                         if done.is_empty() {
                             return Err(e);
                         }
@@ -1813,6 +1851,22 @@ impl BrowserServer {
                             done.len(),
                             done.join("\n")
                         ));
+                    }
+                    let mut stuck: Vec<&str> = Vec::new();
+                    for (at, r, target) in to_clear {
+                        let now = b.element_info(&target).await.ok().and_then(|(_, c)| c);
+                        match now {
+                            Some(true) => stuck.push(r),
+                            Some(false) => done[at] = format!("{r}: unchecked"),
+                            None => done[at] = format!("{r}: whether it is checked now could not be read"),
+                        }
+                    }
+                    if !stuck.is_empty() {
+                        let errors: Vec<String> = stuck
+                            .iter()
+                            .map(|r| format!("{r} is a radio button, which a click cannot clear. Choose another option of its group instead."))
+                            .collect();
+                        return Err(format!("{}\nThe fields are now:\n{}", errors.join("\n"), done.join("\n")));
                     }
                     Ok(ToolOutput::text(format!("Filled {} field(s):\n{}", done.len(), done.join("\n"))))
                 }

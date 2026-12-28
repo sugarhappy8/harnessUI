@@ -53,6 +53,16 @@ pub(crate) fn compose_quickask_prompt(question: &str, copied: Option<&str>) -> S
     format!("{q}\n\nCopied text:\n{fence}\n{clipped}\n{fence}")
 }
 
+/// What the box starts with, for a box that was not listening yet when it was opened.
+#[tauri::command]
+pub async fn quickask_opened_state(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> AppResult<crate::quickask::QuickAskOpenedPayload> {
+    check_window(window.label())?;
+    Ok(crate::quickask::opened_state(&app).await)
+}
+
 /// Reads plain clipboard text in Rust and returns its length and first 200 characters.
 #[tauri::command]
 pub async fn quickask_peek(

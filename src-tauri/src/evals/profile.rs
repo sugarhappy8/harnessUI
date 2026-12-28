@@ -132,7 +132,7 @@ pub fn user_chose_thinking(prefs: &crate::turns::ChatTools) -> bool {
 /// model has one only while it is the loaded model (its backend is known then).
 pub async fn identity_for(state: &AppState, model_ref: &str) -> Option<Identity> {
     if let Some(path) = model_ref.strip_prefix("local:") {
-        let (_, _, loaded, _) = state.runtime.endpoint().await?;
+        let (_, _, loaded, _) = state.runtime.peek_endpoint()?;
         if loaded.to_string_lossy() != path {
             return None;
         }

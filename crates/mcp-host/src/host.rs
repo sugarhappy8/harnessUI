@@ -326,6 +326,9 @@ struct ExternalStatus {
     /// The remote server refused a request's sign-in, so the next connection asks for a
     /// renewed OAuth token even if the stored one has not expired yet.
     token_refused: bool,
+    /// The connection was made with a stored OAuth token, or without one because the last was
+    /// refused and has no successor, so a bare HTTP 401 is about that.
+    uses_oauth: bool,
     generation: u64,
 }
 
@@ -499,6 +502,7 @@ impl Host {
                 remembered,
                 restart_pending: false,
                 token_refused: false,
+                uses_oauth: false,
                 generation: 0,
             }),
             slot: tokio::sync::Mutex::new(None),
@@ -870,7 +874,9 @@ impl Host {
         if connection.process.is_some() {
             return false;
         }
-        let refused = connection::is_authorization_required(error) && !ext.has_own_authorization();
+        let sign_in = connection::is_authorization_required(error)
+            || (connection::is_bare_unauthorized(error) && ext.status().uses_oauth);
+        let refused = sign_in && !ext.has_own_authorization();
         if !refused && !connection::remote_connection_closed(error) {
             return false;
         }
@@ -1140,15 +1146,24 @@ impl Host {
         // A token the server refused is renewed first, whatever its expiry says.
         let renew = std::mem::take(&mut ext.status().token_refused);
         let mut attached_oauth = false;
-        if let Target::Http { url, headers, .. } = &mut target
+        if let Target::Http {
+            url,
+            headers,
+            oauth,
+            ..
+        } = &mut target
             && !headers.contains_key(&http::header::AUTHORIZATION)
             && let Some(provider) = &opts.oauth_token_provider
-            && let Some(token) = provider.bearer_for(&ext.name, url, renew).await
-            && let Ok(val) = http::HeaderValue::from_str(&format!("Bearer {token}"))
         {
-            headers.insert(http::header::AUTHORIZATION, val);
-            attached_oauth = true;
+            if let Some(token) = provider.bearer_for(&ext.name, url, renew).await
+                && let Ok(val) = http::HeaderValue::from_str(&format!("Bearer {token}"))
+            {
+                headers.insert(http::header::AUTHORIZATION, val);
+                attached_oauth = true;
+            }
+            *oauth = attached_oauth || renew;
         }
+        ext.status().uses_oauth = matches!(target, Target::Http { oauth: true, .. });
         let first = ext.status().remembered.unwrap_or(Lifecycle::Legacy);
         let mut connected = connection::connect(
             &target,
@@ -1220,6 +1235,7 @@ impl Host {
                     url: crate::http::resolve_url(url, resolver)?,
                     headers: crate::http::resolve_headers(headers, resolver)?,
                     legacy_sse: matches!(ext.config, ServerConfig::LegacySse { .. }),
+                    oauth: false,
                 })
             }
         }
@@ -1772,6 +1788,7 @@ mod tests {
                 remembered: None,
                 restart_pending: false,
                 token_refused: false,
+                uses_oauth: false,
                 generation: 1,
             }),
             slot: tokio::sync::Mutex::new(None),
@@ -1887,6 +1904,7 @@ mod tests {
                 remembered: None,
                 restart_pending: false,
                 token_refused: false,
+                uses_oauth: false,
                 generation: 1,
             }),
             slot: tokio::sync::Mutex::new(None),
@@ -2039,6 +2057,7 @@ mod tests {
                 remembered: None,
                 restart_pending: false,
                 token_refused: false,
+                uses_oauth: false,
                 generation: 1,
             }),
             slot: tokio::sync::Mutex::new(None),

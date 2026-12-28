@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { keyEventToAccelerator } from "./accelerator";
 
-function press(init: KeyboardEventInit, mac = false): string | null {
-  return keyEventToAccelerator(new KeyboardEvent("keydown", init), mac);
+function press(init: KeyboardEventInit, mac = false, windows = false): string | null {
+  return keyEventToAccelerator(new KeyboardEvent("keydown", init), mac, windows);
 }
 
 describe("keyEventToAccelerator", () => {
@@ -34,6 +34,18 @@ describe("keyEventToAccelerator", () => {
     expect(press({ code: "KeyQ", key: "@", ctrlKey: true, altKey: true })).toBe("Control+Alt+Q");
     // The German + key is not where the US ] is: refused rather than another key registered.
     expect(press({ code: "BracketRight", key: "+", ctrlKey: true })).toBe("Control++");
+  });
+
+  it("names the key Windows sends for the number pad while Num Lock is off", () => {
+    const end = { code: "Numpad1", key: "End", ctrlKey: true };
+    expect(press(end, false, true)).toBe("Control+End");
+    expect(press({ code: "Numpad8", key: "ArrowUp", ctrlKey: true }, false, true)).toBe("Control+ArrowUp");
+    expect(press({ code: "Numpad1", key: "1", ctrlKey: true }, false, true)).toBe("Control+Numpad1");
+    expect(press({ code: "NumpadAdd", key: "+", ctrlKey: true }, false, true)).toBe("Control+NumpadAdd");
+    expect(press({ code: "NumpadEnter", key: "Enter", ctrlKey: true }, false, true)).toBe("Control+NumpadEnter");
+    // Linux and a Mac register the key's place.
+    expect(press(end)).toBe("Control+Numpad1");
+    expect(press(end, true)).toBe("Control+Numpad1");
   });
 
   it("waits for a key besides the modifiers, and wants a modifier", () => {

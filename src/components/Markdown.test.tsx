@@ -1,6 +1,14 @@
 import { describe, expect, it, afterEach, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Markdown, serializeTableCsv, serializeTableTsv } from "./Markdown";
+import { CHAT_WORDS } from "../lib/words";
+
+const link = vi.hoisted(() => ({ openUrl: vi.fn(), inApp: false }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: link.openUrl }));
+vi.mock("../lib/ipc", async (original) => ({
+  ...(await original<typeof import("../lib/ipc")>()),
+  isTauri: () => link.inApp,
+}));
 
 afterEach(() => {
   cleanup();
@@ -42,6 +50,28 @@ describe("Markdown (0.5.0 B12)", () => {
     const showAll = screen.getByRole("button", { name: "Show all 26 lines" });
     fireEvent.click(showAll);
     expect(container.querySelector("pre")).toBeTruthy();
+  });
+
+  it("says when a link could not be opened, with its address, until it is asked again", async () => {
+    link.inApp = true;
+    try {
+      render(<Markdown text={"[docs](https://example.com/a)"} />);
+      const press = (name: string) => act(async () => fireEvent.click(screen.getByRole("button", { name })));
+      link.openUrl.mockRejectedValueOnce(new Error("no browser"));
+      await press("docs");
+      await press("Open in browser");
+      expect(link.openUrl).toHaveBeenCalledWith("https://example.com/a");
+      expect(screen.getByRole("alert").textContent).toBe(CHAT_WORDS.linkNotOpened);
+      expect(screen.getByText("https://example.com/a")).toBeTruthy();
+
+      link.openUrl.mockResolvedValueOnce(undefined);
+      await press("Open in browser");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      await press("docs");
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      link.inApp = false;
+    }
   });
 
   it("copies code and shows green Copied feedback", async () => {

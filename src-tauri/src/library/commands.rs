@@ -148,7 +148,8 @@ pub async fn build_status(
 }
 
 /// Returns status for `library_id` (default library 1 when omitted) and triggers a background
-/// rescan if the last check is older than 1 minute.
+/// rescan if the last check is older than 1 minute, unless `rescan` is false (the page asking
+/// again and again how far a download is).
 #[tauri::command]
 pub async fn library_status(
     window: tauri::WebviewWindow,
@@ -156,10 +157,13 @@ pub async fn library_status(
     state: State<'_, AppState>,
     runtime: State<'_, Arc<LibraryRuntime>>,
     library_id: Option<i64>,
+    rescan: Option<bool>,
 ) -> AppResult<LibraryStatus> {
     only_main_window(window.label())?;
     let lib_id = library_id.unwrap_or(DEFAULT_LIBRARY_ID);
-    runtime.queue.rescan_if_older(STATUS_STALE_AGE);
+    if rescan.unwrap_or(true) {
+        runtime.queue.rescan_if_older(STATUS_STALE_AGE);
+    }
     let catalog = crate::hub::current_catalog(&app).await;
     let models_dir = crate::hub::models_dir(&app).await;
     build_status(&state.store, &models_dir, &catalog, &runtime.queue, lib_id).await

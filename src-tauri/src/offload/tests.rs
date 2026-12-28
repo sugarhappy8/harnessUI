@@ -851,6 +851,61 @@ async fn a_measurement_replaces_the_estimate() {
     assert_eq!(cfg.layers, MeasureLayers::Count(30));
 }
 
+/// The speed-up file is measured by nothing: the measured picture adds it when Faster replies
+/// uses it, and does not count it when it is off.
+#[tokio::test]
+async fn a_measurement_counts_the_speedup_file_only_when_it_is_used() {
+    let model = TempModel::new();
+    let d = ModelFacts {
+        speedup_bytes: 3 * GB,
+        ..dense()
+    };
+    let found = vec![
+        probed(
+            dev_backend(BackendKind::Vulkan, true),
+            &[("Vulkan0", "AMD Radeon RX 9070 XT", 16_304, 6_000)],
+        ),
+        probed(dev_backend(BackendKind::Cpu, true), &[("CPU", "CPU", 0, 0)]),
+    ];
+    let mtp = runtime::Speculation::Mtp {
+        file: Some(PathBuf::from("/m/mtp-model.gguf")),
+    };
+    for (speculation, extra) in [(mtp, 3 * GB), (runtime::Speculation::None, 0)] {
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let m = Measurements::with_runner(
+            fake(
+                Arc::new(AtomicUsize::new(0)),
+                seen.clone(),
+                Ok(vec![
+                    row(MemoryRowKind::Device, "Vulkan0", 1_000 * MIB, 0, 0),
+                    row(MemoryRowKind::Host, "Host", 500 * MIB, 0, 0),
+                ]),
+            ),
+            Duration::from_secs(5),
+        );
+        let p = plan(
+            d.clone(),
+            card(6 * GB),
+            ResolvedLoad {
+                speculation,
+                ..resolved(4096, GpuUse::Fit, FineLaunch::default())
+            },
+        );
+        let estimate = estimate(
+            draft_key(&model.path(), &p.overrides),
+            &d,
+            &p.machine,
+            &p.resolved,
+        );
+        let got = measured(&m, &model.path(), &p, &d, &found).await;
+        assert_eq!(got.source, PictureSource::Measured);
+        let need = got.graphics.unwrap().need;
+        assert_eq!((need.model, need.image_reader), (1_000 * MIB + extra, 0));
+        assert_eq!(got.computer.need.model, 500 * MIB);
+        assert_eq!(got.layers_on_graphics, estimate.layers_on_graphics);
+    }
+}
+
 #[tokio::test]
 async fn reasons_for_an_estimate() {
     let model = TempModel::new();
@@ -1033,6 +1088,7 @@ fn launch<'a>(
         device_description: description.map(str::to_owned),
         apple: false,
         projector_bytes: 0,
+        speedup_bytes: 0,
     }
 }
 
@@ -1190,6 +1246,53 @@ fn placement_from_memory_report() {
     // The model's sizes unknown: All of it gives no count either.
     let p = placement_from_report(&vulkan, &launch(None, GpuUse::All, &none, None));
     assert_eq!((p.units, p.layers_on_graphics), (None, None));
+}
+
+/// The speed-up file is part of the model's own amount, never of the image reader's, and does
+/// not change the layers worked out from the model bytes on the card.
+#[test]
+fn the_speedup_file_is_not_an_image_reader() {
+    let d = ModelFacts {
+        projector_bytes: 50,
+        speedup_bytes: 3 * GB,
+        ..dense()
+    };
+    let r = |speculation| ResolvedLoad {
+        speculation,
+        ..resolved(4096, GpuUse::Fit, FineLaunch::default())
+    };
+    let mtp = runtime::Speculation::Mtp {
+        file: Some(PathBuf::from("/m/mtp-model.gguf")),
+    };
+    let on = plan(d.clone(), card(15 * GB), r(mtp)).footprint();
+    assert_eq!((on.projector_bytes, on.speedup_bytes), (50, 3 * GB));
+    let off = plan(d.clone(), card(15 * GB), r(runtime::Speculation::None)).footprint();
+    assert_eq!((off.projector_bytes, off.speedup_bytes), (50, 0));
+
+    let sizes = d.layers.as_ref().unwrap().sizes.clone().unwrap();
+    let none = FineLaunch::default();
+    let thirty = model_on_card(&sizes, Layers::Count(30), ExpertsPick::None);
+    let on_card = report(vec![row(MemoryRowKind::Device, "Vulkan0", thirty, 0, 0)]);
+    let p = placement_from_report(
+        &on_card,
+        &LaunchFacts {
+            speedup_bytes: 3 * GB,
+            ..launch(Some(&sizes), GpuUse::Fit, &none, None)
+        },
+    );
+    let parts = p.graphics.unwrap().parts;
+    assert_eq!((parts.model, parts.image_reader), (thirty + 3 * GB, 0));
+    assert_eq!(p.layers_on_graphics, Some(30));
+    // On the processor it is in the computer's memory.
+    let host = report(vec![row(MemoryRowKind::Host, "Host", 1_000, 0, 0)]);
+    let p = placement_from_report(
+        &host,
+        &LaunchFacts {
+            speedup_bytes: 7,
+            ..launch(Some(&sizes), GpuUse::Off, &none, None)
+        },
+    );
+    assert_eq!((p.computer.model, p.computer.image_reader), (1_007, 0));
 }
 
 #[test]

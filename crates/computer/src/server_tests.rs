@@ -889,7 +889,7 @@ async fn the_ready_check_can_refuse_input() {
     let s = server_with(
         &d,
         ComputerConfig {
-            ready_check: Some(Arc::new(|| {
+            ready_check: Some(Arc::new(|_| {
                 Err("the indicator is not visible on this Space".to_string())
             })),
             ..Default::default()
@@ -903,6 +903,31 @@ async fn the_ready_check_can_refuse_input() {
     assert!(out.is_error);
     assert!(out.joined_text().contains("not visible on this Space"));
     assert!(d.events().is_empty());
+}
+
+/// The app puts its indicator on the monitor the action is on, so it is told which one.
+#[tokio::test]
+async fn the_ready_check_is_told_the_monitor_of_the_action() {
+    let d = desktop();
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let s = server_with(
+        &d,
+        ComputerConfig {
+            ready_check: Some(Arc::new(move |monitor| {
+                seen.lock().unwrap().push(monitor.map(|m| m.bounds));
+                Ok(())
+            })),
+            ..Default::default()
+        },
+    );
+    screenshot(&s).await;
+    run(&s, TOOL_CLICK, json!({"coordinate": [10, 10]}))
+        .await
+        .unwrap();
+    run(&s, TOOL_TYPE, json!({"text": "hi"})).await.unwrap();
+    let first = d.state().monitors[0].bounds;
+    assert_eq!(*asked.lock().unwrap(), [Some(first), None]);
 }
 
 #[tokio::test]
@@ -1224,7 +1249,7 @@ async fn stop_does_not_wait_for_a_slow_ready_check() {
         &d,
         ComputerConfig {
             // The app's check waits for its main thread.
-            ready_check: Some(Arc::new(|| {
+            ready_check: Some(Arc::new(|_| {
                 std::thread::sleep(Duration::from_secs(2));
                 Ok(())
             })),

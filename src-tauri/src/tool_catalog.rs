@@ -642,7 +642,8 @@ pub const GROUPS: &[Group] = &[
             "ghidra",
             "kuna",
             "elf",
-            "mach-o",
+            // As the text is split into words.
+            "mach o",
             "macho",
             "asar",
             "hardening",
@@ -711,7 +712,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         name: "delete_file",
         group: "files",
-        purpose: "Delete one file; the user is always asked first.",
+        purpose: "Delete one file; the user is asked first, except in Full access.",
         keywords: &["remove", "erase"],
         rank: 3,
         examples: &[r#"{"path": "notes/old-draft.txt"}"#],
@@ -816,7 +817,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         name: "git_push",
         group: "git",
-        purpose: "Send the current branch's commits to a remote; the user is always asked first.",
+        purpose: "Send the current branch's commits to a remote; the user is asked first, except in Full access.",
         keywords: &["upload", "publish", "remote"],
         rank: 2,
         examples: &[r#"{}"#, r#"{"remote": "origin"}"#],
@@ -1844,6 +1845,31 @@ pub(crate) mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Each word of a group is found in a request that has it: one written with a hyphen
+    /// never was, because a request is split at it.
+    #[test]
+    fn every_word_of_a_group_can_match() {
+        for group in GROUPS {
+            for word in group.strong.iter().chain(group.weak) {
+                assert!(
+                    crate::tool_select::Wording::of(word).has(word),
+                    "{}: {word:?}",
+                    group.label
+                );
+            }
+        }
+        let request = crate::tool_select::Wording::of("What does this Mach-O file import?");
+        assert!(request.has("mach o"));
+    }
+
+    /// In Full access no tool asks, so none is said to ask always.
+    #[test]
+    fn no_tool_is_said_to_ask_in_every_mode() {
+        for entry in ENTRIES {
+            assert!(!entry.purpose.contains("always asked"), "{}", entry.name);
+        }
+    }
 
     /// A host with every built-in server that can be built without the running app: the
     /// same servers `toolset::build_host` and `lib.rs` register, in the same order. The

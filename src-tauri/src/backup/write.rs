@@ -15,15 +15,19 @@ use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::backup::format::{
-    ATTACHMENT_EXTS, BackupManifest, DB_ENTRY_NAME, FORMAT_VERSION, MANIFEST_NAME, ManifestFile,
-    REF_EXTS, is_sha256_hex, is_voice_or_clip_stem, is_year_month,
+    ATTACHMENT_EXTS, BackupManifest, DB_ENTRY_NAME, FORMAT_VERSION, MANIFEST_NAME, MAX_ENTRIES,
+    MAX_MANIFEST_BYTES, ManifestFile, REF_EXTS, is_sha256_hex, is_voice_or_clip_stem,
+    is_year_month, validate_entry_shape,
 };
-use crate::backup::{BackupState, digest_hex, utc_stamp};
+use crate::backup::{BACKUP_COPY_PREFIX, BackupState, digest_hex, utc_stamp};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
 const OVERVIEW_TIMEOUT: Duration = Duration::from_secs(10);
 const PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(100);
+/// A file from this size on is written with zip64 sizes, which a file of 4 GiB or more needs.
+/// A little less, as a file can grow while it is read.
+const ZIP64_FROM_BYTES: u64 = 0xF000_0000;
 
 /// Result of `backup_overview`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,6 +73,17 @@ struct PendingEntry {
     source_path: PathBuf,
     expected_sha: Option<String>,
     size: u64,
+}
+
+/// A backup the reader would refuse ([`crate::backup::format::validate_archive`]) must not be
+/// reported as saved.
+fn too_many_files_error(detail: String) -> AppError {
+    AppError::new(
+        "backup_too_many_files",
+        "There are too many files for one backup.",
+        "Save the backup without Studio pictures and videos.",
+        detail,
+    )
 }
 
 fn sha256_file(path: &Path) -> std::io::Result<String> {
@@ -183,7 +198,11 @@ pub fn create_backup(
 ) -> AppResult<BackupResultDto> {
     let backups_dir = inputs.data_dir.join("backups");
     std::fs::create_dir_all(&backups_dir).map_err(|e| AppError::internal(e.to_string()))?;
-    let temp_db = backups_dir.join(format!(".backup-{}-{}.db", utc_stamp(), std::process::id()));
+    let temp_db = backups_dir.join(format!(
+        "{BACKUP_COPY_PREFIX}{}-{}.db",
+        utc_stamp(),
+        std::process::id()
+    ));
     let copy_info = store::copy::copy_database(&inputs.db_path, &temp_db)
         .map_err(|e| AppError::internal(format!("could not copy database for backup: {e}")))?;
     create_backup_from_copy(inputs, temp_db, copy_info, on_progress)
@@ -352,6 +371,8 @@ pub fn create_backup_from_copy(
         if inputs.include_gallery
             && let Ok(gfiles) = walk_gallery(&inputs.gallery_dir, None)
         {
+            // Only a `refs/` name must match its file's hash; those are checked below.
+            let any_sha = "0".repeat(64);
             for (rel, real, size) in gfiles {
                 let zip_name = format!("gallery/{rel}");
                 if let Some(ref_file) = rel.strip_prefix("refs/") {
@@ -380,6 +401,12 @@ pub fn create_backup_from_copy(
                     }
                     continue;
                 }
+                // One name the reader refuses (Finder's "Icon\r", a ':') would make it refuse
+                // the whole backup.
+                if validate_entry_shape(&zip_name, &any_sha, true).is_err() {
+                    missing = missing.saturating_add(1);
+                    continue;
+                }
                 if seen_lower.insert(zip_name.to_ascii_lowercase()) {
                     planned.push(PendingEntry {
                         zip_name,
@@ -389,6 +416,11 @@ pub fn create_backup_from_copy(
                     });
                 }
             }
+        }
+
+        // The manifest is an entry too.
+        if planned.len() >= MAX_ENTRIES {
+            return Err(too_many_files_error(format!("files={}", planned.len())));
         }
 
         let total_bytes: u64 = planned.iter().map(|e| e.size).sum();
@@ -406,7 +438,10 @@ pub fn create_backup_from_copy(
 
         for item in &planned {
             writer
-                .start_file(&item.zip_name, opts)
+                .start_file(
+                    &item.zip_name,
+                    opts.large_file(item.size >= ZIP64_FROM_BYTES),
+                )
                 .map_err(|e| AppError::internal(format!("zip write error: {e}")))?;
             let mut src = std::fs::File::open(&item.source_path)
                 .map_err(|e| AppError::internal(format!("could not read file for backup: {e}")))?;
@@ -460,7 +495,13 @@ pub fn create_backup_from_copy(
             files: manifest_files,
         };
         let manifest_json =
-            serde_json::to_vec_pretty(&manifest).map_err(|e| AppError::internal(e.to_string()))?;
+            serde_json::to_vec(&manifest).map_err(|e| AppError::internal(e.to_string()))?;
+        if manifest_json.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(too_many_files_error(format!(
+                "manifest_bytes={}",
+                manifest_json.len()
+            )));
+        }
         writer
             .start_file(MANIFEST_NAME, opts)
             .map_err(|e| AppError::internal(e.to_string()))?;
@@ -580,7 +621,11 @@ pub async fn backup_create(
 
     let backups_dir = data_dir.join("backups");
     std::fs::create_dir_all(&backups_dir).map_err(|e| AppError::internal(e.to_string()))?;
-    let temp_db = backups_dir.join(format!(".backup-{}-{}.db", utc_stamp(), std::process::id()));
+    let temp_db = backups_dir.join(format!(
+        "{BACKUP_COPY_PREFIX}{}-{}.db",
+        utc_stamp(),
+        std::process::id()
+    ));
     let copy_info = state
         .store
         .copy_to(&temp_db)
@@ -860,6 +905,46 @@ mod tests {
         bad.target_zip = dir.path().join("failed.zip");
         assert!(create_backup(&bad, |_, _| {}).is_err());
         assert!(!bad.target_zip.exists());
+    }
+
+    /// Each file takes about 170 bytes of the manifest, so this one is over the 1 MiB the
+    /// reader once allowed.
+    #[tokio::test]
+    async fn a_backup_of_many_files_can_be_read_back() {
+        let dir = TempDir::new().unwrap();
+        let mut inputs = setup_env(dir.path()).await;
+        inputs.include_gallery = true;
+        for n in 0..7_000 {
+            std::fs::write(
+                inputs
+                    .gallery_dir
+                    .join(format!("2026-12/{n:06}-{}.png", "x".repeat(50))),
+                b"p",
+            )
+            .unwrap();
+        }
+        let made = create_backup(&inputs, |_, _| {}).expect("create backup");
+        assert!(made.files > 7_000);
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&inputs.target_zip).unwrap()).unwrap();
+        assert!(z.by_name(MANIFEST_NAME).unwrap().size() > 1024 * 1024);
+        inspect_backup(&inputs.target_zip).expect("inspect backup");
+    }
+
+    /// Names Windows does not allow at all, so there is nothing to test there.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_gallery_file_the_reader_refuses_is_left_out_and_counted() {
+        let dir = TempDir::new().unwrap();
+        let mut inputs = setup_env(dir.path()).await;
+        inputs.include_gallery = true;
+        let before = create_backup(&inputs, |_, _| {}).expect("create backup");
+        for name in ["Icon\r", "a:b.png", "a\\b.png", "con.png"] {
+            std::fs::write(inputs.gallery_dir.join(name), b"p").unwrap();
+        }
+        let made = create_backup(&inputs, |_, _| {}).expect("create backup");
+        assert_eq!(made.files, before.files);
+        assert_eq!(made.missing, before.missing + 4);
+        inspect_backup(&inputs.target_zip).expect("inspect backup");
     }
 
     #[test]

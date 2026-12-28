@@ -526,6 +526,66 @@ impl Store {
         })
         .await
     }
+
+    /// Every finished chapter that names a file.
+    pub async fn finished_voice_book_chapters(
+        &self,
+    ) -> Result<Vec<FinishedVoiceBookChapter>, StoreError> {
+        self.call(|c| {
+            let mut stmt = c.prepare(
+                "SELECT book_id, id, file FROM voice_book_chapters \
+                 WHERE state = 'done' AND file IS NOT NULL ORDER BY book_id, idx",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(FinishedVoiceBookChapter {
+                    book_id: r.get(0)?,
+                    id: r.get(1)?,
+                    file: r.get(2)?,
+                })
+            })?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .await
+    }
+
+    /// The file of a finished chapter is gone: the chapter is to be made again, and its book
+    /// is paused if it was finished. Nothing if the chapter has changed since.
+    pub async fn lose_voice_book_chapter_file(
+        &self,
+        chapter: FinishedVoiceBookChapter,
+        updated_at: String,
+    ) -> Result<bool, StoreError> {
+        self.call(move |c| {
+            let tx = c.transaction()?;
+            let n = tx.execute(
+                "UPDATE voice_book_chapters SET state = 'pending', file = NULL \
+                 WHERE id = ?1 AND state = 'done' AND file = ?2",
+                params![chapter.id, chapter.file],
+            )?;
+            if n > 0 {
+                tx.execute(
+                    "UPDATE voice_books SET state = 'paused', updated_at = ?2 \
+                     WHERE state = 'done' AND id = ( \
+                         SELECT book_id FROM voice_book_chapters WHERE id = ?1 AND skipped = 0)",
+                    params![chapter.id, updated_at],
+                )?;
+            }
+            tx.commit()?;
+            Ok(n > 0)
+        })
+        .await
+    }
+}
+
+/// A finished chapter and the sound file it names, from the Voice folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedVoiceBookChapter {
+    /// Owning book id.
+    pub book_id: String,
+    /// Chapter id.
+    pub id: String,
+    /// The file, relative to the Voice folder.
+    pub file: String,
 }
 
 #[cfg(test)]

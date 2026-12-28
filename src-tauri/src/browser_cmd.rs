@@ -451,19 +451,41 @@ pub async fn set_browser_settings(
     handle: State<'_, BrowserHandle>,
     mut settings: BrowserSettings,
 ) -> AppResult<()> {
-    settings.strict_sites = settings
-        .strict_sites
-        .iter()
-        .filter_map(|s| url::Url::parse(s.trim()).ok())
-        .filter(|u| matches!(u.scheme(), "http" | "https"))
-        .filter_map(|u| policy::sanitize::origin(&u))
-        .collect();
+    settings.strict_sites = strict_sites(&settings.strict_sites)?;
     // The path is only ever set through the native picker below.
     let saved: BrowserSettings = state.store.get_setting(SETTINGS).await?.unwrap_or_default();
     settings.path = saved.path;
     state.store.set_setting(SETTINGS, &settings).await?;
     handle.0.reconfigure(config_from(&app, &settings)).await;
     Ok(())
+}
+
+/// The sites the user typed, as the origins the browser compares with. One without a scheme
+/// (`bank.example`) means https. One that cannot be read is an error: a site the user wants
+/// guarded is never left out without a word.
+fn strict_sites(typed: &[String]) -> AppResult<Vec<String>> {
+    typed
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|site| {
+            let full = if site.contains("://") {
+                site.to_owned()
+            } else {
+                format!("https://{site}")
+            };
+            url::Url::parse(&full)
+                .ok()
+                .filter(|u| matches!(u.scheme(), "http" | "https"))
+                .and_then(|u| policy::sanitize::origin(&u))
+                .ok_or_else(|| {
+                    AppError::bad_request(format!(
+                        "\"{}\" is not a website address. Write it like https://bank.example.",
+                        policy::sanitize::visible(site)
+                    ))
+                })
+        })
+        .collect()
 }
 
 /// Picks a browser executable in a native dialog (or clears the choice).
@@ -474,10 +496,8 @@ pub async fn choose_browser_path(
     handle: State<'_, BrowserHandle>,
     clear: bool,
 ) -> AppResult<Option<String>> {
-    let mut settings: BrowserSettings =
-        state.store.get_setting(SETTINGS).await?.unwrap_or_default();
-    if clear {
-        settings.path = None;
+    let picked = if clear {
+        None
     } else {
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.dialog()
@@ -487,23 +507,25 @@ pub async fn choose_browser_path(
                 let _ = tx.send(p);
             });
         let Some(picked) = rx.await.ok().flatten() else {
-            return Ok(settings.path);
+            let saved: Option<BrowserSettings> = state.store.get_setting(SETTINGS).await?;
+            return Ok(saved.and_then(|s| s.path));
         };
         let path = picked
             .into_path()
             .map_err(|e| AppError::internal(e.to_string()))?;
-        if browser::find_browser(Some(&path), None)
-            .map(|f| f.path)
-            .ok()
-            .as_deref()
-            != Some(path.as_path())
-        {
+        // What runs may be another path (the program inside a Mac app, the target of a
+        // link): the pick is kept as it is and looked up again at each start.
+        if browser::find_browser(Some(&path), None).is_err() {
             return Err(AppError::bad_request(
                 "That file could not be used as a browser. Choose Chrome, Edge, Brave, Vivaldi or Chromium.",
             ));
         }
-        settings.path = Some(path.display().to_string());
-    }
+        Some(path.display().to_string())
+    };
+    // Read after the dialog: the other settings may have changed while it was open.
+    let mut settings: BrowserSettings =
+        state.store.get_setting(SETTINGS).await?.unwrap_or_default();
+    settings.path = picked;
     state.store.set_setting(SETTINGS, &settings).await?;
     handle.0.reconfigure(config_from(&app, &settings)).await;
     tools_changed(&app);
@@ -724,6 +746,50 @@ mod tests {
             exe: PathBuf::from("/x/1.2.3.4/app"),
             dir: PathBuf::from("/x/1.2.3.4"),
         })
+    }
+
+    #[test]
+    fn a_strict_site_may_be_typed_without_its_scheme() {
+        let read = |sites: &[&str]| {
+            strict_sites(&sites.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            read(&[
+                "bank.example",
+                " ",
+                "bank.example:8443/login",
+                "localhost:3000",
+                "http://intranet.example/x",
+                "https://Mail.Example",
+            ])
+            .unwrap(),
+            [
+                "https://bank.example",
+                "https://bank.example:8443",
+                "https://localhost:3000",
+                "http://intranet.example",
+                "https://mail.example",
+            ]
+        );
+        for bad in ["ftp://files.example", "https://", "bank example"] {
+            let err = read(&["bank.example", bad]).unwrap_err();
+            assert!(err.message.contains(bad), "{}", err.message);
+        }
+    }
+
+    /// The picker takes whatever the browser can be started from, and changes the path in
+    /// the settings as they are once the dialog has closed.
+    #[test]
+    fn a_picked_browser_is_checked_by_whether_it_can_be_started() {
+        let body = include_str!("browser_cmd.rs")
+            .split_once("pub async fn choose_browser_path(")
+            .unwrap()
+            .1;
+        let body = body.split_once("\n}\n").unwrap().0;
+        assert!(body.contains("browser::find_browser(Some(&path), None).is_err()"));
+        let read = body.rfind("get_setting(SETTINGS)").unwrap();
+        let asked = body.find("rx.await").unwrap();
+        assert!(asked < read && read < body.find("settings.path = picked").unwrap());
     }
 
     #[test]

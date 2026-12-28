@@ -515,6 +515,71 @@ async fn a_refused_search_is_an_error() {
     assert_eq!(hf_error(e).code, "hf_rate_limited");
 }
 
+/// A voice repository whose speech part is not named an mmproj.
+fn codec(id: &str, serve: Serve) -> Repo {
+    Repo::new(id)
+        .file(
+            "codec-Q8_0.gguf",
+            GB / 10,
+            match &serve {
+                Serve::Bytes(_) => Serve::Bytes(speech("kokoro")),
+                refused => refused.clone(),
+            },
+        )
+        .file("talker-Q8_0.gguf", GB, serve)
+}
+
+/// A speech part under another name that was not read is not "no speech part": not asked, limited
+/// or failed is unknown, refused could not be read. Only files that were read and are none say so.
+#[tokio::test]
+async fn an_unread_speech_part_under_another_name_is_not_said_to_be_missing() {
+    let failing = codec("o/Failing-Codec-GGUF", Serve::Status(500));
+    let refused = codec("o/Refused-Codec-GGUF", Serve::Status(401));
+    // Its terms were not accepted: the page shows the gate line only for "could not be read".
+    let terms = codec("o/Terms-Codec-GGUF", Serve::Status(403));
+    let works = codec(
+        "o/Works-Codec-GGUF",
+        Serve::Bytes(Writer::new().str("general.architecture", "llama").build()),
+    );
+    let none = Repo::new("o/None-Codec-GGUF")
+        .file("a-Q8_0.gguf", 10, Serve::Bytes(b"no header".to_vec()))
+        .file("b-Q8_0.gguf", 10, Serve::Bytes(vision()));
+    let hf = Hf::new(vec![failing, refused, terms, works, none]).await;
+    let page = Page::new();
+    let found = search(&hf.client(), &RateLimit::new(), "", WAIT)
+        .await
+        .unwrap();
+    assert_eq!(result(&found, "o/Failing-Codec-GGUF").verdict, None);
+    assert_eq!(
+        result(&found, "o/Refused-Codec-GGUF").verdict,
+        Some(cant(CantRun::NotRead))
+    );
+    assert!(matches!(
+        result(&found, "o/Works-Codec-GGUF").verdict,
+        Some(VoiceVerdict::Works { .. })
+    ));
+    assert_eq!(
+        result(&found, "o/None-Codec-GGUF").verdict,
+        Some(cant(CantRun::NoSpeechPart))
+    );
+    for (repo, reason) in [
+        ("o/Failing-Codec-GGUF", CantRun::NotRead),
+        ("o/Refused-Codec-GGUF", CantRun::NotRead),
+        ("o/Terms-Codec-GGUF", CantRun::NotRead),
+        ("o/None-Codec-GGUF", CantRun::NoSpeechPart),
+    ] {
+        let detail = page.open(&hf, repo, None).await.unwrap();
+        assert_eq!(detail.verdict, cant(reason), "{repo}");
+    }
+
+    let hf = Hf::new(vec![codec("o/Works-Codec-GGUF", Serve::Status(500))]).await;
+    let found = search(&hf.client(), &RateLimit::new(), "", Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(found[0].verdict, None);
+    assert_eq!(hf.reads(), 0);
+}
+
 // ---- a repository's page -----------------------------------------------------------------------
 
 /// A repository with three sizes of one model and one speech mmproj (and one that sees
@@ -1040,6 +1105,40 @@ async fn a_download_that_cannot_be_checked_or_run_is_refused() {
     assert_eq!(
         e.message,
         "Voice can't run this model: it makes songs, not speech."
+    );
+}
+
+/// Every pair a page offers can be downloaded, one whose speech part is not named an mmproj too;
+/// a file that is no speech part cannot take its place.
+#[tokio::test]
+async fn a_speech_part_under_another_name_downloads() {
+    let repo = codec(
+        "o/Codec-TTS-GGUF",
+        Serve::Bytes(Writer::new().str("general.architecture", "llama").build()),
+    );
+    let hf = Hf::new(vec![repo.clone()]).await;
+    let page = Page::new()
+        .open(&hf, &repo.id, Some(16 * GB))
+        .await
+        .unwrap();
+    let [pair] = page.pairs.as_slice() else {
+        panic!("{:?}", page.pairs)
+    };
+    assert_eq!(
+        (pair.backbone.as_str(), pair.mmproj.as_str()),
+        ("talker-Q8_0.gguf", "codec-Q8_0.gguf")
+    );
+    let d = Downloads::new();
+    let plan = |b, m| d.plan(&hf, pick(&repo.id, &repo.commit, b, m));
+    assert!(plan(&pair.backbone, &pair.mmproj).await.is_ok());
+    let code = |r: AppResult<PlannedDownload>| r.err().map(|e| e.code);
+    assert_eq!(
+        code(plan(&pair.mmproj, &pair.backbone).await).as_deref(),
+        Some("voice_cant_run")
+    );
+    assert_eq!(
+        code(plan(&pair.mmproj, &pair.mmproj).await).as_deref(),
+        Some("voice_pair_not_found")
     );
 }
 

@@ -27,6 +27,7 @@ const MAX_SESSIONS: usize = 4;
 #[serde(rename_all = "camelCase")]
 pub struct LiveDelta {
     pub id: String,
+    /// Only the words that are new since the last event: the windows add them up.
     pub text: String,
 }
 

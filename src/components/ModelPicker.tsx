@@ -81,6 +81,9 @@ async function loadOnComputer(deviceId: string, key: string, computer: string): 
 /** Show the inline filter bar inside the dropdown once a user has this many models. */
 const FILTER_THRESHOLD = 4;
 
+/** How long the pointer rests on a row before its submenu opens (the menu's own time). */
+const SUBMENU_REST_MS = 100;
+
 export function ModelPicker() {
   const { detail, modelOptions, refreshModelOptions, pickModel, openModelFile, runtime } = useApp();
   const current = detail?.chat.modelRef ?? null;
@@ -231,8 +234,26 @@ export function ModelPicker() {
     Array.from(contentRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([data-disabled])') ?? []);
   // The menu moves the focus to the row under the pointer, and to itself as the pointer leaves
   // one. While the filter is being typed in, the focus stays there.
+  // A row that opens a submenu is told of no pointer then, so it would not open either: resting on
+  // it opens it here, as the menu does, and the focus goes there with it.
+  const resting = useRef<{ on: HTMLElement; timer: number } | null>(null);
+  const stopResting = () => {
+    if (resting.current) window.clearTimeout(resting.current.timer);
+    resting.current = null;
+  };
+  useEffect(() => stopResting, []);
   const keepTyping = (e: PointerEvent) => {
-    if (filterRef.current && document.activeElement === filterRef.current) e.preventDefault();
+    const typing = filterRef.current !== null && document.activeElement === filterRef.current;
+    if (typing) e.preventDefault();
+    const at = e.type === "pointermove" ? e.target : e.relatedTarget;
+    const opens = at instanceof Element ? at.closest<HTMLElement>('[role="menuitem"][aria-haspopup="menu"]') : null;
+    if (!typing || opens !== resting.current?.on) stopResting();
+    if (!typing || !opens || resting.current || e.type !== "pointermove" || e.pointerType !== "mouse") return;
+    const timer = window.setTimeout(() => {
+      resting.current = null;
+      if (opens.isConnected) opens.click();
+    }, SUBMENU_REST_MS);
+    resting.current = { on: opens, timer };
   };
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
   const setMenuRef = useCallback((el: HTMLDivElement | null) => {

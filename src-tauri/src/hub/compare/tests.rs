@@ -2253,6 +2253,11 @@ async fn facts_saved_at_download() {
     let rec = Installed::from_record(&store.model_by_path(&path).await.unwrap().unwrap());
     assert_eq!(rec.stored.catalog_id.as_deref(), Some("sample-7b-q4km"));
     assert_eq!(rec.stored.hub.as_ref(), Some(&hub));
+    // And it is still the download it was: Delete can remove its file, and Compare knows it.
+    let row = store.model_by_path(&path).await.unwrap().unwrap();
+    assert_eq!(row.source, store::ModelSource::Download);
+    assert_eq!(row.repo.as_deref(), Some("example-quants/Sample-7B-GGUF"));
+    assert_eq!(row.sha256.as_deref(), Some(SHA_7B));
 
     // Another file at the same path (another size): nothing carried over.
     std::fs::write(&path, dense_bytes()).unwrap();
@@ -2272,6 +2277,9 @@ async fn facts_saved_at_download() {
     .unwrap();
     let rec = Installed::from_record(&store.model_by_path(&path).await.unwrap().unwrap());
     assert!(rec.stored.catalog_id.is_none() && rec.stored.hub.is_none());
+    let row = store.model_by_path(&path).await.unwrap().unwrap();
+    assert_eq!(row.source, store::ModelSource::Import);
+    assert!(row.repo.is_none() && row.sha256.is_none());
     assert!(!rec.stored.is_moe);
     std::fs::remove_dir_all(dir).ok();
 }

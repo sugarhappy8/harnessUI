@@ -24,6 +24,8 @@ pub(crate) struct Script {
     pub asked: u32,
     /// Hold each transcription until `release` is notified.
     pub hold: bool,
+    /// Hold each start until `release` is notified.
+    pub hold_start: bool,
 }
 
 pub(crate) struct FakeServers {
@@ -72,11 +74,14 @@ impl Server for FakeServer {
 #[async_trait]
 impl DictateServers for FakeServers {
     async fn start(&self, launch: &Launch) -> AppResult<Box<dyn Server>> {
-        let fail = {
+        let (fail, hold) = {
             let mut script = self.script.lock().unwrap();
             script.starts.push(launch.on_card);
-            launch.on_card && script.card_fails
+            (launch.on_card && script.card_fails, script.hold_start)
         };
+        if hold {
+            self.release.notified().await;
+        }
         if fail {
             return Err(errors::engine_failed("out of graphics memory"));
         }
@@ -433,6 +438,69 @@ async fn a_piece_heard_while_the_engine_gives_way_is_asked_again() {
     servers.script.lock().unwrap().hold = false;
     engine.stop_if_on_card().await;
     assert_eq!(asked.await.unwrap().unwrap(), ["heard 4 bytes"]);
+    assert_eq!(servers.script.lock().unwrap().starts.len(), 2);
+}
+
+/// A request, a live session and a warm-up that come while the engine loads wait for the same
+/// start: none ends another's, and the model is loaded once.
+#[tokio::test]
+async fn those_who_come_while_it_starts_use_what_starts() {
+    let (engine, servers) = engine_with(no_card());
+    let engine = Arc::new(engine);
+    servers.script.lock().unwrap().hold_start = true;
+    let recording = {
+        let engine = engine.clone();
+        tokio::spawn(async move {
+            engine
+                .transcribe(&model(), &[piece(7)], &CancellationToken::new())
+                .await
+        })
+    };
+    while servers.script.lock().unwrap().starts.is_empty() {
+        tokio::task::yield_now().await;
+    }
+    let live = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.acquire_live(&model()).await.map(|l| l.base_url) })
+    };
+    let warm = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.warm(&model()).await })
+    };
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(servers.script.lock().unwrap().starts.len(), 1);
+    servers.release.notify_one();
+    assert_eq!(recording.await.unwrap().unwrap(), ["heard 7 bytes"]);
+    assert_eq!(live.await.unwrap().unwrap(), "http://127.0.0.1:1");
+    warm.await.unwrap().unwrap();
+    assert_eq!(servers.script.lock().unwrap().starts.len(), 1);
+}
+
+/// The start is dropped with the request, before any watcher could clear up after it.
+#[tokio::test]
+async fn a_request_cancelled_while_it_starts_leaves_no_engine_that_seems_loaded() {
+    let (engine, servers) = engine_with(no_card());
+    let engine = Arc::new(engine);
+    servers.script.lock().unwrap().hold_start = true;
+    let cancel = CancellationToken::new();
+    let asked = {
+        let (engine, cancel) = (engine.clone(), cancel.clone());
+        tokio::spawn(async move { engine.transcribe(&model(), &[piece(1)], &cancel).await })
+    };
+    while servers.script.lock().unwrap().starts.is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert!(engine.is_loaded());
+    cancel.cancel();
+    assert_eq!(asked.await.unwrap().unwrap_err().code, "dictate_cancelled");
+    assert!(!engine.is_loaded());
+
+    // The next use starts it.
+    servers.script.lock().unwrap().hold_start = false;
+    engine.warm(&model()).await.unwrap();
+    assert!(engine.is_loaded());
     assert_eq!(servers.script.lock().unwrap().starts.len(), 2);
 }
 

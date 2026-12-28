@@ -154,6 +154,9 @@ pub struct HandsFreeConfirmDto {
 pub struct HandsFreeSettingsDto {
     #[serde(default)]
     pub shortcut: Option<String>,
+    /// Why the shortcut does nothing, when it could not be registered. Never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut_error: Option<String>,
     #[serde(default)]
     pub default_mode: HandsFreeMode,
     #[serde(default)]
@@ -176,6 +179,7 @@ impl Default for HandsFreeSettingsDto {
     fn default() -> Self {
         Self {
             shortcut: None,
+            shortcut_error: None,
             default_mode: HandsFreeMode::Act,
             speed: HandsFreeSpeed::Balanced,
             pause_on_mouse_move: true,
@@ -317,6 +321,14 @@ pub(crate) struct Inner {
     pub steering: VecDeque<String>,
     pub pending_confirm: Option<PendingConfirm>,
     pub pause_requested: bool,
+    /// How many times the user (or the loop) asked for a pause. An answer or a plan made
+    /// before a pause no longer counts after it.
+    pub pauses: u64,
+    /// Stops the action being sent to the computer right now; Pause cancels it.
+    pub input_cancel: Option<CancellationToken>,
+    /// A task was given and its model is still loading: there is no run to cancel yet, but
+    /// Stop and Pause already count.
+    pub starting: bool,
     pub guide_next_ready: bool,
     pub resume_notify: Arc<Notify>,
     pub guide_next_notify: Arc<Notify>,
@@ -331,6 +343,9 @@ impl Default for Inner {
             steering: VecDeque::new(),
             pending_confirm: None,
             pause_requested: false,
+            pauses: 0,
+            input_cancel: None,
+            starting: false,
             guide_next_ready: false,
             resume_notify: Arc::new(Notify::new()),
             guide_next_notify: Arc::new(Notify::new()),
@@ -348,6 +363,8 @@ fn reset_locked(g: &mut Inner) {
     }
     g.steering.clear();
     g.pause_requested = false;
+    g.input_cancel = None;
+    g.starting = false;
     g.guide_next_ready = false;
     g.resume_notify.notify_waiters();
     g.guide_next_notify.notify_waiters();
@@ -359,6 +376,9 @@ fn reset_locked(g: &mut Inner) {
     g.status.guide_message = None;
     g.status.caption = String::new();
 }
+
+/// A new run: its id, its cancellation, and what Resume and Next step wake.
+pub type BegunRun = (u64, CancellationToken, Arc<Notify>, Arc<Notify>);
 
 /// Parameters for starting a new Hands Free session run.
 pub struct BeginRunParams {
@@ -405,11 +425,60 @@ impl HandsFreeManager {
         g.status.clone()
     }
 
-    pub fn begin_run(
-        &self,
-        params: BeginRunParams,
-    ) -> (u64, CancellationToken, Arc<Notify>, Arc<Notify>) {
+    /// What [`Self::begin_run_since`] compares: it changes with every Stop, every new run and
+    /// each time the pill is hidden.
+    pub fn run_mark(&self) -> u64 {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).run_id
+    }
+
+    /// Shows `caption` while the model of a new task loads. `None` when the user pressed
+    /// Stop since `mark`.
+    pub fn begin_loading(&self, mark: u64, caption: String) -> Option<HandsFreeStatusDto> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.run_id != mark {
+            return None;
+        }
+        g.starting = true;
+        if !g.pause_requested {
+            g.status.phase = HandsFreePhase::Thinking;
+            g.status.caption = caption;
+            g.status.paused_reason = None;
+        }
+        Some(g.status.clone())
+    }
+
+    /// The task whose model was loading will not start. `None` when nothing was loading for
+    /// it any more.
+    pub fn end_loading(&self, mark: u64) -> Option<HandsFreeStatusDto> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.run_id != mark || !g.starting {
+            return None;
+        }
+        g.starting = false;
+        g.pause_requested = false;
+        g.status.phase = HandsFreePhase::Idle;
+        g.status.caption.clear();
+        g.status.paused_reason = None;
+        Some(g.status.clone())
+    }
+
+    /// Begins a run, unless the user pressed Stop (or another run began) since `mark`.
+    pub fn begin_run_since(&self, mark: u64, params: BeginRunParams) -> Option<BegunRun> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (g.run_id == mark).then(|| Self::begin_locked(&mut g, params))
+    }
+
+    #[cfg(test)]
+    pub fn begin_run(&self, params: BeginRunParams) -> BegunRun {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Self::begin_locked(&mut g, params)
+    }
+
+    fn begin_locked(g: &mut Inner, params: BeginRunParams) -> BegunRun {
+        // Pause pressed while the model loaded: the run begins paused.
+        let paused = g.starting && g.pause_requested;
+        g.starting = false;
+        g.input_cancel = None;
         if let Some(old_cancel) = g.cancel.take() {
             old_cancel.cancel();
         }
@@ -421,7 +490,7 @@ impl HandsFreeManager {
         let cancel = CancellationToken::new();
         g.cancel = Some(cancel.clone());
         g.steering.clear();
-        g.pause_requested = false;
+        g.pause_requested = paused;
         g.guide_next_ready = false;
         g.resume_notify = Arc::new(Notify::new());
         g.guide_next_notify = Arc::new(Notify::new());
@@ -461,6 +530,11 @@ impl HandsFreeManager {
             voice_offer_name: prev.voice_offer_name,
             voice_offer_bytes: prev.voice_offer_bytes,
         };
+        if paused {
+            g.status.phase = HandsFreePhase::Paused;
+            g.status.caption = "Paused".into();
+            g.status.paused_reason = prev.paused_reason;
+        }
         (
             run_id,
             cancel,
@@ -469,6 +543,8 @@ impl HandsFreeManager {
         )
     }
 
+    /// Changes the shown status of run `run_id`. A pause the user asked for stays shown until
+    /// it ends, or there would be no Resume to press.
     pub fn update<F: FnOnce(&mut HandsFreeStatusDto)>(
         &self,
         run_id: u64,
@@ -478,13 +554,25 @@ impl HandsFreeManager {
         if g.run_id != run_id {
             return None;
         }
+        let paused = (g.pause_requested && g.status.phase == HandsFreePhase::Paused)
+            .then(|| g.status.caption.clone());
         f(&mut g.status);
+        if let Some(caption) = paused {
+            g.status.phase = HandsFreePhase::Paused;
+            g.status.caption = caption;
+        }
         Some(g.status.clone())
     }
 
     pub fn is_current_run(&self, run_id: u64) -> bool {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.run_id == run_id
+    }
+
+    /// Whether run `run_id` may hide the overlay as it ends: not when a newer run shows it.
+    pub fn may_hide_overlay(&self, run_id: u64) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.run_id == run_id || g.cancel.is_none()
     }
 
     pub fn push_steer(&self, instruction: String) -> Option<HandsFreeStatusDto> {
@@ -498,10 +586,12 @@ impl HandsFreeManager {
         g.status.caption = "Got it — adjusting course…".into();
         g.guide_next_ready = true;
         g.guide_next_notify.notify_waiters();
-        if g.status.phase == HandsFreePhase::Paused {
+        if g.pause_requested || g.status.phase == HandsFreePhase::Paused {
             g.pause_requested = false;
             g.status.paused_reason = None;
-            g.status.phase = HandsFreePhase::Thinking;
+            if g.status.phase == HandsFreePhase::Paused {
+                g.status.phase = HandsFreePhase::Thinking;
+            }
             g.resume_notify.notify_waiters();
         }
         Some(g.status.clone())
@@ -517,11 +607,17 @@ impl HandsFreeManager {
 
     pub fn request_pause(&self, reason: Option<String>) -> Option<HandsFreeStatusDto> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.cancel.as_ref()?;
+        if g.cancel.is_none() && !g.starting {
+            return None;
+        }
         if g.status.phase == HandsFreePhase::Confirming {
             return None;
         }
         g.pause_requested = true;
+        g.pauses = g.pauses.wrapping_add(1);
+        if let Some(input) = g.input_cancel.take() {
+            input.cancel();
+        }
         g.status.phase = HandsFreePhase::Paused;
         g.status.paused_reason =
             Some(reason.unwrap_or_else(|| "Paused — press Resume whenever you're ready.".into()));
@@ -529,6 +625,7 @@ impl HandsFreeManager {
         Some(g.status.clone())
     }
 
+    #[cfg(test)]
     pub fn take_pause_requested(&self, run_id: u64) -> bool {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.run_id != run_id {
@@ -537,9 +634,32 @@ impl HandsFreeManager {
         g.pause_requested
     }
 
+    /// `None` while run `run_id` is paused, else how many pauses there have been: a run that
+    /// sees another number than before was paused in between.
+    pub fn go_ahead(&self, run_id: u64) -> Option<u64> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (g.run_id != run_id || !g.pause_requested).then_some(g.pauses)
+    }
+
+    /// The token an action must be sent with, which Pause and Stop both cancel. `None` when
+    /// the run was stopped, or paused since it saw `pauses`: then nothing may be sent.
+    pub fn begin_input(&self, run_id: u64, pauses: u64) -> Option<CancellationToken> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.run_id != run_id || g.pause_requested || g.pauses != pauses {
+            return None;
+        }
+        let input = g.cancel.as_ref()?.child_token();
+        g.input_cancel = Some(input.clone());
+        Some(input)
+    }
+
     pub fn resume(&self) -> Option<HandsFreeStatusDto> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.pause_requested = false;
+        if std::mem::take(&mut g.pause_requested) {
+            // A guide step that was on screen gives way to a fresh look too.
+            g.guide_next_ready = true;
+            g.guide_next_notify.notify_waiters();
+        }
         g.status.paused_reason = None;
         if g.status.phase == HandsFreePhase::Paused {
             g.status.phase = HandsFreePhase::Thinking;
@@ -554,10 +674,13 @@ impl HandsFreeManager {
         if g.run_id != run_id {
             return None;
         }
-        g.guide_next_ready = false;
-        g.status.phase = HandsFreePhase::Guiding;
+        // Steering sent while this step was being worked out is not left waiting for Next step.
+        g.guide_next_ready = !g.steering.is_empty();
         g.status.guide_message = Some(label.clone());
-        g.status.caption = label;
+        if !g.pause_requested {
+            g.status.phase = HandsFreePhase::Guiding;
+            g.status.caption = label;
+        }
         Some(g.status.clone())
     }
 
@@ -615,16 +738,49 @@ impl HandsFreeManager {
         if decision == ConfirmDecision::Stop {
             reset_locked(&mut g);
             g.status.caption = "Stopped".into();
+        } else if g.pause_requested {
+            g.status.phase = HandsFreePhase::Paused;
         } else {
             g.status.phase = HandsFreePhase::Acting;
         }
         Some(g.status.clone())
     }
 
+    /// The user loaded a model in the pill: the error of an earlier run is over.
+    pub fn model_loaded(
+        &self,
+        model_name: Option<String>,
+        supports_vision: bool,
+    ) -> HandsFreeStatusDto {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.status.model_name = model_name;
+        g.status.supports_vision = supports_vision;
+        g.status.error = None;
+        g.status.error_code = None;
+        if g.status.phase == HandsFreePhase::Error {
+            g.status.phase = HandsFreePhase::Idle;
+            g.status.caption.clear();
+        }
+        g.status.clone()
+    }
+
     pub fn stop(&self) -> HandsFreeStatusDto {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         reset_locked(&mut g);
         g.status.clone()
+    }
+
+    /// The pill goes off screen: a run, or a task whose model is still loading, must not go on
+    /// without its Stop button, and a task given a moment ago does not begin. `None` when
+    /// nothing was running, whose end stays shown.
+    pub fn stop_hidden(&self) -> Option<HandsFreeStatusDto> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.cancel.is_none() && !g.starting {
+            g.run_id = g.run_id.wrapping_add(1);
+            return None;
+        }
+        reset_locked(&mut g);
+        Some(g.status.clone())
     }
 
     pub fn finish(
@@ -642,6 +798,7 @@ impl HandsFreeManager {
         g.cancel = None;
         g.pending_confirm = None;
         g.pause_requested = false;
+        g.input_cancel = None;
         g.status.phase = phase;
         g.status.pending_confirmation = None;
         g.status.paused_reason = None;

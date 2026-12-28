@@ -11,6 +11,7 @@ switch_branch
 send_message
 regenerate
 continue_in_new_chat
+fork_chat
 undo_reply_changes
 stop_generation
 running_turn
@@ -384,6 +385,7 @@ quickask_settings
 set_quickask_hotkey
 set_quickask_include_copied
 quickask_open
+quickask_opened_state
 quickask_peek
 quickask_ask
 quickask_stop

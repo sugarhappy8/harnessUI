@@ -198,14 +198,26 @@ pub async fn voice_speak(
 ) -> AppResult<tauri::ipc::Response> {
     only_main_window(window.label())?;
     // 0.7.0 CN3: *Read aloud on* a paired computer reads with that computer's own voice
-    // model and voice (this computer's model ids mean nothing there).
-    if model_id.is_none()
-        && voice.is_none()
-        && let Some(computer) = prefs::load(&state.store).await.read_on
-        && let Some(connect) = app.try_state::<Arc<crate::connect::ConnectState>>()
-    {
-        let bytes = connect.speak_on(&computer, &text, None, None).await?;
-        return Ok(tauri::ipc::Response::new(bytes));
+    // model and voice (this computer's model ids mean nothing there). A cancel closes the
+    // connection, which ends the job there.
+    if model_id.is_none() && voice.is_none() {
+        let read_there = reading
+            .while_wanted(&request_id, async {
+                let Some(computer) = prefs::load(&state.store).await.read_on else {
+                    return Ok(None);
+                };
+                let Some(connect) = app.try_state::<Arc<crate::connect::ConnectState>>() else {
+                    return Ok(None);
+                };
+                connect
+                    .speak_on(&computer, &text, None, None)
+                    .await
+                    .map(Some)
+            })
+            .await?;
+        if let Some(bytes) = read_there {
+            return Ok(tauri::ipc::Response::new(bytes));
+        }
     }
     let bytes = reading
         .speak(&request_id, &text, model_id.as_deref(), voice.as_ref())
@@ -235,7 +247,8 @@ pub async fn voice_folder_owner(
 ) -> AppResult<VoiceFolderOwner> {
     only_main_window(window.label())?;
     let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
-    Ok(super::owner::claim_or_check(&state.store, &folder).await)
+    let default = prefs::app_default_folder(&app);
+    Ok(super::owner::claim_or_check(&state.store, &folder, &default).await)
 }
 
 /// [0.7.0 D8.3a] Intentionally takes over the current Voice folder for this install.
@@ -247,7 +260,7 @@ pub async fn voice_use_folder_here(
 ) -> AppResult<()> {
     only_main_window(window.label())?;
     let folder = prefs::voice_folder(&app, &prefs::load(&state.store).await);
-    super::owner::take_over(&state.store, &folder).await?;
+    super::owner::take_over(&state.store, &folder, &prefs::app_default_folder(&app)).await?;
     Ok(())
 }
 

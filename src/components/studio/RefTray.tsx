@@ -27,7 +27,7 @@ import type { RefItem, RefRole } from "./types";
 /** The picture types the file chooser offers (`readImage` checks each file again). */
 export const PICTURE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
 /** The video types the file chooser offers for motion/omni reference video inputs. */
-export const VIDEO_TYPES = "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov";
+export const VIDEO_TYPES = "video/mp4,video/webm,.mp4,.webm";
 /** The audio types the file chooser offers for omni/driving audio inputs. */
 export const AUDIO_TYPES = "audio/wav,audio/mpeg,audio/ogg,audio/flac,audio/mp4,audio/x-m4a,.wav,.mp3,.ogg,.flac,.m4a";
 /** Matches backend `MAX_MEDIA_REF_BYTES` (100 MiB). */
@@ -82,8 +82,9 @@ export function fromMediaFiles(files: File[], kind: "video" | "audio"): Source[]
  *  model's roles with room). For a zone of video or audio clips (`media`) the backend is told the
  *  role, so it can read the file as one; anything else it kept is refused. */
 export function fromDrop(count: number, role: RefRole | null = null, media: "image" | "video" | "audio" = "image"): Source[] {
+  const drop = crypto.randomUUID();
   return Array.from({ length: count }, (_, index) => async () => {
-    const kept = await api.studioAddDropped(index, role);
+    const kept = await api.studioAddDropped(index, role, drop);
     if (media !== "image" && !kept.mime.startsWith(`${media}/`)) throw new Error(STUDIO_REFS.notMedia[media]);
     return kept;
   });

@@ -793,6 +793,7 @@ export const TRANSCRIBE_WORDS = {
   summarisePrompt: (text: string) => `Please summarise this transcript:\n\n${text}`,
   saved: "Transcript saved.",
   unsavedNote: "Not saved yet.",
+  partial: "Part of this recording could not be read. The transcript holds what could be.",
   progress: (doneSeconds: number) => `Transcribed ${Math.floor(doneSeconds / 60)}m ${Math.floor(doneSeconds % 60)}s so far…`,
   nothingHeard: { message: "No words were found in this recording.", nextStep: "Choose a recording with someone speaking in it." },
   quitTitle: "Leave without saving this transcript?",

@@ -5,7 +5,12 @@
 //! Both windows belong to this app, so the input injector refuses to send events to
 //! them, and screenshots leave them out.
 
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use std::sync::Mutex;
+
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
+    Position, Size,
+};
 
 use crate::hotkey::Hotkey;
 
@@ -51,6 +56,52 @@ fn sync_macos_overlay_behavior(app: &AppHandle, w: &tauri::WebviewWindow, label:
     }
 }
 
+/// The monitor the border and the Stop window were last put on by [`ensure_shown`].
+static SHOWN_ON: Mutex<Option<computer::Rect>> = Mutex::new(None);
+
+fn set_shown_on(monitor: Option<computer::Rect>) {
+    *SHOWN_ON.lock().unwrap_or_else(|e| e.into_inner()) = monitor;
+}
+
+/// Where to put a window that fills `(x, y, width, height)`, given in pixels as Tauri reports
+/// a monitor of this `scale`. macOS places windows in points and converts pixels with the scale
+/// of the monitor the window is on now, not of the one it goes to, so it is given points.
+fn placement(px: (i32, i32, u32, u32), scale: f64, mac: bool) -> (Position, Size) {
+    let pos = PhysicalPosition::new(px.0, px.1);
+    let size = PhysicalSize::new(px.2, px.3);
+    if mac {
+        let pos: LogicalPosition<f64> = pos.to_logical(scale);
+        let size: LogicalSize<f64> = size.to_logical(scale);
+        (pos.into(), size.into())
+    } else {
+        (pos.into(), size.into())
+    }
+}
+
+/// The pixels the Stop window takes: top centre of the monitor at `pos` of `size`.
+fn indicator_px(
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    scale: f64,
+) -> (i32, i32, u32, u32) {
+    let w = (460.0 * scale) as u32;
+    let h = (52.0 * scale) as u32;
+    let x = pos.x + (size.width.saturating_sub(w) / 2) as i32;
+    let y = pos.y + (16.0 * scale) as i32;
+    (x, y, w, h)
+}
+
+/// Puts the border over the whole of `monitor`.
+fn cover_monitor(border: &tauri::WebviewWindow, monitor: &tauri::Monitor) -> bool {
+    let (pos, size) = (*monitor.position(), *monitor.size());
+    let (pos, size) = placement(
+        (pos.x, pos.y, size.width, size.height),
+        monitor.scale_factor(),
+        cfg!(target_os = "macos"),
+    );
+    border.set_position(pos).is_ok() && border.set_size(size).is_ok()
+}
+
 /// Shows a full-screen overlay window ensuring click-through is enabled before it becomes
 /// visible where the platform supports it (on Linux, GTK creates the native window on `show()`).
 fn show_click_through(border: &tauri::WebviewWindow) -> bool {
@@ -93,32 +144,81 @@ pub fn show(app: &AppHandle, monitor: Option<tauri::Monitor>) -> bool {
         // Over full-screen Spaces too (9.3). AppKit calls must run on the main thread.
         sync_macos_overlay_behavior(app, w, "indicator");
     }
+    set_shown_on(None);
     let monitor = monitor.or_else(|| border.primary_monitor().ok().flatten());
-    let Some(monitor) = monitor else { return false };
-    let pos = *monitor.position();
-    let size = *monitor.size();
-    let ok = border
-        .set_position(PhysicalPosition::new(pos.x, pos.y))
-        .is_ok()
-        && border
-            .set_size(PhysicalSize::new(size.width, size.height))
-            .is_ok()
-        && show_click_through(&border);
+    let Some(monitor) = monitor else {
+        hide(app);
+        return false;
+    };
     let scale = monitor.scale_factor();
-    let w = (460.0 * scale) as u32;
-    let h = (52.0 * scale) as u32;
-    let x = pos.x + (size.width.saturating_sub(w) / 2) as i32;
-    let y = pos.y + (16.0 * scale) as i32;
-    let ok = ok
-        && indicator.set_size(PhysicalSize::new(w, h)).is_ok()
-        && indicator.set_position(PhysicalPosition::new(x, y)).is_ok()
+    let (at, size) = placement(
+        indicator_px(*monitor.position(), *monitor.size(), scale),
+        scale,
+        cfg!(target_os = "macos"),
+    );
+    let ok = cover_monitor(&border, &monitor)
+        && show_click_through(&border)
+        && indicator.set_size(size).is_ok()
+        && indicator.set_position(at).is_ok()
         && indicator.show().is_ok();
+    if !ok {
+        // Half of it on screen would look like an indicator that works.
+        hide(app);
+        return false;
+    }
     let hotkey = app
         .state::<Hotkey>()
         .accelerator()
         .unwrap_or_else(|| "the stop hotkey".into());
     let _ = app.emit_to(INDICATOR_WINDOW, "indicator-hotkey", hotkey);
-    ok
+    draw(app, "computer");
+    true
+}
+
+/// Has the overlay page draw what `mode` stands for, with no annotations: the red border
+/// (`computer`), or nothing at all (`idle`).
+fn draw(app: &AppHandle, mode: &str) {
+    emit_annotations(
+        app,
+        OverlayStatePayload {
+            mode: mode.into(),
+            annotations: vec![],
+        },
+    );
+}
+
+/// Whether the indicator has to be put on screen before an action on `wanted` (`None`: the
+/// action names no monitor, as a key press does).
+fn needs_showing(
+    visible: bool,
+    shown_on: Option<computer::Rect>,
+    wanted: Option<computer::Rect>,
+) -> bool {
+    !visible || wanted.is_some_and(|w| shown_on != Some(w))
+}
+
+/// Has the border and the Stop window on screen, both of them, on the monitor with `bounds`
+/// when an action names one. Returns false when they could not be shown.
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+pub fn ensure_shown(app: &AppHandle, bounds: Option<computer::Rect>) -> bool {
+    let visible = [crate::OVERLAY_WINDOW, INDICATOR_WINDOW]
+        .into_iter()
+        .all(|label| {
+            app.get_webview_window(label)
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false)
+        });
+    let shown_on = *SHOWN_ON.lock().unwrap_or_else(|e| e.into_inner());
+    if !needs_showing(visible, shown_on, bounds) {
+        // Hands Free may have drawn on the same window since.
+        draw(app, "computer");
+        return true;
+    }
+    if !show(app, bounds.and_then(|b| monitor_at(app, b))) {
+        return false;
+    }
+    set_shown_on(bounds);
+    true
 }
 
 /// Minimises the main window so computer use can reach what is behind it (9.3): the
@@ -173,15 +273,8 @@ pub fn show_handsfree(
     let Some(monitor) = monitor.or_else(|| border.primary_monitor().ok().flatten()) else {
         return false;
     };
-    let pos = *monitor.position();
-    let size = *monitor.size();
-    let ok = border
-        .set_position(PhysicalPosition::new(pos.x, pos.y))
-        .is_ok()
-        && border
-            .set_size(PhysicalSize::new(size.width, size.height))
-            .is_ok()
-        && show_click_through(&border);
+    set_shown_on(None);
+    let ok = cover_monitor(&border, &monitor) && show_click_through(&border);
     if !ok {
         let _ = border.hide();
         tracing::warn!("handsfree overlay could not be shown as click-through");
@@ -201,16 +294,9 @@ pub fn show_handsfree(
     true
 }
 
-/// Finds the `tauri::Monitor` whose bounds best match a captured `computer::MonitorInfo`
-/// (falling back to the primary monitor) and positions the Hands Free overlay on it.
-#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
-pub fn show_handsfree_for_bounds(
-    app: &AppHandle,
-    bounds: computer::Rect,
-    mode: crate::handsfree::HandsFreeMode,
-) -> bool {
-    let matched = app
-        .get_webview_window(crate::OVERLAY_WINDOW)
+/// The `tauri::Monitor` whose bounds match a captured `computer::MonitorInfo`.
+fn monitor_at(app: &AppHandle, bounds: computer::Rect) -> Option<tauri::Monitor> {
+    app.get_webview_window(crate::OVERLAY_WINDOW)
         .and_then(|w| w.available_monitors().ok())
         .and_then(|list| {
             list.into_iter().find(|m| {
@@ -227,8 +313,18 @@ pub fn show_handsfree_for_bounds(
                     && (f64::from(size.height) / scale - bounds.height).abs() < 16.0;
                 px_match || pt_match
             })
-        });
-    show_handsfree(app, matched, mode)
+        })
+}
+
+/// Positions the Hands Free overlay on the monitor with `bounds` (the primary monitor when
+/// none matches).
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+pub fn show_handsfree_for_bounds(
+    app: &AppHandle,
+    bounds: computer::Rect,
+    mode: crate::handsfree::HandsFreeMode,
+) -> bool {
+    show_handsfree(app, monitor_at(app, bounds), mode)
 }
 
 /// Emits visual annotation updates to the click-through `overlay` window.
@@ -238,13 +334,7 @@ pub fn emit_annotations(app: &AppHandle, payload: OverlayStatePayload) {
 
 /// Clears Hands Free visual annotations and hides the click-through overlay.
 pub fn hide_handsfree(app: &AppHandle) {
-    emit_annotations(
-        app,
-        OverlayStatePayload {
-            mode: "idle".into(),
-            annotations: vec![],
-        },
-    );
+    draw(app, "idle");
     if let Some(w) = app.get_webview_window(crate::OVERLAY_WINDOW) {
         let _ = w.hide();
     }
@@ -252,6 +342,9 @@ pub fn hide_handsfree(app: &AppHandle) {
 
 /// Hides both indicator windows.
 pub fn hide(app: &AppHandle) {
+    set_shown_on(None);
+    // Or the window would show what it drew last the next time, until told anew.
+    draw(app, "idle");
     for label in [crate::OVERLAY_WINDOW, INDICATOR_WINDOW] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.hide();
@@ -261,6 +354,93 @@ pub fn hide(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_goes_to_a_monitor_of_another_scale_in_that_monitors_points_on_macos() {
+        // A second monitor at 200%, 1440 points to the right: 1920x1080 points.
+        let px = (2880, 0, 3840, 2160);
+        assert_eq!(
+            placement(px, 2.0, true),
+            (
+                LogicalPosition::new(1440.0, 0.0).into(),
+                LogicalSize::new(1920.0, 1080.0).into()
+            )
+        );
+        assert_eq!(
+            placement(px, 2.0, false),
+            (
+                PhysicalPosition::new(2880, 0).into(),
+                PhysicalSize::new(3840, 2160).into()
+            )
+        );
+        // The Stop window: centred at the top of that monitor.
+        let stop = indicator_px(
+            PhysicalPosition::new(2880, 0),
+            PhysicalSize::new(3840, 2160),
+            2.0,
+        );
+        assert_eq!(
+            placement(stop, 2.0, true),
+            (
+                LogicalPosition::new(1440.0 + 730.0, 16.0).into(),
+                LogicalSize::new(460.0, 52.0).into()
+            )
+        );
+    }
+
+    #[test]
+    fn the_indicator_follows_the_monitor_an_action_is_on() {
+        let first = computer::Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        let second = computer::Rect::new(1920.0, 0.0, 2560.0, 1440.0);
+        assert!(needs_showing(false, Some(first), Some(first)));
+        assert!(needs_showing(true, Some(first), Some(second)));
+        assert!(needs_showing(true, None, Some(first)));
+        assert!(!needs_showing(true, Some(second), Some(second)));
+        // A key press names no monitor: the indicator stays where it is.
+        assert!(!needs_showing(true, Some(second), None));
+        assert!(needs_showing(false, None, None));
+    }
+
+    #[test]
+    fn half_an_indicator_is_never_left_on_screen() {
+        let src = include_str!("overlay.rs");
+        let show = src
+            .split("pub fn show(")
+            .nth(1)
+            .and_then(|s| s.split("fn needs_showing(").next())
+            .expect("show exists");
+        assert_eq!(show.matches("hide(app);\n        return false;").count(), 2);
+        let ensure = src
+            .split("pub fn ensure_shown(")
+            .nth(1)
+            .expect("ensure_shown exists");
+        assert!(ensure.contains("[crate::OVERLAY_WINDOW, INDICATOR_WINDOW]"));
+    }
+
+    /// The overlay page draws nothing until it is told a mode (src/overlay/OverlayStage.tsx).
+    #[test]
+    fn computer_use_has_its_red_border_drawn_and_taken_away() {
+        let src = include_str!("overlay.rs");
+        let body = |name: &str| {
+            src.split(&format!("pub fn {name}(app"))
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("{name} exists"))
+        };
+        assert!(body("show").ends_with("draw(app, \"computer\");\n    true"));
+        // Also when both windows are on screen already.
+        let ensure = body("ensure_shown");
+        let up = ensure.split("return true;").next().unwrap();
+        assert!(up.contains("needs_showing(") && up.contains("draw(app, \"computer\");"));
+        assert!(ensure.contains("!show(app, "));
+        for name in ["hide", "hide_handsfree"] {
+            let hide = body(name);
+            let idle = hide.find("draw(app, \"idle\")").expect("it clears");
+            assert!(idle < hide.find("w.hide()").expect("it hides"), "{name}");
+        }
+    }
+
     #[test]
     fn click_through_is_enabled_before_show_on_non_linux_and_checked_in_show_handsfree() {
         let src = include_str!("overlay.rs");

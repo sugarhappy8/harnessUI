@@ -1,11 +1,14 @@
 //! [0.5.0 / 0.6.0 D5.3a] Measure a model on each usable graphics engine in turn.
 //!
-//! - Refuses while anything uses the local model (`BusyCounter` not idle), with the exact D5
-//!   words: `"Finish the reply, Talk or the Studio picture first."`
+//! - Refuses while anything uses the local model (`BusyCounter` not idle) or a local Studio job
+//!   holds the graphics card, with the exact D5 words:
+//!   `"Finish the reply, Talk or the Studio picture first."`
 //! - Loads the model with its own settings on each usable graphics backend (never CPU alone),
 //!   runs D5.2's reply + prompt measurement three times and takes the median, records it in
 //!   `model_speed`, emits `engine-speed-progress`, and restores the previously loaded model
-//!   (or leaves nothing loaded if none was).
+//!   (or leaves nothing loaded if none was), as the backend check does (`models_cmd::put_back`).
+//! - "Stop and restart" of a change of what is loaded ends it, and that change then decides what
+//!   is loaded: the test puts nothing back.
 //! - Never modifies the saved backend setting in `localModel`, regardless of how the run ends
 //!   (finished, stopped, or failed load).
 
@@ -17,9 +20,11 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tokio_util::sync::CancellationToken;
 
+use crate::dto::RuntimeStatusDto;
 use crate::error::{AppError, AppResult};
 use crate::load_settings::{self, ResolvedLoad};
 use crate::model_speed;
+use crate::models_cmd::{self, AfterCheck};
 use crate::state::{AppState, BusyKind};
 
 /// Event emitted to the main window while measuring each graphics engine.
@@ -157,11 +162,12 @@ pub fn compute_verdict(samples: &[(String, f64)]) -> SpeedVerdict {
 #[async_trait]
 pub trait EngineSpeedDriver: Send + Sync {
     fn is_idle(&self) -> bool;
-    fn current_loaded_path(&self) -> Option<String>;
+    /// What was loaded, loading or unloaded before the test.
+    fn status(&self) -> RuntimeStatusDto;
     async fn usable_gpu_backends(&self) -> Vec<(String, String)>;
     async fn load_on_backend(&self, path: &Path, backend: &str) -> Result<String, String>;
     async fn measure_once(&self) -> Option<(f64, Option<f64>)>;
-    async fn restore_loaded(&self, previous: Option<&str>);
+    async fn put_back(&self, after: AfterCheck);
     async fn save_result(
         &self,
         path: &Path,
@@ -179,29 +185,31 @@ pub async fn run_with_driver<D: EngineSpeedDriver>(
     driver: &D,
     path: &Path,
     cancel: &CancellationToken,
+    changed: &CancellationToken,
 ) -> AppResult<EngineSpeedReport> {
     if !driver.is_idle() {
         return Err(AppError::bad_request(BUSY_MESSAGE));
     }
-    run_with_driver_unchecked_idle(driver, path, cancel).await
+    run_with_driver_unchecked_idle(driver, path, cancel, changed).await
 }
 
 struct AppDriver<'a> {
     app: &'a AppHandle,
     state: &'a AppState,
+    /// The loads started before the test ([`crate::runtime_manager::RuntimeManager::loads_started`]).
+    loads_before: u64,
 }
 
 #[async_trait]
 impl EngineSpeedDriver for AppDriver<'_> {
     fn is_idle(&self) -> bool {
-        self.state.model_busy.snapshot().is_idle()
+        // A Studio job on this computer is no user of the chat model, but it holds the card:
+        // the test's loads would wait for it.
+        self.state.model_busy.snapshot().is_idle() && !self.state.runtime.studio_holds_card()
     }
 
-    fn current_loaded_path(&self) -> Option<String> {
-        let status = self.state.runtime.status();
-        matches!(status.state, crate::dto::RuntimeStateDto::Ready)
-            .then_some(status.model_path)
-            .flatten()
+    fn status(&self) -> RuntimeStatusDto {
+        self.state.runtime.status()
     }
 
     async fn usable_gpu_backends(&self) -> Vec<(String, String)> {
@@ -227,6 +235,7 @@ impl EngineSpeedDriver for AppDriver<'_> {
             .load(path.to_path_buf(), resolved, plan.footprint(), false)
             .await
             .map_err(|e| e.message)?;
+        started_on(backend, self.state.runtime.status().backend.as_deref())?;
         let build = self
             .state
             .runtime
@@ -244,21 +253,10 @@ impl EngineSpeedDriver for AppDriver<'_> {
         self.state.runtime.measure_reply_and_prompt().await
     }
 
-    async fn restore_loaded(&self, previous: Option<&str>) {
-        match previous {
-            Some(prev) => {
-                let prev_path = PathBuf::from(prev);
-                let plan = load_settings::plan(self.state, prev, None).await;
-                let _ = self
-                    .state
-                    .runtime
-                    .clone()
-                    .load(prev_path, plan.resolved.clone(), plan.footprint(), false)
-                    .await;
-            }
-            None => {
-                self.state.runtime.stop_server().await;
-            }
+    async fn put_back(&self, after: AfterCheck) {
+        // Stopped before its first load began, the test replaced nothing: what is there stays.
+        if self.state.runtime.loads_started() != self.loads_before {
+            models_cmd::put_back(self.state, after).await;
         }
     }
 
@@ -298,6 +296,15 @@ impl EngineSpeedDriver for AppDriver<'_> {
     }
 }
 
+/// A load goes on with another engine when the one asked for fails, so a load that worked
+/// may run on another one: its speed is not `wanted`'s.
+fn started_on(wanted: &str, running: Option<&str>) -> Result<(), String> {
+    match running {
+        Some(other) if other != wanted => Err(format!("The model started on {other} instead.")),
+        _ => Ok(()),
+    }
+}
+
 /// [0.5.0 D5.3a] Measures `path` on every usable graphics engine and compares them without
 /// changing the saved backend setting.
 #[tauri::command]
@@ -317,22 +324,38 @@ pub async fn test_engine_speeds(
     let driver = AppDriver {
         app: &app,
         state: &state,
+        loads_before: state.runtime.loads_started(),
     };
     if !driver.is_idle() {
         runner.finish();
         return Err(AppError::bad_request(BUSY_MESSAGE));
     }
     // Hold ModelCheck busy guard while measuring (after idle check so we don't block ourselves).
-    let _busy = state.model_busy.hold(BusyKind::ModelCheck);
-    let report = run_with_driver_unchecked_idle(&driver, &model, &cancel).await;
+    // "Stop and restart" ends the test with `changed`, and waits until this guard is dropped.
+    let changed = CancellationToken::new();
+    let _busy = state
+        .runtime
+        .hold(&state.model_busy, BusyKind::ModelCheck, changed.clone());
+    let report = run_with_driver_unchecked_idle(&driver, &model, &cancel, &changed).await;
     runner.finish();
     report
 }
 
+/// Ends when the test is stopped (`cancel`) or a change of what is loaded ends it (`changed`).
+async fn ended(cancel: &CancellationToken, changed: &CancellationToken) {
+    tokio::select! {
+        () = cancel.cancelled() => {}
+        () = changed.cancelled() => {}
+    }
+}
+
+/// `cancel` is the user's Stop: what was loaded comes back. `changed` is a change of what is
+/// loaded that stopped the test ("Stop and restart"): it decides, so nothing is put back.
 async fn run_with_driver_unchecked_idle<D: EngineSpeedDriver>(
     driver: &D,
     path: &Path,
     cancel: &CancellationToken,
+    changed: &CancellationToken,
 ) -> AppResult<EngineSpeedReport> {
     let gpu_backends = driver.usable_gpu_backends().await;
     if gpu_backends.len() < 2 {
@@ -340,13 +363,13 @@ async fn run_with_driver_unchecked_idle<D: EngineSpeedDriver>(
             "Measuring each engine needs at least two usable graphics engines on this computer.",
         ));
     }
-    let previous = driver.current_loaded_path();
+    let previous = driver.status();
     let total = gpu_backends.len() as u32;
     let mut results = Vec::with_capacity(gpu_backends.len());
     let mut stopped = false;
 
     for (idx, (backend, build)) in gpu_backends.iter().enumerate() {
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || changed.is_cancelled() {
             stopped = true;
             break;
         }
@@ -357,7 +380,7 @@ async fn run_with_driver_unchecked_idle<D: EngineSpeedDriver>(
         });
         let loaded = tokio::select! {
             biased;
-            () = cancel.cancelled() => {
+            () = ended(cancel, changed) => {
                 stopped = true;
                 break;
             }
@@ -376,13 +399,13 @@ async fn run_with_driver_unchecked_idle<D: EngineSpeedDriver>(
                 let mut reply_samples = Vec::with_capacity(RUNS_PER_ENGINE);
                 let mut prompt_samples = Vec::with_capacity(RUNS_PER_ENGINE);
                 for _ in 0..RUNS_PER_ENGINE {
-                    if cancel.is_cancelled() {
+                    if cancel.is_cancelled() || changed.is_cancelled() {
                         stopped = true;
                         break;
                     }
                     let measured = tokio::select! {
                         biased;
-                        () = cancel.cancelled() => {
+                        () = ended(cancel, changed) => {
                             stopped = true;
                             break;
                         }
@@ -422,7 +445,15 @@ async fn run_with_driver_unchecked_idle<D: EngineSpeedDriver>(
         }
     }
 
-    driver.restore_loaded(previous.as_deref()).await;
+    let after = models_cmd::after_check(&previous, changed.is_cancelled());
+    if after != AfterCheck::LeaveIt {
+        // A change that comes while the model loads again need not wait for that load.
+        tokio::select! {
+            biased;
+            () = changed.cancelled() => {}
+            () = driver.put_back(after) => {}
+        }
+    }
 
     let reply_pairs: Vec<(String, f64)> = results
         .iter()
@@ -459,15 +490,15 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::dto::LocalModelSettings;
+    use crate::dto::{LocalModelSettings, RuntimeStateDto};
     use crate::settings;
 
     struct FakeDriver {
         idle: bool,
-        previous: Option<String>,
+        before: RuntimeStatusDto,
         backends: Vec<(String, String)>,
         speeds: HashMap<String, Result<(f64, Option<f64>), String>>,
-        restored: Arc<StdMutex<Vec<Option<String>>>>,
+        restored: Arc<StdMutex<Vec<AfterCheck>>>,
         progress: Arc<StdMutex<Vec<EngineSpeedProgress>>>,
         cancel_after_first_load: Option<CancellationToken>,
         store: Option<store::Store>,
@@ -479,8 +510,8 @@ mod tests {
             self.idle
         }
 
-        fn current_loaded_path(&self) -> Option<String> {
-            self.previous.clone()
+        fn status(&self) -> RuntimeStatusDto {
+            self.before.clone()
         }
 
         async fn usable_gpu_backends(&self) -> Vec<(String, String)> {
@@ -512,11 +543,8 @@ mod tests {
                 .and_then(|r| r.as_ref().ok().copied())
         }
 
-        async fn restore_loaded(&self, previous: Option<&str>) {
-            self.restored
-                .lock()
-                .unwrap()
-                .push(previous.map(str::to_owned));
+        async fn put_back(&self, after: AfterCheck) {
+            self.restored.lock().unwrap().push(after);
         }
 
         async fn save_result(
@@ -555,7 +583,14 @@ mod tests {
         speeds.insert("rocm".into(), Ok((52.0, Some(315.0))));
         FakeDriver {
             idle,
-            previous: previous.map(str::to_owned),
+            before: RuntimeStatusDto {
+                state: match previous {
+                    Some(_) => RuntimeStateDto::Ready,
+                    None => RuntimeStateDto::Stopped,
+                },
+                model_path: previous.map(str::to_owned),
+                ..RuntimeStatusDto::default()
+            },
             backends: vec![
                 ("vulkan".into(), "b12977".into()),
                 ("rocm".into(), "lemonade-b1409".into()),
@@ -572,7 +607,7 @@ mod tests {
     async fn the_test_restores_the_model_that_was_loaded() {
         let driver = base_driver(true, Some("/models/before.gguf"));
         let cancel = CancellationToken::new();
-        let report = run_with_driver(&driver, Path::new("/models/tested.gguf"), &cancel)
+        let report = run(&driver, Path::new("/models/tested.gguf"), &cancel)
             .await
             .expect("report");
         assert!(!report.stopped);
@@ -587,15 +622,91 @@ mod tests {
         assert_eq!(report.reading_verdict, SpeedVerdict::Same);
         assert_eq!(
             *driver.restored.lock().unwrap(),
-            vec![Some("/models/before.gguf".to_owned())]
+            vec![AfterCheck::Load("/models/before.gguf".into())]
         );
+    }
+
+    /// Runs the test with nothing that changes what is loaded meanwhile.
+    async fn run(
+        driver: &FakeDriver,
+        path: &Path,
+        cancel: &CancellationToken,
+    ) -> AppResult<EngineSpeedReport> {
+        run_with_driver(driver, path, cancel, &CancellationToken::new()).await
+    }
+
+    /// The user picked another model and chose "Stop and restart": the test ends, measures
+    /// nothing more and puts nothing back over that model.
+    #[tokio::test]
+    async fn a_change_of_model_ends_the_test_and_is_left_alone() {
+        let changed = CancellationToken::new();
+        let mut driver = base_driver(true, Some("/models/before.gguf"));
+        driver.cancel_after_first_load = Some(changed.clone());
+        let report = run_with_driver(
+            &driver,
+            Path::new("/models/tested.gguf"),
+            &CancellationToken::new(),
+            &changed,
+        )
+        .await
+        .expect("stopped report");
+        assert!(report.stopped);
+        assert_eq!(driver.progress.lock().unwrap().len(), 1);
+        assert!(driver.restored.lock().unwrap().is_empty());
+    }
+
+    /// A model that was still loading comes back, and so does "Unloaded to free memory · Load".
+    #[tokio::test]
+    async fn a_model_still_loading_and_the_unloaded_line_come_back() {
+        let mut driver = base_driver(true, Some("/models/picked.gguf"));
+        driver.before.state = RuntimeStateDto::Starting;
+        let path = Path::new("/models/tested.gguf");
+        run(&driver, path, &CancellationToken::new()).await.unwrap();
+        assert_eq!(
+            *driver.restored.lock().unwrap(),
+            vec![AfterCheck::Load("/models/picked.gguf".into())]
+        );
+
+        let mut driver = base_driver(true, None);
+        driver.before.unloaded_path = Some("/models/unloaded.gguf".into());
+        run(&driver, path, &CancellationToken::new()).await.unwrap();
+        assert_eq!(
+            *driver.restored.lock().unwrap(),
+            vec![AfterCheck::Unloaded(Some("/models/unloaded.gguf".into()))]
+        );
+    }
+
+    /// An engine that failed and stepped down did not load the model, whatever the load said.
+    #[test]
+    fn an_engine_that_stepped_down_did_not_load_the_model() {
+        assert_eq!(started_on("rocm", Some("rocm")), Ok(()));
+        assert_eq!(
+            started_on("rocm", Some("vulkan")),
+            Err("The model started on vulkan instead.".into())
+        );
+        assert!(started_on("vulkan", Some("cpu")).is_err());
+    }
+
+    /// The real driver asks the running engine after a load, refuses while Studio holds the
+    /// card, and "Stop and restart" can end the test (`RuntimeManager::hold`).
+    #[test]
+    fn the_app_driver_follows_the_rules_of_a_load() {
+        let source = include_str!("engine_speed.rs");
+        let product = &source[..source.find("mod tests {").unwrap()];
+        for needed in [
+            "started_on(backend, self.state.runtime.status().backend.as_deref())?",
+            "!self.state.runtime.studio_holds_card()",
+            ".hold(&state.model_busy, BusyKind::ModelCheck, changed.clone())",
+        ] {
+            assert!(product.contains(needed), "{needed}");
+        }
     }
 
     #[tokio::test]
     async fn refuses_during_a_turn() {
         let driver = base_driver(false, None);
         let cancel = CancellationToken::new();
-        let err = run_with_driver(&driver, Path::new("/models/tested.gguf"), &cancel)
+        let err = run(&driver, Path::new("/models/tested.gguf"), &cancel)
             .await
             .expect_err("busy must refuse");
         assert_eq!(err.message, BUSY_MESSAGE);
@@ -607,13 +718,13 @@ mod tests {
         let cancel = CancellationToken::new();
         let mut driver = base_driver(true, Some("/models/before.gguf"));
         driver.cancel_after_first_load = Some(cancel.clone());
-        let report = run_with_driver(&driver, Path::new("/models/tested.gguf"), &cancel)
+        let report = run(&driver, Path::new("/models/tested.gguf"), &cancel)
             .await
             .expect("stopped report");
         assert!(report.stopped);
         assert_eq!(
             *driver.restored.lock().unwrap(),
-            vec![Some("/models/before.gguf".to_owned())]
+            vec![AfterCheck::Load("/models/before.gguf".into())]
         );
     }
 
@@ -651,7 +762,7 @@ mod tests {
         // Outcome 1: finished
         let mut d1 = base_driver(true, None);
         d1.store = Some(store.clone());
-        let _ = run_with_driver(&d1, Path::new("/m/a.gguf"), &CancellationToken::new())
+        let _ = run(&d1, Path::new("/m/a.gguf"), &CancellationToken::new())
             .await
             .expect("ok");
         assert_eq!(
@@ -667,7 +778,7 @@ mod tests {
         let mut d2 = base_driver(true, None);
         d2.store = Some(store.clone());
         d2.cancel_after_first_load = Some(tok.clone());
-        let _ = run_with_driver(&d2, Path::new("/m/a.gguf"), &tok)
+        let _ = run(&d2, Path::new("/m/a.gguf"), &tok)
             .await
             .expect("stopped");
         assert_eq!(
@@ -682,7 +793,7 @@ mod tests {
         let mut d3 = base_driver(true, None);
         d3.store = Some(store.clone());
         d3.speeds.insert("rocm".into(), Err("ROCm failed".into()));
-        let report = run_with_driver(&d3, Path::new("/m/a.gguf"), &CancellationToken::new())
+        let report = run(&d3, Path::new("/m/a.gguf"), &CancellationToken::new())
             .await
             .expect("partial");
         assert!(report.results.iter().any(|r| r.error.is_some()));

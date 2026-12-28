@@ -10,6 +10,9 @@
 //!   the new chat, and JSON `attachment_id` references are remapped in place. Disk blobs
 //!   remain safely shared by `bytes_path` because `store::delete_chat` removes a file
 //!   only when no remaining `attachments` row points to it.
+//! - The chat's sources are copied under their own numbers, and its artifacts (with the
+//!   versions saved up to the next message of the old chat) under new ids, which the copied
+//!   artifact calls and results then name.
 //! - Any failure while populating the forked chat deletes the partial row before returning.
 
 use std::collections::HashMap;
@@ -88,8 +91,113 @@ async fn remap_content_attachments(
     Ok(Value::Array(updated_parts))
 }
 
-/// Populates a newly created chat row with a copy of `path`, remapped attachments, any
-/// applicable branch compaction summary, and per-chat pinned instructions.
+/// Copies the old chat's artifacts into the branch, each with the versions there were when
+/// the branch leaves the old chat, and returns the new ids by the old ones.
+async fn copy_artifacts(
+    store: &store::Store,
+    old_id: store::ChatId,
+    new_id: store::ChatId,
+    up_to_message_id: store::MessageId,
+) -> AppResult<HashMap<i64, i64>> {
+    // What the old chat went on to after that message. None: the branch is made at its end.
+    let next = store
+        .current_path(old_id)
+        .await?
+        .into_iter()
+        .skip_while(|m| m.id != up_to_message_id)
+        .nth(1)
+        .map(|m| m.created_at);
+    let mut ids = HashMap::new();
+    for artifact in store.list_artifacts(old_id).await? {
+        if let Some(copy) = store
+            .copy_artifact(old_id, artifact.id, new_id, next)
+            .await?
+        {
+            ids.insert(artifact.id.0, copy.0);
+        }
+    }
+    Ok(ids)
+}
+
+/// Gives the artifact calls and results of a copied message the ids of the copied artifacts.
+/// `calls` holds the artifact calls that are still to be answered, by call id.
+fn remap_artifacts(
+    content: &mut Value,
+    ids: &HashMap<i64, i64>,
+    calls: &mut HashMap<String, String>,
+) {
+    use crate::artifacts::server::{CREATE, LIST, READ, UPDATE};
+    for part in content.as_array_mut().into_iter().flatten() {
+        for call in part
+            .get_mut("calls")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            // A tool kept back is run through `call_tool`, which names it in its arguments.
+            let through = call.get("name").and_then(Value::as_str) == Some("call_tool");
+            let id = call.get("id").and_then(Value::as_str).map(str::to_owned);
+            let target = if through {
+                call.get_mut("arguments")
+            } else {
+                Some(call)
+            };
+            let Some(target) = target else { continue };
+            let name = target.get("name").and_then(Value::as_str).unwrap_or("");
+            if ![CREATE, UPDATE, READ, LIST].contains(&name) {
+                continue;
+            }
+            if let Some(id) = id {
+                calls.insert(id, name.to_owned());
+            }
+            if let Some(arg) = target.pointer_mut("/arguments/id")
+                && let Some(new) = arg.as_i64().and_then(|old| ids.get(&old))
+            {
+                *arg = Value::from(*new);
+            }
+        }
+        let Some(result) = part.get_mut("result") else {
+            continue;
+        };
+        let answered = result.get("callId").and_then(Value::as_str);
+        let Some(tool) = answered.and_then(|id| calls.remove(id)) else {
+            continue;
+        };
+        if let Some(Value::String(text)) = result.get_mut("text") {
+            // `saved_line`, a read's first line, and the lines of a list.
+            let (prefix, lines) = if tool == LIST {
+                ("#", usize::MAX)
+            } else {
+                ("Artifact #", 1)
+            };
+            *text = text
+                .split('\n')
+                .enumerate()
+                .map(|(at, line)| {
+                    let line = std::borrow::Cow::Borrowed(line);
+                    if at < lines {
+                        with_new_id(&line, prefix, ids).map_or(line, Into::into)
+                    } else {
+                        line
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+    }
+}
+
+/// `line` with the artifact id right after `prefix` replaced by the copy's; `None` when it
+/// names no copied artifact there.
+fn with_new_id(line: &str, prefix: &str, ids: &HashMap<i64, i64>) -> Option<String> {
+    let rest = line.strip_prefix(prefix)?;
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    let new = ids.get(&rest[..end].parse().ok()?)?;
+    Some(format!("{prefix}{new}{}", &rest[end..]))
+}
+
+/// Populates a newly created chat row with a copy of `path`, remapped attachments, the
+/// sources and artifacts, any applicable branch compaction summary, and per-chat pinned instructions.
 async fn populate_branch(
     store: &store::Store,
     old: &store::Chat,
@@ -116,13 +224,19 @@ async fn populate_branch(
         )
         .await?;
 
+    store.copy_sources(old.id, new_id).await?;
+    let artifact_ids = copy_artifacts(store, old.id, new_id, up_to_message_id).await?;
+    let mut artifact_calls = HashMap::new();
+
     let mut att_map: HashMap<i64, i64> = HashMap::new();
     let mut msg_map: HashMap<store::MessageId, store::MessageId> =
         HashMap::with_capacity(path.len());
     let mut parent_id: Option<store::MessageId> = None;
 
     for m in path {
-        let content = remap_content_attachments(store, new_id, &m.content, &mut att_map).await?;
+        let mut content =
+            remap_content_attachments(store, new_id, &m.content, &mut att_map).await?;
+        remap_artifacts(&mut content, &artifact_ids, &mut artifact_calls);
         let new_msg_id = store
             .insert_message(store::NewMessage {
                 chat_id: new_id,
@@ -248,6 +362,164 @@ mod tests {
             .await
             .expect("open store");
         (dir, store)
+    }
+
+    /// A branch has the old chat's sources under their numbers, and its own copy of the
+    /// artifacts as they were at the branch point, which the copied calls and results name.
+    #[tokio::test]
+    async fn a_branch_keeps_its_citations_and_artifacts() {
+        let (_dir, store) = open_store().await;
+        let old_id = store
+            .create_chat(store::NewChat::default())
+            .await
+            .expect("chat");
+        let source = |url: &str| store::NewSource {
+            url: url.into(),
+            title: "Page".into(),
+            site: "example.com".into(),
+            ..Default::default()
+        };
+        store
+            .record_sources(
+                old_id,
+                "query".into(),
+                vec![
+                    source("https://example.com/1"),
+                    source("https://example.com/2"),
+                ],
+            )
+            .await
+            .expect("sources");
+        let new_artifact = |chat_id, title: &str| store::NewArtifact {
+            chat_id,
+            title: title.into(),
+            kind: store::ArtifactKind::Markdown,
+            content: "one".into(),
+            author: store::ArtifactAuthor::Model,
+            after_outside: true,
+        };
+        let art = store
+            .create_artifact(new_artifact(old_id, "Plan"))
+            .await
+            .expect("artifact");
+        let old_art = art.id.0;
+
+        let saved = format!("Artifact #{old_art} \"Plan\" (markdown), version 1 saved.");
+        let result = |call: &str, text: String| {
+            json!([{ "type": "tool_result", "result": {
+                "callId": call, "name": "x", "status": "ok", "text": text,
+            } }])
+        };
+        let contents = [
+            (store::Role::User, text_content("Write a plan [1]")),
+            (
+                store::Role::Assistant,
+                json!([{ "type": "tool_calls", "calls": [
+                    { "id": "a", "name": "create_artifact", "arguments": { "title": "Plan" } },
+                    { "id": "b", "name": "read_artifact", "arguments": { "id": old_art } },
+                    { "id": "c", "name": "call_tool", "arguments": {
+                        "name": "list_artifacts", "arguments": {} } },
+                    { "id": "d", "name": "call_tool", "arguments": {
+                        "name": "update_artifact", "arguments": { "id": old_art } } },
+                    { "id": "e", "name": "fetch_page", "arguments": { "id": old_art } },
+                ] }]),
+            ),
+            (store::Role::Tool, result("a", saved.clone())),
+            (
+                store::Role::Tool,
+                result(
+                    "b",
+                    format!("Artifact #{old_art} \"Plan\", x\n\n#{old_art} text"),
+                ),
+            ),
+            (
+                store::Role::Tool,
+                result("c", format!("1 artifact:\n#{old_art} \"Plan\"")),
+            ),
+            (store::Role::Tool, result("e", saved.clone())),
+            (store::Role::User, text_content("Go on")),
+        ];
+        let mut at = Vec::new();
+        for (role, content) in contents {
+            let id = store
+                .insert_message(store::NewMessage {
+                    chat_id: old_id,
+                    parent_id: at.last().copied(),
+                    role,
+                    content,
+                    reasoning: None,
+                    status: store::MessageStatus::Complete,
+                    model_ref: None,
+                    search_text: String::new(),
+                })
+                .await
+                .expect("message");
+            at.push(id);
+        }
+        // A version of after the branch point stays behind.
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        store
+            .add_artifact_version(
+                old_id,
+                art.id,
+                "two".into(),
+                store::ArtifactAuthor::User,
+                None,
+                store::Provenance::default(),
+            )
+            .await
+            .expect("version");
+
+        let new = fork_chat_in_store(&store, old_id, at[5])
+            .await
+            .expect("fork");
+        let artifacts = store.list_artifacts(new.id).await.expect("list");
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!((artifacts[0].versions, artifacts[0].latest_version), (1, 1));
+        let new_art = artifacts[0].id.0;
+        assert_ne!(new_art, old_art);
+        let whole = fork_chat_in_store(&store, old_id, at[6])
+            .await
+            .expect("fork");
+        let all = store.list_artifacts(whole.id).await.expect("list");
+        assert_eq!(all[0].versions, 2, "a branch at the end has every version");
+
+        let path = store.current_path(new.id).await.expect("path");
+        let text = |at: usize| path[at].content[0]["result"]["text"].as_str().unwrap();
+        let calls = &path[1].content[0]["calls"];
+        assert_eq!(calls[1]["arguments"]["id"], new_art);
+        assert_eq!(calls[3]["arguments"]["arguments"]["id"], new_art);
+        assert_eq!(calls[4]["arguments"]["id"], old_art, "another tool's id");
+        assert_eq!(
+            text(2),
+            format!("Artifact #{new_art} \"Plan\" (markdown), version 1 saved.")
+        );
+        assert_eq!(
+            text(3),
+            format!("Artifact #{new_art} \"Plan\", x\n\n#{old_art} text")
+        );
+        assert_eq!(text(4), format!("1 artifact:\n#{new_art} \"Plan\""));
+        assert_eq!(text(5), saved, "another tool's text");
+
+        // The old chat goes; the branch keeps what it copied, and counts on from it.
+        store.delete_chat(old_id).await.expect("delete");
+        let kept = store.artifact_version(new.id, artifacts[0].id, None).await;
+        let kept = kept.expect("read").expect("there");
+        assert_eq!((kept.content.as_str(), kept.after_outside), ("one", true));
+        store
+            .record_sources(new.id, "q".into(), vec![source("https://example.com/3")])
+            .await
+            .expect("sources");
+        let numbers: Vec<(u32, String)> = store
+            .list_sources(new.id)
+            .await
+            .expect("sources")
+            .into_iter()
+            .map(|s| (s.n, s.url))
+            .collect();
+        assert_eq!(numbers.len(), 3);
+        assert_eq!(numbers[0], (1, "https://example.com/1".into()));
+        assert_eq!(numbers[2], (3, "https://example.com/3".into()));
     }
 
     #[tokio::test]

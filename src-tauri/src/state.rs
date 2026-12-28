@@ -67,12 +67,15 @@ pub enum BusyKind {
 /// early return or a panic.
 pub struct BusyCounter {
     counts: watch::Sender<ModelBusy>,
+    /// How many uses began since the app started; never goes down.
+    uses: std::sync::atomic::AtomicU64,
 }
 
 impl Default for BusyCounter {
     fn default() -> Self {
         Self {
             counts: watch::Sender::new(ModelBusy::default()),
+            uses: Default::default(),
         }
     }
 }
@@ -85,6 +88,7 @@ impl BusyCounter {
     /// Counts one more user of `kind` until the guard is dropped.
     #[must_use = "the count goes down again as soon as the guard is dropped"]
     pub fn hold(self: &Arc<Self>, kind: BusyKind) -> BusyGuard {
+        self.uses.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.counts.send_modify(|c| *slot(c, kind) += 1);
         BusyGuard {
             counter: Arc::clone(self),
@@ -95,6 +99,12 @@ impl BusyCounter {
     /// The counts now.
     pub fn snapshot(&self) -> ModelBusy {
         *self.counts.borrow()
+    }
+
+    /// How many uses of the model have begun. The same number twice means that nothing
+    /// started to use it in between.
+    pub fn uses(&self) -> u64 {
+        self.uses.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Something is using the model.

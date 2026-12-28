@@ -126,6 +126,21 @@ async fn the_new_chat_gets_the_model_prompt_pins_and_task() {
 }
 
 #[tokio::test]
+async fn the_new_chat_was_not_started_by_a_schedule() {
+    let store = store::Store::open_in_memory().unwrap();
+    let mut old = old_chat(&store, "Report").await;
+    let prefs = crate::turns::ChatTools {
+        started_by: Some("schedule".into()),
+        ..serde_json::from_value(old.tool_prefs.clone()).unwrap()
+    };
+    old.tool_prefs = serde_json::to_value(prefs).unwrap();
+    let new = carry_over(&store, &old, SUMMARY.into()).await.unwrap();
+    let prefs: crate::turns::ChatTools = serde_json::from_value(new.tool_prefs).unwrap();
+    assert_eq!(prefs.started_by, None);
+    assert!(prefs.thinking_off, "the switches are kept");
+}
+
+#[tokio::test]
 async fn the_old_chat_is_left_untouched() {
     let store = store::Store::open_in_memory().unwrap();
     let old = old_chat(&store, "Report").await;
@@ -160,6 +175,7 @@ async fn a_failure_after_the_chat_is_made_leaves_no_chat() {
             limit: 0,
             offset: 0,
             include_archived: true,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -274,6 +290,7 @@ async fn finishing_gives_the_slot_back_on_every_way_out() {
                 limit: 0,
                 offset: 0,
                 include_archived: true,
+                ..Default::default()
             })
             .await
             .unwrap()

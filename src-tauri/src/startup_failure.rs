@@ -17,7 +17,9 @@ use tauri_plugin_dialog::{
     DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
 
-use crate::set_aside::{ReplacedWhy, set_aside_checkpoints, stamp_utc, write_replaced};
+use crate::set_aside::{
+    ReplacedWhy, put_back_checkpoints, set_aside_checkpoints, stamp_utc, write_replaced,
+};
 use crate::start_notice::{StartNotice, add_notice};
 
 pub const TITLE: &str = "harnessUI can't open your chats";
@@ -92,8 +94,9 @@ pub fn classify(err: &StoreError) -> Kind {
     }
 }
 
-/// Formats a timestamp as e.g. `"8 December 2026"` for the start-up dialog.
-pub fn format_box_date(ts: jiff::Timestamp) -> String {
+/// Formats a timestamp as e.g. `"8 December 2026"` in the time zone `tz` for the start-up
+/// dialog.
+pub fn format_box_date(ts: jiff::Timestamp, tz: jiff::tz::TimeZone) -> String {
     const MONTHS: [&str; 12] = [
         "January",
         "February",
@@ -108,21 +111,21 @@ pub fn format_box_date(ts: jiff::Timestamp) -> String {
         "November",
         "December",
     ];
-    let z = ts.to_zoned(jiff::tz::TimeZone::UTC);
+    let z = ts.to_zoned(tz);
     let month = MONTHS[usize::try_from(z.month() - 1).unwrap_or(0).min(11)];
     format!("{} {} {}", z.day(), month, z.year())
 }
 
-/// Formats a timestamp as `YYYY-MM-DD` for `StartNotice::FromCopy`.
-fn iso_date(ts: jiff::Timestamp) -> String {
-    ts.strftime("%Y-%m-%d").to_string()
+/// Formats a timestamp as `YYYY-MM-DD` in the time zone `tz` for `StartNotice::FromCopy`.
+fn iso_date(ts: jiff::Timestamp, tz: jiff::tz::TimeZone) -> String {
+    ts.to_zoned(tz).strftime("%Y-%m-%d").to_string()
 }
 
 pub fn damaged_with_copy_body(date: &str) -> String {
     format!(
         "The file that holds your chats is damaged. harnessUI can start from the copy it made on \
-         {date}; chats from after that day are not in it. Or it can start fresh, with no chats or \
-         settings. Either way the damaged file is kept in the app's data folder."
+         {date}; chats and changes made after the copy, also later on that day, are not in it. Or \
+         it can start fresh, with no chats or settings. Either way the damaged file is kept in the app's data folder."
     )
 }
 
@@ -217,9 +220,9 @@ fn write_journal(data_dir: &Path, journal: &RecoveryJournal) -> std::io::Result<
     Ok(())
 }
 
-/// Copies `src` to `<db_path>.partial`, syncs to disk, and renames to `db_path`. Never moves
-/// or deletes `src`.
-fn copy_file_atomic(src: &Path, dest: &Path) -> std::io::Result<()> {
+/// Copies `src` to `<dest>.partial`, synced to disk, and returns its path. Never moves or
+/// deletes `src`.
+fn copy_beside(src: &Path, dest: &Path) -> std::io::Result<PathBuf> {
     let mut os = dest.as_os_str().to_os_string();
     os.push(".partial");
     let partial = PathBuf::from(os);
@@ -229,14 +232,31 @@ fn copy_file_atomic(src: &Path, dest: &Path) -> std::io::Result<()> {
         std::fs::OpenOptions::new()
             .write(true)
             .open(&partial)?
-            .sync_all()?;
-        std::fs::rename(&partial, dest)?;
-        Ok(())
+            .sync_all()
     })();
-    if res.is_err() {
+    if let Err(err) = res {
         let _ = std::fs::remove_file(&partial);
+        return Err(err);
     }
-    res
+    Ok(partial)
+}
+
+/// Gives up the recovery `journal`, whose copy could not be read or did not fit: the damaged
+/// database is at its place again and the journal is gone, so the next start offers the
+/// choice again. A journal whose damaged database is nowhere to be found stays.
+fn give_up_recovery(data_dir: &Path, db_name: &str, damaged_name: &str, journal: &RecoveryJournal) {
+    let db_path = data_dir.join(db_name);
+    if !db_path.exists() {
+        // An earlier try had moved it already.
+        let damaged = data_dir.join(damaged_name);
+        if let Err(e) = move_db_aside(&damaged, db_name) {
+            tracing::error!("the damaged database could not be moved back: {e}");
+        }
+    }
+    if db_path.exists() {
+        put_back_checkpoints(data_dir, &journal.stamp);
+        let _ = std::fs::remove_file(journal_path(data_dir));
+    }
 }
 
 /// Executes every remaining step of `journal` idempotently.
@@ -245,22 +265,38 @@ fn apply_journal(data_dir: &Path, db_name: &str, journal: &RecoveryJournal) -> s
         RecoveryKind::Copy => ReplacedWhy::Copy,
         RecoveryKind::Fresh => ReplacedWhy::Fresh,
     };
+    let db_path = data_dir.join(db_name);
+    let damaged_name = format!("{db_name}.damaged-{}", journal.stamp);
+    // The new database is in place already when only the last steps are left.
+    let in_place = db_path.exists() && data_dir.join(&damaged_name).exists();
+    // Step 1: for Copy, copy the chosen snapshot next to app.db (never moving it), before
+    // anything is touched: this step can fail for want of space or a readable copy.
+    let ready_copy = if journal.choice == RecoveryKind::Copy && !in_place {
+        let copied = match journal.copy.as_deref() {
+            Some(copy_path) => copy_beside(copy_path, &db_path),
+            None => Err(std::io::Error::other("the recovery names no copy")),
+        };
+        if copied.is_err() {
+            give_up_recovery(data_dir, db_name, &damaged_name, journal);
+        }
+        Some(copied?)
+    } else {
+        None
+    };
     // Step 2: write replaced.json before touching app.db so sweeps enter set-aside mode.
     write_replaced(data_dir, why, journal.started_at_ms)?;
     // Step 3: set aside undo checkpoints.
     set_aside_checkpoints(data_dir, &journal.stamp)?;
     // Step 4: move damaged app.db (+ -wal and -shm) aside (idempotent if already moved).
-    let db_path = data_dir.join(db_name);
-    let damaged_name = format!("{db_name}.damaged-{}", journal.stamp);
-    move_db_aside(&db_path, &damaged_name)?;
-    // Step 5: for Copy, copy the chosen snapshot into place (never moving the copy).
-    if journal.choice == RecoveryKind::Copy
-        && !db_path.exists()
-        && let Some(ref copy_path) = journal.copy
-    {
-        copy_file_atomic(copy_path, &db_path)?;
+    if !in_place {
+        move_db_aside(&db_path, &damaged_name)?;
     }
-    // Step 6: persist start notice (deduped by add_notice).
+    // Step 5: for Copy, put the copy in its place.
+    if let Some(partial) = ready_copy {
+        std::fs::rename(&partial, &db_path)?;
+    }
+    // Step 6: persist start notice (deduped by add_notice). The recovery is done by now, so a
+    // notice that can't be written does not keep the app from starting.
     let notice = match journal.choice {
         RecoveryKind::Copy => StartNotice::FromCopy {
             copy_date: journal.copy_date.clone().unwrap_or_default(),
@@ -268,7 +304,9 @@ fn apply_journal(data_dir: &Path, db_name: &str, journal: &RecoveryJournal) -> s
         },
         RecoveryKind::Fresh => StartNotice::Fresh { damaged_name },
     };
-    add_notice(data_dir, notice)?;
+    if let Err(e) = add_notice(data_dir, notice) {
+        tracing::warn!("the recovery notice could not be saved: {e}");
+    }
     // Step 7: remove the recovery journal.
     let _ = std::fs::remove_file(journal_path(data_dir));
     Ok(())
@@ -297,7 +335,7 @@ pub fn run_recovery(
             RecoveryKind::Fresh
         },
         copy: copy.map(|c| c.path.clone()),
-        copy_date: copy.map(|c| iso_date(c.made)),
+        copy_date: copy.map(|c| iso_date(c.made, jiff::tz::TimeZone::system())),
         stamp: stamp_utc(now_ms),
         started_at_ms: now_ms,
     };
@@ -307,6 +345,8 @@ pub fn run_recovery(
 
 /// Finishes any interrupted recovery journal found in `data_dir` at startup before the
 /// database opens (0.6.5 A1.5b). Returns `Ok(true)` if a journal was present and completed.
+/// After an error the database must not be opened: with app.db moved aside, that would make an
+/// empty one in its place.
 pub fn finish_recovery(data_dir: &Path, db_name: &str) -> std::io::Result<bool> {
     let path = journal_path(data_dir);
     let bytes = match std::fs::read(&path) {
@@ -334,7 +374,7 @@ pub fn show(app: &AppHandle, kind: Kind, data_dir: PathBuf, db_name: &'static st
         let candidate = find_good_copy(&data_dir, db_name);
         let (msg, btns, copy_label) = match &candidate {
             Some(c) => {
-                let date = format_box_date(c.made);
+                let date = format_box_date(c.made, jiff::tz::TimeZone::system());
                 let use_btn = use_copy_button(&date);
                 (
                     damaged_with_copy_body(&date),
@@ -508,10 +548,99 @@ mod tests {
         assert!(body.contains("8 December 2026"));
         assert!(body.ends_with('.'));
         assert_eq!(btn, "Use the copy from 8 December 2026");
+        // The rest of the copy's day is not in it either.
+        assert!(body.contains("made after the copy, also later on that day,"));
         for banned in ["SQLite", "schema", "migration", "{", "Ctrl+"] {
             assert!(!body.to_lowercase().contains(&banned.to_lowercase()));
             assert!(!btn.to_lowercase().contains(&banned.to_lowercase()));
         }
+    }
+
+    #[test]
+    fn the_day_of_a_copy_is_the_persons_own() {
+        let made: jiff::Timestamp = "2026-12-08T01:00:00Z".parse().unwrap();
+        let utc = jiff::tz::TimeZone::UTC;
+        let california = jiff::tz::TimeZone::fixed(jiff::tz::offset(-8));
+        assert_eq!(format_box_date(made, utc.clone()), "8 December 2026");
+        assert_eq!(iso_date(made, utc), "2026-12-08");
+        assert_eq!(format_box_date(made, california.clone()), "7 December 2026");
+        assert_eq!(iso_date(made, california), "2026-12-07");
+    }
+
+    /// A copy that can't be put in place leaves everything as it was, to choose again, also
+    /// when an earlier version of the app had moved the damaged file away before it failed.
+    #[test]
+    fn a_copy_that_fails_leaves_the_damaged_database_in_place() {
+        for moved_before in [false, true] {
+            let dir = TempDir::new().expect("dir");
+            let data = dir.path();
+            let read = |name: &str| std::fs::read(data.join(name)).ok();
+            std::fs::write(data.join("app.db"), b"damaged bytes").unwrap();
+            std::fs::write(data.join("app.db-wal"), b"wal bytes").unwrap();
+            std::fs::create_dir_all(data.join("checkpoints").join("1")).unwrap();
+            let journal = RecoveryJournal {
+                choice: RecoveryKind::Copy,
+                // It can't be copied: it is a folder.
+                copy: Some(data.join("checkpoints")),
+                copy_date: Some("2026-12-15".into()),
+                stamp: "20261216-120000".into(),
+                started_at_ms: 1_765_886_400_000,
+            };
+            if moved_before {
+                set_aside_checkpoints(data, &journal.stamp).unwrap();
+                move_db_aside(&data.join("app.db"), "app.db.damaged-20261216-120000").unwrap();
+            }
+            write_journal(data, &journal).unwrap();
+
+            assert!(finish_recovery(data, "app.db").is_err());
+            assert_eq!(read("app.db").as_deref(), Some(&b"damaged bytes"[..]));
+            assert_eq!(read("app.db-wal").as_deref(), Some(&b"wal bytes"[..]));
+            assert!(data.join("checkpoints").join("1").exists());
+            assert!(read("app.db.partial").is_none());
+            assert!(!journal_path(data).exists());
+            assert!(crate::start_notice::take_notices(data).is_empty());
+        }
+    }
+
+    /// With the new database in place and in use, finishing again touches neither it nor its
+    /// write-ahead log.
+    #[test]
+    fn finishing_a_recovery_twice_keeps_the_new_database() {
+        let dir = TempDir::new().expect("dir");
+        let data = dir.path();
+        for (name, bytes) in [
+            ("app.db", "new"),
+            ("app.db-wal", "new wal"),
+            ("app.db.damaged-20261216-120000", "damaged"),
+            ("copy.db", "copy"),
+        ] {
+            std::fs::write(data.join(name), bytes).unwrap();
+        }
+        let journal = RecoveryJournal {
+            choice: RecoveryKind::Copy,
+            copy: Some(data.join("copy.db")),
+            copy_date: Some("2026-12-15".into()),
+            stamp: "20261216-120000".into(),
+            started_at_ms: 1_765_886_400_000,
+        };
+        write_journal(data, &journal).unwrap();
+        assert!(finish_recovery(data, "app.db").unwrap());
+        assert_eq!(std::fs::read(data.join("app.db")).unwrap(), b"new");
+        assert_eq!(std::fs::read(data.join("app.db-wal")).unwrap(), b"new wal");
+        assert!(!journal_path(data).exists());
+    }
+
+    /// Opening the database after a recovery that failed would make an empty one.
+    #[test]
+    fn a_recovery_that_fails_at_start_opens_no_database() {
+        let lib_rs = include_str!("lib.rs").replace("\r\n", "\n");
+        let after = lib_rs
+            .split_once("startup_failure::finish_recovery(")
+            .expect("finished at start")
+            .1;
+        let handled = after.find("return Ok(());").expect("the start ends there");
+        assert!(handled < after.find("\n            }\n").unwrap());
+        assert!(handled < after.find("Store::open_with(").unwrap());
     }
 
     #[tokio::test]

@@ -246,6 +246,34 @@ pub async fn ensure_guest_provider(
     Ok((pid, port))
 }
 
+/// Points the provider row of a paired computer at its tunnel's `port`, unless it is already or
+/// there is none. `false` when that could not be read or saved.
+pub(super) async fn point_provider_at(
+    store: &store::Store,
+    pid: i64,
+    name: &str,
+    port: u16,
+) -> bool {
+    let pid = store::ProviderId(pid);
+    let base_url = tunnel_base_url(port);
+    match store.get_provider(pid).await {
+        Ok(None) => true,
+        Ok(Some(row)) if row.base_url == base_url => true,
+        Ok(Some(_)) => store
+            .upsert_provider(store::ProviderInput {
+                id: Some(pid),
+                name: name.to_owned(),
+                kind: COMPUTER_PROVIDER_KIND.into(),
+                base_url,
+                secret_ref: None,
+                enabled: true,
+            })
+            .await
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
 async fn ensure_tunnel_key(
     secrets: Arc<dyn store::SecretStore>,
     pid: store::ProviderId,

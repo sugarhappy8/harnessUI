@@ -533,6 +533,15 @@ describe("Connect Part 1 UI", () => {
     rerender(<RuntimeIndicator />);
     expect(screen.getByText(new RegExp(CONNECT.splitLoading(58, "MacBook Air", 42)))).toBeTruthy();
 
+    // With As much as fits the engine works out the split: no shares, but still a split.
+    const fitted = { state: "active" as const, peerName: "MacBook Air" };
+    useApp.setState({ runtime: { ...baseRuntime, state: "starting", progress: 0.4, split: fitted } });
+    rerender(<RuntimeIndicator />);
+    expect(screen.getByText(/Split with MacBook Air/)).toBeTruthy();
+    useApp.setState({ runtime: { ...baseRuntime, split: fitted } });
+    rerender(<RuntimeIndicator />);
+    expect(screen.getByText("Split · MacBook Air")).toBeTruthy();
+
     useApp.setState({
       runtime: {
         ...baseRuntime,

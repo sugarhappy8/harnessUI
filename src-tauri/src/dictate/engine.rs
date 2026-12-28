@@ -200,6 +200,21 @@ impl Shared {
     }
 }
 
+/// Forgets server `seq` when it is dropped with it: a server that starts has no watcher yet to do
+/// that.
+struct Unwatched<'a> {
+    shared: &'a Shared,
+    seq: Option<u64>,
+}
+
+impl Drop for Unwatched<'_> {
+    fn drop(&mut self) {
+        if let Some(seq) = self.seq {
+            self.shared.ended(seq);
+        }
+    }
+}
+
 /// A running server as one request uses it.
 struct Live {
     base_url: String,
@@ -247,6 +262,9 @@ pub struct DictateEngine {
     shared: Arc<Shared>,
     /// One request at a time.
     turn: tokio::sync::Mutex<()>,
+    /// One start at a time: a request, a live session and a warm-up that come while the engine
+    /// loads all use what is loading, none starts it over.
+    starting: tokio::sync::Mutex<()>,
 }
 
 /// How one ask of a piece ended.
@@ -275,6 +293,7 @@ impl DictateEngine {
                 clock: deps.clock,
             }),
             turn: tokio::sync::Mutex::new(()),
+            starting: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -399,25 +418,35 @@ impl DictateEngine {
             .is_some_and(|s| !s.stop.is_cancelled() && !s.died.is_cancelled())
     }
 
-    /// The server for `model`: the one that runs, or a new one.
+    /// The server for `model` when one runs.
+    fn running(&self, model: &ModelFiles) -> Option<Live> {
+        let state = self.shared.state();
+        let slot = state.slot.as_ref().filter(|slot| {
+            slot.model_key == model.key && !slot.stop.is_cancelled() && !slot.died.is_cancelled()
+        })?;
+        let (base_url, api_key) = slot.running.as_ref()?;
+        Some(Live {
+            base_url: base_url.clone(),
+            api_key: api_key.clone(),
+            stop: slot.stop.clone(),
+            why: Arc::clone(&slot.why),
+            died: slot.died.clone(),
+            last_words: Arc::clone(&slot.last_words),
+        })
+    }
+
+    /// The server for `model`: the one that runs, or a new one. While one starts, it is waited
+    /// for.
     async fn ensure(&self, model: &ModelFiles) -> AppResult<Live> {
+        if let Some(live) = self.running(model) {
+            return Ok(live);
+        }
+        let _starting = self.starting.lock().await;
+        if let Some(live) = self.running(model) {
+            return Ok(live);
+        }
         let old_ended = {
             let mut state = self.shared.state();
-            if let Some(slot) = state.slot.as_ref()
-                && slot.model_key == model.key
-                && !slot.stop.is_cancelled()
-                && !slot.died.is_cancelled()
-                && let Some((base_url, api_key)) = &slot.running
-            {
-                return Ok(Live {
-                    base_url: base_url.clone(),
-                    api_key: api_key.clone(),
-                    stop: slot.stop.clone(),
-                    why: Arc::clone(&slot.why),
-                    died: slot.died.clone(),
-                    last_words: Arc::clone(&slot.last_words),
-                });
-            }
             if state.starts_held > 0 {
                 return Err(errors::cancelled());
             }
@@ -471,6 +500,11 @@ impl DictateEngine {
             state.slot = Some(slot);
             parts
         };
+        // A start given up halfway (its request was cancelled) leaves no slot behind.
+        let mut unwatched = Unwatched {
+            shared: &self.shared,
+            seq: Some(seq),
+        };
         let launch = Launch {
             model: model.clone(),
             on_card,
@@ -509,6 +543,7 @@ impl DictateEngine {
             Arc::clone(&last_words),
             ended_tx,
         ));
+        unwatched.seq = None;
         tracing::info!(model = %model.key, on_card, "the dictation engine started");
         Ok(Live {
             base_url,

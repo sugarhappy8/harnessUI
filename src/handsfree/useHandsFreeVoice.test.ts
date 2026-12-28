@@ -100,8 +100,10 @@ describe("useHandsFreeVoice", () => {
   /** Listens with a microphone the test speaks for; every utterance goes to the batch request. */
   async function listening(embedded = true) {
     let emitVad!: (e: VadEvent) => void;
-    setListenerFactory(async (onEvent) => {
+    let hear!: (pcm: Int16Array) => void;
+    setListenerFactory(async (onEvent, opts) => {
       emitVad = onEvent;
+      hear = opts!.onSpeechChunk!;
       return { setStrict: vi.fn(), pauseHearing: vi.fn(), close: vi.fn() };
     });
     vi.mocked(ipc.handsfreeVoiceStart).mockResolvedValue(undefined);
@@ -115,8 +117,34 @@ describe("useHandsFreeVoice", () => {
         emitVad({ type: "start" });
         emitVad({ type: "end", audio: new Int16Array(16_000) });
       });
-    return { result, say, emit: (e: VadEvent) => act(() => emitVad(e)), onTranscript, onError };
+    return { result, say, emit: (e: VadEvent) => act(() => emitVad(e)), hear: (pcm: Int16Array) => hear(pcm), onTranscript, onError };
   }
+
+  it("sends the sound in order, one append at a time, and all of it before the commit", async () => {
+    let appended!: () => void;
+    const { emit, hear, onTranscript } = await listening();
+    vi.mocked(ipc.handsfreeVoiceAppend).mockImplementationOnce(() => new Promise((res) => (appended = () => res())));
+    vi.mocked(ipc.handsfreeVoiceCommit).mockResolvedValue("Open my calendar");
+    emit({ type: "start" });
+    // The microphone uses its buffer again for the next chunk.
+    const buffer = Int16Array.of(1);
+    hear(buffer);
+    await waitFor(() => expect(ipc.handsfreeVoiceAppend).toHaveBeenCalledTimes(1));
+    buffer[0] = 2;
+    hear(buffer);
+    buffer[0] = 3;
+    hear(buffer);
+    emit({ type: "end", audio: new Int16Array(16_000) });
+    await act(async () => undefined);
+    // The first append is still on its way: nothing overtakes it.
+    expect(ipc.handsfreeVoiceAppend).toHaveBeenCalledTimes(1);
+    expect(ipc.handsfreeVoiceCommit).not.toHaveBeenCalled();
+
+    await act(async () => appended());
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledWith("Open my calendar"));
+    expect(vi.mocked(ipc.handsfreeVoiceAppend).mock.calls.map((c) => c[1])).toEqual([[1, 0], [2, 0, 3, 0]]);
+    expect(ipc.handsfreeVoiceTranscribe).not.toHaveBeenCalled();
+  });
 
   it("throws away words still being written down when listening is stopped", async () => {
     let answer!: (text: string) => void;

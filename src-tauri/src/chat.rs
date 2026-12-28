@@ -44,6 +44,23 @@ fn user_content(text: &str, parts: Vec<serde_json::Value>) -> serde_json::Value 
     content
 }
 
+/// What a chat is called after its first message: the start of its first line or, for one
+/// without words, the name of the first attached file, mention or MCP item ("Image" when it
+/// has pictures alone).
+fn first_title(text: &str, parts: &[serde_json::Value]) -> Option<String> {
+    let first = match text.lines().next() {
+        Some(line) => line,
+        None => parts
+            .iter()
+            .filter(|p| p.get("type").and_then(|t| t.as_str()) != Some("image"))
+            .find_map(|p| p.get("name")?.as_str())
+            .unwrap_or("Image"),
+    };
+    let title: String = first.chars().take(48).collect();
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
 /// [0.0.7 P6] Edit and resend: the user message being edited, and the attachments of it
 /// (images, documents and mentions, by attachment id) that the new message keeps.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -492,13 +509,19 @@ fn list_limit(asked: Option<u32>) -> u32 {
 }
 
 /// What `list_chats` asks the store for: the chats not archived, the most recent first, up to the
-/// limit. A search is capped by the same number.
-fn list_request(query: Option<String>, limit: Option<u32>) -> store::ListChats {
+/// limit. A search is capped by the same number, and one inside a project finds that project's
+/// chats only.
+fn list_request(
+    query: Option<String>,
+    limit: Option<u32>,
+    project_id: Option<store::ProjectId>,
+) -> store::ListChats {
     store::ListChats {
         query,
         limit: list_limit(limit),
         offset: 0,
         include_archived: false,
+        project_id,
     }
 }
 
@@ -516,7 +539,10 @@ pub async fn list_chats(
                 .list_project_chats(pid, list_limit(limit), 0)
                 .await?
         }
-        _ => state.store.list_chats(list_request(query, limit)).await?,
+        _ => {
+            let request = list_request(query, limit, project_id);
+            state.store.list_chats(request).await?
+        }
     };
     Ok(rows
         .into_iter()
@@ -716,7 +742,11 @@ pub async fn delete_chat(
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
     }
-    state.store.delete_chat(chat_id).await?;
+    let unused = state.store.delete_chat(chat_id).await?;
+    // The attached files no other chat uses go with it.
+    if let Ok(dir) = crate::attachments::store_dir(&app) {
+        crate::attachments::remove_unused(&state.store, dir, unused).await;
+    }
     // [0.6.0 E4.1] Close the deleted chat's browser tabs and dispose its browser context.
     // Runs only after the store delete succeeded so a failed delete forgets nothing.
     if let Some(browser) = app.try_state::<crate::browser_cmd::BrowserHandle>() {
@@ -939,6 +969,7 @@ pub async fn send_message(
         }
         Ok(doc_parts)
     };
+    let mut title = None;
     let user_id = save_then_store(
         &state.store,
         copied,
@@ -954,6 +985,7 @@ pub async fn send_message(
         crate::attachments::save_images(&app, &state, chat_id, &images),
         docs_and_mcp,
         |parts| {
+            title = first_title(&text, &parts);
             let content = user_content(&text, parts);
             store_user_message(&state.store, &slot, parent_id, content, text.clone())
         },
@@ -964,19 +996,10 @@ pub async fn send_message(
         let used_ids: Vec<String> = resolved_mcp.into_iter().map(|(id, _)| id).collect();
         state.mcp_previews.evict(&used_ids);
     }
-    if chat.title == NEW_CHAT_TITLE {
-        let first = if text.is_empty() {
-            "Image"
-        } else {
-            text.lines().next().unwrap_or("")
-        };
-        let title: String = first.chars().take(48).collect();
-        if !title.trim().is_empty() {
-            let _ = state
-                .store
-                .rename_chat(chat_id, title.trim().to_string())
-                .await;
-        }
+    if chat.title == NEW_CHAT_TITLE
+        && let Some(title) = title
+    {
+        let _ = state.store.rename_chat(chat_id, title).await;
     }
     generate(
         &app,
@@ -1454,21 +1477,22 @@ mod tests {
     /// archived chats left out, and the search text as it came.
     #[test]
     fn the_list_asks_the_store_for_the_clamped_limit() {
-        let all = list_request(None, None);
+        let all = list_request(None, None, None);
         assert_eq!(all.query, None);
         assert_eq!(
             (all.limit, all.offset, all.include_archived),
             (500, 0, false)
         );
-        let more = list_request(None, Some(700));
+        let more = list_request(None, Some(700), None);
         assert_eq!(
             (more.limit, more.offset, more.include_archived),
             (700, 0, false)
         );
-        let found = list_request(Some("ferry".into()), None);
+        let found = list_request(Some("ferry".into()), None, Some(store::ProjectId(4)));
+        assert_eq!(found.project_id, Some(store::ProjectId(4)));
         assert_eq!(found.query.as_deref(), Some("ferry"));
         assert_eq!(found.limit, 500, "a search is capped as it was");
-        assert_eq!(list_request(None, Some(0)).limit, 1);
+        assert_eq!(list_request(None, Some(0), None).limit, 1);
     }
 
     /// [0.5.0 A6] `count_chats` is the main window's alone: granted there only, registered, and
@@ -2229,8 +2253,7 @@ mod tests {
             .list_chats(store::ListChats {
                 query: Some(secret.into()),
                 limit: 20,
-                offset: 0,
-                include_archived: false,
+                ..Default::default()
             })
             .await
             .expect("search");
@@ -2286,6 +2309,26 @@ mod tests {
         let html = crate::chat_export::to_html(&chat_row, &path, &parts, &opts, &words);
         assert!(md.contains("Visible question") && !md.contains(secret));
         assert!(html.contains("Visible question") && !html.contains(secret));
+    }
+
+    /// A first message of files alone names the chat after the first of them; only pictures
+    /// alone are called an image.
+    #[test]
+    fn a_chat_is_named_after_its_first_words_or_file() {
+        let image = serde_json::json!({ "type": "image", "attachment_id": 1 });
+        let file = |name: &str| serde_json::json!({ "type": "document", "name": name });
+        let title = |text: &str, parts: &[serde_json::Value]| first_title(text, parts);
+        assert_eq!(
+            title("Hello there\nmore", &[file("a.pdf")]).as_deref(),
+            Some("Hello there")
+        );
+        assert_eq!(
+            title("", &[image.clone(), file("report.pdf"), file("b.txt")]).as_deref(),
+            Some("report.pdf")
+        );
+        assert_eq!(title("", &[image]).as_deref(), Some("Image"));
+        assert_eq!(title(&"x".repeat(60), &[]).unwrap().len(), 48);
+        assert_eq!(title("", &[file("  ")]), None);
     }
 
     /// [0.6.5 D6.2] Bulk `path_message_dtos` produces the exact same `MessageDto`s (including

@@ -108,6 +108,7 @@ export interface RemixState {
   ): Promise<void>;
   deleteProject(id: string): Promise<void>;
 
+  /** Adds to the bin, and to the shot being written unless `intoShot` is false. */
   addIngredient(input: {
     projectId?: string;
     kind: RemixIngredientKind;
@@ -116,7 +117,7 @@ export interface RemixState {
     refSha256: string;
     mime: string;
     outputId?: string | null;
-  }): Promise<RemixIngredient>;
+  }, intoShot?: boolean): Promise<RemixIngredient>;
   updateIngredient(id: string, patch: { name?: string; role?: RemixIngredientRole }): Promise<void>;
   deleteIngredient(id: string): Promise<void>;
   toggleIngredientActive(id: string): void;
@@ -495,14 +496,15 @@ export const useRemix = create<RemixState>((set, get) => ({
     });
   },
 
-  addIngredient: async (input) => {
+  addIngredient: async (input, intoShot = true) => {
     const projectId = input.projectId ?? (await get().ensureActiveProject()).project.id;
     const added = await api.studioRemixAddIngredient({ ...input, projectId });
     set((s) => ({
       projects: s.projects.map((p) =>
         p.project.id === projectId ? { ...p, ingredients: [...p.ingredients, added] } : p,
       ),
-      activeIngredientIds: s.activeProjectId === projectId ? [...s.activeIngredientIds, added.id] : s.activeIngredientIds,
+      activeIngredientIds:
+        intoShot && s.activeProjectId === projectId ? [...s.activeIngredientIds, added.id] : s.activeIngredientIds,
     }));
     return added;
   },
@@ -790,15 +792,20 @@ export const useRemix = create<RemixState>((set, get) => ({
           });
         } else {
           const ref = await api.studioRefFromOutput(first.id);
-          await get().addIngredient({
-            projectId: info.projectId,
-            kind: "image",
-            role: info.role ?? "character",
-            name: clipText(info.label, 40) || "New asset",
-            refSha256: ref.sha256,
-            mime: ref.mime,
-            outputId: first.id,
-          });
+          // While the next asset is written, the last one is not in its shot unless the user puts
+          // it there: a model that takes no picture would refuse it.
+          await get().addIngredient(
+            {
+              projectId: info.projectId,
+              kind: "image",
+              role: info.role ?? "character",
+              name: clipText(info.label, 40) || "New asset",
+              refSha256: ref.sha256,
+              mime: ref.mime,
+              outputId: first.id,
+            },
+            get().mode !== "image",
+          );
         }
         set((s) => {
           const current = s.trackedRuns[runId];

@@ -220,6 +220,11 @@ export function HandsFreeSettings(props: {
             </button>
           )}
         </div>
+        {settings.shortcut && settings.shortcutError && (
+          <p role="alert" className="mt-2 text-xs text-warning">
+            {HANDS_FREE.shortcutNotWorking}
+          </p>
+        )}
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-fg-muted">Quick presets:</span>
           {QUICK_PRESETS.map((preset) => (

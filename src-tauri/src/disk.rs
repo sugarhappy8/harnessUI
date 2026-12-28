@@ -35,7 +35,8 @@ pub struct DiskOverviewDto {
     pub free_bytes: Option<u64>,
     /// Total bytes of every regular file under `models_dir`, counted once.
     pub total_bytes: u64,
-    /// Bytes under `models_dir` not referenced by any installed model, LoRA, or upscaler.
+    /// Bytes under `models_dir` not referenced by any installed model (the library's too),
+    /// LoRA, or upscaler.
     pub other_bytes: u64,
     /// Always four groups in order: chat, pictures, voice, speech.
     pub groups: Vec<DiskGroupDto>,
@@ -123,22 +124,6 @@ pub(crate) fn parse_voice_timestamp_ms(ts: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_millisecond)
 }
 
-/// Expands a chat model's files on disk: primary GGUF (plus split shards if any),
-/// projector (`mmproj`) if present, and speed-up file if present.
-fn chat_model_files(m: &store::ModelRecord) -> Vec<PathBuf> {
-    let mut files = crate::hub::shard_siblings(Path::new(&m.path));
-    if let Some(obj) = m.gguf_summary.as_object() {
-        for key in ["downloaded_image", "downloaded_speedup"] {
-            if let Some(p) = obj.get(key).and_then(|v| v.as_str())
-                && !p.is_empty()
-            {
-                files.push(PathBuf::from(p));
-            }
-        }
-    }
-    files
-}
-
 fn gen_model_files(m: &store::GenModel) -> Vec<PathBuf> {
     m.parts
         .as_array()
@@ -150,12 +135,20 @@ fn gen_model_files(m: &store::GenModel) -> Vec<PathBuf> {
         .collect()
 }
 
+/// An upscaler's file on disk: its row names it relative to the models folder.
+fn upscaler_file(models_dir: &Path, file: &str) -> PathBuf {
+    // An absolute path replaces the folder when joined to it.
+    models_dir.join(file)
+}
+
 /// Builds the full `DiskOverviewDto` from walked files and raw items (pure, testable).
+/// `library_files` are in use by the library: no row shows them, and they are not leftovers.
 fn build_overview(
     models_dir: &Path,
     free_bytes: Option<u64>,
     walked: &HashMap<PathBuf, u64>,
     raw_items: Vec<RawItem>,
+    library_files: &[String],
 ) -> DiskOverviewDto {
     let canonical_root = canonical_or_self(models_dir);
     let total_bytes: u64 = walked.values().copied().sum();
@@ -238,6 +231,11 @@ fn build_overview(
         });
     }
 
+    all_referenced_inside.extend(
+        library_files
+            .iter()
+            .map(|file| canonical_or_self(Path::new(file))),
+    );
     let referenced_bytes: u64 = all_referenced_inside
         .iter()
         .filter_map(|p| walked.get(p).copied())
@@ -318,6 +316,8 @@ pub async fn disk_overview(
     let voice_last = state.store.voice_model_last_used().await?;
     let dictate_model = crate::dictate::models::recorded(&state.store).await?;
 
+    let library_files = crate::library::models::library_model_paths(&state.store).await?;
+
     // Map canonical chat model paths to their latest assistant timestamp.
     let mut chat_last_canon: HashMap<PathBuf, i64> = HashMap::new();
     for (model_ref, ts) in &chat_last {
@@ -348,7 +348,7 @@ pub async fn disk_overview(
             group: DiskKind::Chat,
             id: m.id.0.to_string(),
             name,
-            files: chat_model_files(&m),
+            files: crate::hub::files_used(&m),
             fallback_size: m.size_bytes,
             last_used_at,
             last_use_recorded: true,
@@ -394,7 +394,7 @@ pub async fn disk_overview(
             group: DiskKind::Pictures,
             id: up.id,
             name: up.name,
-            files: vec![PathBuf::from(up.file)],
+            files: vec![upscaler_file(&models_dir, &up.file)],
             fallback_size: up.size_bytes,
             last_used_at: None,
             last_use_recorded: false,
@@ -450,7 +450,7 @@ pub async fn disk_overview(
         let mut walked = HashMap::new();
         walk_files(&dir_for_walk, WALK_MAX_DEPTH, &mut walked);
         let free = reverse::diskspace::free_bytes(&dir_for_walk);
-        build_overview(&dir_for_walk, free, &walked, raw_items)
+        build_overview(&dir_for_walk, free, &walked, raw_items, &library_files)
     })
     .await
     .map_err(|e| crate::error::AppError::internal(e.to_string()))?;
@@ -516,6 +516,7 @@ mod tests {
                     upscaler: false,
                 },
             ],
+            &[],
         );
 
         assert_eq!(ov.total_bytes, 2700);
@@ -554,10 +555,101 @@ mod tests {
                 lora: false,
                 upscaler: false,
             }],
+            &[],
         );
 
         assert_eq!(ov.total_bytes, 1100);
         assert_eq!(ov.other_bytes, 300);
+    }
+
+    /// The image file and the speed-up file of a chat model are named on its row
+    /// (`hub::StoredSummary`), and count as its own.
+    #[test]
+    fn a_chat_models_image_and_speedup_files_are_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let model = tmp.path().join("m/vision.gguf");
+        let image = tmp.path().join("shared/mmproj-vision.gguf");
+        let speedup = tmp.path().join("m/mtp-vision.gguf");
+        write_bytes(&model, 800);
+        write_bytes(&image, 300);
+        write_bytes(&speedup, 50);
+        let row = store::ModelRecord {
+            id: store::ModelId(1),
+            path: model.display().to_string(),
+            repo: None,
+            file_name: "vision.gguf".into(),
+            size_bytes: 800,
+            sha256: None,
+            gguf_summary: serde_json::json!({
+                "projector": image,
+                "downloadedSpeedup": speedup,
+            }),
+            added_at: 0,
+            source: store::ModelSource::Import,
+        };
+
+        let ov = build_overview(
+            tmp.path(),
+            None,
+            &walk(tmp.path()),
+            vec![RawItem {
+                group: DiskKind::Chat,
+                id: "1".into(),
+                name: "vision.gguf".into(),
+                files: crate::hub::files_used(&row),
+                fallback_size: 800,
+                last_used_at: None,
+                last_use_recorded: true,
+                in_use: false,
+                lora: false,
+                upscaler: false,
+            }],
+            &[],
+        );
+        let chat = ov.groups.iter().find(|g| g.kind == DiskKind::Chat).unwrap();
+        assert_eq!(chat.items[0].size_bytes, 1150);
+        assert_eq!(ov.other_bytes, 0);
+    }
+
+    #[test]
+    fn an_upscaler_is_found_in_the_models_folder_and_library_models_are_not_leftovers() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_bytes(&tmp.path().join("@upscalers/x4.safetensors"), 60);
+        let embed = tmp.path().join("library/embed.gguf");
+        write_bytes(&embed, 300);
+        write_bytes(&tmp.path().join("dl.partial"), 7);
+        let elsewhere = tmp.path().join("other/x2.safetensors");
+        assert_eq!(
+            upscaler_file(tmp.path(), &elsewhere.to_string_lossy()),
+            elsewhere
+        );
+
+        let ov = build_overview(
+            tmp.path(),
+            None,
+            &walk(tmp.path()),
+            vec![RawItem {
+                group: DiskKind::Pictures,
+                id: "up".into(),
+                name: "x4".into(),
+                files: vec![upscaler_file(tmp.path(), "@upscalers/x4.safetensors")],
+                fallback_size: 60,
+                last_used_at: None,
+                last_use_recorded: false,
+                in_use: false,
+                lora: false,
+                upscaler: true,
+            }],
+            &[embed.display().to_string()],
+        );
+        let pics = ov
+            .groups
+            .iter()
+            .find(|g| g.kind == DiskKind::Pictures)
+            .unwrap();
+        assert_eq!(pics.bytes, 60);
+        assert!(!pics.items[0].outside);
+        assert_eq!(ov.other_bytes, 7);
     }
 
     #[test]
@@ -584,6 +676,7 @@ mod tests {
                 lora: false,
                 upscaler: false,
             }],
+            &[],
         );
 
         assert_eq!(ov.total_bytes, 0);
@@ -620,6 +713,7 @@ mod tests {
                 lora: false,
                 upscaler: false,
             }],
+            &[],
         );
         let speech = ov
             .groups
@@ -633,7 +727,7 @@ mod tests {
     #[test]
     fn an_empty_folder_gives_four_empty_groups() {
         let tmp = tempfile::tempdir().unwrap();
-        let ov = build_overview(tmp.path(), Some(42), &HashMap::new(), vec![]);
+        let ov = build_overview(tmp.path(), Some(42), &HashMap::new(), vec![], &[]);
         assert_eq!(ov.groups.len(), 4);
         assert_eq!(ov.total_bytes, 0);
         assert_eq!(ov.other_bytes, 0);

@@ -828,6 +828,18 @@ fn stage(
                 .map(|m| m.entries().len() > 0)
                 .unwrap_or(false);
             if !in_workdir && !in_index {
+                // As git: a deletion that is staged already, and a folder with no files.
+                let staged_away = head_tree(repo).is_some_and(|tree| {
+                    ps.match_tree(&tree, PathspecFlags::DEFAULT)
+                        .is_ok_and(|m| m.entries().len() > 0)
+                });
+                let inside = Path::new(spec)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)));
+                let folder = inside && repo.workdir().is_some_and(|w| w.join(spec).is_dir());
+                if staged_away || folder {
+                    continue;
+                }
                 return Err(format!("pathspec '{spec}' did not match any files"));
             }
         }
@@ -900,18 +912,12 @@ fn stage(
     Ok(())
 }
 
-/// The tree of a commit of the paths `specs` match and nothing else that is staged, like
-/// `git commit --only`: the parent's tree with those paths as they are in `index`.
-fn tree_of_only(
-    repo: &Repository,
-    index: &git2::Index,
-    parent: Option<&git2::Tree<'_>>,
-    specs: &[String],
-) -> Result<git2::Oid, String> {
-    let mut only = git2::Index::new().map_err(gerr)?;
-    if let Some(tree) = parent {
-        only.read_tree(tree).map_err(gerr)?;
-    }
+fn head_tree(repo: &Repository) -> Option<git2::Tree<'_>> {
+    repo.head().ok()?.peel_to_tree().ok()
+}
+
+/// Whether one of `specs` covers a path of the repository.
+fn covered_by(repo: &Repository, specs: &[String]) -> Result<impl Fn(&Path) -> bool, String> {
     let ps = Pathspec::new(specs.iter().flat_map(|s| with_folder(s))).map_err(gerr)?;
     let ignore_case = repo
         .config()
@@ -922,16 +928,88 @@ fn tree_of_only(
     } else {
         PathspecFlags::DEFAULT
     };
-    let given = |e: &git2::IndexEntry| ps.matches_path(&entry_path(&e.path), flags);
+    Ok(move |path: &Path| ps.matches_path(path, flags))
+}
+
+/// Whether the file at `old` is now the one at `new`: gone from its old name, or found there
+/// only because the system does not tell letter case apart.
+pub(crate) fn moved_on_disk(root: &Path, old: &str, new: &str) -> bool {
+    let (old, new) = (root.join(old), root.join(new));
+    match old.symlink_metadata() {
+        Err(_) => true,
+        Ok(m) => {
+            !m.is_symlink()
+                && std::fs::canonicalize(old)
+                    .is_ok_and(|old| std::fs::canonicalize(new).is_ok_and(|new| old == new))
+        }
+    }
+}
+
+/// The old names of the staged renames whose new name `paths` cover and whose old one they do
+/// not: without them a commit of `paths` would keep the file under both names.
+pub(crate) fn renamed_away(root: &Path, paths: &[String]) -> Result<Vec<String>, String> {
+    let repo = open_at(root)?;
+    let specs: Vec<String> = paths.iter().map(|p| pathspec_for(root, p)).collect();
+    renames_of(&repo, &repo.index().map_err(gerr)?, root, &specs)
+}
+
+fn renames_of(
+    repo: &Repository,
+    index: &git2::Index,
+    root: &Path,
+    specs: &[String],
+) -> Result<Vec<String>, String> {
+    let Some(head) = head_tree(repo) else {
+        return Ok(Vec::new());
+    };
+    let mut diff = repo
+        .diff_tree_to_index(Some(&head), Some(index), None)
+        .map_err(gerr)?;
+    diff.find_similar(Some(git2::DiffFindOptions::new().renames(true)))
+        .map_err(gerr)?;
+    let given = covered_by(repo, specs)?;
+    let mut old: Vec<String> = diff
+        .deltas()
+        .filter(|d| d.status() == git2::Delta::Renamed)
+        .filter_map(|d| {
+            Some((
+                d.old_file().path()?.to_owned(),
+                d.new_file().path()?.to_owned(),
+            ))
+        })
+        .filter(|(old, new)| given(new) && !given(old))
+        .filter_map(|(old, new)| Some((old.to_str()?.to_string(), new.to_str()?.to_string())))
+        .filter(|(old, new)| moved_on_disk(root, old, new))
+        .map(|(old, _)| old)
+        .collect();
+    old.sort();
+    Ok(old)
+}
+
+/// The tree of a commit of the paths `specs` match and the deletions `gone`, and nothing else
+/// that is staged, like `git commit --only`: the parent's tree with those paths as they are
+/// in `index`.
+fn tree_of_only(
+    repo: &Repository,
+    index: &git2::Index,
+    parent: Option<&git2::Tree<'_>>,
+    specs: &[String],
+    gone: &[String],
+) -> Result<git2::Oid, String> {
+    let mut only = git2::Index::new().map_err(gerr)?;
+    if let Some(tree) = parent {
+        only.read_tree(tree).map_err(gerr)?;
+    }
+    let given = covered_by(repo, specs)?;
     let old: Vec<PathBuf> = only
         .iter()
-        .filter(|e| given(e))
         .map(|e| entry_path(&e.path))
+        .filter(|p| given(p) || gone.iter().any(|g| p == Path::new(g)))
         .collect();
     for path in old {
         only.remove(&path, 0).map_err(gerr)?;
     }
-    for entry in index.iter().filter(|e| given(e)) {
+    for entry in index.iter().filter(|e| given(&entry_path(&e.path))) {
         only.add(&entry).map_err(gerr)?;
     }
     only.write_tree_to(repo).map_err(gerr)
@@ -948,8 +1026,9 @@ pub(crate) fn entry_path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// Stages `paths` (everything when empty) and commits them with `message`; what else is
-/// staged stays staged. No hooks run.
+/// Stages `paths` (everything when empty) and commits them with `message`, and the old names
+/// of the files renamed to them ([`renamed_away`]); what else is staged stays staged. No hooks
+/// run.
 pub(crate) fn commit(
     root: &Path,
     message: &str,
@@ -980,6 +1059,11 @@ pub(crate) fn commit(
     let (committer_name, committer_email) = who("COMMITTER")?;
     let specs: Vec<String> = paths.iter().map(|p| pathspec_for(root, p)).collect();
     let mut index = repo.index().map_err(gerr)?;
+    let renamed = if specs.is_empty() {
+        Vec::new()
+    } else {
+        renames_of(&repo, &index, root, &specs)?
+    };
     stage(&repo, &mut index, &specs, cancel)?;
     check(cancel)?;
     index.write().map_err(gerr)?;
@@ -989,7 +1073,7 @@ pub(crate) fn commit(
     let tree_id = if specs.is_empty() || index.has_conflicts() {
         index.write_tree().map_err(gerr)?
     } else {
-        tree_of_only(&repo, &index, parent_tree.as_ref(), &specs)?
+        tree_of_only(&repo, &index, parent_tree.as_ref(), &specs, &renamed)?
     };
     let tree = repo.find_tree(tree_id).map_err(gerr)?;
     let unchanged = match &parent_tree {

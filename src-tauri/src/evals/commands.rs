@@ -410,6 +410,17 @@ pub async fn start_capability_check(
             String::new(),
         ));
     }
+    // The model never answered: nothing was learned, so what an earlier check saved stays.
+    if let Some(why) = probes::nothing_checked(&results) {
+        let e = AppError::new(
+            "eval_no_answer",
+            "The model did not answer, so nothing was checked.",
+            "See that the model or its endpoint is running, then check it again. Its saved settings stay as they were.",
+            why.to_owned(),
+        );
+        audit.close("error", e.message.clone()).await;
+        return Err(e);
+    }
     let best = probes::best(&results).cloned();
     let best = best.as_ref();
     let saved = Profile {
@@ -569,7 +580,7 @@ pub async fn start_benchmark(
     // would wait for the writer forever.
     drop(setup);
     let cancelled = cancel.is_cancelled();
-    let run = BenchRun {
+    let mut run = BenchRun {
         id: bench::new_id(),
         started_at,
         finished_at: jiff::Timestamp::now().as_millisecond(),
@@ -584,16 +595,25 @@ pub async fn start_benchmark(
         cancelled,
         totals: bench::totals(&results),
         tasks: results,
+        not_saved: false,
     };
     if let Err(e) = bench::save(&dir, &run) {
         tracing::error!("could not save the benchmark results: {e}");
+        run.not_saved = true;
     }
     audit
         .close(
             if cancelled { "cancelled" } else { "ok" },
             format!(
-                "{} of {} tasks completed, {} skipped.",
-                run.totals.completed, run.totals.ran, run.totals.skipped
+                "{} of {} tasks completed, {} skipped.{}",
+                run.totals.completed,
+                run.totals.ran,
+                run.totals.skipped,
+                if run.not_saved {
+                    " The results could not be saved."
+                } else {
+                    ""
+                }
             ),
         )
         .await;

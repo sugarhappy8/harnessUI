@@ -127,6 +127,8 @@ export function HandsFreePill(props: {
     };
   }, []);
 
+  /** Tasks sent and not answered yet: the first word of one comes only once its model loads. */
+  const startingRef = useRef(0);
   const voiceActionRef = useRef<(action: "stop" | "pause" | "resume" | "next" | "skip") => Promise<void>>(
     async () => undefined,
   );
@@ -146,16 +148,22 @@ export function HandsFreePill(props: {
         }
       }
       speech.stopSpeaking();
-      speech.forgetSpoken();
       try {
+        let next: HandsFreeStatus;
         if (active) {
-          const next = await ipc.handsfreeSteer(text);
-          setStatus(next);
+          next = await ipc.handsfreeSteer(text);
         } else {
           setRecentGoals(pushRecentGoal(text));
-          const next = await ipc.handsfreeStartTask(text, mode, speed);
-          setStatus(next);
+          startingRef.current += 1;
+          try {
+            next = await ipc.handsfreeStartTask(text, mode, speed);
+          } finally {
+            startingRef.current -= 1;
+          }
         }
+        // Only once it was taken: refused, the task before is still on screen, and was read out.
+        speech.forgetSpoken();
+        setStatus(next);
       } catch (err) {
         const msg =
           err && typeof err === "object" && "message" in err
@@ -391,7 +399,7 @@ export function HandsFreePill(props: {
     voice.stopListening();
     speech.stopSpeaking();
     // A run must not go on, or wait for an answer, with its Stop button out of sight.
-    if (active) {
+    if (active || startingRef.current > 0) {
       void ipc
         .handsfreeStop()
         .then(setStatus)

@@ -117,6 +117,11 @@ export function QuickAskSettings() {
             </button>
           )}
         </div>
+        {settings.shortcut && settings.shortcutError && (
+          <p role="alert" className="mt-2 text-xs text-warning">
+            {QUICK_ASK.shortcutNotWorking}
+          </p>
+        )}
       </SettingsCard>
 
       <SettingsCard title="Clipboard">

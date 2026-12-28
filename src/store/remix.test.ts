@@ -149,6 +149,33 @@ describe("what a shot sends", () => {
   });
 });
 
+describe("an asset that is finished", () => {
+  const tracked = { r1: { projectId: "p1", addAs: "ingredient" as const, label: "Maya", added: false } };
+  const finish = async (mode: "image" | "ingredients") => {
+    given({}, { mode, trackedRuns: tracked });
+    vi.mocked(api.studioRefFromOutput).mockResolvedValue(frame("sha-Maya"));
+    vi.mocked(api.studioRemixAddIngredient).mockResolvedValue(ingredient("Maya", "image"));
+    await useRemix.getState().syncCompletedRuns({ r1: run({ kind: "image", status: "done", outputs: RUN.outputs }) });
+    expect(useRemix.getState().projects[0]?.ingredients.map((i) => i.id)).toEqual(["Maya"]);
+  };
+
+  it("does not keep a model that takes no picture from making the next one", async () => {
+    await finish("image");
+    await useRemix.getState().generateShot(choice({}));
+    expect(sent()).toEqual([]);
+    // Put in the shot by the user, it is refused rather than left out unsaid.
+    useRemix.getState().toggleIngredientActive("Maya");
+    await expect(useRemix.getState().generateShot(choice({}))).rejects.toMatchObject({
+      message: "Veo cannot use @Maya in this shot.",
+    });
+  });
+
+  it("joins the video shot being written", async () => {
+    await finish("ingredients");
+    expect(useRemix.getState().activeIngredientIds).toEqual(["Maya"]);
+  });
+});
+
 describe("a shot that needs confirming", () => {
   const estimate = { usd: 2, reasons: ["video"], confirmAtUsd: 1, confirmToken: "tok" } as unknown as Estimate;
 

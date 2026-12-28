@@ -470,8 +470,11 @@ describe("a native drop (Windows)", () => {
     await follow(flare);
     vi.mocked(api.studioAddDropped).mockResolvedValueOnce(kept(1)).mockResolvedValueOnce(kept(2));
     await nativeDrop(screen.getByRole("textbox", { name: "Prompt" }), 2);
-    expect(api.studioAddDropped).toHaveBeenNthCalledWith(1, 0, null);
-    expect(api.studioAddDropped).toHaveBeenNthCalledWith(2, 1, null);
+    // Under one name, so a drop made meanwhile does not swap its files.
+    const drop = vi.mocked(api.studioAddDropped).mock.calls[0]![2];
+    expect(drop).toMatch(/\S/);
+    expect(api.studioAddDropped).toHaveBeenNthCalledWith(1, 0, null, drop);
+    expect(api.studioAddDropped).toHaveBeenNthCalledWith(2, 1, null, drop);
     expect(refs().map((r) => r.sha256)).toEqual([kept(1).sha256, kept(2).sha256]);
     expect(api.studioAddRef).not.toHaveBeenCalled();
   });
@@ -551,7 +554,7 @@ describe("a native drop (Windows)", () => {
       vi.mocked(api.studioAddDropped).mockResolvedValue(clip);
       await nativeDrop(document.querySelector("[data-input-zone]")!, 1);
       expect(api.studioAddDropped).toHaveBeenCalledTimes(1);
-      expect(api.studioAddDropped).toHaveBeenCalledWith(0, "refVideo");
+      expect(api.studioAddDropped).toHaveBeenCalledWith(0, "refVideo", expect.any(String));
       expect(refs("video")).toEqual([clip]);
     });
 

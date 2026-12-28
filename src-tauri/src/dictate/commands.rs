@@ -281,7 +281,9 @@ pub async fn dictate_hold_quit(
     Ok(())
 }
 
-/// [0.7.0 C12] Releases the unsaved-transcript quit hold and exits the app cleanly.
+/// [0.7.0 C12] Releases the unsaved-transcript quit hold and exits the app cleanly. While a local
+/// Studio job works, its own question comes next instead (the close asked only about the
+/// transcript): "Keep working" there keeps the transcript's hold too.
 #[tauri::command]
 pub async fn dictate_quit_now(
     window: tauri::WebviewWindow,
@@ -289,6 +291,9 @@ pub async fn dictate_quit_now(
     hold: State<'_, super::quit::QuitHold>,
 ) -> AppResult<()> {
     only_main_window(window.label())?;
+    if crate::studio::quit::hold_back(&app, None) {
+        return Ok(());
+    }
     hold.set(false);
     app.exit(0);
     Ok(())
@@ -363,5 +368,22 @@ mod tests {
             assert!(DICTATE_COMMANDS.contains(&listed), "{listed}");
         }
         assert_eq!(commands_in(&source), DICTATE_COMMANDS);
+    }
+
+    /// A close asks one question at a time, the transcript's first: "Quit anyway" to it must not
+    /// end a Studio job unasked, nor let go of the transcript before the app really quits.
+    #[test]
+    fn quit_anyway_asks_about_a_studio_job_before_it_exits() {
+        let source = include_str!("commands.rs").replace("\r\n", "\n");
+        let body = &source[source.find("pub async fn dictate_quit_now(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let at = |what: &str| {
+            body.find(what)
+                .unwrap_or_else(|| panic!("no {what} in {body}"))
+        };
+        let asks = at("if crate::studio::quit::hold_back(&app, None) {");
+        assert!(asks < at("return Ok(());"));
+        assert!(asks < at("hold.set(false);"));
+        assert!(asks < at("app.exit(0);"));
     }
 }

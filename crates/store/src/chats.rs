@@ -101,6 +101,9 @@ pub struct ListChats {
     pub offset: u32,
     /// Include archived chats.
     pub include_archived: bool,
+    /// Only the chats of this project; `None` lists the chats of every project and of none.
+    #[serde(default)]
+    pub project_id: Option<ProjectId>,
 }
 
 /// One row of [`Store::list_chats`].
@@ -359,12 +362,17 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
         let mut stmt = conn.prepare_cached(
             "SELECT id, title, updated_at, pinned_at, project_id, \
              json_extract(tool_prefs, '$.startedBy') FROM chats \
-             WHERE (:all OR archived = 0) \
+             WHERE (:all OR archived = 0) AND (:project IS NULL OR project_id = :project) \
              ORDER BY (pinned_at IS NULL), pinned_at DESC, updated_at DESC, id DESC \
              LIMIT :limit OFFSET :offset",
         )?;
         let rows = stmt.query_map(
-            named_params! { ":all": req.include_archived, ":limit": limit, ":offset": offset },
+            named_params! {
+                ":all": req.include_archived,
+                ":project": req.project_id,
+                ":limit": limit,
+                ":offset": offset,
+            },
             |r| {
                 Ok(ChatSummary {
                     id: r.get(0)?,
@@ -403,6 +411,7 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
          LEFT JOIN messages hm ON hm.id = h.message_id \
          WHERE (contains_ci(c.title, :query) OR h.chat_id IS NOT NULL) \
            AND (:all OR c.archived = 0) \
+           AND (:project IS NULL OR c.project_id = :project) \
          ORDER BY c.updated_at DESC, c.id DESC LIMIT :limit OFFSET :offset"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -411,6 +420,7 @@ fn list_chats(conn: &Connection, req: ListChats) -> Result<Vec<ChatSummary>, Sto
             ":needle": needle,
             ":query": query,
             ":all": req.include_archived,
+            ":project": req.project_id,
             ":limit": limit,
             ":offset": offset,
         },
@@ -1591,6 +1601,61 @@ mod tests {
             .await
             .expect("title");
         assert_eq!(title.iter().map(|h| h.id).collect::<Vec<_>>(), vec![a]);
+    }
+
+    /// A search inside a project finds that project's chats only: by title, by a word (full
+    /// text) and by one or two characters (the scan). Without a project it finds them all.
+    #[tokio::test]
+    async fn a_search_inside_a_project_finds_only_its_chats() {
+        let store = Store::open_in_memory().expect("open");
+        let mut projects = Vec::new();
+        let mut chats = Vec::new();
+        for name in ["Book", "Garden"] {
+            let project = store.create_project(name.into()).await.expect("project").id;
+            let new = NewChat {
+                title: "Budget".into(),
+                ..NewChat::default()
+            };
+            let id = store
+                .create_chat_in_project(project, new)
+                .await
+                .expect("chat");
+            store
+                .insert_message(msg(id, None, Role::User, "the zebra costs 9%"))
+                .await
+                .expect("message");
+            projects.push(project);
+            chats.push(id);
+        }
+        let outside = chat(&store, "Budget").await;
+        store
+            .insert_message(msg(outside, None, Role::User, "a zebra at 9%"))
+            .await
+            .expect("message");
+
+        for query in [Some("budget"), Some("zebra"), Some("9%"), None] {
+            let find = |project_id| {
+                let store = store.clone();
+                async move {
+                    let mut ids: Vec<ChatId> = store
+                        .list_chats(ListChats {
+                            query: query.map(str::to_owned),
+                            project_id,
+                            ..ListChats::default()
+                        })
+                        .await
+                        .expect("search")
+                        .iter()
+                        .map(|c| c.id)
+                        .collect();
+                    ids.sort_by_key(|id| id.0);
+                    ids
+                }
+            };
+            assert_eq!(find(Some(projects[0])).await, [chats[0]], "{query:?}");
+            assert_eq!(find(Some(projects[1])).await, [chats[1]], "{query:?}");
+            assert_eq!(find(None).await, [chats[0], chats[1], outside], "{query:?}");
+        }
     }
 
     #[tokio::test]

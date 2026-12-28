@@ -3183,7 +3183,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const found = wave3State.savedPrompts.find((x) => x.id === id);
       const now = Date.now();
       const chatId = 9000 + state.createdChats.length + 1;
-      const modelRef = found?.modelRef ?? null;
+      const modelRef = found?.modelRef ?? (a.fallbackModelRef as string | null | undefined) ?? null;
       const created = { id: chatId, title: "New chat", updatedAt: now, modelRef };
       state.createdChats.unshift(created);
       state.chatModel[chatId] = modelRef;

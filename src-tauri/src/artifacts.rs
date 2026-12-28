@@ -22,7 +22,7 @@ mod isolation;
 mod outside;
 mod protocol;
 mod render;
-mod server;
+pub(crate) mod server;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -116,9 +116,16 @@ pub fn is_frame_navigation(url: &url::Url) -> bool {
 /// For the turn loop, before a tool runs. The result of a tool that is not the app's own
 /// data about the chat is content from outside the conversation.
 pub fn note_tool_run(chat_id: i64, action: &policy::Action) {
-    if !matches!(action.scope, policy::Scope::AppData) {
+    if brings_outside_content(action) {
         shared().outside.note(chat_id);
     }
+}
+
+/// Whether the result of a call is content from outside the conversation. A stored result
+/// read again (`read_output`) is in the app's own data, but what it holds is another tool's
+/// result.
+fn brings_outside_content(action: &policy::Action) -> bool {
+    !matches!(action.scope, policy::Scope::AppData) || action.tool == crate::outputs::TOOL_NAME
 }
 
 /// For the turn loop, when a turn starts: the chat's history may hold such results from
@@ -718,16 +725,7 @@ pub async fn export_artifact(
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let target = export_target(&path, extension(artifact.kind), &forbidden)
-        .map_err(AppError::bad_request)?;
-    tokio::fs::write(&target, content).await.map_err(|e| {
-        AppError::new(
-            "export_failed",
-            "The file could not be saved.",
-            "Choose another folder.",
-            e.to_string(),
-        )
-    })?;
+    let target = export_text_file(&path, extension(artifact.kind), &forbidden, &content)?;
     Ok(target.display().to_string())
 }
 
@@ -869,6 +867,60 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// An export over a file that is there replaces it whole and leaves nothing beside it.
+    /// A link under the chosen name is replaced, not written through: it could point into
+    /// the app's own folders.
+    #[test]
+    fn an_export_replaces_the_file_and_never_writes_through_a_link() {
+        let base = tempfile::tempdir().unwrap();
+        let (docs, own) = (base.path().join("docs"), base.path().join("app-data"));
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        let forbidden = vec![own.clone()];
+        let notes = docs.join("notes.md");
+        std::fs::write(&notes, "the old, longer text").unwrap();
+        export_text_file(&notes.display().to_string(), "md", &forbidden, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "new");
+        assert_eq!(std::fs::read_dir(&docs).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            let inside = own.join("kept.md");
+            std::fs::write(&inside, "the app's").unwrap();
+            let link = docs.join("link.md");
+            std::os::unix::fs::symlink(&inside, &link).unwrap();
+            export_text_file(&link.display().to_string(), "md", &forbidden, "new").unwrap();
+            assert_eq!(std::fs::read_to_string(&inside).unwrap(), "the app's");
+            assert_eq!(std::fs::read_to_string(&link).unwrap(), "new");
+        }
+    }
+
+    /// Reading a stored result again brings in what another tool returned, although the
+    /// store it is read from is the app's own.
+    #[test]
+    fn reading_a_stored_result_counts_as_outside_content() {
+        let action = |tool: &str, scope| policy::Action {
+            server: "s".into(),
+            tool: tool.into(),
+            summary: String::new(),
+            preview: String::new(),
+            scope,
+            risk: policy::Risk::Normal,
+            read_only: true,
+            outbound: false,
+            keep_asking: None,
+            network: false,
+            hard_limit: None,
+            payload: serde_json::Value::Null,
+        };
+        let own = policy::Scope::AppData;
+        assert!(brings_outside_content(&action("read_output", own.clone())));
+        assert!(!brings_outside_content(&action(
+            "read_artifact",
+            own.clone()
+        )));
+        assert!(!brings_outside_content(&action("update_task", own)));
     }
 
     /// The app's own page may frame exactly the origin previews load from, in both

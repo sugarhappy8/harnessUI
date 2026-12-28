@@ -1514,18 +1514,31 @@ impl TurnSink for AppSink {
     }
 }
 
+/// What the user is told, once a turn, when a message of the reply could not be stored.
+const NOT_SAVED: &str = "This reply could not be saved, so some or all of it will be missing when you open this chat again. Check that the disk has free space.";
+
 /// Writes messages, audit rows and summaries in order, chaining each message to the
-/// previous one. Returns the id of the last message written.
+/// previous one. Returns whether a message could not be stored; the user is then told.
+#[allow(clippy::too_many_arguments)]
 async fn persist_loop(
-    state_app: AppHandle,
+    store: store::Store,
+    checkpoints: Arc<tools::Checkpoints>,
     chat_id: store::ChatId,
     mut parent: store::MessageId,
     model_ref: String,
     keep_leaf: bool,
     channel: Channel<TurnStreamEvent>,
     mut rx: tokio::sync::mpsc::UnboundedReceiver<Persist>,
-) -> store::MessageId {
-    let state = state_app.state::<AppState>();
+) -> bool {
+    let mut lost = false;
+    let mut not_saved = |e: store::StoreError| {
+        tracing::error!("could not store a message: {e}");
+        if !std::mem::replace(&mut lost, true) {
+            let _ = channel.send(TurnStreamEvent::Note {
+                text: NOT_SAVED.into(),
+            });
+        }
+    };
     while let Some(p) = rx.recv().await {
         match p {
             Persist::Message(msg, usage, thinking_ms) => {
@@ -1541,21 +1554,20 @@ async fn persist_loop(
                     search_text: search_text_of(&msg),
                 };
                 let inserted = if keep_leaf {
-                    state.store.insert_message_keeping_leaf(new_msg).await
+                    store.insert_message_keeping_leaf(new_msg).await
                 } else {
-                    state.store.insert_message(new_msg).await
+                    store.insert_message(new_msg).await
                 };
                 match inserted {
                     Ok(id) => {
                         parent = id;
                         if role == store::Role::Assistant {
-                            state.checkpoints.set_first_message(chat_id.0, id.0);
+                            checkpoints.set_first_message(chat_id.0, id.0);
                         }
                         if role == store::Role::Assistant
                             && (usage.prompt_tokens.is_some() || thinking_ms.is_some())
                         {
-                            let _ = state
-                                .store
+                            let _ = store
                                 .update_message(
                                     id,
                                     store::MessagePatch {
@@ -1573,7 +1585,7 @@ async fn persist_loop(
                             role: role.as_str().to_string(),
                         });
                     }
-                    Err(e) => tracing::error!("could not store a message: {e}"),
+                    Err(e) => not_saved(e),
                 }
             }
             Persist::Final {
@@ -1594,17 +1606,16 @@ async fn persist_loop(
                     search_text: text.clone(),
                 };
                 let inserted = if keep_leaf {
-                    state.store.insert_message_keeping_leaf(new_msg).await
+                    store.insert_message_keeping_leaf(new_msg).await
                 } else {
-                    state.store.insert_message(new_msg).await
+                    store.insert_message(new_msg).await
                 };
                 match inserted {
                     Ok(id) => {
                         parent = id;
-                        state.checkpoints.set_first_message(chat_id.0, id.0);
+                        checkpoints.set_first_message(chat_id.0, id.0);
                         if error.is_some() || thinking_ms.is_some() {
-                            let _ = state
-                                .store
+                            let _ = store
                                 .update_message(
                                     id,
                                     store::MessagePatch {
@@ -1620,12 +1631,11 @@ async fn persist_loop(
                             role: "assistant".into(),
                         });
                     }
-                    Err(e) => tracing::error!("could not store a message: {e}"),
+                    Err(e) => not_saved(e),
                 }
             }
             Persist::MarkStopped => {
-                let _ = state
-                    .store
+                let _ = store
                     .update_message(
                         parent,
                         store::MessagePatch {
@@ -1636,13 +1646,12 @@ async fn persist_loop(
                     .await;
             }
             Persist::Audit(entry) => {
-                if let Err(e) = state.store.append_audit(*entry).await {
+                if let Err(e) = store.append_audit(*entry).await {
                     tracing::error!("could not write the audit log: {e}");
                 }
             }
             Persist::CompleteAudit(row, outcome) => {
-                if let Err(e) = state
-                    .store
+                if let Err(e) = store
                     .complete_audit(row, outcome.status, outcome.summary, outcome.duration_ms)
                     .await
                 {
@@ -1651,8 +1660,7 @@ async fn persist_loop(
             }
             Persist::Summary(text, covered) => {
                 let last = covered.iter().max().copied().unwrap_or(parent.0);
-                let _ = state
-                    .store
+                let _ = store
                     .insert_summary(store::NewSummary {
                         chat_id,
                         last_message_id: store::MessageId(last),
@@ -1662,7 +1670,30 @@ async fn persist_loop(
             }
         }
     }
-    parent
+    lost
+}
+
+/// The status and message a turn's window gets when it is over. A finished reply that could
+/// not be stored (`lost`) is an error, not a complete one.
+fn finished_as(status: &agent::turn::TurnStatus, lost: bool) -> (&'static str, Option<String>) {
+    match status {
+        agent::turn::TurnStatus::Completed if lost => ("error", Some(NOT_SAVED.into())),
+        agent::turn::TurnStatus::Completed => ("complete", None),
+        agent::turn::TurnStatus::Stopped => ("stopped", None),
+        agent::turn::TurnStatus::StepCapReached => (
+            "stepCap",
+            Some("The model reached the step limit for one turn.".to_string()),
+        ),
+        agent::turn::TurnStatus::MistakeBudget => (
+            "mistakes",
+            Some("The model made too many invalid tool calls in a row.".to_string()),
+        ),
+        agent::turn::TurnStatus::LoopDetected => (
+            "loop",
+            Some("The model kept repeating the same tool call.".to_string()),
+        ),
+        agent::turn::TurnStatus::Failed { message, .. } => ("error", Some(message.clone())),
+    }
 }
 
 /// The folder relative paths resolve against (ARCHITECTURE.md 9.3): the one the user
@@ -2131,7 +2162,8 @@ pub async fn run(
     // message.
     let _checkpoint_turn = state.checkpoints.begin_turn(chat_id.0, req.reply_to.0);
     let persister = tokio::spawn(persist_loop(
-        app.clone(),
+        state.store.clone(),
+        state.checkpoints.clone(),
         chat_id,
         req.reply_to,
         req.model_ref.clone(),
@@ -2246,7 +2278,7 @@ pub async fn run(
     // The persister ends when every sender is gone: the sink's and the one kept for helpers.
     drop(tools);
     drop(sink);
-    let _ = persister.await;
+    let lost = persister.await.unwrap_or(true);
     // Old copies go by age and size once a reply is done (the live chats are checked at
     // the start of the app).
     {
@@ -2260,23 +2292,7 @@ pub async fn run(
             )
         });
     }
-    let (status, message) = match &outcome.status {
-        agent::turn::TurnStatus::Completed => ("complete", None),
-        agent::turn::TurnStatus::Stopped => ("stopped", None),
-        agent::turn::TurnStatus::StepCapReached => (
-            "stepCap",
-            Some("The model reached the step limit for one turn.".to_string()),
-        ),
-        agent::turn::TurnStatus::MistakeBudget => (
-            "mistakes",
-            Some("The model made too many invalid tool calls in a row.".to_string()),
-        ),
-        agent::turn::TurnStatus::LoopDetected => (
-            "loop",
-            Some("The model kept repeating the same tool call.".to_string()),
-        ),
-        agent::turn::TurnStatus::Failed { message, .. } => ("error", Some(message.clone())),
-    };
+    let (status, message) = finished_as(&outcome.status, lost);
     let _ = channel.send(TurnStreamEvent::Usage {
         prompt_tokens: outcome.usage.prompt_tokens,
         completion_tokens: outcome.usage.completion_tokens,
@@ -2298,7 +2314,7 @@ pub async fn run(
             .last_prompt_tokens
             .map(u64::from)
             .unwrap_or(outcome.usage.prompt_tokens);
-        crate::chat_memory::save_if_eligible(app, &state, chat_id.0, prompt_tokens, false).await;
+        crate::chat_memory::save_after_turn(app, chat_id.0, prompt_tokens);
     }
     Ok(())
 }

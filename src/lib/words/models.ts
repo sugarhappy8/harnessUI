@@ -958,6 +958,12 @@ export const REPO_PAGE = {
   bestHint: "The largest file that fits comfortably in this computer's memory.",
 } as const;
 
+/** A benchmark that ran to its end, but whose results could not be saved. */
+export const BENCHMARK_NOT_SAVED = {
+  message: "These results could not be saved on this computer. They are gone once you leave this page.",
+  nextStep: "See that the disk has free space, then run the benchmark again.",
+} as const;
+
 /** The chat header's model button with nothing loaded and no chat open. */
 export const MODEL_PICKER = { choose: "Choose a model" } as const;
 

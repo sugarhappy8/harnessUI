@@ -225,6 +225,17 @@ describe("Create", () => {
     expect(api.voiceClipStart).toHaveBeenCalledTimes(2);
   });
 
+  it("leaves the Enter that accepts an input method's word alone", async () => {
+    await showVoice({ models: models([KOKORO]) });
+    await type("Good morning.");
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter", metaKey: true, isComposing: true });
+      // macOS: the composition has ended by then, and only the key's code tells.
+      fireEvent.keyDown(box(), { key: "Enter", metaKey: true, keyCode: 229 });
+    });
+    expect(api.voiceClipStart).not.toHaveBeenCalled();
+  });
+
   it("Ctrl+Enter starts nothing while Create is off", async () => {
     await showVoice({ models: models([KOKORO]) });
     await act(async () => {

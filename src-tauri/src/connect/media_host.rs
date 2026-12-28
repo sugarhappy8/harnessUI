@@ -70,6 +70,12 @@ pub fn engines_document(voice: &[VoiceEngine]) -> serde_json::Value {
     json!({ "voice": voice, "studio": [] })
 }
 
+/// The voice a paired computer's Read aloud speaks in. Without a name it is the model's own, never
+/// the default voice saved here, which may be one made from a recording (CN3.11).
+fn peer_voice(name: Option<String>) -> VoiceChoice {
+    name.map_or(VoiceChoice::Default, |name| VoiceChoice::BuiltIn { name })
+}
+
 /// The app's side of the media door.
 pub(crate) struct AppMediaHost {
     app: tauri::AppHandle,
@@ -85,6 +91,13 @@ impl std::fmt::Debug for AppMediaHost {
 impl AppMediaHost {
     pub(crate) fn new(app: tauri::AppHandle, connect: Weak<ConnectState>) -> Self {
         Self { app, connect }
+    }
+
+    /// Counts the peer's job as use of this computer (auto-stop).
+    fn note_use(&self) {
+        if let Some(connect) = self.connect.upgrade() {
+            connect.note_peer_activity();
+        }
     }
 
     async fn run_inner(&self, job: MediaJob) -> Result<MediaResult, String> {
@@ -115,10 +128,10 @@ impl AppMediaHost {
                     .app
                     .try_state::<Arc<crate::voice::speak::Reading>>()
                     .ok_or_else(|| codes::FAILED.to_owned())?;
-                let choice = voice.map(|name| VoiceChoice::BuiltIn { name });
+                let choice = peer_voice(voice);
                 let request = format!("connect-{}", job.id);
                 let wav = reading
-                    .speak(&request, &text, Some(&model_id), choice.as_ref())
+                    .speak(&request, &text, Some(&model_id), Some(&choice))
                     .await
                     .map_err(|e| {
                         tracing::info!("read aloud for a paired computer failed: {}", e.code);
@@ -157,7 +170,9 @@ impl MediaHost for AppMediaHost {
             .ok_or_else(|| codes::FAILED.to_owned())?;
         let sharing = connect.sharing_fast();
         let device = connect.device_snapshot(&peer);
-        media_decision(sharing, device.as_ref(), ask).map_err(str::to_owned)
+        media_decision(sharing, device.as_ref(), ask).map_err(str::to_owned)?;
+        self.note_use();
+        Ok(())
     }
 
     fn run(
@@ -169,6 +184,7 @@ impl MediaHost for AppMediaHost {
     }
 
     fn finished(&self, report: MediaReport) {
+        self.note_use();
         let Some(connect) = self.connect.upgrade() else {
             return;
         };
@@ -247,6 +263,7 @@ impl ConnectState {
                 addrs.insert(0, a);
             }
         }
+        super::note_peer_contact(&addrs);
         let conn = node
             .dial_peer_alpn(
                 peer,
@@ -415,6 +432,18 @@ mod tests {
         assert_eq!(
             media_decision(true, None, &speak()),
             Err(codes::NOT_ALLOWED)
+        );
+    }
+
+    #[test]
+    fn a_request_without_a_voice_never_uses_the_voice_saved_here() {
+        // `None` would mean "the default saved here" to `Reading::speak`.
+        assert_eq!(peer_voice(None), VoiceChoice::Default);
+        assert_eq!(
+            peer_voice(Some("af_heart".into())),
+            VoiceChoice::BuiltIn {
+                name: "af_heart".into()
+            }
         );
     }
 

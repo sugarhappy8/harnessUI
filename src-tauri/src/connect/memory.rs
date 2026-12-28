@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -144,8 +145,8 @@ pub(crate) fn estimate_device_free_bytes(
 }
 
 /// Non-blocking estimate of this computer's free memory from cached backend probes only.
-/// Picks the highest-free-memory usable non-CPU device (preferring GPU over CPU), falling back
-/// to available system memory when no probes have run yet.
+/// Picks the device a model would run on (preferring GPU over CPU), falling back to available
+/// system memory when no probes have run yet.
 pub(crate) fn estimate_local_free_bytes_from_probes(
     probed: Option<&[(runtime::Backend, runtime::ProbeResult)]>,
 ) -> Option<u64> {
@@ -156,11 +157,7 @@ pub(crate) fn estimate_local_free_bytes_from_probes(
             .collect();
         usable.sort_by_key(|(backend, _)| backend.kind == runtime::BackendKind::Cpu);
         if let Some((backend, probe)) = usable.into_iter().next() {
-            let best_device = probe
-                .devices
-                .iter()
-                .max_by_key(|d| (d.free_mib, d.total_mib));
-            return estimate_device_free_bytes(backend.kind, best_device);
+            return estimate_device_free_bytes(backend.kind, runtime::pick_device(&probe.devices));
         }
     }
     models::hardware::system_memory().map(|m| m.available_bytes)
@@ -199,6 +196,37 @@ struct Lend {
     free_bytes: Option<u64>,
 }
 
+/// How often each paired computer asked for this computer's memory. A connection that ended takes
+/// the helper down only when that computer has not asked again since.
+#[derive(Default)]
+struct Asks(StdMutex<HashMap<DeviceId, u64>>);
+
+impl Asks {
+    fn begin(&self, peer: DeviceId) -> u64 {
+        let mut asks = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let count = asks.entry(peer).or_default();
+        *count += 1;
+        *count
+    }
+
+    fn latest(&self, peer: &DeviceId) -> u64 {
+        let asks = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        asks.get(peer).copied().unwrap_or_default()
+    }
+
+    /// Takes what is lent to `peer` out of `lent`, unless `peer` asked again after `ask`.
+    fn take_if_latest<T>(
+        &self,
+        lent: &mut HashMap<DeviceId, T>,
+        peer: &DeviceId,
+        ask: u64,
+    ) -> Option<T> {
+        (self.latest(peer) == ask)
+            .then(|| lent.remove(peer))
+            .flatten()
+    }
+}
+
 /// The tunnel this computer borrows memory through.
 struct Borrow {
     peer: DeviceId,
@@ -209,6 +237,9 @@ struct Borrow {
 #[derive(Default)]
 pub(crate) struct MemoryState {
     lending: tokio::sync::Mutex<HashMap<DeviceId, Lend>>,
+    /// How many helpers `lending` holds, readable without waiting for it.
+    lent: AtomicUsize,
+    asks: Asks,
     borrowed: tokio::sync::Mutex<Option<Borrow>>,
     pub(crate) hosts: StdMutex<DoorHosts>,
 }
@@ -244,11 +275,21 @@ pub fn borrow_target(devices: &[StoredDevice]) -> Option<&StoredDevice> {
     devices.iter().find(|d| d.borrow_memory)
 }
 
+/// What this computer lends: one device, the helper that serves it and its free bytes.
+#[derive(Debug)]
+struct LendingBackend {
+    lent: runtime::Candidate,
+    helper: PathBuf,
+    free_bytes: Option<u64>,
+}
+
 /// Picks the backend that lends best: usable, has the memory helper next to it, a graphics
-/// backend before the CPU one. Returns the backend, its helper and the best device's free bytes.
+/// backend before the CPU one. On a graphics backend it lends the device a model would run on
+/// here, which is not always the one with the most free memory: an integrated GPU can report
+/// more shared memory than the card has.
 fn pick_lending_backend(
     found: &[(runtime::Backend, runtime::ProbeResult)],
-) -> Option<(runtime::Backend, PathBuf, Option<u64>)> {
+) -> Option<LendingBackend> {
     let mut usable: Vec<_> = found
         .iter()
         .filter(|(_, probe)| probe.is_usable())
@@ -257,13 +298,22 @@ fn pick_lending_backend(
         })
         .collect();
     usable.sort_by_key(|(backend, _, _)| backend.kind == runtime::BackendKind::Cpu);
-    usable.into_iter().next().map(|(backend, path, probe)| {
-        let best_device = probe
-            .devices
-            .iter()
-            .max_by_key(|d| (d.free_mib, d.total_mib));
-        let free = estimate_device_free_bytes(backend.kind, best_device);
-        (backend.clone(), path, free)
+    usable.into_iter().next().map(|(backend, helper, probe)| {
+        let chosen = (backend.kind != runtime::BackendKind::Cpu)
+            .then(|| runtime::pick_device(&probe.devices))
+            .flatten();
+        let (device, hip_visible_devices) = chosen
+            .map(|d| crate::runtime_manager::launch_device(backend.kind, d))
+            .map_or((None, None), |(name, hip)| (Some(name), hip));
+        LendingBackend {
+            lent: runtime::Candidate {
+                backend: backend.clone(),
+                device,
+                hip_visible_devices,
+            },
+            helper,
+            free_bytes: estimate_device_free_bytes(backend.kind, chosen),
+        }
     })
 }
 
@@ -313,12 +363,27 @@ impl AppRpcHost {
             .connect
             .upgrade()
             .ok_or_else(|| codes::FAILED.to_owned())?;
+        // First, before anything waits: `ended` for this computer's last connection may still have
+        // a task on its way that stops the helper.
+        let ask = connect.memory.asks.begin(peer);
+        let granted = self.lend_to(&connect, peer).await;
+        match granted {
+            Ok(_) => connect.note_peer_activity(),
+            // That task leaves the helper to this ask, which lends nothing.
+            Err(_) => connect.stop_lending_unless_asked_again(&peer, ask).await,
+        }
+        granted
+    }
+
+    async fn lend_to(&self, connect: &ConnectState, peer: DeviceId) -> Result<RpcGrant, String> {
+        let mut lending = connect.memory.lending.lock().await;
+        // Decided with the lock held: whoever switches sharing or lending off stops the helpers
+        // afterwards, and waits here for one that is starting.
         let sharing = connect.inner.lock().await.settings.sharing;
         let device = connect.device_snapshot(&peer);
         lend_decision(sharing, device.as_ref(), model_loaded_here(&self.app))
             .map_err(str::to_owned)?;
 
-        let mut lending = connect.memory.lending.lock().await;
         if let Some(lend) = lending.get_mut(&peer) {
             if lend.server.is_running() {
                 return Ok(RpcGrant {
@@ -327,6 +392,7 @@ impl AppRpcHost {
                 });
             }
             lending.remove(&peer);
+            connect.lending_changed(lending.len());
         }
         // Only the helper's first device is lent, to one borrower at a time.
         if !lending.is_empty() {
@@ -337,13 +403,16 @@ impl AppRpcHost {
             .try_state::<crate::state::AppState>()
             .ok_or_else(|| codes::FAILED.to_owned())?;
         let found = st.runtime.backends(false).await;
-        let (backend, program, free_bytes) =
-            pick_lending_backend(&found).ok_or_else(|| codes::FAILED.to_owned())?;
+        let LendingBackend {
+            lent,
+            helper,
+            free_bytes,
+        } = pick_lending_backend(&found).ok_or_else(|| codes::FAILED.to_owned())?;
         let root = rpc_cache_root(&self.app).ok_or_else(|| codes::FAILED.to_owned())?;
         let _ = runtime::trim_rpc_cache(&runtime::rpc_cache_dir(&root), RPC_CACHE_CAP_BYTES);
         let port = runtime::free_loopback_port().map_err(|_| codes::FAILED.to_owned())?;
         let server =
-            runtime::RpcServer::start(&backend, &program, port, &root, runtime::RPC_READY_TIMEOUT)
+            runtime::RpcServer::start_on(&lent, &helper, port, &root, runtime::RPC_READY_TIMEOUT)
                 .await
                 .map_err(|e| {
                     tracing::warn!("memory helper did not start: {e}");
@@ -357,6 +426,7 @@ impl AppRpcHost {
                 free_bytes,
             },
         );
+        connect.lending_changed(lending.len());
         Ok(RpcGrant { port, free_bytes })
     }
 }
@@ -374,9 +444,14 @@ impl RpcHost for AppRpcHost {
         let Some(connect) = self.connect.upgrade() else {
             return;
         };
+        connect.note_peer_activity();
+        // Read now: the door tells of an end before this computer's next ask.
+        let ask = connect.memory.asks.latest(&report.peer);
         let root = rpc_cache_root(&self.app);
         tauri::async_runtime::spawn(async move {
-            connect.stop_lending(&report.peer).await;
+            connect
+                .stop_lending_unless_asked_again(&report.peer, ask)
+                .await;
             if let Some(root) = root {
                 let _ =
                     runtime::trim_rpc_cache(&runtime::rpc_cache_dir(&root), RPC_CACHE_CAP_BYTES);
@@ -413,27 +488,78 @@ impl ConnectState {
             .cloned()
     }
 
-    /// Stops the memory helper lent to `peer`, if one runs.
+    /// Records that `lent` memory helpers run now; lending counts as use of this computer.
+    pub(super) fn lending_changed(&self, lent: usize) {
+        self.memory.lent.store(lent, Ordering::SeqCst);
+        self.refresh_awake();
+    }
+
+    /// Paired computers this computer's memory is lent to, without waiting for a helper that is
+    /// starting or stopping.
+    pub(crate) fn lent_now(&self) -> usize {
+        self.memory.lent.load(Ordering::SeqCst)
+    }
+
+    async fn end_lend(&self, lend: Lend) {
+        // The lending itself was use up to now.
+        self.note_peer_activity();
+        tracing::info!(
+            seconds = lend.started.elapsed().as_secs(),
+            "stopped lending memory"
+        );
+        lend.server.stop().await;
+    }
+
+    /// The running node, to close the connections memory was lent through. Never from
+    /// [`AppRpcHost::ended`]: the door calls that with its own lock held.
+    async fn lending_node(&self) -> Option<Arc<connect::ConnectNode>> {
+        self.inner.lock().await.node.clone()
+    }
+
+    /// Stops the memory helper lent to `peer`, if one runs, and closes its connection, so that
+    /// computer does not keep a tunnel that leads nowhere.
     pub(crate) async fn stop_lending(&self, peer: &DeviceId) {
-        let lend = self.memory.lending.lock().await.remove(peer);
+        let lend = {
+            let mut lending = self.memory.lending.lock().await;
+            let lend = lending.remove(peer);
+            self.lending_changed(lending.len());
+            lend
+        };
+        if let Some(node) = self.lending_node().await {
+            node.rpc_door().close_peer(peer);
+        }
         if let Some(lend) = lend {
-            tracing::info!(
-                seconds = lend.started.elapsed().as_secs(),
-                "stopped lending memory"
-            );
-            lend.server.stop().await;
+            self.end_lend(lend).await;
         }
     }
 
-    /// Stops every memory helper currently lent to paired computers.
+    /// Stops the helper of a connection that ended, unless `peer` asked for the memory again
+    /// after `ask`.
+    async fn stop_lending_unless_asked_again(&self, peer: &DeviceId, ask: u64) {
+        let lend = {
+            let mut lending = self.memory.lending.lock().await;
+            let lend = self.memory.asks.take_if_latest(&mut lending, peer, ask);
+            self.lending_changed(lending.len());
+            lend
+        };
+        if let Some(lend) = lend {
+            self.end_lend(lend).await;
+        }
+    }
+
+    /// Stops every memory helper currently lent to paired computers and closes their connections.
     pub(crate) async fn stop_all_lending(&self) {
-        let active: Vec<_> = self.memory.lending.lock().await.drain().collect();
+        let active: Vec<_> = {
+            let mut lending = self.memory.lending.lock().await;
+            let active = lending.drain().collect();
+            self.lending_changed(0);
+            active
+        };
+        if let Some(node) = self.lending_node().await {
+            node.rpc_door().close_all_peers();
+        }
         for (_peer, lend) in active {
-            tracing::info!(
-                seconds = lend.started.elapsed().as_secs(),
-                "stopped lending memory"
-            );
-            lend.server.stop().await;
+            self.end_lend(lend).await;
         }
     }
 
@@ -519,6 +645,7 @@ impl ConnectState {
             }
         }
         let timeout = Duration::from_secs(connect::limits::RPC_HELLO_TIMEOUT_SECS);
+        super::note_peer_contact(&addrs);
         // No relay: a split model runs on the home network only.
         let conn = match connect::link::dial(
             node.endpoint(),
@@ -617,6 +744,30 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_that_ended_leaves_a_helper_lent_again_alone() {
+        let peer = DeviceId::from_bytes([1; 32]);
+        let other = DeviceId::from_bytes([2; 32]);
+        let asks = Asks::default();
+        let mut lent = HashMap::from([(peer, "helper")]);
+
+        // The connection of the first ask ends, and the computer asks again before the task that
+        // stops the helper runs.
+        let first = asks.begin(peer);
+        assert_eq!(asks.latest(&peer), first);
+        let second = asks.begin(peer);
+        assert_eq!(asks.take_if_latest(&mut lent, &peer, first), None);
+        assert!(lent.contains_key(&peer));
+
+        // Another computer's asks do not count.
+        asks.begin(other);
+        assert_eq!(
+            asks.take_if_latest(&mut lent, &peer, second),
+            Some("helper")
+        );
+        assert!(lent.is_empty());
+    }
+
+    #[test]
     fn borrowing_uses_the_first_computer_with_the_switch_on() {
         let mut second = device(false, false, true);
         second.id = "b".repeat(64);
@@ -700,6 +851,79 @@ mod tests {
             estimate_local_free_bytes_from_probes(Some(&found)),
             Some(12288 * 1024 * 1024)
         );
+    }
+
+    /// A backend of `kind` with a memory helper in `dir`, whose probe found `devices`
+    /// (name, description, total and free MiB).
+    fn probed(
+        dir: &std::path::Path,
+        kind: runtime::BackendKind,
+        devices: &[(&str, &str, u64, u64)],
+    ) -> (runtime::Backend, runtime::ProbeResult) {
+        let dir = dir.join(format!("{kind:?}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(runtime::llama::rpc::rpc_server_file_name()), b"").unwrap();
+        let backend = runtime::Backend {
+            kind,
+            server: dir.join("llama-server"),
+            dir,
+            fit_params: None,
+            build: "b1".into(),
+            source: runtime::BackendSource::Installed,
+        };
+        let probe = runtime::ProbeResult {
+            backend_kind: kind,
+            devices: devices
+                .iter()
+                .map(
+                    |&(name, description, total_mib, free_mib)| runtime::Device {
+                        name: name.into(),
+                        description: description.into(),
+                        total_mib,
+                        free_mib,
+                    },
+                )
+                .collect(),
+            error: None,
+            output: vec![],
+        };
+        (backend, probe)
+    }
+
+    #[test]
+    fn the_card_is_lent_and_not_the_integrated_gpu_listed_first() {
+        use runtime::BackendKind::{Cpu, Rocm, Vulkan};
+        let dir = tempfile::tempdir().unwrap();
+        // The integrated GPU reports more memory, shared with the processor.
+        let integrated = "AMD Radeon(TM) Graphics";
+        let card = "AMD Radeon RX 9070 XT";
+        let gpus = |a, b| [(a, integrated, 32_000, 30_000), (b, card, 16_384, 14_000)];
+        let card_free = Some(14_000 * 1024 * 1024);
+        let cpu = probed(dir.path(), Cpu, &[("CPU", "", 0, 0)]);
+
+        let vulkan = probed(dir.path(), Vulkan, &gpus("Vulkan0", "Vulkan1"));
+        let found = [cpu.clone(), vulkan];
+        let picked = pick_lending_backend(&found).unwrap();
+        assert_eq!(picked.lent.device.as_deref(), Some("Vulkan1"));
+        assert_eq!(picked.lent.hip_visible_devices, None);
+        assert_eq!(picked.free_bytes, card_free);
+        assert!(picked.helper.is_file());
+        // What is shown as free is that same card's.
+        assert_eq!(
+            estimate_local_free_bytes_from_probes(Some(&found)),
+            card_free
+        );
+
+        // ROCm sees only the card, which is then its first.
+        let rocm = probed(dir.path(), Rocm, &gpus("ROCm0", "ROCm1"));
+        let picked = pick_lending_backend(&[cpu.clone(), rocm]).unwrap();
+        assert_eq!(picked.lent.device.as_deref(), Some("ROCm0"));
+        assert_eq!(picked.lent.hip_visible_devices.as_deref(), Some("1"));
+        assert_eq!(picked.free_bytes, card_free);
+
+        let picked = pick_lending_backend(&[cpu]).unwrap();
+        assert_eq!(picked.lent.device, None);
+        assert_eq!(picked.lent.hip_visible_devices, None);
     }
 
     #[test]

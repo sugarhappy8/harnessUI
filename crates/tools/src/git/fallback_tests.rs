@@ -290,6 +290,49 @@ async fn a_commit_of_paths_takes_nothing_else_that_is_staged() {
     assert_eq!(committed(), ["a.txt", "b.txt", "src/d.txt"]);
 }
 
+/// A rename or deletion that is staged already is committed whole, and a folder without files
+/// stops nothing.
+#[tokio::test]
+async fn a_commit_of_paths_takes_staged_renames_and_deletions() {
+    let (_dir, root) = canonical_tempdir();
+    init(&root, false);
+    let (s, c) = (server(), chat(&root));
+    for name in ["one", "two", "gone"] {
+        let text = format!("{name}\n").repeat(20);
+        std::fs::write(root.join(format!("{name}.ts")), text).unwrap();
+    }
+    std::fs::create_dir(root.join("empty")).unwrap();
+    let commit = |paths: Value| json!({"message": "m", "paths": paths});
+    ok(&s, &c, "git_commit", commit(json!([]))).await;
+    let repo = git2::Repository::open(&root).unwrap();
+    let mut index = repo.index().unwrap();
+    for (old, new) in [("one.ts", "uno.ts"), ("two.ts", "dos.ts")] {
+        std::fs::rename(root.join(old), root.join(new)).unwrap();
+        index.remove_path(Path::new(old)).unwrap();
+        index.add_path(Path::new(new)).unwrap();
+    }
+    std::fs::remove_file(root.join("gone.ts")).unwrap();
+    index.remove_path(Path::new("gone.ts")).unwrap();
+    index.write().unwrap();
+    let held = |name: &str| {
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        tree.get_name(name).is_some()
+    };
+    let (act, _) = ok(&s, &c, "git_commit", commit(json!(["uno.ts", "empty"]))).await;
+    assert!(
+        act.preview.contains("renamed to one of these: one.ts\n"),
+        "{}",
+        act.preview
+    );
+    assert!(held("uno.ts") && !held("one.ts") && held("two.ts") && held("gone.ts"));
+    let given = commit(json!(["two.ts", "dos.ts", "gone.ts"]));
+    let (act, _) = ok(&s, &c, "git_commit", given).await;
+    assert!(!act.preview.contains("also"), "{}", act.preview);
+    assert!(held("dos.ts") && !held("two.ts") && !held("gone.ts"));
+    let (_, out) = ok(&s, &c, "git_status", json!({})).await;
+    assert!(!out.contains(".ts"), "{out}");
+}
+
 /// Only root can give a folder to another user, so this checks nothing without it.
 #[cfg(target_os = "linux")]
 #[tokio::test]

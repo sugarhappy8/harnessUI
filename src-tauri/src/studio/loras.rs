@@ -70,7 +70,7 @@ pub const LORA_FOLDER: &str = "@loras";
 
 /// The LoRA folder's folder of the LoRAs added from this computer: the first part of their
 /// names.
-const IMPORTED: &str = "local";
+pub(super) const IMPORTED: &str = "local";
 
 /// The name of a part with nothing of its own left.
 const NO_NAME: &str = "lora";
@@ -167,7 +167,7 @@ pub fn rel_name_for_import(file_name: &str, taken: &BTreeSet<String>) -> String 
 }
 
 /// `base`, or the first of `base (2)`, `base (3)`, … that is not `taken`.
-fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(super) fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     let mut name = base.to_owned();
     let mut n = 1u32;
     while taken(&name) {

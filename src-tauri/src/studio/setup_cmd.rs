@@ -987,6 +987,42 @@ mod tests {
         );
     }
 
+    /// A change to a recipe of another family brings that recipe's own files: a decoder the
+    /// companion table lists for the old family only is not kept for its slot's name, while one
+    /// the table does not know, and the person's own, are.
+    #[tokio::test]
+    async fn another_recipe_does_not_keep_the_old_familys_companions() {
+        const TO: &str = "flux2-dev";
+        let vae_of = |p: &SetupPlanDto| {
+            p.slots
+                .iter()
+                .find(|s| s.role == GenRole::Vae)
+                .map(|s| (s.source, s.part.as_ref().unwrap().path.clone()))
+                .unwrap()
+        };
+        let mut t = harness_with(installed_generic_flux).await;
+        let flux2_vae = companion_part(&t.deps.models_dir, GenRole::Vae, "flux2-vae");
+        std::fs::remove_file(&flux2_vae.1).unwrap();
+        let p = t.setup_plan(installed(FLUX), recipe(TO)).await;
+        assert_eq!(vae_of(&p), (PartSource::Companion, flux2_vae.0.path));
+
+        fn with_vae(models: &Path, change: fn(&mut Value)) -> store::NewGenModel {
+            let mut row = installed_generic_flux(models);
+            let parts = row.parts.as_array_mut().unwrap();
+            change(parts.iter_mut().find(|p| p["role"] == "vae").unwrap());
+            row
+        }
+        let mut t =
+            harness_with(|models| with_vae(models, |vae| vae["sha256"] = json!("e".repeat(64))))
+                .await;
+        let p = t.setup_plan(installed(FLUX), recipe(TO)).await;
+        assert_eq!(vae_of(&p).0, PartSource::Installed);
+        let mut t =
+            harness_with(|models| with_vae(models, |vae| vae["local"] = vae["file"].clone())).await;
+        let p = t.setup_plan(installed(FLUX), recipe(TO)).await;
+        assert_eq!(vae_of(&p).0, PartSource::Installed);
+    }
+
     /// The plan of a change that fetches a gated repository's file, with no Hugging Face token,
     /// is refused as the change would be: nothing is offered to download.
     #[tokio::test]

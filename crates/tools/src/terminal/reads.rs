@@ -8,7 +8,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use policy::command::{SimpleCommand, program_name};
+use policy::command::{SimpleCommand, is_read_only, program_name};
 
 /// Folders one line can be in that are followed at most.
 const MAX_FOLDERS: usize = 32;
@@ -115,6 +115,22 @@ const SORT: Options = Options {
     pattern: false,
 };
 
+const HEAD: Options = Options {
+    flags: "0123456789qvz",
+    text: "cn",
+    file: "",
+    long_flags: "quiet silent verbose zero-terminated",
+    long_text: "bytes lines",
+    long_file: "",
+    pattern: false,
+};
+
+const TAIL: Options = Options {
+    flags: "0123456789Ffqrvz",
+    text: "bcn",
+    ..HEAD
+};
+
 impl Options {
     /// The words that name files, or `None` when an option is not known.
     fn files<'a>(&self, args: &[&'a str]) -> Option<Vec<&'a str>> {
@@ -188,6 +204,8 @@ pub(super) fn path_words<'a>(
 ) -> Vec<&'a str> {
     let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
     let known = match program_name(&cmd.program).as_str() {
+        "head" => HEAD.files(&args),
+        "tail" => TAIL.files(&args),
         "echo" | "printf" | "tr" | "basename" | "dirname" | "get-date" => Some(Vec::new()),
         "which" if !powershell => Some(Vec::new()),
         "grep" | "egrep" | "fgrep" => GREP.files(&args),
@@ -428,57 +446,222 @@ fn operators(line: &str) -> Vec<Joined> {
     out
 }
 
-/// Where a `cd` leads.
+/// What a command does to the folder of the shell that runs it.
 #[derive(Debug, PartialEq, Eq)]
 enum Change<'a> {
     To(&'a str),
     Home,
-    /// A folder the line was in before (`cd -`, `popd`).
+    /// The folder before the last change: `cd -`.
+    Previous,
+    /// A folder the line put on the stack: `popd`.
     Back,
+    /// It cannot be told: also for a command that can run a `cd` inside this shell, or set
+    /// what a later `cd` goes by.
     Unknown,
 }
 
 fn folder_change(cmd: &SimpleCommand, powershell: bool) -> Option<Change<'_>> {
-    let name = program_name(&cmd.program);
-    match name.as_str() {
-        "popd" | "pop-location" => return Some(Change::Back),
+    if powershell {
+        powershell_change(cmd)
+    } else {
+        posix_change(&cmd.program, &cmd.args)
+    }
+}
+
+/// Programs are compared as written: `/usr/bin/cd` and `CD` are programs of their own, which
+/// leave the shell where it is.
+fn posix_change<'a>(program: &str, args: &'a [String]) -> Option<Change<'a>> {
+    match program {
+        "popd" => return Some(Change::Back),
         "cd" | "chdir" | "pushd" => {}
-        "set-location" | "sl" | "push-location" if powershell => {}
+        "command" | "builtin" | "noglob" | "nocorrect" | "time" | "-" => {
+            let at = args.iter().position(|a| !a.starts_with('-'))?;
+            // `command -v name` only says what the name is.
+            let asks = program == "command" && args[..at].iter().any(|a| a.contains(['v', 'V']));
+            return (!asks)
+                .then(|| posix_change(&args[at], &args[at + 1..]))
+                .flatten();
+        }
+        "." | "source" | "eval" | "trap" | "alias" | "read" | "mapfile" | "readarray"
+        | "getopts" | "let" | "vared" | "export" | "declare" | "typeset" | "local" | "readonly"
+        | "shopt" | "setopt" | "unsetopt" | "emulate" | "enable" | "disable" | "autoload"
+        | "functions" | "zmodload" | "zparseopts" | "fc" | "integer" | "float" | "getln"
+        | "private" | "zformat" | "zstyle"
+        // Loops of zsh with a command as their body: `repeat 2 cd ..`.
+        | "repeat" | "foreach" => return Some(Change::Unknown),
+        // `printf -v CDPATH /etc`
+        "printf" | "print" if args.iter().any(|a| a.starts_with('-') && a.contains('v')) => {
+            return Some(Change::Unknown);
+        }
+        "set" if !args.iter().all(|a| sets_no_folder(a)) => return Some(Change::Unknown),
         _ => return None,
     }
-    let skipped = |a: &&String| {
-        if powershell {
-            ["-path", "-literalpath"].contains(&a.to_ascii_lowercase().trim_end_matches(':'))
-        } else {
-            ["--", "-P", "-L"].contains(&a.as_str())
-        }
-    };
-    let rest: Vec<&str> = cmd
-        .args
+    let at = args
         .iter()
-        .skip_while(skipped)
-        .map(String::as_str)
-        .collect();
-    Some(match rest.as_slice() {
-        [] if name == "pushd" => Change::Back,
-        [] if powershell => Change::Unknown,
+        .position(|a| !matches!(a.as_str(), "--" | "-P" | "-L"))
+        .unwrap_or(args.len());
+    Some(match &args[at..] {
+        [] if program == "pushd" => Change::Back,
         [] => Change::Home,
-        ["-"] => Change::Back,
-        [one] if !one.starts_with(['-', '+']) => Change::To(one),
+        [one] => one_folder(one),
         _ => Change::Unknown,
     })
 }
 
-/// The folders the commands of a line can run in, followed through its `cd`s. Usually one;
-/// more where a `cd` may not have run, may have failed, or ran in a shell of its own.
+/// `set -euo pipefail`: options that only say when the shell stops and what it prints.
+fn sets_no_folder(arg: &str) -> bool {
+    arg == "pipefail"
+        || arg.strip_prefix(['-', '+']).is_some_and(|flags| {
+            !flags.is_empty() && flags.chars().all(|c| matches!(c, 'e' | 'u' | 'x' | 'o'))
+        })
+}
+
+fn powershell_change(cmd: &SimpleCommand) -> Option<Change<'_>> {
+    const TO: &[&str] = &[
+        "cd",
+        "chdir",
+        "sl",
+        "set-location",
+        "pushd",
+        "push-location",
+    ];
+    const BACK: &[&str] = &["popd", "pop-location"];
+    const UNKNOWN: &[&str] = &[
+        ".",
+        "cd\\",
+        "cd~",
+        "iex",
+        "invoke-expression",
+        "icm",
+        "invoke-command",
+        "ipmo",
+        "import-module",
+        "ipal",
+        "import-alias",
+        "sal",
+        "set-alias",
+        "nal",
+        "new-alias",
+        "ndr",
+        "new-psdrive",
+    ];
+    let name = cmd.program.to_ascii_lowercase();
+    let name = name.as_str();
+    if name == "cd.." {
+        return Some(Change::To(".."));
+    }
+    if BACK.contains(&name) {
+        return Some(Change::Back);
+    }
+    if !TO.contains(&name) {
+        // A script runs in the shell itself, `D:` goes to that drive, and the name of a
+        // command can come after its module's.
+        let base = program_name(name);
+        let base = base.as_str();
+        let unknown = UNKNOWN.contains(&name)
+            || name.ends_with(".ps1")
+            || name.ends_with(':')
+            || TO.contains(&base)
+            || BACK.contains(&base)
+            || UNKNOWN.contains(&base)
+            // `New-Item Alias:x`, `Set-Item Function:x`
+            || cmd.args.iter().any(|a| {
+                let a = a.to_ascii_lowercase();
+                a.contains("alias:") || a.contains("function:")
+            });
+        return unknown.then_some(Change::Unknown);
+    }
+    let named = |a: &&String| {
+        ["-path", "-literalpath"].contains(&a.to_ascii_lowercase().trim_end_matches(':'))
+    };
+    let rest: Vec<&str> = cmd
+        .args
+        .iter()
+        .skip_while(named)
+        .map(String::as_str)
+        .collect();
+    Some(match rest.as_slice() {
+        [] if name.starts_with("push") => Change::Back,
+        [one] => {
+            // A pattern goes to the folder it matches; `D:` and `Env:` are not folders here.
+            let tail = match one.as_bytes() {
+                [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => &one[2..],
+                _ => one,
+            };
+            if tail.contains([':', '*', '?', '[', '`']) {
+                Change::Unknown
+            } else {
+                one_folder(one)
+            }
+        }
+        _ => Change::Unknown,
+    })
+}
+
+fn one_folder(word: &str) -> Change<'_> {
+    match word {
+        "-" => Change::Previous,
+        _ if word.starts_with(['-', '+']) => Change::Unknown,
+        _ => Change::To(word),
+    }
+}
+
+/// `exit`, `exit 1`: nothing after it runs. (With other words some shells go on.)
+fn exits(cmd: &SimpleCommand) -> bool {
+    cmd.program == "exit"
+        && match cmd.args.as_slice() {
+            [] => true,
+            [code] => !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()),
+            _ => false,
+        }
+}
+
+/// Whether a command surely leaves the folders on the disk as they are.
+fn changes_no_folder(cmd: &SimpleCommand) -> bool {
+    !cmd.program.contains(['/', '\\'])
+        && (is_read_only(cmd)
+            || matches!(
+                cmd.program.as_str(),
+                "true" | "false" | ":" | "test" | "[" | "exit" | "set"
+            ))
+}
+
+/// A folder the shell can be in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    folder: PathBuf,
+    /// Whether the line changed the folder on the way here. Before that `cd -` goes to
+    /// wherever the shell that started the app was before.
+    moved: bool,
+}
+
+/// The folders the commands of a line can run in, followed through its `cd`s: never fewer
+/// than the shell can really be in. Usually one; more where a `cd` may not have run, may
+/// have failed, or ran in a shell of its own.
+///
+/// The shell runs `a && b || c` from left to right: `&&` goes on only after success, `||`
+/// only after failure, and what is skipped leaves both the folder and the outcome as they
+/// were. So the folders after a success and those after a failure are kept apart.
 pub(super) struct Folders {
     operators: Option<Vec<Joined>>,
     powershell: bool,
     home: Option<PathBuf>,
-    /// While every command since the last `;` or `||` succeeded, and otherwise.
-    now: Vec<PathBuf>,
-    otherwise: Vec<PathBuf>,
+    /// Folders a `cd` to a plain name looks in as well.
+    cdpath: Vec<PathBuf>,
+    /// Where the command (or pipeline) reached last can run.
+    at: Vec<Place>,
+    current: Vec<PathBuf>,
+    /// It is reached only when a `cd` fails that cannot: nothing is known to come after it.
+    dead: bool,
+    /// Where the shell can be after it is skipped: with success, and with failure.
+    skipped_ok: Vec<Place>,
+    skipped_failed: Vec<Place>,
+    /// Where the shell can be after the last command, by its outcome.
+    ok: Vec<Place>,
+    failed: Vec<Place>,
     seen: Vec<PathBuf>,
+    /// An earlier command may have moved or deleted a folder.
+    touched: bool,
     /// The folder cannot be told: only full paths can be checked.
     lost: bool,
 }
@@ -492,81 +675,182 @@ impl Folders {
         home: Option<PathBuf>,
     ) -> Self {
         let operators = operators(line);
-        let start = vec![PathBuf::from(cwd)];
+        let start = vec![Place {
+            folder: PathBuf::from(cwd),
+            moved: false,
+        }];
+        // PowerShell takes these for quotes as well, `operators` does not.
+        let other_quotes = powershell && line.contains(|c| ('\u{2018}'..='\u{201e}').contains(&c));
+        let cdpath = match std::env::var_os("CDPATH") {
+            Some(folders) if !powershell => std::env::split_paths(&folders).collect(),
+            _ => Vec::new(),
+        };
         Self {
             // A command in the background leaves the line's folder open.
             operators: (operators.len() + 1 == commands
+                && !other_quotes
                 && !operators.contains(&Joined::Background))
             .then_some(operators),
             powershell,
             home,
-            now: start.clone(),
-            otherwise: start.clone(),
-            seen: start,
+            cdpath,
+            current: vec![PathBuf::from(cwd)],
+            dead: false,
+            skipped_ok: Vec::new(),
+            skipped_failed: Vec::new(),
+            ok: start.clone(),
+            failed: start.clone(),
+            at: start,
+            seen: vec![PathBuf::from(cwd)],
+            touched: false,
             lost: false,
         }
     }
 
     /// The folders a relative path is resolved against; none when they are not known.
     pub(super) fn current(&self) -> &[PathBuf] {
-        if self.lost { &[] } else { &self.now }
+        if self.lost { &[] } else { &self.current }
     }
 
     /// Goes on to command `i` of the line.
     pub(super) fn reach(&mut self, i: usize) {
-        if self.before(i) == Some(Joined::Then) || self.before(i) == Some(Joined::Or) {
-            self.now = self.otherwise.clone();
+        let (ok, failed) = (self.ok.clone(), self.failed.clone());
+        let next = match self.before(i) {
+            Some(Joined::And) => {
+                self.skipped_ok = Vec::new();
+                self.skipped_failed = failed;
+                Some(ok)
+            }
+            Some(Joined::Or) => {
+                self.skipped_ok = ok;
+                self.skipped_failed = Vec::new();
+                Some(failed)
+            }
+            Some(Joined::Then) => {
+                self.skipped_ok = Vec::new();
+                self.skipped_failed = Vec::new();
+                let mut either = failed;
+                add(&mut either, ok);
+                Some(either)
+            }
+            // The next part of the same pipeline.
+            Some(Joined::Pipe | Joined::Background) | None => None,
+        };
+        if let Some(next) = next {
+            self.dead = next.is_empty();
+            // Even then its paths are checked, from where the failed `cd` leaves the shell.
+            if !self.dead {
+                self.at = next;
+            }
         }
+        self.current.clear();
+        add(&mut self.current, self.at.iter().map(|p| p.folder.clone()));
     }
 
     /// Notes what command `i` does to the folder.
     pub(super) fn follow(&mut self, i: usize, cmd: &SimpleCommand) {
-        let to = match folder_change(cmd, self.powershell) {
-            None => return,
-            Some(Change::To(to)) => to.to_string(),
-            Some(Change::Home) => match &self.home {
-                Some(home) => home.display().to_string(),
-                None => return self.lost = true,
-            },
-            Some(Change::Back) => {
-                self.now = self.seen.clone();
-                self.otherwise = self.seen.clone();
-                return;
-            }
-            Some(Change::Unknown) => return self.lost = true,
-        };
-        let to = match (to.strip_prefix('~'), &self.home) {
-            (Some(rest), Some(home)) if self.powershell => format!("{}{rest}", home.display()),
-            _ => to,
-        };
-        let mut exists = true;
-        let mut reached = Vec::new();
-        for from in &self.now {
-            let folder = resolved(&from.join(&to));
-            match dunce::canonicalize(&folder) {
-                Ok(real) if real.is_dir() => add(&mut reached, [real]),
-                _ => exists = false,
-            }
-            add(&mut reached, [folder]);
+        let change = folder_change(cmd, self.powershell);
+        if self.powershell {
+            // `echo .. | Push-Location` goes to the folder it is piped.
+            let piped = i > 0 && matches!(self.before(i), None | Some(Joined::Pipe));
+            self.lost |= piped && change.is_some();
         }
-        add(&mut self.seen, reached.iter().cloned());
+        let harmless = change.is_some() || changes_no_folder(cmd);
+        // Each part of a pipeline can have a shell of its own, or be this one.
         let own_shell = self.operators.is_none()
             || self.before(i) == Some(Joined::Pipe)
             || self.before(i + 1) == Some(Joined::Pipe);
+        let (mut ok, mut failed) = match change {
+            _ if exits(cmd) && !own_shell => (Vec::new(), Vec::new()),
+            Some(change) => self.changed(cmd, change),
+            None => (self.at.clone(), self.at.clone()),
+        };
+        self.touched |= !harmless;
         if own_shell {
-            add(&mut self.now, reached.iter().cloned());
-            add(&mut self.otherwise, reached);
-        } else {
-            let certain = exists && (i == 0 || self.before(i) == Some(Joined::Then));
-            if certain {
-                self.otherwise = reached.clone();
-            } else {
-                add(&mut self.otherwise, self.now.iter().cloned());
-                add(&mut self.otherwise, reached.iter().cloned());
-            }
-            self.now = reached;
+            add(&mut self.at, ok);
+            add(&mut self.at, failed);
+            (ok, failed) = (self.at.clone(), self.at.clone());
         }
+        if self.dead {
+            (ok, failed) = (Vec::new(), Vec::new());
+        }
+        self.ok = self.skipped_ok.clone();
+        add(&mut self.ok, ok);
+        self.failed = self.skipped_failed.clone();
+        add(&mut self.failed, failed);
         self.lost |= self.seen.len() > MAX_FOLDERS;
+    }
+
+    /// Where a command that changes the folder leaves the shell when it succeeds and when it
+    /// fails.
+    fn changed(&mut self, cmd: &SimpleCommand, change: Change<'_>) -> (Vec<Place>, Vec<Place>) {
+        let stays = self.at.clone();
+        let to = match change {
+            Change::To(to) => to.to_string(),
+            Change::Home => match &self.home {
+                Some(home) => home.display().to_string(),
+                None => {
+                    self.lost = true;
+                    return (stays.clone(), stays);
+                }
+            },
+            Change::Back | Change::Previous => {
+                self.lost |= change == Change::Previous && stays.iter().any(|p| !p.moved);
+                let back = self.seen.iter().map(|folder| Place {
+                    folder: folder.clone(),
+                    moved: true,
+                });
+                return (back.collect(), stays);
+            }
+            Change::Unknown => {
+                self.lost = true;
+                return (stays.clone(), stays);
+            }
+        };
+        let to = match (to.strip_prefix('~'), &self.home) {
+            (Some(rest), Some(home))
+                if self.powershell && (rest.is_empty() || rest.starts_with(['/', '\\'])) =>
+            {
+                format!("{}{rest}", home.display())
+            }
+            _ => to,
+        };
+        let mut exists = true;
+        let mut reached: Vec<PathBuf> = Vec::new();
+        for Place { folder: from, .. } in &stays {
+            let written = from.join(&to);
+            let folder = resolved(&written);
+            // A shell takes `..` away before it follows links, or (`cd -P`) after.
+            for way in [&folder, &written] {
+                match enterable(way) {
+                    Some(real) => add(&mut reached, [real]),
+                    None => exists = false,
+                }
+            }
+            add(&mut reached, [folder]);
+            // `./a` and `../a` are not looked for there; `.a` is.
+            if !matches!(to.split('/').next(), Some("" | "." | "..")) {
+                let others = self.cdpath.iter().map(|dir| from.join(dir).join(&to));
+                add(&mut reached, others.filter_map(|dir| enterable(&dir)));
+            }
+        }
+        add(&mut self.seen, reached.iter().cloned());
+        let mut ok: Vec<Place> = Vec::new();
+        // Behind `time` or `command` it may be another program with that name.
+        let prefixed = !self.powershell && !matches!(&*cmd.program, "cd" | "chdir" | "pushd");
+        if prefixed {
+            add(&mut ok, stays.iter().cloned());
+        }
+        add(
+            &mut ok,
+            reached.into_iter().map(|folder| Place {
+                folder,
+                moved: true,
+            }),
+        );
+        // `pushd` and `chdir` are not in every POSIX shell.
+        let certain = exists && !self.touched && (self.powershell || cmd.program == "cd");
+        (ok, if certain { Vec::new() } else { stays })
     }
 
     fn before(&self, i: usize) -> Option<Joined> {
@@ -574,10 +858,17 @@ impl Folders {
     }
 }
 
-fn add(to: &mut Vec<PathBuf>, new: impl IntoIterator<Item = PathBuf>) {
-    for path in new {
-        if !to.contains(&path) {
-            to.push(path);
+/// The real path of a folder a shell can go to now.
+fn enterable(folder: &Path) -> Option<PathBuf> {
+    // Looking up `.` in it takes the same permission as going there.
+    let there = std::fs::metadata(folder.join(".")).is_ok_and(|m| m.is_dir());
+    there.then(|| dunce::canonicalize(folder).ok()).flatten()
+}
+
+fn add<T: PartialEq>(to: &mut Vec<T>, new: impl IntoIterator<Item = T>) {
+    for item in new {
+        if !to.contains(&item) {
+            to.push(item);
         }
     }
 }
@@ -670,6 +961,9 @@ mod tests {
                 vec!["/other", "/x/.git", "HEAD:a"],
             ),
             ("cat -n a.txt -- -x", vec!["a.txt", "-x"]),
+            ("tail -n 20", vec![]),
+            ("head -5 -c 3 /etc/a", vec!["/etc/a"]),
+            ("tail --pid 3 /etc/a", vec!["3", "/etc/a"]),
             ("diff --from-file=/etc/x a.txt", vec!["/etc/x", "a.txt"]),
             ("file -f/etc/x", vec!["/etc/x"]),
             ("file -bf~/x", vec!["~/x"]),
@@ -713,12 +1007,20 @@ mod tests {
 
     /// The folders of the last command of `line`, relative to the root.
     fn last(root: &Path, line: &str) -> Option<Vec<String>> {
+        followed(root, root, line)
+    }
+
+    fn followed(root: &Path, cwd: &Path, line: &str) -> Option<Vec<String>> {
         let policy::command::Parsed::Plain(cmds) =
             policy::command::parse(policy::command::Shell::Posix, line)
         else {
             panic!("{line}");
         };
-        let mut folders = Folders::new(line, cmds.len(), &root.display().to_string(), false, None);
+        let folders = Folders::new(line, cmds.len(), &cwd.display().to_string(), false, None);
+        last_of(root, &cmds, folders)
+    }
+
+    fn last_of(root: &Path, cmds: &[SimpleCommand], mut folders: Folders) -> Option<Vec<String>> {
         for (i, cmd) in cmds.iter().enumerate() {
             folders.reach(i);
             if i + 1 < cmds.len() {
@@ -757,6 +1059,19 @@ mod tests {
             ("test -d q && cd a; cat x", vec!["", "a"]),
             ("cd a | cat x", vec!["", "a"]),
             ("cd a && cd - && cat x", vec!["", "a"]),
+            // `(a || b) && c`: what `||` skips leaves the folder as it was.
+            ("ls || cd a && cat x", vec!["", "a"]),
+            ("cd a || cd b && cat x", vec!["a"]),
+            ("cd n || cd a && cat x", vec!["n", "a"]),
+            ("mkdir n && cd n || cd a && cat x", vec!["n", "a"]),
+            ("ls || cd a | ls && cat x", vec!["", "a"]),
+            ("cd a && cd n || cat x", vec!["a"]),
+            // After it a folder may be gone, and the `cd` fail.
+            ("mv a z; cd a; cat x", vec!["", "a"]),
+            // Other programs that have such a name.
+            ("/usr/bin/cd a; cat x", vec![""]),
+            ("command cd a; cat x", vec!["", "a"]),
+            ("chdir a; cat x", vec!["", "a"]),
         ] {
             assert_eq!(
                 last(&root, line).unwrap_or_default(),
@@ -766,6 +1081,151 @@ mod tests {
             );
         }
         assert_eq!(last(&root, "cd && cat x"), None);
-        assert_eq!(last(&root, "cd a b && cat x"), None);
+        for line in [
+            "cd a b && cat x",
+            // To wherever the shell was before this line.
+            "cd - && cat x",
+            "cd a | ls; cd - && cat x",
+            // What runs a `cd` in this shell, or changes how one works.
+            "source x; cat x",
+            "eval 'cd ..'; cat x",
+            "repeat 2 cd ..; cat x",
+            "enable -n cd; cd a; cat x",
+            "set -P; cd a; cat x",
+            "read CDPATH; cd a; cat x",
+            "printf -v CDPATH /; cd a; cat x",
+        ] {
+            assert_eq!(last(&root, line), None, "{line}");
+        }
+        assert!(last(&root, "set -euo pipefail; cd a; cat x").is_some());
+    }
+
+    #[test]
+    fn a_folder_found_through_cdpath_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        for folder in ["w/a", "other/a", "other/.b"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for (line, expected) in [
+            ("cd a && cat x", vec!["w/a", "other/a"]),
+            ("cd .b && cat x", vec!["w/.b", "other/.b"]),
+            ("cd ./a && cat x", vec!["w/a"]),
+        ] {
+            let policy::command::Parsed::Plain(cmds) =
+                policy::command::parse(policy::command::Shell::Posix, line)
+            else {
+                panic!("{line}");
+            };
+            let cwd = root.join("w").display().to_string();
+            let mut folders = Folders::new(line, cmds.len(), &cwd, false, None);
+            folders.cdpath = vec![root.join("other")];
+            assert_eq!(last_of(&root, &cmds, folders).unwrap(), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_powershell_line_is_followed_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        for (line, expected) in [
+            ("cd a; cat x", Some(vec!["a"])),
+            ("Set-Location a | ls; cat x", Some(vec!["", "a"])),
+            ("Push-Location a; Pop-Location; cat x", Some(vec!["a", ""])),
+            ("echo .. | Push-Location; cat x", None),
+            ("Import-Alias x; cat x", None),
+        ] {
+            let policy::command::Parsed::Plain(cmds) =
+                policy::command::parse(policy::command::Shell::PowerShell, line)
+            else {
+                panic!("{line}");
+            };
+            let cwd = root.display().to_string();
+            let folders = Folders::new(line, cmds.len(), &cwd, true, None);
+            let expected = expected.map(|e| e.into_iter().map(String::from).collect());
+            assert_eq!(last_of(&root, &cmds, folders), expected, "{line}");
+        }
+    }
+
+    /// Every short line of folder changes, run by the real shells: where one ends up is always
+    /// among the folders the check goes by.
+    #[cfg(unix)]
+    #[allow(clippy::disallowed_methods)] // a test of the shell's own output
+    #[test]
+    fn a_real_shell_is_never_outside_the_followed_folders() {
+        const OPERATORS: &[&str] = &[" && ", " || ", "; ", " | "];
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("w/a/b")).unwrap();
+        std::fs::create_dir_all(root.join("far/deep")).unwrap();
+        std::os::unix::fs::symlink(root.join("far/deep"), root.join("w/link")).unwrap();
+        let every = [
+            "true", "false", "cd a", "cd b", "cd ..", "cd n", "cd link", "cd -P ..", "cd -",
+            "popd", "pushd a", "exit 1",
+        ];
+        let few = ["false", "cd a", "cd ..", "cd n"];
+        let mut lines = Vec::new();
+        let mut longer = |words: &[&str], commands: usize| {
+            let mut starts = vec![String::new()];
+            for _ in 0..commands {
+                starts = starts
+                    .iter()
+                    .flat_map(|start| words.iter().map(move |word| format!("{start}{word}")))
+                    .flat_map(|line| OPERATORS.iter().map(move |op| format!("{line}{op}")))
+                    .collect();
+            }
+            lines.extend(starts);
+        };
+        longer(&every, 2);
+        longer(&few, 3);
+        let cwd = root.join("w");
+        let script: String = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                format!("echo '#{i}'; ( {line}echo \"@$PWD\" ) 2>/dev/null </dev/null\n")
+            })
+            .collect();
+        let file = root.join("lines.sh");
+        std::fs::write(&file, script).unwrap();
+        for shell in ["/bin/bash", "/bin/zsh", "/bin/sh"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            let out = std::process::Command::new(shell) // spawn-ok: test
+                .arg(&file)
+                .current_dir(&cwd)
+                .env_remove("CDPATH")
+                .env_remove("PWD")
+                .env("OLDPWD", root.join("far"))
+                .output()
+                .unwrap();
+            let out = String::from_utf8(out.stdout).unwrap();
+            let mut line = "";
+            let mut ran = 0;
+            for said in out.lines() {
+                if let Some(i) = said.strip_prefix('#') {
+                    line = &lines[i.parse::<usize>().unwrap()];
+                    continue;
+                }
+                // (`cd -` and `popd` print folders of their own.)
+                let Some(said) = said.strip_prefix('@') else {
+                    continue;
+                };
+                ran += 1;
+                let line = format!("{line}pwd");
+                let Some(folders) = followed(&root, &cwd, &line) else {
+                    continue;
+                };
+                let real = dunce::canonicalize(said).unwrap();
+                let found = folders.iter().any(|f| match f.as_str() {
+                    "outside" => !real.starts_with(&root),
+                    f => dunce::canonicalize(root.join(f)).is_ok_and(|f| f == real),
+                });
+                assert!(found, "{shell}: {line}: {said} is not in {folders:?}");
+            }
+            assert!(ran > lines.len() / 3, "{shell}: {ran}");
+        }
     }
 }

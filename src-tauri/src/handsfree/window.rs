@@ -5,7 +5,9 @@
 //! other window in the app.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
+};
 
 use super::{
     HANDSFREE_OPENED_EVENT, HANDSFREE_WINDOW, HandsFreeManager, HandsFreeMode, HandsFreeStatusDto,
@@ -30,6 +32,13 @@ fn ensure_window(app: &AppHandle) -> AppResult<WebviewWindow> {
         return Ok(existing);
     }
     let win = crate::windows::build_lazy_window(app, HANDSFREE_WINDOW)?;
+    // Closed by the system (Alt+F4) rather than hidden: Stop is gone just the same.
+    let closed = app.clone();
+    win.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            hide(&closed);
+        }
+    });
 
     #[cfg(target_os = "macos")]
     if let Ok(ptr) = win.ns_window() {
@@ -60,6 +69,11 @@ pub fn pill_size_px(height: f64, scale: f64, monitor: (u32, u32)) -> Option<(u32
     let w = (PILL_WIDTH * scale).round().max(1.0) as u32;
     let h = (clamped_h * scale).round().max(1.0) as u32;
     Some((w.min(monitor.0), h.min(monitor.1)))
+}
+
+/// The height of a window in the units [`pill_size_px`] takes.
+fn logical_height(height_px: u32, scale: f64) -> Option<f64> {
+    (height_px > 0 && scale.is_finite() && scale > 0.0).then(|| f64::from(height_px) / scale)
 }
 
 fn position_bottom_center(win: &WebviewWindow, height: f64) {
@@ -122,6 +136,11 @@ pub async fn show(
     app: &AppHandle,
     mode_override: Option<HandsFreeMode>,
 ) -> AppResult<HandsFreeStatusDto> {
+    // An open or hidden pill keeps the height its page last measured: the page only sends a
+    // new one when its content changes.
+    let kept_height = app
+        .get_webview_window(HANDSFREE_WINDOW)
+        .and_then(|w| logical_height(w.outer_size().ok()?.height, w.scale_factor().ok()?));
     let win = ensure_window(app)?;
     let (model_name, supports_vision) = current_vision_readiness(app);
     let computer_available = app
@@ -191,7 +210,9 @@ pub async fn show(
         }
     };
 
-    let initial_h = if !status.supports_vision
+    let initial_h = if let Some(kept) = kept_height {
+        kept
+    } else if !status.supports_vision
         || status.pending_confirmation.is_some()
         || status.error.is_some()
     {
@@ -219,8 +240,16 @@ pub async fn show(
     Ok(status)
 }
 
-/// Hides the Hands Free floating pill.
+/// Hides the Hands Free floating pill, and stops what it was doing: Stop goes away with it.
 pub fn hide(app: &AppHandle) {
+    if let Some(status) = app
+        .try_state::<HandsFreeManager>()
+        .and_then(|mgr| mgr.stop_hidden())
+    {
+        super::emit_state(app, &status);
+        crate::overlay::hide_handsfree(app);
+        crate::computer_cmd::release_all(app);
+    }
     let _ = app.emit_to(HANDSFREE_WINDOW, super::HANDSFREE_CLOSED_EVENT, ());
     if let Some(win) = app.get_webview_window(HANDSFREE_WINDOW) {
         let _ = win.hide();
@@ -264,6 +293,44 @@ pub fn current_vision_readiness(app: &AppHandle) -> (Option<String>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However the pill goes away (its X, the shortcut, Alt+F4), what it was doing stops first.
+    #[test]
+    fn hiding_the_pill_stops_what_it_was_doing() {
+        let src = include_str!("window.rs");
+        let hide = src
+            .split("pub fn hide(")
+            .nth(1)
+            .and_then(|s| s.split("/// Toggles").next())
+            .expect("hide exists");
+        let stop = hide.find("stop_hidden()").expect("it stops");
+        assert!(stop < hide.find("win.hide()").expect("it hides"));
+        let toggle = src
+            .split("pub async fn toggle(")
+            .nth(1)
+            .and_then(|s| s.split("/// Reads").next())
+            .expect("toggle exists");
+        assert!(toggle.contains("hide(app);") && !toggle.contains("win.hide()"));
+        let made = src
+            .split("fn ensure_window(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("ensure_window exists");
+        let closed = made.split("WindowEvent::Destroyed").nth(1);
+        assert!(closed.is_some_and(|s| s.contains("hide(&closed);")));
+    }
+
+    #[test]
+    fn a_reopened_pill_keeps_the_height_it_had() {
+        // The tray was open (400 high) on a display at 150%: the size it had, not 96.
+        let (_, tall) = pill_size_px(400.0, 1.5, (2880, 1620)).unwrap();
+        let kept = logical_height(tall, 1.5).unwrap();
+        assert_eq!(pill_size_px(kept, 1.5, (2880, 1620)).unwrap().1, tall);
+        // The same content on a display at 100%.
+        assert_eq!(pill_size_px(kept, 1.0, (1920, 1080)).unwrap().1, 400);
+        assert_eq!(logical_height(0, 1.0), None);
+        assert_eq!(logical_height(96, 0.0), None);
+    }
 
     #[test]
     fn pill_size_px_rejects_non_finite_and_clamps_to_monitor() {

@@ -20,17 +20,24 @@ use crate::error::{AppError, AppResult};
 /// The largest poster frame of a video the webview may save as its thumbnail: 1 MiB.
 pub const POSTER_CAP: usize = 1024 * 1024;
 
-/// Output `output_id`, refused as `not_found` when it does not exist.
+/// Output `output_id`, its file's whole path in `path` ([`super::gallery::Gallery::recorded_file`]);
+/// refused as `not_found` when it does not exist.
 pub(super) async fn output_of(
     studio: &StudioManager,
     output_id: &str,
 ) -> AppResult<store::CreationOutput> {
-    studio
+    let mut output = studio
         .deps()
         .store
         .get_creation_output(output_id)
         .await?
-        .ok_or_else(|| AppError::not_found("result"))
+        .ok_or_else(|| AppError::not_found("result"))?;
+    output.path = studio
+        .gallery()
+        .recorded_file(&output.path)
+        .display()
+        .to_string();
+    Ok(output)
 }
 
 /// Saves `jpeg_base64` (base64, no `data:` prefix) as video output `output_id`'s thumbnail,
@@ -317,8 +324,9 @@ pub async fn media_ref_from_output(
     }
     let cap = super::gallery::MAX_MEDIA_REF_BYTES;
     if output.size_bytes > cap {
-        return Err(errors::from_gallery(
+        return Err(errors::added_media_refused(
             &super::gallery::GalleryError::TooLarge(cap),
+            Some("video/"),
         ));
     }
     let path = PathBuf::from(&output.path);
@@ -335,8 +343,9 @@ pub async fn media_ref_from_output(
     .await
     .map_err(AppError::internal)??;
     if bytes.len() as u64 > cap {
-        return Err(errors::from_gallery(
+        return Err(errors::added_media_refused(
             &super::gallery::GalleryError::TooLarge(cap),
+            Some("video/"),
         ));
     }
     let stored = studio.add_media_ref_bytes(bytes, Some("video/")).await?;
