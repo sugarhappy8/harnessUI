@@ -781,7 +781,9 @@ mod tests {
     /// the settings as they are once the dialog has closed.
     #[test]
     fn a_picked_browser_is_checked_by_whether_it_can_be_started() {
-        let body = include_str!("browser_cmd.rs")
+        // A Windows checkout may have CRLF line ends.
+        let source = include_str!("browser_cmd.rs").replace("\r\n", "\n");
+        let body = source
             .split_once("pub async fn choose_browser_path(")
             .unwrap()
             .1;

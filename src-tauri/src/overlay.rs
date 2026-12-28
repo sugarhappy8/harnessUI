@@ -91,15 +91,37 @@ fn indicator_px(
     (x, y, w, h)
 }
 
+/// A window that can be put somewhere (a trait so that a test can stand in for Windows).
+trait Placed {
+    fn move_to(&self, at: Position) -> bool;
+    fn resize(&self, size: Size) -> bool;
+}
+
+impl Placed for tauri::WebviewWindow {
+    fn move_to(&self, at: Position) -> bool {
+        self.set_position(at).is_ok()
+    }
+
+    fn resize(&self, size: Size) -> bool {
+        self.set_size(size).is_ok()
+    }
+}
+
+/// Puts `window` at `at` with `size`. The size comes after the move: Windows scales a window
+/// that moves to a monitor of another scale, and may shift it, so it is moved once more.
+fn put(window: &impl Placed, (at, size): (Position, Size)) -> bool {
+    window.move_to(at) && window.resize(size) && window.move_to(at)
+}
+
 /// Puts the border over the whole of `monitor`.
 fn cover_monitor(border: &tauri::WebviewWindow, monitor: &tauri::Monitor) -> bool {
     let (pos, size) = (*monitor.position(), *monitor.size());
-    let (pos, size) = placement(
+    let place = placement(
         (pos.x, pos.y, size.width, size.height),
         monitor.scale_factor(),
         cfg!(target_os = "macos"),
     );
-    border.set_position(pos).is_ok() && border.set_size(size).is_ok()
+    put(border, place)
 }
 
 /// Shows a full-screen overlay window ensuring click-through is enabled before it becomes
@@ -151,15 +173,14 @@ pub fn show(app: &AppHandle, monitor: Option<tauri::Monitor>) -> bool {
         return false;
     };
     let scale = monitor.scale_factor();
-    let (at, size) = placement(
+    let stop_place = placement(
         indicator_px(*monitor.position(), *monitor.size(), scale),
         scale,
         cfg!(target_os = "macos"),
     );
     let ok = cover_monitor(&border, &monitor)
         && show_click_through(&border)
-        && indicator.set_size(size).is_ok()
-        && indicator.set_position(at).is_ok()
+        && put(&indicator, stop_place)
         && indicator.show().is_ok();
     if !ok {
         // Half of it on screen would look like an indicator that works.
@@ -389,6 +410,54 @@ mod tests {
         );
     }
 
+    /// A window on Windows between a monitor at 200% (left of x = 2880) and one at 100%.
+    struct OnWindows {
+        at: std::cell::Cell<(i32, i32)>,
+        size: std::cell::Cell<(u32, u32)>,
+    }
+
+    impl OnWindows {
+        fn scale(x: i32) -> f64 {
+            if x < 2880 { 2.0 } else { 1.0 }
+        }
+    }
+
+    impl Placed for OnWindows {
+        fn move_to(&self, at: Position) -> bool {
+            let Position::Physical(at) = at else {
+                return false;
+            };
+            let by = Self::scale(at.x) / Self::scale(self.at.get().0);
+            let (w, h) = self.size.get();
+            self.size
+                .set(((f64::from(w) * by) as u32, (f64::from(h) * by) as u32));
+            // The scaled window need not land exactly where it was sent.
+            let shift = if by == 1.0 { 0 } else { 7 };
+            self.at.set((at.x + shift, at.y));
+            true
+        }
+
+        fn resize(&self, size: Size) -> bool {
+            let Size::Physical(size) = size else {
+                return false;
+            };
+            self.size.set((size.width, size.height));
+            true
+        }
+    }
+
+    #[test]
+    fn the_stop_window_has_its_size_after_a_move_to_a_monitor_of_another_scale() {
+        let window = OnWindows {
+            at: (980, 32).into(),
+            size: (920, 104).into(),
+        };
+        for (x, y, w, h) in [(3610, 16, 460, 52), (980, 32, 920, 104)] {
+            assert!(put(&window, placement((x, y, w, h), 1.0, false)));
+            assert_eq!((window.at.get(), window.size.get()), ((x, y), (w, h)));
+        }
+    }
+
     #[test]
     fn the_indicator_follows_the_monitor_an_action_is_on() {
         let first = computer::Rect::new(0.0, 0.0, 1920.0, 1080.0);
@@ -404,7 +473,8 @@ mod tests {
 
     #[test]
     fn half_an_indicator_is_never_left_on_screen() {
-        let src = include_str!("overlay.rs");
+        // A checkout on Windows ends its lines in "\r\n".
+        let src = include_str!("overlay.rs").replace("\r\n", "\n");
         let show = src
             .split("pub fn show(")
             .nth(1)
@@ -421,7 +491,8 @@ mod tests {
     /// The overlay page draws nothing until it is told a mode (src/overlay/OverlayStage.tsx).
     #[test]
     fn computer_use_has_its_red_border_drawn_and_taken_away() {
-        let src = include_str!("overlay.rs");
+        // A checkout on Windows ends its lines in "\r\n".
+        let src = include_str!("overlay.rs").replace("\r\n", "\n");
         let body = |name: &str| {
             src.split(&format!("pub fn {name}(app"))
                 .nth(1)
@@ -443,7 +514,8 @@ mod tests {
 
     #[test]
     fn click_through_is_enabled_before_show_on_non_linux_and_checked_in_show_handsfree() {
-        let src = include_str!("overlay.rs");
+        // A checkout on Windows ends its lines in "\r\n".
+        let src = include_str!("overlay.rs").replace("\r\n", "\n");
         let helper = src
             .split("fn show_click_through(")
             .nth(1)

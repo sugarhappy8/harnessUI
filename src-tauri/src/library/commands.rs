@@ -144,6 +144,7 @@ pub async fn build_status(
         total: progress.total,
         passages: counts.passages,
         last_checked_at: progress.last_checked_at,
+        cannot_start: progress.cannot_start,
     })
 }
 
@@ -169,7 +170,8 @@ pub async fn library_status(
     build_status(&state.store, &models_dir, &catalog, &runtime.queue, lib_id).await
 }
 
-/// Triggers an immediate rescan across every library and returns status for library 1.
+/// Triggers an immediate rescan across every library, which also reads the files again that could
+/// not be read before, and returns status for library 1.
 #[tauri::command]
 pub async fn library_rescan(
     window: tauri::WebviewWindow,
@@ -178,6 +180,7 @@ pub async fn library_rescan(
     runtime: State<'_, Arc<LibraryRuntime>>,
 ) -> AppResult<LibraryStatus> {
     only_main_window(window.label())?;
+    state.store.retry_unreadable_library_docs().await?;
     runtime.queue.rescan_now();
     let catalog = crate::hub::current_catalog(&app).await;
     let models_dir = crate::hub::models_dir(&app).await;
@@ -268,6 +271,7 @@ mod tests {
             total: 0,
             passages: 0,
             last_checked_at: None,
+            cannot_start: false,
         };
         let json = serde_json::to_string(&status).expect("json");
         assert!(!json.contains("apiKey"));

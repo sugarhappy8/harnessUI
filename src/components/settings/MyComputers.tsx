@@ -391,9 +391,12 @@ export function MyComputers() {
   const statusPill =
     status?.state === "blocked"
       ? { label: CONNECT.stateNeedsNetworkFix, tone: "border-warning/40 bg-warning/10 text-warning" }
-      : status?.sharing
+      : status?.state === "ready"
         ? { label: CONNECT.stateReady, tone: "border-success/40 bg-success/10 text-success" }
-        : { label: "Off", tone: "border-border bg-bg-muted/60 text-fg-muted" };
+        : {
+            label: status?.sharing ? CONNECT.stateNotRunning : CONNECT.stateOff,
+            tone: "border-border bg-bg-muted/60 text-fg-muted",
+          };
 
   return (
     <div className="space-y-5" data-settings-my-computers>

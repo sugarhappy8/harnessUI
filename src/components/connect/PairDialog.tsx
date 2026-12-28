@@ -200,7 +200,8 @@ export function PairDialog() {
       const dto = await ipc.connectPairOpen();
       if (showing.current !== mine) {
         // Closed meanwhile: nothing shows this code. (A newer window has already replaced it.)
-        if (showing.current === null) void ipc.connectPairCancel().catch(() => undefined);
+        // Only the code: the dialog may be open again and joining another computer.
+        if (showing.current === null) void ipc.connectPairCancel(true).catch(() => undefined);
         return;
       }
       setNowSec(Math.floor(Date.now() / 1000));

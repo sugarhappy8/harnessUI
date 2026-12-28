@@ -154,6 +154,24 @@ mod tests {
         assert_eq!(clipboard, ["clipboard-manager:allow-write-text"]);
     }
 
+    /// "Open in browser" on a link in an answer needs the command and the addresses it may
+    /// open: http(s), mailto and tel, and no file or folder.
+    #[test]
+    fn the_box_may_open_web_links_and_nothing_else() {
+        let caps: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/quickask.json")).unwrap();
+        let opener: Vec<&serde_json::Value> = caps["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p.to_string().contains("opener:"))
+            .collect();
+        assert_eq!(
+            opener,
+            ["opener:allow-open-url", "opener:allow-default-urls"]
+        );
+    }
+
     /// What src/quickask/QuickAsk.tsx reads from the event and from `quickask_opened_state`.
     #[test]
     fn the_opened_state_has_the_shape_the_box_reads() {

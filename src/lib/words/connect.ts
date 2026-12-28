@@ -81,6 +81,7 @@ export const CONNECT = {
     "Off by default. Only computers you pair with can reach this one, encrypted, on the same network.",
   stateReady: "Ready on this network",
   stateOff: "Off",
+  stateNotRunning: "On, but not running yet",
   stateBlocked: "Blocked",
   allowRemoteLoad: "Let them choose which model is loaded here",
   allowRemoteLoadHelp:

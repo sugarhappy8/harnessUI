@@ -420,6 +420,36 @@ describe("HandsFreePill", () => {
     expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(2);
   });
 
+  it("reads the answer to a new instruction out once when its state event comes first", async () => {
+    let emit!: (status: HandsFreeStatus) => void;
+    vi.mocked(ipc.onHandsFreeState).mockImplementationOnce(async (cb) => {
+      emit = cb;
+      return () => undefined;
+    });
+    const acting: HandsFreeStatus = { ...readyStatus, phase: "acting", goal: "Open Notes", caption: "Opening Notes" };
+    const adjusting: HandsFreeStatus = { ...acting, caption: "Got it — adjusting course…" };
+    vi.mocked(ipc.handsfreeStatus).mockImplementation(async () => ({ ...acting }));
+    render(<HandsFreePill />);
+    await waitFor(() => expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(1));
+    let answer!: (status: HandsFreeStatus) => void;
+    vi.mocked(ipc.handsfreeSteer).mockImplementation(() => new Promise((done) => (answer = done)));
+    const steer = async (text: string) => {
+      const input = screen.getByRole("textbox");
+      fireEvent.change(input, { target: { value: text } });
+      await act(async () => void fireEvent.submit(input.closest("form")!));
+      await act(async () => emit({ ...adjusting }));
+      await act(async () => answer({ ...adjusting }));
+      // Nothing waits behind it either: a refused or finished clip starts the next one.
+      await act(async () => new Promise((done) => setTimeout(done, 0)));
+    };
+    await steer("Use the other folder");
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(2);
+    expect(ipc.handsfreeSpeak).toHaveBeenLastCalledWith(expect.any(String), adjusting.caption);
+    // The same words for another instruction are read out again.
+    await steer("No, the first one");
+    expect(ipc.handsfreeSpeak).toHaveBeenCalledTimes(3);
+  });
+
   it("reads again whether a vision model is loaded when it gets the focus back", async () => {
     vi.mocked(ipc.handsfreeStatus).mockResolvedValue({ ...readyStatus, supportsVision: false });
     render(<HandsFreePill />);

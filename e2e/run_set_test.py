@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import io
+import os
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "e2e"))
 
 import run_set as rs  # noqa: E402
+import webdriver  # noqa: E402
 
 
 class RunSetTests(unittest.TestCase):
@@ -84,6 +88,23 @@ class RunSetTests(unittest.TestCase):
             self.assertIn("PASS", out)
             self.assertIn("FAIL", out)
             self.assertIn("m1_chat.py", out)
+
+    @unittest.skipUnless(sys.platform == "linux", "copies are looked for on Linux only")
+    def test_a_session_waits_for_the_copy_that_is_still_closing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = os.path.join(tmp, "app")
+            shutil.copy(shutil.which("sleep") or "/bin/sleep", app)
+            self.assertEqual(webdriver.running_copies(app), [])
+            closing = subprocess.Popen([app, "0.6"])
+            try:
+                self.assertEqual(webdriver.running_copies(app), [closing.pid])
+                with self.assertRaisesRegex(webdriver.WebDriverError, "still running"):
+                    webdriver.wait_until_gone(app, timeout=0.1)
+                webdriver.wait_until_gone(app, timeout=20)
+                self.assertEqual(webdriver.running_copies(app), [])
+            finally:
+                closing.kill()
+                closing.wait()
 
 
 if __name__ == "__main__":

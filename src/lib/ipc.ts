@@ -690,7 +690,11 @@ export const setConnectRelay = (args: import("./types").ConnectRelayArgs) =>
     ...(args.url !== undefined ? { url: args.url } : {}),
   });
 export const connectPairOpen = () => invoke<import("./types").PairWindowDto>("connect_pair_open");
-export const connectPairCancel = () => invoke<void>("connect_pair_cancel");
+/** `windowOnly`: close the code this computer shows, and leave its own try to pair alone. */
+export const connectPairCancel = (windowOnly = false) =>
+  windowOnly
+    ? invoke<void>("connect_pair_cancel", { windowOnly })
+    : invoke<void>("connect_pair_cancel");
 export const connectPairAnswer = (accept: boolean) => invoke<void>("connect_pair_answer", { accept });
 export const connectPairListNearby = () =>
   invoke<import("./types").NearbyPairComputerDto[]>("connect_pair_list_nearby");

@@ -170,6 +170,18 @@ describe("an asset that is finished", () => {
     });
   });
 
+  it("joins the video shot written after it", async () => {
+    await finish("image");
+    expect(useRemix.getState().activeIngredientIds).toEqual([]);
+    useRemix.getState().setMode("ingredients");
+    expect(useRemix.getState().activeIngredientIds).toEqual(["Maya"]);
+    // Once only: taken out by the user, it stays out.
+    useRemix.getState().toggleIngredientActive("Maya");
+    useRemix.getState().setMode("image");
+    useRemix.getState().setMode("ingredients");
+    expect(useRemix.getState().activeIngredientIds).toEqual([]);
+  });
+
   it("joins the video shot being written", async () => {
     await finish("ingredients");
     expect(useRemix.getState().activeIngredientIds).toEqual(["Maya"]);

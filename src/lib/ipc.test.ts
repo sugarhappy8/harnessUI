@@ -368,6 +368,8 @@ describe("Connect Part 1 commands and events (0.6.0 CN1.9)", () => {
 
     await mod.connectPairCancel();
     expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_cancel");
+    await mod.connectPairCancel(true);
+    expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_cancel", { windowOnly: true });
 
     await mod.connectPairAnswer(true);
     expect(core.invoke).toHaveBeenLastCalledWith("connect_pair_answer", { accept: true });

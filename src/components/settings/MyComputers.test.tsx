@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ConnectStatus } from "../../lib/types";
@@ -209,5 +209,16 @@ describe("MyComputers (0.6.5 CN2.3)", () => {
     refreshMock.mockClear();
     fireEvent.click(checkBtn);
     await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+  });
+
+  it("says ready only while something listens", () => {
+    useConnect.setState({ status: makeStatus({ sharing: true, state: "off" }), refresh: vi.fn().mockResolvedValue(null) });
+    const { container } = render(<MyComputers />);
+    const pill = () => container.querySelector("[data-connect-status-pill]")?.textContent;
+    expect(pill()).toBe(CONNECT.stateNotRunning);
+    act(() => useConnect.setState({ status: makeStatus({ sharing: true, state: "ready" }) }));
+    expect(pill()).toBe(CONNECT.stateReady);
+    act(() => useConnect.setState({ status: makeStatus({}) }));
+    expect(pill()).toBe(CONNECT.stateOff);
   });
 });

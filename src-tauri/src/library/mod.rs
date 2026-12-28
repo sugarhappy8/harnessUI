@@ -49,6 +49,9 @@ pub struct LibraryChangedEvent {
     pub state: LibraryState,
     pub done: u64,
     pub total: u64,
+    /// With `NeedsModel`: the model is there, but its engine could not start.
+    #[serde(default)]
+    pub cannot_start: bool,
 }
 
 /// Model availability state shown on Settings → Library.
@@ -87,6 +90,9 @@ pub struct LibraryStatus {
     pub total: u64,
     pub passages: u64,
     pub last_checked_at: Option<i64>,
+    /// See [`LibraryChangedEvent::cannot_start`].
+    #[serde(default)]
+    pub cannot_start: bool,
 }
 
 /// One skipped or failed file row returned by `library_files`.

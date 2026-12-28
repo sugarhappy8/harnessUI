@@ -111,6 +111,10 @@ tempfile = { workspace = true }
 # 0.6.0 Connect: INetworkListManager (Public vs Private network profile, connect/platform.rs).
 windows = { version = "0.62", features = ["Win32_System_Registry", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_Networking_NetworkListManager", "Win32_System_Com"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+# Tests only: sparse stand-ins for model files of many GB (studio/test_support.rs).
+windows = { version = "0.62", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
+
 [lints]
 workspace = true
 

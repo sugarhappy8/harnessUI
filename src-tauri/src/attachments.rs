@@ -2,13 +2,16 @@
 //! under the local data folder, referenced from message content by attachment id, and
 //! sent to the model as base64 data URIs (never as file or http URLs).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -826,6 +829,7 @@ async fn save_image(
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = dir.join(format!("{sha}.{ext}"));
+    let saving = file_lock(&path).read_owned().await;
     let (written, bytes) = write_new_off_thread(path.clone(), bytes).await?;
     let name: String = img
         .file_name
@@ -847,6 +851,7 @@ async fn save_image(
     let id = match id {
         Ok(id) => id,
         Err(e) => {
+            drop(saving);
             forget_written(store, &path, written).await;
             return Err(e.into());
         }
@@ -988,25 +993,80 @@ fn is_temporary_name(name: &str) -> bool {
             .is_some_and(|(pid, n)| is_number(pid) && is_number(n))
 }
 
+/// The lock of the attachment file at `path`. A send shares it from before the file is written
+/// or found in place until its row is inserted; a file is deleted only with it held alone
+/// ([`remove_once_unused`]). So a chat deleted while another sends the same file (a PDF takes
+/// up to 30 seconds to read) never takes that file away.
+fn file_lock(path: &Path) -> Arc<RwLock<()>> {
+    static LOCKS: Mutex<BTreeMap<PathBuf, Weak<RwLock<()>>>> = Mutex::new(BTreeMap::new());
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(lock) = locks.get(path).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(RwLock::new(()));
+    locks.insert(path.to_path_buf(), Arc::downgrade(&lock));
+    lock
+}
+
+/// Deletes the file at `path` with `remove` unless an attachment uses it. While a send is
+/// saving the same file, that waits, without holding up the caller, until the send is done.
+async fn remove_once_unused(
+    store: &store::Store,
+    path: PathBuf,
+    remove: impl FnOnce(&Path) -> std::io::Result<()> + Send + 'static,
+) {
+    let lock = file_lock(&path);
+    let store = store.clone();
+    if let Ok(alone) = Arc::clone(&lock).try_write_owned() {
+        remove_if_unused(store, path, remove, alone).await;
+    } else {
+        tokio::spawn(async move {
+            let alone = lock.write_owned().await;
+            remove_if_unused(store, path, remove, alone).await;
+        });
+    }
+}
+
+/// [`remove_once_unused`] with the file's lock held `alone`. A file is kept when it is not
+/// known whether it is in use.
+async fn remove_if_unused(
+    store: store::Store,
+    path: PathBuf,
+    remove: impl FnOnce(&Path) -> std::io::Result<()> + Send + 'static,
+    alone: OwnedRwLockWriteGuard<()>,
+) {
+    match store
+        .attachment_file_in_use(&path.display().to_string())
+        .await
+    {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "an attached file stays: whether it is in use is not known");
+            return;
+        }
+    }
+    let removed = tokio::task::spawn_blocking(move || {
+        let removed = remove(&path);
+        drop(alone);
+        removed
+    })
+    .await;
+    if let Ok(Err(e)) = removed
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, "an attached file no chat uses could not be removed");
+    }
+}
+
 /// Task FW1: deletes the file at `path` when this call `written` it ([`write_new`]) and its
 /// row was not inserted, so no file is left that no attachment points at. A file another
 /// attachment uses stays. 0.3.0 (Task VB): so does a file this call wrote that a row points
 /// at: another send of the same bytes, at the same time, found it in place and recorded it.
 async fn forget_written(store: &store::Store, path: &std::path::Path, written: bool) {
-    if !written {
-        return;
-    }
-    match store
-        .attachment_file_in_use(&path.display().to_string())
-        .await
-    {
-        Ok(false) => {
-            let _ = std::fs::remove_file(path);
-        }
-        Ok(true) => {}
-        Err(e) => {
-            tracing::warn!(error = %e, "a send's file stays: whether it is in use is not known")
-        }
+    if written {
+        remove_once_unused(store, path.to_path_buf(), |path| std::fs::remove_file(path)).await;
     }
 }
 
@@ -1025,7 +1085,7 @@ pub async fn take_back(store: &store::Store, parts: &[serde_json::Value]) {
     match store.forget_attachments(ids).await {
         Ok(unused) => {
             for path in unused {
-                let _ = std::fs::remove_file(path);
+                remove_once_unused(store, path.into(), |path| std::fs::remove_file(path)).await;
             }
         }
         Err(e) => tracing::warn!(error = %e, "a refused send's attachments were kept"),
@@ -1034,15 +1094,12 @@ pub async fn take_back(store: &store::Store, parts: &[serde_json::Value]) {
 
 /// Deletes the files a deleted chat was the last to use (`store::Store::delete_chat` returns
 /// them). Only a file of its own directly inside the attachments folder `dir` goes: a row of
-/// a restored database could name any path. One that was attached again meanwhile stays.
+/// a restored database could name any path. One that was attached again meanwhile, or that a
+/// send is saving, stays.
 pub(crate) async fn remove_unused(store: &store::Store, dir: PathBuf, paths: Vec<String>) {
     for path in paths {
-        if !matches!(store.attachment_file_in_use(&path).await, Ok(false)) {
-            continue;
-        }
         let dir = dir.clone();
-        let removed = tokio::task::spawn_blocking(move || {
-            let path = std::path::Path::new(&path);
+        remove_once_unused(store, path.into(), move |path| {
             let folder = path.parent().and_then(|p| p.canonicalize().ok());
             let inside = folder.is_some() && folder == dir.canonicalize().ok();
             let is_file = path.symlink_metadata().is_ok_and(|m| m.is_file());
@@ -1053,9 +1110,6 @@ pub(crate) async fn remove_unused(store: &store::Store, dir: PathBuf, paths: Vec
             }
         })
         .await;
-        if let Ok(Err(e)) = removed {
-            tracing::warn!(error = %e, "an attached file of a deleted chat could not be removed");
-        }
     }
 }
 
@@ -1397,6 +1451,7 @@ async fn save_document(
     let is_pdf = bytes.starts_with(b"%PDF-");
     let ext = if is_pdf { "pdf" } else { "txt" };
     let path = dir.join(format!("{sha}.{ext}"));
+    let saving = file_lock(&path).read_owned().await;
     let (written, bytes) = write_new_off_thread(path.clone(), bytes).await?;
     // The file is in place (a PDF is read from it): its text, cut to its share, and its row.
     let saved: AppResult<serde_json::Value> = async {
@@ -1467,6 +1522,7 @@ async fn save_document(
         Ok(part)
     }
     .await;
+    drop(saving);
     if saved.is_err() {
         forget_written(store, &path, written).await;
     }
@@ -1490,6 +1546,7 @@ pub async fn save_text_in(
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = dir.join(format!("{sha}.txt"));
+    let saving = file_lock(&path).read_owned().await;
     let (written, _) = write_new_off_thread(path.clone(), bytes.to_vec()).await?;
     let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
     let id = store
@@ -1506,6 +1563,7 @@ pub async fn save_text_in(
     match id {
         Ok(id) => Ok(id.0),
         Err(e) => {
+            drop(saving);
             forget_written(store, &path, written).await;
             Err(e.into())
         }
@@ -3170,6 +3228,101 @@ pub(crate) mod tests {
         let unused = store.delete_chat(other).await.unwrap();
         remove_unused(&store, dir, unused).await;
         assert!(!shared.exists());
+    }
+
+    /// A chat deleted while another chat sends the same file leaves the file to that send,
+    /// from before it finds the file in place until its row is there. When the send is
+    /// refused, the file goes once it is over.
+    #[tokio::test]
+    async fn a_deleted_chat_leaves_a_file_another_chat_is_sending() {
+        let (store, before, dir) = sending("deleted-while-sent").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let bytes = png(4, 4);
+        let file = dir.join(format!("{}.png", sha_of(&bytes)));
+        let images = [picture("image/png", &bytes)];
+        save_images_in(&store, &dir, &worker, before, &images)
+            .await
+            .unwrap();
+        let sender = store.create_chat(store::NewChat::default()).await.unwrap();
+
+        // The other send found the file in place; its row is not there yet.
+        let saving = file_lock(&file).read_owned().await;
+        assert!(!write_new(&file, &bytes).unwrap());
+        let unused = store.delete_chat(before).await.unwrap();
+        assert_eq!(unused, [file.display().to_string()]);
+        remove_unused(&store, dir.clone(), unused.clone()).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(file.exists(), "the file being sent stays");
+        let row = store::NewAttachment {
+            chat_id: sender,
+            sha256: sha_of(&bytes),
+            mime: "image/png".into(),
+            file_name: "f.png".into(),
+            size_bytes: bytes.len() as u64,
+            bytes_path: file.display().to_string(),
+            extracted_text: None,
+        };
+        store.insert_attachment(row).await.unwrap();
+        drop(saving);
+        // Once the removal that waited has had its turn, the file is still there.
+        drop(file_lock(&file).write_owned().await);
+        assert!(file.exists(), "a row points at it now");
+
+        // The same, but the send is refused: nothing uses the file any more.
+        let saving = file_lock(&file).read_owned().await;
+        let unused = store.delete_chat(sender).await.unwrap();
+        remove_unused(&store, dir.clone(), unused).await;
+        assert!(file.exists());
+        drop(saving);
+        let started = std::time::Instant::now();
+        while file.exists() {
+            assert!(started.elapsed() < Duration::from_secs(10), "it goes");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every kind of save takes its file's lock before it looks for the file, so a removal
+    /// under way ends first and the file is written again.
+    #[tokio::test]
+    async fn a_save_waits_for_the_removal_of_its_file() {
+        let (store, chat, dir) = sending("saved-while-removed").await;
+        let worker = PictureWorker::of(PathBuf::from("/no/such/program"));
+        let (picture_bytes, text, mention) = (png(4, 4), b"a note", "def add");
+        let images = [picture("image/png", &picture_bytes)];
+        let docs = [document("notes.txt", text)];
+        let names = [
+            format!("{}.png", sha_of(&picture_bytes)),
+            format!("{}.txt", sha_of(text)),
+            format!("{}.txt", sha_of(mention.as_bytes())),
+        ];
+        let mut held = Vec::new();
+        for name in &names {
+            std::fs::write(dir.join(name), "").unwrap();
+            held.push(file_lock(&dir.join(name)).write_owned().await);
+        }
+        let saves = async {
+            tokio::join!(
+                save_images_in(&store, &dir, &worker, chat, &images),
+                save_documents_in(&store, &dir, chat, &docs, shares()),
+                save_text_in(&store, &dir, chat, "calc.py#add", mention),
+            )
+        };
+        let removal = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            for name in &names {
+                let path = dir.join(name);
+                assert_eq!(std::fs::metadata(&path).unwrap().len(), 0, "not yet saved");
+                std::fs::remove_file(path).unwrap();
+            }
+            drop(held);
+        };
+        let ((pictures, documents, texts), ()) = tokio::join!(saves, removal);
+        assert!(pictures.is_ok() && documents.is_ok() && texts.is_ok());
+        for name in &names {
+            assert!(std::fs::metadata(dir.join(name)).unwrap().len() > 0);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Task M1: a send refused for its second picture keeps nothing of the first: no

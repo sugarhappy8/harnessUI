@@ -358,10 +358,12 @@ fn with_folder(spec: &str) -> Vec<String> {
     if spec != "*" && spec.contains(['*', '?', '[']) {
         let mut folder = String::with_capacity(spec.len() + 8);
         for c in spec.trim_end_matches('/').chars() {
-            if matches!(c, '*' | '?' | '[' | ']' | '\\') {
-                folder.push('\\');
+            match c {
+                // In brackets, not behind a `\`: on Windows git2 turns each of those into a `/`.
+                '*' | '?' | '[' => folder.extend(['[', c, ']']),
+                '\\' => folder.push_str("\\\\"),
+                c => folder.push(c),
             }
-            folder.push(c);
         }
         folder.push_str("/*");
         out.push(folder);
@@ -1525,6 +1527,26 @@ mod tests {
             "*.txt text eol=lf\n# *.bin filter=lfs\n"
         ));
         assert!(!gitattributes_names_filter("*.bin -filter\n*.x !filter\n"));
+    }
+
+    /// git2 replaces every `\` of a pattern with a `/` on Windows.
+    #[test]
+    fn a_folder_pattern_has_no_backslash() {
+        assert_eq!(with_folder("app/[id]"), ["app/[id]", "app/[[]id]/*"]);
+        assert_eq!(with_folder("a?/b*/"), ["a?/b*/", "a[?]/b[*]/*"]);
+        assert_eq!(with_folder("src"), ["src"]);
+        let ps = Pathspec::new(with_folder("[id]/[...*]?")).unwrap();
+        for (path, matches) in [
+            ("[id]/[...*]?/deep/x.ts", true),
+            ("[id]/[...a]b/x.ts", false),
+            ("i/.b/x.ts", false),
+        ] {
+            assert_eq!(
+                ps.matches_path(Path::new(path), PathspecFlags::DEFAULT),
+                matches,
+                "{path}"
+            );
+        }
     }
 
     #[test]

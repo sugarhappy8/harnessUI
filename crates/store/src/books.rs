@@ -548,8 +548,32 @@ impl Store {
         .await
     }
 
+    /// Every chapter that was finished and still names the file it lost
+    /// ([`Self::lose_voice_book_chapter_file`]).
+    pub async fn lost_voice_book_chapters(
+        &self,
+    ) -> Result<Vec<FinishedVoiceBookChapter>, StoreError> {
+        self.call(|c| {
+            let mut stmt = c.prepare(
+                "SELECT book_id, id, file FROM voice_book_chapters \
+                 WHERE state <> 'done' AND file IS NOT NULL ORDER BY book_id, idx",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(FinishedVoiceBookChapter {
+                    book_id: r.get(0)?,
+                    id: r.get(1)?,
+                    file: r.get(2)?,
+                })
+            })?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .await
+    }
+
     /// The file of a finished chapter is gone: the chapter is to be made again, and its book
-    /// is paused if it was finished. Nothing if the chapter has changed since.
+    /// is paused if it was finished. The chapter still names the file, which may be in another
+    /// Voice folder ([`Self::find_voice_book_chapter_file`]). Nothing if the chapter has changed
+    /// since.
     pub async fn lose_voice_book_chapter_file(
         &self,
         chapter: FinishedVoiceBookChapter,
@@ -558,7 +582,7 @@ impl Store {
         self.call(move |c| {
             let tx = c.transaction()?;
             let n = tx.execute(
-                "UPDATE voice_book_chapters SET state = 'pending', file = NULL \
+                "UPDATE voice_book_chapters SET state = 'pending' \
                  WHERE id = ?1 AND state = 'done' AND file = ?2",
                 params![chapter.id, chapter.file],
             )?;
@@ -568,6 +592,35 @@ impl Store {
                      WHERE state = 'done' AND id = ( \
                          SELECT book_id FROM voice_book_chapters WHERE id = ?1 AND skipped = 0)",
                     params![chapter.id, updated_at],
+                )?;
+            }
+            tx.commit()?;
+            Ok(n > 0)
+        })
+        .await
+    }
+
+    /// The file a chapter had lost is there again: the chapter is finished, and so is its book
+    /// once no chapter of it is left to make. Nothing if the chapter has changed since.
+    pub async fn find_voice_book_chapter_file(
+        &self,
+        chapter: FinishedVoiceBookChapter,
+        updated_at: String,
+    ) -> Result<bool, StoreError> {
+        self.call(move |c| {
+            let tx = c.transaction()?;
+            let n = tx.execute(
+                "UPDATE voice_book_chapters SET state = 'done' \
+                 WHERE id = ?1 AND state <> 'done' AND file = ?2",
+                params![chapter.id, chapter.file],
+            )?;
+            if n > 0 {
+                tx.execute(
+                    "UPDATE voice_books SET state = 'done', error_json = NULL, updated_at = ?2 \
+                     WHERE state IN ('paused', 'failed') AND id = ?1 AND NOT EXISTS ( \
+                         SELECT 1 FROM voice_book_chapters \
+                         WHERE book_id = ?1 AND skipped = 0 AND state <> 'done')",
+                    params![chapter.book_id, updated_at],
                 )?;
             }
             tx.commit()?;

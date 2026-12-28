@@ -291,9 +291,10 @@ export function LibrarySettings() {
   const hasMoreSkipped = skippedListed.more || failedListed.more;
   const [confirmClear, setConfirmClear] = useState(false);
 
-  const loadStatus = useCallback(async () => {
+  /** `rescan` false: without having the folders looked through again when the last look is old. */
+  const loadStatus = useCallback(async (rescan = true) => {
     try {
-      const next = await ipc.libraryStatus();
+      const next = await ipc.libraryStatus(undefined, rescan);
       setStatus(next);
     } catch (err) {
       setError(toErrorInfo(err));
@@ -325,11 +326,14 @@ export function LibrarySettings() {
                 state: ev.state,
                 done: ev.done,
                 total: ev.total,
+                cannotStart: ev.cannotStart ?? false,
               }
             : prev,
         );
+        // The end of a check asks for no other one: files that take long to read and stay
+        // unread would be read over and over while the page is open.
         if (ev.state === "idle") {
-          void loadStatus();
+          void loadStatus(false);
         }
       }),
     );
@@ -541,7 +545,7 @@ export function LibrarySettings() {
             <LibraryFolderList
               libraryId={status.libraryId}
               folders={status.folders}
-              onChanged={loadStatus}
+              onChanged={() => loadStatus()}
               disabled={busy}
             />
 
@@ -577,6 +581,13 @@ export function LibrarySettings() {
                   </button>
                 )}
               </div>
+            )}
+
+            {status.state === "needsModel" && status.cannotStart && (
+              <p role="status" className="flex items-start gap-1 text-xs text-warning">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
+                {LIBRARY_WORDS.cannotStart(Math.max(0, status.total - status.done))}
+              </p>
             )}
 
             {/* Skipped & failed files */}

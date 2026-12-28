@@ -421,7 +421,7 @@ impl TerminalServer {
     ) -> Option<(&'a str, PathError)> {
         let powershell = self.config.shell.grammar() == Shell::PowerShell;
         let windows = self.flavor == Flavor::Windows;
-        for word in reads::path_words(cmd, line, powershell, windows) {
+        for word in reads::path_words(cmd, line, powershell, windows, folders.is_empty()) {
             let in_home = powershell
                 && word
                     .strip_prefix('~')
@@ -987,6 +987,15 @@ impl BuiltinServer for TerminalServer {
                             // No folder: a command before it may have changed to any.
                             let e = match e {
                                 PathError::Relative => "the folder this part of the command runs in cannot be told, so give a full path or run it in a call of its own".to_string(),
+                                // From one of the folders alone it would run.
+                                e if at.current().len() > 1
+                                    && at.current().iter().any(|folder| {
+                                        let one = std::slice::from_ref(folder);
+                                        self.refused_read(c, &command, one, &sb).is_none()
+                                    }) =>
+                                {
+                                    format!("{e}, as a cd before it may fail. Join the commands with && so that this one runs only after the cd")
+                                }
                                 e => e.to_string(),
                             };
                             return deny(format!(
@@ -1820,10 +1829,37 @@ mod tests {
         for command in [
             format!("source env.sh && cat {readme}"),
             "source env.sh && make | tail -n 20".to_string(),
+            "source env.sh && python run.py && git diff HEAD~1".to_string(),
+            "source env.sh && date +%F && which python".to_string(),
+            format!(
+                "source env.sh && find {} -maxdepth 1 -type f",
+                root.join("ok").display()
+            ),
+            // A build may delete the folder; `&&` goes on only where the `cd` worked.
+            "npm run build && cd src && cat ../README.md".to_string(),
+            "mkdir -p src\ncd src\ncat ../README.md".to_string(),
         ] {
             let a = describe(&s, &c, json!({ "command": command })).await;
             assert!(a.hard_limit.is_none(), "{command}: {:?}", a.hard_limit);
         }
+        for command in [
+            "source env.sh && cat secret.txt",
+            "source env.sh && git diff secret.txt README.md",
+            "source env.sh && git diff --no-index HEAD secret.txt",
+            "source env.sh && git blame --contents secret.txt README.md",
+            "source env.sh && date -f secret.txt",
+            "npm run build; cd src; cat ../../secret.txt",
+        ] {
+            let a = describe(&s, &c, json!({ "command": command })).await;
+            assert!(a.hard_limit.is_some(), "{command} was let through");
+        }
+        // What to do instead is said.
+        let command = "npm run build\ncd src\ncat ../README.md";
+        let a = describe(&s, &c, json!({ "command": command })).await;
+        let why = a
+            .hard_limit
+            .unwrap_or_else(|| panic!("{command} was let through"));
+        assert!(why.contains("Join the commands with &&"), "{why}");
     }
 
     /// The app may have been started from a folder that is a link to the command's: `cd ..`
@@ -1833,9 +1869,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("w/ok")).unwrap();
-        std::fs::create_dir_all(root.join("private")).unwrap();
-        std::os::unix::fs::symlink(root.join("w/ok"), root.join("private/link")).unwrap();
-        let s = server(&[("PWD", &root.join("private/link").display().to_string())]);
+        std::fs::create_dir_all(root.join("app-spelling")).unwrap();
+        std::os::unix::fs::symlink(root.join("w/ok"), root.join("app-spelling/link")).unwrap();
+        let s = server(&[("PWD", &root.join("app-spelling/link").display().to_string())]);
         let c = chat(&root.join("w/ok"));
         let out = run(&s, &c, json!({"command": "cd .. && pwd"})).await;
         let text = out.joined_text();
@@ -1843,7 +1879,8 @@ mod tests {
             text.contains(&root.join("w").display().to_string()),
             "{text}"
         );
-        assert!(!text.contains("private"), "{text}");
+        // (Not "private": temporary folders of macOS are in /private.)
+        assert!(!text.contains("app-spelling"), "{text}");
     }
 
     /// PowerShell's commands expand a leading `~`, in single quotes too.

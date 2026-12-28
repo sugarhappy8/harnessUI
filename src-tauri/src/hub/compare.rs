@@ -209,7 +209,7 @@ fn path_is_download_of(path: &str, repo: &str, file: &str) -> bool {
 /// first file's SHA-256: different, it is another model; the same, it decides alone only
 /// against a single file (a split model's other files could differ). Otherwise the
 /// repository and the path decide.
-fn installed_is(rec: &Installed, repo: &str, file: &str, shas: &Shas) -> bool {
+pub(super) fn installed_is(rec: &Installed, repo: &str, file: &str, shas: &Shas) -> bool {
     if let (Some(a), Some(b)) = (rec.sha256.as_deref(), shas.first().copied().flatten()) {
         if !a.eq_ignore_ascii_case(b) {
             return false;

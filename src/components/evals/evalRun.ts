@@ -4,7 +4,6 @@
 import { create } from "zustand";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
-import { BENCHMARK_NOT_SAVED } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import type { BenchRun, EvalProgress } from "./types";
 
@@ -46,7 +45,6 @@ export async function startEvalRun(kind: Kind, modelRef: string): Promise<void> 
   try {
     if (kind === "bench") result = await ipc.startBenchmark(modelRef);
     else await ipc.startCapabilityCheck(modelRef);
-    if (result?.notSaved) error = { code: "bench_not_saved", ...BENCHMARK_NOT_SAVED, details: "" };
   } catch (err) {
     error = toErrorInfo(err);
   }

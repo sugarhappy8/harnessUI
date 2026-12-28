@@ -628,8 +628,8 @@
       "purpose": "Permission evaluation, path sandbox, command rules, Allow-all/Full-access policy, and coding-app rules.",
       "internalDeps": [],
       "fileCount": 12,
-      "prodLines": 6885,
-      "testLines": 6757,
+      "prodLines": 6951,
+      "testLines": 6778,
       "topModules": [
         {
           "path": "crates/policy/src/allow_all.rs",
@@ -902,8 +902,8 @@
       "purpose": "SQLite persistence actor (WAL mode), schema migrations, backup snapshots, FTS chat search, and OS keychain secrets.",
       "internalDeps": [],
       "fileCount": 29,
-      "prodLines": 17375,
-      "testLines": 13510,
+      "prodLines": 17470,
+      "testLines": 13550,
       "topModules": [
         {
           "path": "crates/store/src/actor.rs",
@@ -922,7 +922,7 @@
         },
         {
           "path": "crates/store/src/books.rs",
-          "prodLines": 590,
+          "prodLines": 643,
           "testLines": 54
         },
         {
@@ -977,8 +977,8 @@
         },
         {
           "path": "crates/store/src/library.rs",
-          "prodLines": 1309,
-          "testLines": 467
+          "prodLines": 1351,
+          "testLines": 507
         },
         {
           "path": "crates/store/src/models.rs",
@@ -1065,8 +1065,8 @@
         "runtime"
       ],
       "fileCount": 33,
-      "prodLines": 18801,
-      "testLines": 13608,
+      "prodLines": 18904,
+      "testLines": 13711,
       "topModules": [
         {
           "path": "crates/tools/src/chapters.rs",
@@ -1100,8 +1100,8 @@
         },
         {
           "path": "crates/tools/src/git_fallback.rs",
-          "prodLines": 1207,
-          "testLines": 336
+          "prodLines": 1209,
+          "testLines": 356
         },
         {
           "path": "crates/tools/src/git_worker.rs",
@@ -1140,8 +1140,8 @@
         },
         {
           "path": "crates/tools/src/terminal.rs",
-          "prodLines": 1454,
-          "testLines": 1745
+          "prodLines": 1463,
+          "testLines": 1773
         }
       ],
       "integrationTests": [
@@ -1243,8 +1243,8 @@
         "voice"
       ],
       "fileCount": 262,
-      "prodLines": 130086,
-      "testLines": 120569,
+      "prodLines": 130461,
+      "testLines": 121132,
       "topModules": [
         {
           "path": "src-tauri/src/approvals.rs",
@@ -1258,8 +1258,8 @@
         },
         {
           "path": "src-tauri/src/attachments.rs",
-          "prodLines": 1596,
-          "testLines": 1909
+          "prodLines": 1654,
+          "testLines": 2004
         },
         {
           "path": "src-tauri/src/attention.rs",
@@ -1269,7 +1269,7 @@
         {
           "path": "src-tauri/src/browser_cmd.rs",
           "prodLines": 730,
-          "testLines": 264
+          "testLines": 266
         },
         {
           "path": "src-tauri/src/carry_over.rs",
@@ -1388,8 +1388,8 @@
         },
         {
           "path": "src-tauri/src/hub.rs",
-          "prodLines": 2574,
-          "testLines": 1586
+          "prodLines": 2582,
+          "testLines": 1610
         },
         {
           "path": "src-tauri/src/idle.rs",
@@ -1488,8 +1488,8 @@
         },
         {
           "path": "src-tauri/src/overlay.rs",
-          "prodLines": 354,
-          "testLines": 117
+          "prodLines": 375,
+          "testLines": 168
         },
         {
           "path": "src-tauri/src/packs_cmd.rs",
@@ -1519,7 +1519,7 @@
         {
           "path": "src-tauri/src/quickask.rs",
           "prodLines": 127,
-          "testLines": 44
+          "testLines": 62
         },
         {
           "path": "src-tauri/src/quickask_cmd.rs",
@@ -1543,8 +1543,8 @@
         },
         {
           "path": "src-tauri/src/runtime_manager.rs",
-          "prodLines": 2251,
-          "testLines": 1539
+          "prodLines": 2266,
+          "testLines": 1576
         },
         {
           "path": "src-tauri/src/saved_prompts.rs",
@@ -2093,14 +2093,14 @@
     {
       "name": "get_attachment",
       "file": "src-tauri/src/attachments.rs",
-      "line": 1593,
+      "line": 1651,
       "subsystem": "attachments",
       "registered": true
     },
     {
       "name": "backup_create",
       "file": "src-tauri/src/backup/write.rs",
-      "line": 568,
+      "line": 605,
       "subsystem": "backup",
       "registered": true
     },
@@ -2114,7 +2114,7 @@
     {
       "name": "backup_overview",
       "file": "src-tauri/src/backup/write.rs",
-      "line": 547,
+      "line": 584,
       "subsystem": "backup",
       "registered": true
     },
@@ -2422,42 +2422,42 @@
     {
       "name": "connect_clear_rpc_cache",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 237,
+      "line": 244,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_list_engines",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 225,
+      "line": 232,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_load_on",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 213,
+      "line": 220,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_answer",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 100,
+      "line": 107,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_cancel",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 90,
+      "line": 92,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_list_nearby",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 111,
+      "line": 118,
       "subsystem": "connect",
       "registered": true
     },
@@ -2471,49 +2471,49 @@
     {
       "name": "connect_pair_with_code",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 120,
+      "line": 127,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_pair_with_qr",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 131,
+      "line": 138,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_remove",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 178,
+      "line": 185,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_begin",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 141,
+      "line": 148,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_end",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 168,
+      "line": 175,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_scan_frame",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 153,
+      "line": 160,
       "subsystem": "connect",
       "registered": true
     },
     {
       "name": "connect_set_device_allowed",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 188,
+      "line": 195,
       "subsystem": "connect",
       "registered": true
     },
@@ -2527,7 +2527,7 @@
     {
       "name": "connect_stop_now",
       "file": "src-tauri/src/connect/commands.rs",
-      "line": 204,
+      "line": 211,
       "subsystem": "connect",
       "registered": true
     },
@@ -2996,49 +2996,49 @@
     {
       "name": "catalog_list",
       "file": "src-tauri/src/hub.rs",
-      "line": 2536,
+      "line": 2544,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "compare_facts",
       "file": "src-tauri/src/hub.rs",
-      "line": 2553,
+      "line": 2561,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "complete_first_run",
       "file": "src-tauri/src/hub.rs",
-      "line": 2365,
+      "line": 2373,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "delete_model",
       "file": "src-tauri/src/hub.rs",
-      "line": 1623,
+      "line": 1631,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "disk_usage",
       "file": "src-tauri/src/hub.rs",
-      "line": 2188,
+      "line": 2196,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "download_cancel",
       "file": "src-tauri/src/hub.rs",
-      "line": 873,
+      "line": 881,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "download_catalog_entry",
       "file": "src-tauri/src/hub.rs",
-      "line": 830,
+      "line": 838,
       "subsystem": "hub",
       "registered": true
     },
@@ -3052,14 +3052,14 @@
     {
       "name": "download_pause",
       "file": "src-tauri/src/hub.rs",
-      "line": 861,
+      "line": 869,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "download_resume",
       "file": "src-tauri/src/hub.rs",
-      "line": 867,
+      "line": 875,
       "subsystem": "hub",
       "registered": true
     },
@@ -3073,14 +3073,14 @@
     {
       "name": "download_start",
       "file": "src-tauri/src/hub.rs",
-      "line": 756,
+      "line": 764,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "first_run_info",
       "file": "src-tauri/src/hub.rs",
-      "line": 2322,
+      "line": 2330,
       "subsystem": "hub",
       "registered": true
     },
@@ -3101,7 +3101,7 @@
     {
       "name": "get_hf_endpoint",
       "file": "src-tauri/src/hub.rs",
-      "line": 631,
+      "line": 639,
       "subsystem": "hub",
       "registered": true
     },
@@ -3115,14 +3115,14 @@
     {
       "name": "hub_clear_token",
       "file": "src-tauri/src/hub.rs",
-      "line": 663,
+      "line": 671,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "hub_file_checks",
       "file": "src-tauri/src/hub.rs",
-      "line": 550,
+      "line": 558,
       "subsystem": "hub",
       "registered": true
     },
@@ -3150,14 +3150,14 @@
     {
       "name": "hub_set_token",
       "file": "src-tauri/src/hub.rs",
-      "line": 595,
+      "line": 603,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "hub_token_status",
       "file": "src-tauri/src/hub.rs",
-      "line": 586,
+      "line": 594,
       "subsystem": "hub",
       "registered": true
     },
@@ -3171,42 +3171,42 @@
     {
       "name": "import_model",
       "file": "src-tauri/src/hub.rs",
-      "line": 1580,
+      "line": 1588,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "list_downloads",
       "file": "src-tauri/src/hub.rs",
-      "line": 879,
+      "line": 887,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "list_installed_models",
       "file": "src-tauri/src/hub.rs",
-      "line": 1322,
+      "line": 1330,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "refresh_catalog",
       "file": "src-tauri/src/hub.rs",
-      "line": 2388,
+      "line": 2396,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "set_hf_endpoint",
       "file": "src-tauri/src/hub.rs",
-      "line": 637,
+      "line": 645,
       "subsystem": "hub",
       "registered": true
     },
     {
       "name": "set_models_dir",
       "file": "src-tauri/src/hub.rs",
-      "line": 2201,
+      "line": 2209,
       "subsystem": "hub",
       "registered": true
     },
@@ -3283,14 +3283,14 @@
     {
       "name": "library_rescan",
       "file": "src-tauri/src/library/commands.rs",
-      "line": 174,
+      "line": 176,
       "subsystem": "library",
       "registered": true
     },
     {
       "name": "library_set_paused",
       "file": "src-tauri/src/library/commands.rs",
-      "line": 196,
+      "line": 199,
       "subsystem": "library",
       "registered": true
     },
@@ -3304,7 +3304,7 @@
     {
       "name": "library_status",
       "file": "src-tauri/src/library/commands.rs",
-      "line": 154,
+      "line": 155,
       "subsystem": "library",
       "registered": true
     },
@@ -3654,7 +3654,7 @@
     {
       "name": "minimize_main_window",
       "file": "src-tauri/src/overlay.rs",
-      "line": 229,
+      "line": 250,
       "subsystem": "overlay",
       "registered": true
     },
@@ -4879,112 +4879,112 @@
     {
       "name": "voice_book_delete",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 353,
+      "line": 364,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_book_export",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 364,
+      "line": 375,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_book_open",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 282,
+      "line": 293,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_book_pause",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 331,
+      "line": 342,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_book_resume",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 342,
+      "line": 353,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_book_start",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 320,
+      "line": 331,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_book_update",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 308,
+      "line": 319,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_books",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 298,
+      "line": 309,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 135,
+      "line": 146,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_bytes",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 157,
+      "line": 168,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_cancel",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 113,
+      "line": 124,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_delete",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 146,
+      "line": 157,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_piece_bytes",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 270,
+      "line": 281,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_save_as",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 169,
+      "line": 180,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clip_start",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 100,
+      "line": 111,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_clips",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 124,
+      "line": 135,
       "subsystem": "voice",
       "registered": true
     },
@@ -5040,7 +5040,7 @@
     {
       "name": "voice_folder_owner",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 243,
+      "line": 254,
       "subsystem": "voice",
       "registered": true
     },
@@ -5138,21 +5138,21 @@
     {
       "name": "voice_speak",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 189,
+      "line": 200,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_speak_cancel",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 231,
+      "line": 242,
       "subsystem": "voice",
       "registered": true
     },
     {
       "name": "voice_use_folder_here",
       "file": "src-tauri/src/voice/commands.rs",
-      "line": 256,
+      "line": 267,
       "subsystem": "voice",
       "registered": true
     },
@@ -5339,7 +5339,7 @@
       },
       {
         "path": "src/store/remix.ts",
-        "lines": 844,
+        "lines": 862,
         "exports": [
           "buildRemixPlanPrompt",
           "clipText",
@@ -6659,7 +6659,7 @@
       {
         "path": "src/components/connect/PairDialog.tsx",
         "domain": "connect",
-        "lines": 825,
+        "lines": 826,
         "components": [
           "HostPairRequestDialog",
           "PairDialog"
@@ -6727,7 +6727,7 @@
       {
         "path": "src/components/evals/Benchmarks.tsx",
         "domain": "evals",
-        "lines": 325,
+        "lines": 332,
         "components": [
           "Benchmarks",
           "CompareTable",
@@ -6875,7 +6875,7 @@
       {
         "path": "src/components/settings/LibrarySettings.tsx",
         "domain": "settings",
-        "lines": 672,
+        "lines": 683,
         "components": [
           "LibraryFolderList",
           "LibrarySettings"
@@ -6892,7 +6892,7 @@
       {
         "path": "src/components/settings/MyComputers.tsx",
         "domain": "settings",
-        "lines": 953,
+        "lines": 956,
         "components": [
           "MyComputers"
         ]
@@ -7864,7 +7864,7 @@
       {
         "path": "src/handsfree/HandsFreePill.tsx",
         "domain": "handsfree",
-        "lines": 817,
+        "lines": 819,
         "components": [
           "HandsFreePill"
         ]
@@ -7972,7 +7972,7 @@
       },
       {
         "path": "src/lib/ipc.ts",
-        "lines": 1034
+        "lines": 1038
       },
       {
         "path": "src/lib/layout.ts",
@@ -8064,7 +8064,7 @@
       },
       {
         "path": "src/lib/types/library.ts",
-        "lines": 59
+        "lines": 62
       },
       {
         "path": "src/lib/types/models.ts",
@@ -8120,11 +8120,11 @@
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1101
+        "lines": 1103
       },
       {
         "path": "src/lib/words/connect.ts",
-        "lines": 360
+        "lines": 361
       },
       {
         "path": "src/lib/words/handsfree.ts",
@@ -8274,7 +8274,7 @@
     {
       "path": "src-tauri/src/connect/mod.rs",
       "language": "rust",
-      "prodLines": 2698,
+      "prodLines": 2703,
       "testLines": 520,
       "tier": "over_2000"
     },
@@ -8288,15 +8288,15 @@
     {
       "path": "src-tauri/src/studio/local.rs",
       "language": "rust",
-      "prodLines": 2588,
-      "testLines": 2847,
+      "prodLines": 2625,
+      "testLines": 2898,
       "tier": "over_2000"
     },
     {
       "path": "src-tauri/src/hub.rs",
       "language": "rust",
-      "prodLines": 2574,
-      "testLines": 1586,
+      "prodLines": 2582,
+      "testLines": 1610,
       "tier": "over_2000"
     },
     {
@@ -8344,8 +8344,8 @@
     {
       "path": "src-tauri/src/runtime_manager.rs",
       "language": "rust",
-      "prodLines": 2251,
-      "testLines": 1539,
+      "prodLines": 2266,
+      "testLines": 1576,
       "tier": "over_2000"
     },
     {
@@ -8454,6 +8454,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src-tauri/src/attachments.rs",
+      "language": "rust",
+      "prodLines": 1654,
+      "testLines": 2004,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/policy/src/allow_all.rs",
       "language": "rust",
       "prodLines": 1643,
@@ -8465,13 +8472,6 @@
       "language": "typescript",
       "prodLines": 1636,
       "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src-tauri/src/attachments.rs",
-      "language": "rust",
-      "prodLines": 1596,
-      "testLines": 1909,
       "tier": "over_1000"
     },
     {
@@ -8492,7 +8492,7 @@
       "path": "src-tauri/src/studio/local_models.rs",
       "language": "rust",
       "prodLines": 1539,
-      "testLines": 2210,
+      "testLines": 2207,
       "tier": "over_1000"
     },
     {
@@ -8510,6 +8510,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "crates/tools/src/terminal.rs",
+      "language": "rust",
+      "prodLines": 1463,
+      "testLines": 1773,
+      "tier": "over_1000"
+    },
+    {
       "path": "src-tauri/src/lib.rs",
       "language": "rust",
       "prodLines": 1461,
@@ -8524,10 +8531,10 @@
       "tier": "over_1000"
     },
     {
-      "path": "crates/tools/src/terminal.rs",
+      "path": "src-tauri/src/voice/books.rs",
       "language": "rust",
-      "prodLines": 1454,
-      "testLines": 1745,
+      "prodLines": 1452,
+      "testLines": 823,
       "tier": "over_1000"
     },
     {
@@ -8559,10 +8566,10 @@
       "tier": "over_1000"
     },
     {
-      "path": "src-tauri/src/voice/books.rs",
+      "path": "crates/store/src/library.rs",
       "language": "rust",
-      "prodLines": 1377,
-      "testLines": 714,
+      "prodLines": 1351,
+      "testLines": 507,
       "tier": "over_1000"
     },
     {
@@ -8584,13 +8591,6 @@
       "language": "rust",
       "prodLines": 1311,
       "testLines": 307,
-      "tier": "over_1000"
-    },
-    {
-      "path": "crates/store/src/library.rs",
-      "language": "rust",
-      "prodLines": 1309,
-      "testLines": 467,
       "tier": "over_1000"
     },
     {
@@ -8666,8 +8666,8 @@
     {
       "path": "crates/tools/src/git_fallback.rs",
       "language": "rust",
-      "prodLines": 1207,
-      "testLines": 336,
+      "prodLines": 1209,
+      "testLines": 356,
       "tier": "over_1000"
     },
     {
@@ -8701,7 +8701,7 @@
     {
       "path": "src-tauri/src/studio/setup_plan.rs",
       "language": "rust",
-      "prodLines": 1180,
+      "prodLines": 1188,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8785,7 +8785,7 @@
     {
       "path": "src/lib/words/chat.ts",
       "language": "typescript",
-      "prodLines": 1101,
+      "prodLines": 1103,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8827,7 +8827,7 @@
     {
       "path": "src/lib/ipc.ts",
       "language": "typescript",
-      "prodLines": 1034,
+      "prodLines": 1038,
       "testLines": 0,
       "tier": "over_1000"
     },

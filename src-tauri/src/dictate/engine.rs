@@ -158,6 +158,9 @@ impl Slot {
 #[derive(Default)]
 struct State {
     seq: u64,
+    /// How often the engine was stopped ([`DictateEngine::stop`]): a request that waited
+    /// meanwhile ends as cancelled and starts nothing.
+    stops: u64,
     starts_held: u32,
     busy: u32,
     last_use_ms: i64,
@@ -300,8 +303,9 @@ impl DictateEngine {
     /// [0.6.0 D7.2] Ensures the speech engine is running for `model` and returns its loopback
     /// base URL and per-launch key while keeping the idle timer paused until the lease drops.
     pub async fn acquire_live(&self, model: &ModelFiles) -> AppResult<LiveLease> {
+        let stops_seen = self.stops();
         let busy = Busy::new(&self.shared);
-        let live = self.ensure(model).await?;
+        let live = self.ensure(model, stops_seen).await?;
         Ok(LiveLease {
             base_url: live.base_url,
             api_key: live.api_key,
@@ -311,8 +315,9 @@ impl DictateEngine {
 
     /// Warms and loads `model` into the managed dictation server so voice input starts instantly.
     pub async fn warm(&self, model: &ModelFiles) -> AppResult<()> {
+        let stops_seen = self.stops();
         let _busy = Busy::new(&self.shared);
-        let _ = self.ensure(model).await?;
+        let _ = self.ensure(model, stops_seen).await?;
         Ok(())
     }
 
@@ -330,6 +335,7 @@ impl DictateEngine {
         pieces: &[Piece],
         cancel: &CancellationToken,
     ) -> AppResult<Vec<String>> {
+        let stops_seen = self.stops();
         let _turn = tokio::select! {
             turn = self.turn.lock() => turn,
             () = cancel.cancelled() => return Err(errors::cancelled()),
@@ -341,7 +347,7 @@ impl DictateEngine {
             let mut gave_way = 0;
             loop {
                 let live = tokio::select! {
-                    live = self.ensure(model) => live,
+                    live = self.ensure(model, stops_seen) => live,
                     () = cancel.cancelled() => return Err(errors::cancelled()),
                 };
                 let live = match live {
@@ -435,9 +441,14 @@ impl DictateEngine {
         })
     }
 
+    /// How often the engine was stopped: a request reads it before it waits for anything.
+    fn stops(&self) -> u64 {
+        self.shared.state().stops
+    }
+
     /// The server for `model`: the one that runs, or a new one. While one starts, it is waited
-    /// for.
-    async fn ensure(&self, model: &ModelFiles) -> AppResult<Live> {
+    /// for. Cancelled when the engine was stopped since `stops_seen` was read.
+    async fn ensure(&self, model: &ModelFiles, stops_seen: u64) -> AppResult<Live> {
         if let Some(live) = self.running(model) {
             return Ok(live);
         }
@@ -447,7 +458,7 @@ impl DictateEngine {
         }
         let old_ended = {
             let mut state = self.shared.state();
-            if state.starts_held > 0 {
+            if state.starts_held > 0 || state.stops != stops_seen {
                 return Err(errors::cancelled());
             }
             // Another model, one that died or one told to stop: it goes first.
@@ -461,21 +472,21 @@ impl DictateEngine {
         }
         let card = self.card.now().await;
         let on_card = matches!(place(&card, model.bytes, RunOn::Auto), Placement::Card);
-        match self.start(model, on_card).await {
+        match self.start(model, on_card, stops_seen).await {
             Err(e) if on_card && e.code == "dictate_engine_failed" => {
                 tracing::info!(model = %model.key, "the dictation engine did not start on the graphics card; trying the processor");
-                self.start(model, false).await
+                self.start(model, false, stops_seen).await
             }
             other => other,
         }
     }
 
     /// Starts `model` (on the card or the processor) in a new slot, and its watcher.
-    async fn start(&self, model: &ModelFiles, on_card: bool) -> AppResult<Live> {
+    async fn start(&self, model: &ModelFiles, on_card: bool, stops_seen: u64) -> AppResult<Live> {
         let (ended_tx, ended_rx) = watch::channel(false);
         let (seq, stop, why, died, last_words) = {
             let mut state = self.shared.state();
-            if state.starts_held > 0 {
+            if state.starts_held > 0 || state.stops != stops_seen {
                 return Err(errors::cancelled());
             }
             state.seq += 1;
@@ -556,8 +567,13 @@ impl DictateEngine {
     }
 
     /// Stops the engine (quit, update, the model's removal). A request on its way ends as
-    /// cancelled. It starts again at its next use.
+    /// cancelled, one that waits for its turn or for a start too. It starts again at its next
+    /// use.
     pub async fn stop(&self) {
+        {
+            let mut state = self.shared.state();
+            state.stops = state.stops.wrapping_add(1);
+        }
         self.stop_where(|_| true, Why::Stop).await;
     }
 

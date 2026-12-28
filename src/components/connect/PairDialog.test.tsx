@@ -260,8 +260,19 @@ describe("PairDialog (0.6.5 CN2.11)", () => {
     show();
     cancel();
     expect(ipc.connectPairCancel).toHaveBeenCalledTimes(1);
+    expect(ipc.connectPairCancel).toHaveBeenLastCalledWith();
+
+    // Opened again and joining: only the code nobody sees is closed, not this pairing.
+    camera.text = WINDOW_TEXT;
+    vi.mocked(ipc.connectPairWithQr).mockReturnValue(new Promise(() => undefined));
+    act(() => useConnect.setState({ pairDialogOpen: true }));
+    join();
+    await waitFor(() => expect(ipc.connectPairWithQr).toHaveBeenCalled());
     await act(async () => opened.resolve(shownWindow()));
     expect(ipc.connectPairCancel).toHaveBeenCalledTimes(2);
+    expect(ipc.connectPairCancel).toHaveBeenLastCalledWith(true);
+    cancel();
+    expect(ipc.connectPairCancel).toHaveBeenLastCalledWith();
 
     vi.mocked(ipc.connectPairOpen).mockReturnValue(new Promise(() => undefined));
     act(() => useConnect.setState({ pairDialogOpen: true }));

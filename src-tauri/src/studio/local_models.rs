@@ -2969,10 +2969,7 @@ pub(crate) mod tests {
         for part in &entry.parts {
             let file = dest(models, part);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::File::create(&file)
-                .unwrap()
-                .set_len(part.size)
-                .unwrap();
+            crate::studio::test_support::sparse_file(&file, part.size);
             let mut saved = serde_json::to_value(part).unwrap();
             saved["file"] = file.display().to_string().into();
             parts.push(saved);

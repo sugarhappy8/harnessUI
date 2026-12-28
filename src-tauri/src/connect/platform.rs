@@ -42,7 +42,7 @@ impl PlatformHealth {
 
     /// Called when sharing is switched on or off.
     pub fn on_sharing_changed(&self, sharing: bool, now: Instant) {
-        let public = sharing && is_windows_public_network();
+        let public = sharing && on_public_network();
         self.on_sharing_changed_with_profile(sharing, now, public);
     }
 
@@ -69,7 +69,7 @@ impl PlatformHealth {
 
     /// Refreshes the active Windows network profile check (no-op on non-Windows).
     pub fn refresh_profile(&self) {
-        self.refresh_profile_with(is_windows_public_network());
+        self.refresh_profile_with(on_public_network());
     }
 
     /// Updates the cached Windows network profile state from an explicit probe result.
@@ -140,6 +140,12 @@ impl PlatformHealth {
         }
         (ConnectStateKindDto::Ready, None)
     }
+}
+
+/// [`is_windows_public_network`] in the app. Tests get `false`, whatever network the computer
+/// they run on is in, and pass the answer they need to the `_with` methods.
+pub fn on_public_network() -> bool {
+    !cfg!(test) && is_windows_public_network()
 }
 
 /// Checks whether every connected network on Windows has the `Public` category using COM

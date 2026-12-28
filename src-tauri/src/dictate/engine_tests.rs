@@ -478,6 +478,54 @@ async fn those_who_come_while_it_starts_use_what_starts() {
     assert_eq!(servers.script.lock().unwrap().starts.len(), 1);
 }
 
+/// A stop while the engine loads (the model is being removed) ends those who wait for it too:
+/// none starts it again on files that are going.
+#[tokio::test]
+async fn a_stop_while_it_starts_ends_those_who_wait_as_well() {
+    let (engine, servers) = engine_with(no_card());
+    let engine = Arc::new(engine);
+    servers.script.lock().unwrap().hold_start = true;
+    let warm = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.warm(&model()).await })
+    };
+    while servers.script.lock().unwrap().starts.is_empty() {
+        tokio::task::yield_now().await;
+    }
+    let live = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.acquire_live(&model()).await.map(|l| l.base_url) })
+    };
+    // The second of these waits for its turn, the first for the start.
+    let recordings: Vec<_> = (0..2)
+        .map(|_| {
+            let engine = engine.clone();
+            tokio::spawn(async move {
+                engine
+                    .transcribe(&model(), &[piece(1)], &CancellationToken::new())
+                    .await
+            })
+        })
+        .collect();
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    engine.stop().await;
+    assert_eq!(warm.await.unwrap().unwrap_err().code, "dictate_cancelled");
+    assert_eq!(live.await.unwrap().unwrap_err().code, "dictate_cancelled");
+    for recording in recordings {
+        let ended = recording.await.unwrap();
+        assert_eq!(ended.unwrap_err().code, "dictate_cancelled");
+    }
+    assert_eq!(servers.script.lock().unwrap().starts.len(), 1);
+    assert!(!engine.is_loaded());
+
+    // The next use starts it.
+    servers.script.lock().unwrap().hold_start = false;
+    engine.warm(&model()).await.unwrap();
+    assert_eq!(servers.script.lock().unwrap().starts.len(), 2);
+}
+
 /// The start is dropped with the request, before any watcher could clear up after it.
 #[tokio::test]
 async fn a_request_cancelled_while_it_starts_leaves_no_engine_that_seems_loaded() {

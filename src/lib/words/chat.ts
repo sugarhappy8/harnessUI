@@ -516,8 +516,8 @@ export const EXPORT_WORDS = {
   backedUp: (path: string, size: string) => `Saved backup (${size}) to ${path}.`,
   missing: (n: number) =>
     n === 1
-      ? "1 file was missing and is not in the backup."
-      : `${n} files were missing and are not in the backup.`,
+      ? "1 file is not in the backup: it was missing, damaged or over 4 GB."
+      : `${n} files are not in the backup: they were missing, damaged or over 4 GB.`,
   restore: "Restore from a backup…",
   restoreTitle: "Restore from a backup",
   restoreSummary: (date: string, version: string, chats: number, voices: number) =>
@@ -748,6 +748,8 @@ export const LIBRARY_WORDS = {
   needsModel: "Searching by meaning needs the library model.",
   getModel: (size: string) => `Get the library model (${size})`,
   gettingModel: (pct: number) => `Getting the library model… ${pct}%`,
+  cannotStart: (waiting: number) =>
+    `The library model could not start, so ${waiting === 1 ? "1 file is" : `${waiting} files are`} still waiting to be read. It is tried again at the next check.`,
   devModel: "Test library model (development build)",
   reading: (done: number, total: number) => `Reading your files: ${done} of ${total}`,
   waitingForReply: "Paused while a reply is being written",

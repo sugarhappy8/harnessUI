@@ -16,7 +16,9 @@ use store::secrets::{SecretError, SecretStore};
 
 use super::awake::{AwakeBackend, AwakeController};
 use super::bridge::{HostRuntimeSnapshot, LocalChatModelCandidate, RemoteModelLoader};
-use super::dto::{ConnectPairReasonDto, ConnectStateKindDto, PairResultDto};
+use super::dto::{
+    ConnectBlockedReasonDto, ConnectPairReasonDto, ConnectStateKindDto, PairResultDto,
+};
 use super::memory::{BorrowOutcome, engine_tag};
 use super::provider::tunnel_base_url;
 use super::settings::{load_devices, load_settings};
@@ -617,6 +619,15 @@ async fn sharing_left_on_starts_later_when_it_could_not_at_launch() {
     let shown = host.state.status_dto().await;
     assert!(shown.sharing);
     assert_eq!(shown.state, ConnectStateKindDto::Off, "nothing listens");
+    // On a network Windows treats as public, that is what is said: it needs fixing anyway.
+    host.state.platform.refresh_profile_with(true);
+    let shown = host.state.status_dto().await;
+    assert_eq!(shown.state, ConnectStateKindDto::Blocked);
+    assert_eq!(
+        shown.blocked_reason,
+        Some(ConnectBlockedReasonDto::PublicProfile)
+    );
+    host.state.platform.refresh_profile_with(false);
 
     keychain.lock(false);
     let launched = *host.state.last_repair.lock().unwrap();
@@ -941,7 +952,11 @@ async fn cancelling_while_the_other_computer_decides_pairs_nothing() {
         });
         // The other computer asks its user, who does not answer.
         eventually(|| !host.sink.pair_requests.lock().unwrap().is_empty()).await;
+        // The late clean-up of a code nobody sees any more leaves this try alone.
         guest.state.cancel_pair_window().await;
+        assert!(guest.state.guest_pairing.lock().unwrap().is_some());
+        assert!(!pairing.is_finished());
+        guest.state.cancel_pairing().await;
         let answer = tokio::time::timeout(Duration::from_secs(5), pairing)
             .await
             .expect("cancelled at once")

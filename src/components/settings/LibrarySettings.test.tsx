@@ -220,6 +220,39 @@ describe("LibrarySettings (0.6.5 C1.7)", () => {
     }
   });
 
+  it("the end of a check asks for no other one", async () => {
+    libraryStatusMock.mockResolvedValue(makeStatus());
+    await act(async () => {
+      render(<LibrarySettings />);
+    });
+    libraryStatusMock.mockClear();
+    await act(async () => {
+      changedListener?.({ state: "idle", done: 3, total: 3 });
+    });
+    // The second word is "and look through the folders again if the last look is old".
+    expect(libraryStatusMock.mock.calls).toEqual([[undefined, false]]);
+  });
+
+  it("says that the model could not start, and how many files wait", async () => {
+    const model = { state: "ready", name: "bge-m3", size: 350_000_000, dev: false } as const;
+    const waiting = makeStatus({ model, state: "needsModel", done: 5, total: 8 });
+    libraryStatusMock.mockResolvedValue(waiting);
+    libraryRescanMock.mockResolvedValue(waiting);
+    await act(async () => {
+      render(<LibrarySettings />);
+    });
+    // The model has only just come, and reading has not begun.
+    expect(screen.queryByText(LIBRARY_WORDS.cannotStart(3))).toBeNull();
+    await act(async () => {
+      changedListener?.({ state: "needsModel", done: 5, total: 8, cannotStart: true });
+    });
+    expect(screen.getByText(LIBRARY_WORDS.cannotStart(3))).toBeTruthy();
+    await act(async () => {
+      changedListener?.({ state: "reading", done: 5, total: 8 });
+    });
+    expect(screen.queryByText(LIBRARY_WORDS.cannotStart(3))).toBeNull();
+  });
+
   it("lists every failed file, page by page, after the skipped ones", async () => {
     libraryStatusMock.mockResolvedValue(makeStatus());
     const all = (state: "skipped" | "failed", n: number) =>

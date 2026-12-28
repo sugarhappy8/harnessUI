@@ -67,7 +67,18 @@ pub async fn voice_set_prefs(
     patch: VoicePrefsPatch,
 ) -> AppResult<VoicePrefs> {
     only_main_window(window.label())?;
-    set_prefs(&state.store, &engine, patch).await
+    let moved = patch.folder.is_some();
+    let saved = set_prefs(&state.store, &engine, patch).await?;
+    if moved && let Some(books) = window.app_handle().try_state::<Arc<Books>>() {
+        // Not waited for: the folder's disk may be slow.
+        let books = Arc::clone(books.inner());
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = books.find_lost_chapters().await {
+                tracing::warn!("the audiobooks' files could not be looked for: {e}");
+            }
+        });
+    }
+    Ok(saved)
 }
 
 /// The saved preferences with `patch` applied: checked, saved, and told to the engine, so how

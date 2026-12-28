@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
+import { BENCHMARK_NOT_SAVED } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
@@ -164,6 +165,8 @@ export function Benchmarks() {
   const [other, setOther] = useState<BenchRun | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+  /** The run whose "could not be saved" notice was dismissed. */
+  const [seenUnsaved, setSeenUnsaved] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     ipc
@@ -234,7 +237,10 @@ export function Benchmarks() {
   const missing = [...new Set(skipped.map((t) => t.needs).filter(Boolean))];
   const label = options.find((o) => o.ref === value)?.label ?? "";
   const host = useEndpointHost(value);
-  const problem = error ?? benchRun.error;
+  // It goes with the results it is about: they are gone once the page is left.
+  const notSaved = shown?.notSaved && shown.id !== seenUnsaved;
+  const problem =
+    error ?? benchRun.error ?? (notSaved ? { code: "bench_not_saved", ...BENCHMARK_NOT_SAVED, details: "" } : null);
   return (
     <section aria-label="Benchmarks" className="mt-6 space-y-3 border-t border-border pt-5">
       <div>
@@ -251,6 +257,7 @@ export function Benchmarks() {
           onDismiss={() => {
             setError(null);
             patchEvalRun("bench", { error: null });
+            if (shown?.notSaved) setSeenUnsaved(shown.id);
           }}
         />
       )}

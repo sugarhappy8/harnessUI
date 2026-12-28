@@ -1762,8 +1762,7 @@ impl ConnectState {
     /// Refreshes the Windows network profile on a blocking thread so COM initialization never
     /// runs on an async worker or UI thread.
     pub async fn refresh_platform_profile(&self) {
-        if let Ok(public) =
-            tauri::async_runtime::spawn_blocking(platform::is_windows_public_network).await
+        if let Ok(public) = tauri::async_runtime::spawn_blocking(platform::on_public_network).await
         {
             self.platform.refresh_profile_with(public);
         }
@@ -2100,8 +2099,14 @@ impl ConnectState {
 
     /// Ends pairing on this computer: the code it shows, the question it asks, and its own try to
     /// pair with another computer.
-    pub async fn cancel_pair_window(self: &Arc<Self>) {
+    pub async fn cancel_pairing(self: &Arc<Self>) {
         GuestPairing::cancel(&self.guest_pairing);
+        self.cancel_pair_window().await;
+    }
+
+    /// Ends the code this computer shows and the question it asks. Its own try to pair with
+    /// another computer goes on.
+    pub async fn cancel_pair_window(self: &Arc<Self>) {
         if let Some(tx) = self
             .pending_prompt
             .lock()

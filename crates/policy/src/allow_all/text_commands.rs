@@ -123,9 +123,15 @@ fn note_as_read(shell: Shell, text: &str, lower: &str, powershell: bool, found: 
             if let Some(rest) = handed {
                 super::scan_text(&rest.to_lowercase(), found);
             }
-            if (is_format(word, cmd)
-                && (own_place || fed || any_place || exe || lower.ends_with(".com")))
-                || value.is_some_and(|v| is_format(v, cmd) && !(of_option && v.contains('/')))
+            let sure = fed || any_place || exe || lower.ends_with(".com");
+            if (is_format(word, cmd) && (own_place || sure))
+                || value.is_some_and(|v| {
+                    is_format(v, cmd)
+                        && !(of_option && v.contains('/'))
+                        && (sure
+                            || handed.is_some()
+                            || !only_a_value(shell, text, words, programs, at))
+                })
             {
                 found.note(KeepAsking::Destroy, || {
                     format!("the command runs \"{word}\", which erases a disk")
@@ -186,6 +192,66 @@ fn is_format(word: &str, cmd: bool) -> bool {
             && word
                 .split_once('/')
                 .is_some_and(|(program, _)| program_name(program) == "format"))
+}
+
+/// Whether `--target=format` or `TARGET=format` at `at` only hands a program the name: nothing
+/// on the line runs what such an option or setting holds. The quotes are looked up in `text`,
+/// as a quoted value can be a whole command (`--then='format $d'`).
+fn only_a_value(shell: Shell, text: &str, words: &[String], programs: &[usize], at: usize) -> bool {
+    const RUN: &[&str] = &[
+        "alias",
+        "cmd",
+        "command",
+        "eval",
+        "exec",
+        "executable",
+        "execute",
+        "filename",
+        "filepath",
+        "program",
+        "run",
+        "shell",
+    ];
+    let word = &words[at];
+    let Some((name, value)) = word.split_once('=') else {
+        return false;
+    };
+    let plain = name.trim_start_matches('-').to_ascii_lowercase();
+    if RUN.iter().any(|run| plain.ends_with(run)) {
+        return false;
+    }
+    if name.starts_with('-') {
+        // `-c=`, `-x=` run something in more than one program.
+        return plain.len() > 1
+            && (text.contains(word)
+                || ['\'', '"']
+                    .iter()
+                    .any(|q| text.contains(&format!("{name}={q}{value}{q}"))));
+    }
+    let identifier = plain.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && plain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    // A setting belongs to a program of its own command. In PowerShell it is one only behind
+    // the program: `@{FilePath='format'}` is a table.
+    let given = match shell {
+        Shell::Posix => !programs.is_empty(),
+        Shell::PowerShell => programs.first().is_some_and(|&program| program < at),
+    };
+    let names =
+        |&program: &usize| matches!(program_name(&words[program]).as_str(), "alias" | "doskey");
+    let lower = text.to_ascii_lowercase();
+    // `C=format; $C $d`, also by a name in another variable: `${!X}`, in zsh `${(P)X}`.
+    let used = ["${!".to_string(), "${(".to_string()]
+        .into_iter()
+        .chain(["$", "${", "env:", "%"].map(|mark| format!("{mark}{plain}")))
+        .any(|use_of| lower.contains(&use_of));
+    identifier
+        && given
+        && !names_cmd(&lower)
+        && !programs.iter().any(names)
+        && !used
+        && text.contains(word)
 }
 
 fn is_clear(word: &str) -> bool {

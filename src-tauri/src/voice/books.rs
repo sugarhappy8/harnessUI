@@ -153,8 +153,10 @@ impl Books {
     /// After start-up, off the start (the Voice folder's disk may be slow): a finished chapter
     /// whose file is not in the Voice folder, as after restoring a backup on another computer,
     /// is to be read again and its book is paused. A Voice folder the person chose that is not
-    /// there says nothing about its files.
+    /// there says nothing about its files. One that was lost and is there again is finished
+    /// ([`Self::find_lost_chapters`]).
     pub async fn drop_lost_chapters(&self) -> AppResult<usize> {
+        self.find_lost_chapters().await?;
         let finished = self.deps.store.finished_voice_book_chapters().await?;
         self.drop_lost(finished).await
     }
@@ -197,6 +199,42 @@ impl Books {
             }
         }
         Ok(dropped)
+    }
+
+    /// At start-up and when the Voice folder changes: a chapter whose file was not in the Voice
+    /// folder set then, and is in the one set now, is finished again, and so is its book.
+    pub async fn find_lost_chapters(&self) -> AppResult<usize> {
+        let lost = self.deps.store.lost_voice_book_chapters().await?;
+        if lost.is_empty() {
+            return Ok(0);
+        }
+        let folder = self.folder().await;
+        let there = tokio::task::spawn_blocking(move || {
+            let is_there = |file: &str| own_file(&folder, file).is_some_and(|path| path.is_file());
+            lost.into_iter()
+                .filter(|c| is_there(&c.file))
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(AppError::internal)?;
+        let mut found = 0;
+        for chapter in there {
+            let book_id = chapter.book_id.clone();
+            // The run of a book sees for itself what is there.
+            let running = self.is_running(&book_id);
+            let now = jiff::Timestamp::now().to_string();
+            if !running
+                && self
+                    .deps
+                    .store
+                    .find_voice_book_chapter_file(chapter, now)
+                    .await?
+            {
+                found += 1;
+                self.emit_latest(&book_id).await;
+            }
+        }
+        Ok(found)
     }
 
     async fn folder(&self) -> PathBuf {
@@ -504,7 +542,8 @@ impl Books {
     /// - A chapter whose spoken words change is unread again, a finished one too. Its spoken
     ///   parts whose words stay the same are kept.
     /// - Another voice or model: a chapter not finished starts again, so no chapter is in two
-    ///   voices (nor at two sample rates). A finished one keeps its sound, but not its parts.
+    ///   voices (nor at two sample rates). A finished one keeps its sound, but not its parts;
+    ///   one whose file is in another Voice folder still names it.
     async fn unmake_changed(
         &self,
         full: &VoiceBookFull,
@@ -525,7 +564,9 @@ impl Books {
         let started: Vec<VoiceBookChapterRow> = full
             .chapters
             .iter()
-            .filter(|c| c.state == ChapterState::Done || stored.contains_key(&c.id))
+            .filter(|c| {
+                c.state == ChapterState::Done || c.file.is_some() || stored.contains_key(&c.id)
+            })
             .cloned()
             .collect();
         if started.is_empty() || (rules == old_rules && texts.is_empty() && !revoiced) {
@@ -557,7 +598,14 @@ impl Books {
                     }
                     parts
                 };
-                let unread = new_words || ch.state != ChapterState::Done;
+                let unread = if new_words {
+                    Some((None, 0.0))
+                } else if ch.state != ChapterState::Done {
+                    let seconds = if ch.file.is_some() { ch.seconds } else { 0.0 };
+                    Some((ch.file, seconds))
+                } else {
+                    None
+                };
                 changed.push((ch.id, parts, unread));
             }
             changed
@@ -569,10 +617,15 @@ impl Books {
                 .store
                 .replace_voice_book_parts(chapter_id.clone(), parts)
                 .await?;
-            if unread {
+            if let Some((file, seconds)) = unread {
                 self.deps
                     .store
-                    .update_voice_book_chapter_state(chapter_id, ChapterState::Pending, None, 0.0)
+                    .update_voice_book_chapter_state(
+                        chapter_id,
+                        ChapterState::Pending,
+                        file,
+                        seconds,
+                    )
                     .await?;
             }
         }
@@ -828,15 +881,33 @@ impl Books {
                 let file = ch.file.as_ref().and_then(|rel| own_file(&folder, rel));
                 file.is_some_and(|path| path.is_file())
             };
-            if ch.skipped || (ch.state == ChapterState::Done && is_there() && whole()) {
+            if ch.skipped {
                 continue;
             }
+            // Finished, or finished in the Voice folder set now before another one was.
+            if (ch.state == ChapterState::Done || ch.file.is_some()) && is_there() && whole() {
+                if ch.state != ChapterState::Done {
+                    self.deps
+                        .store
+                        .update_voice_book_chapter_state(
+                            ch.id.clone(),
+                            ChapterState::Done,
+                            ch.file.clone(),
+                            ch.seconds,
+                        )
+                        .await?;
+                    self.emit_latest(book_id).await;
+                }
+                continue;
+            }
+            // A file that is not here may be in another Voice folder: named until it is made here.
+            let elsewhere = ch.file.clone().filter(|_| !is_there());
             self.deps
                 .store
                 .update_voice_book_chapter_state(
                     ch.id.clone(),
                     ChapterState::Working,
-                    None,
+                    elsewhere.clone(),
                     ch.seconds,
                 )
                 .await?;
@@ -924,8 +995,12 @@ impl Books {
                             .update_voice_book_chapter_state(
                                 ch.id.clone(),
                                 ChapterState::Failed,
-                                None,
-                                chapter_seconds,
+                                elsewhere.clone(),
+                                if elsewhere.is_some() {
+                                    ch.seconds
+                                } else {
+                                    chapter_seconds
+                                },
                             )
                             .await;
                         drop(held);
@@ -1474,6 +1549,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::super::clips::tests::{Answer, Setup, setup, soon};
+    use super::super::dto::VoiceBookChapterPatch;
 
     /// Tells nobody.
     struct NoSink;
@@ -2031,6 +2107,114 @@ mod tests {
         let err = books.export("b1", out.path(), &[]).await.unwrap_err();
         assert_eq!(err.code, errors::FOLDER_MISSING);
         assert_eq!(books.full("b1").await.unwrap().book.state, BookState::Done);
+    }
+
+    /// Saves `folder` as the Voice folder (`None`: the default one).
+    async fn use_folder(s: &Setup, folder: Option<&Path>) {
+        let mut prefs = prefs::load(&s.store).await;
+        prefs.folder = folder.map(|f| f.to_string_lossy().into_owned());
+        prefs::save(&s.store, &prefs).await.unwrap();
+    }
+
+    /// The setting moves no file, and says they work again once it is changed back.
+    #[tokio::test]
+    async fn changing_the_voice_folder_back_brings_the_finished_chapters_back() {
+        let s = setup().await;
+        let books = books_with(&s, s.speaker.clone());
+        for id in ["b1", "b2"] {
+            add_book(&s, id, "kokoro", &["One.", "Two."]).await;
+            books.start(id).await.unwrap();
+            ended(&books, id).await;
+        }
+        let before = books.full("b1").await.unwrap();
+        let other = s.scratch.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let out = tempfile::tempdir().unwrap();
+
+        // Lost at a start of the app, or at an export.
+        use_folder(&s, Some(&other)).await;
+        books.export("b2", out.path(), &[]).await.unwrap_err();
+        assert_eq!(books.drop_lost_chapters().await.unwrap(), 2);
+        for id in ["b1", "b2"] {
+            let full = books.full(id).await.unwrap();
+            assert_eq!(full.book.state, BookState::Paused);
+            assert!(
+                full.chapters
+                    .iter()
+                    .all(|c| c.state == ChapterState::Pending)
+            );
+        }
+        assert_eq!(books.find_lost_chapters().await.unwrap(), 0);
+        // Another voice leaves a finished chapter its sound, and new words do not.
+        let soprano = VoiceBookUpdatePatch {
+            model_id: Some("soprano".into()),
+            ..patch()
+        };
+        books.update("b1", soprano).await.unwrap();
+        let changed = VoiceBookUpdatePatch {
+            chapters: Some(vec![VoiceBookChapterPatch {
+                id: "b2-1".into(),
+                title: None,
+                skipped: None,
+                text: Some("Three.".into()),
+            }]),
+            ..patch()
+        };
+        books.update("b2", changed).await.unwrap();
+
+        use_folder(&s, None).await;
+        assert_eq!(books.find_lost_chapters().await.unwrap(), 3);
+        let after = books.full("b1").await.unwrap();
+        assert_eq!(after.book.state, BookState::Done);
+        assert_eq!(after.chapters, before.chapters);
+        assert_eq!(books.export("b1", out.path(), &[]).await.unwrap(), 2);
+        let full = books.full("b2").await.unwrap();
+        assert_eq!(full.book.state, BookState::Paused);
+        assert_eq!(full.chapters[0].state, ChapterState::Done);
+        assert_eq!(full.chapters[1].state, ChapterState::Pending);
+        assert_eq!(books.drop_lost_chapters().await.unwrap(), 0);
+    }
+
+    /// Read again in the other folder, but stopped before its first chapter was made there.
+    #[tokio::test]
+    async fn a_chapter_not_made_yet_in_the_new_folder_still_names_its_file_in_the_old_one() {
+        let s = setup().await;
+        let books = books_with(&s, s.speaker.clone());
+        add_book(&s, "b1", "kokoro", &["One.", "Two."]).await;
+        books.start("b1").await.unwrap();
+        let before = ended(&books, "b1").await;
+        let other = s.scratch.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        use_folder(&s, Some(&other)).await;
+        books.drop_lost_chapters().await.unwrap();
+        s.speaker
+            .answer([Answer::Fail(errors::sound_unreadable("test"))]);
+        books
+            .update(
+                "b1",
+                VoiceBookUpdatePatch {
+                    model_id: Some("soprano".into()),
+                    ..patch()
+                },
+            )
+            .await
+            .unwrap();
+        books.start("b1").await.unwrap();
+        assert_eq!(ended(&books, "b1").await.book.state, BookState::Failed);
+
+        use_folder(&s, None).await;
+        // A run that starts before the files were looked for finds them as well.
+        books.start("b1").await.unwrap();
+        let after = ended(&books, "b1").await;
+        assert_eq!(after.book.state, BookState::Done);
+        assert_eq!(after.chapters, before.chapters);
+
+        // In the other folder it is made anew.
+        use_folder(&s, Some(&other)).await;
+        books.drop_lost_chapters().await.unwrap();
+        books.start("b1").await.unwrap();
+        assert_eq!(ended(&books, "b1").await.book.state, BookState::Done);
+        assert!(other.join("books/b1/chapter-002.wav").is_file());
     }
 
     #[tokio::test]

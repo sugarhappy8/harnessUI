@@ -514,8 +514,9 @@ pub async fn hub_repo(
 }
 
 /// Whether a file of a repository's page is installed: by Compare's rule, wherever it is (in
-/// the folder used before "Change folder", in a place of its own), or at its place in the
-/// models folder now.
+/// the folder used before "Change folder", in a place of its own) while its file is there, or
+/// at its place in the models folder now. A row stays when its file goes (an old folder
+/// deleted, a drive unplugged): the file can then be downloaded again.
 fn variant_installed(
     on_computer: &[compare::Installed],
     models_dir: &Path,
@@ -524,8 +525,15 @@ fn variant_installed(
 ) -> bool {
     let first = &v.first_file().path;
     let shas: Vec<Option<&str>> = v.files.iter().map(|f| f.sha256.as_deref()).collect();
-    compare::installed_file(on_computer, repo, first, &shas).is_some()
+    on_computer
+        .iter()
+        .any(|m| compare::installed_is(m, repo, first, &shas) && file_is_there(m))
         || at_its_place(on_computer, models_dir, repo, first)
+}
+
+/// Whether an installed model's file is still where its row says.
+fn file_is_there(m: &compare::Installed) -> bool {
+    Path::new(&m.path).is_file()
 }
 
 /// Whether an installed model is where a download of `repo`'s file `file` goes.
@@ -2345,7 +2353,7 @@ pub async fn first_run_info(app: AppHandle, state: State<'_, AppState>) -> AppRe
         };
         let installed = on_computer
             .iter()
-            .any(|m| compare::installed_is_entry(m, &s.id, e))
+            .any(|m| compare::installed_is_entry(m, &s.id, e) && file_is_there(m))
             || at_its_place(&on_computer, &dir, &e.repo, &e.files[0].path);
         suggestions.push(suggestion_dto(&s, e, installed));
     }
@@ -4040,7 +4048,13 @@ mod tests {
             total_size: 1,
             bits: None,
         };
-        let now = Path::new("/new/models");
+        let root = scratch();
+        let now = &root.0.join("new");
+        let put = |path: PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            path
+        };
         let at = |path: &Path, sha: Option<String>, file: Option<&str>| {
             let mut rec = with_summary(
                 1,
@@ -4053,10 +4067,16 @@ mod tests {
             rec.sha256 = sha;
             [compare::Installed::from_record(&rec)]
         };
-        let old = Path::new("/old/models/example-quants/Sample-7B-GGUF/S-Q4_K_M.gguf");
+        let folder = root.0.join("old").join("example-quants/Sample-7B-GGUF");
+        let old = &put(folder.join("S-Q4_K_M.gguf"));
         let same = Some("ab".repeat(32));
-        assert!(variant_installed(&at(old, same, None), now, repo, &v));
-        let own = Path::new("/new/models/example-quants/Sample-7B-GGUF/@0123/S-Q4_K_M.gguf");
+        assert!(variant_installed(
+            &at(old, same.clone(), None),
+            now,
+            repo,
+            &v
+        ));
+        let own = &put(now.join("example-quants/Sample-7B-GGUF/@0123/S-Q4_K_M.gguf"));
         let known = at(own, None, Some("S-Q4_K_M.gguf"));
         assert!(variant_installed(&known, now, repo, &v));
         // Another revision of the file elsewhere is another file.
@@ -4067,6 +4087,18 @@ mod tests {
         let here = at(&dest, Some("cd".repeat(32)), None);
         assert!(variant_installed(&here, now, repo, &v));
         assert!(!variant_installed(&[], now, repo, &v));
+        // Its file gone from the old folder, it can be downloaded again; another row's file
+        // for it still counts.
+        std::fs::remove_file(old).unwrap();
+        let [gone] = at(old, same, None);
+        assert!(!variant_installed(
+            std::slice::from_ref(&gone),
+            now,
+            repo,
+            &v
+        ));
+        let [kept] = known;
+        assert!(variant_installed(&[gone, kept], now, repo, &v));
     }
 
     /// A keychain that refuses to remove the token says so: it is still saved and still sent.

@@ -148,6 +148,7 @@ export function HandsFreePill(props: {
         }
       }
       speech.stopSpeaking();
+      const forgetSpokenBefore = speech.markSpoken();
       try {
         let next: HandsFreeStatus;
         if (active) {
@@ -162,7 +163,8 @@ export function HandsFreePill(props: {
           }
         }
         // Only once it was taken: refused, the task before is still on screen, and was read out.
-        speech.forgetSpoken();
+        // What its own state event had read aloud meanwhile is not read again.
+        forgetSpokenBefore();
         setStatus(next);
       } catch (err) {
         const msg =

@@ -383,7 +383,10 @@ pub(crate) async fn plan_installed(
 /// another recipe, `recipe_id`: not when it is a file the companion table lists, but for other
 /// models only (another family's text encoder or decoder), so the plan takes the recipe's own.
 /// The file must be listed for the model's `version` when that runs the recipe, else for one
-/// that does. The person's own file, and one the table does not know, stay.
+/// that does, and be the recipe's default there or a variant of it (the same repo's file for
+/// the slot, as the planner takes installed files): two recipes of one version can take
+/// different files. The person's own file, one the table does not know, and one for a slot
+/// the table gives no default for, stay.
 fn suits_new_recipe(
     companions: &CompanionTable,
     recipe_id: &str,
@@ -405,7 +408,12 @@ fn suits_new_recipe(
             c.slot == part.role.slot()
                 && c.versions
                     .iter()
-                    .any(|v| version.map_or_else(|| runs(*v), |own| own == *v))
+                    .filter(|v| version.map_or_else(|| runs(**v), |own| own == **v))
+                    .any(|v| {
+                        companions
+                            .default_for(recipe_id, *v, c.slot)
+                            .is_none_or(|d| d.repo == c.repo)
+                    })
         })
 }
 

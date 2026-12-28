@@ -15,12 +15,17 @@ const MAX_FOLDERS: usize = 32;
 
 /// Options whose `--name=value` is text in every read-only program that has them.
 const TEXT_OPTIONS: &[&str] = &[
+    "abbrev",
     "after",
     "author",
     "before",
+    "block-size",
+    "color",
     "committer",
     "date",
+    "decorate",
     "delimiter",
+    "diff-filter",
     "dst-prefix",
     "exclude",
     "exclude-dir",
@@ -32,6 +37,8 @@ const TEXT_OPTIONS: &[&str] = &[
     "include",
     "label",
     "line-prefix",
+    "max-count",
+    "max-depth",
     "output-delimiter",
     "pretty",
     "printf",
@@ -39,6 +46,8 @@ const TEXT_OPTIONS: &[&str] = &[
     "replace",
     "since",
     "src-prefix",
+    "stat",
+    "unified",
     "until",
     "word-diff-regex",
 ];
@@ -131,9 +140,27 @@ const TAIL: Options = Options {
     ..HEAD
 };
 
+/// (`-I` is left out: what follows its letter is its value.)
+const DATE: Options = Options {
+    flags: "Rjnu",
+    text: "dsv",
+    file: "fr",
+    long_flags: "rfc-email universal utc",
+    long_text: "date set",
+    long_file: "file reference",
+    pattern: false,
+};
+
 impl Options {
     /// The words that name files, or `None` when an option is not known.
     fn files<'a>(&self, args: &[&'a str]) -> Option<Vec<&'a str>> {
+        let (mut files, operands) = self.values_and_operands(args)?;
+        files.extend(operands);
+        Some(files)
+    }
+
+    /// The files that options name, and the operands without the pattern.
+    fn values_and_operands<'a>(&self, args: &[&'a str]) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
         let mut files = Vec::new();
         let mut operands = Vec::new();
         let mut pattern_given = false;
@@ -184,8 +211,7 @@ impl Options {
             }
         }
         let skip = usize::from(self.pattern && !pattern_given);
-        files.extend(operands.into_iter().skip(skip));
-        Some(files)
+        Some((files, operands.split_off(skip.min(operands.len()))))
     }
 }
 
@@ -195,12 +221,14 @@ fn listed(names: &str, name: &str) -> bool {
 
 /// The words of a read-only command that it can read as a path, as far as [`looks_like_path`]
 /// or a file of that name confirms it. `line` is the whole command line, `windows` the
-/// system's path rules.
+/// system's path rules. `lost` says that the folder the command runs in is not known, so that
+/// no file can confirm a name: the names git looks up only in its repository are then left out.
 pub(super) fn path_words<'a>(
     cmd: &'a SimpleCommand,
     line: &str,
     powershell: bool,
     windows: bool,
+    lost: bool,
 ) -> Vec<&'a str> {
     let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
     let known = match program_name(&cmd.program).as_str() {
@@ -208,6 +236,12 @@ pub(super) fn path_words<'a>(
         "tail" => TAIL.files(&args),
         "echo" | "printf" | "tr" | "basename" | "dirname" | "get-date" => Some(Vec::new()),
         "which" if !powershell => Some(Vec::new()),
+        // The operand is a time, or `+` and how to print it.
+        "date" if !powershell => DATE.values_and_operands(&args).map(|(files, _)| files),
+        // They look a name up where programs are.
+        "where" | "whereis" | "get-command" | "gcm" if args.iter().all(|a| is_plain_name(a)) => {
+            Some(Vec::new())
+        }
         "grep" | "egrep" | "fgrep" => GREP.files(&args),
         "rg" => RG.files(&args),
         "cut" => CUT.files(&args),
@@ -215,10 +249,18 @@ pub(super) fn path_words<'a>(
         "sort" if !powershell => SORT.files(&args),
         "select-string" | "sls" if !quotes_a_dash(line) => select_string(&args),
         "find" if !powershell => Some(find(&args)),
-        "git" => Some(git(&args, windows)),
+        "git" => Some(git(&args, windows, lost)),
         _ => None,
     };
     known.unwrap_or_else(|| any_program(&args))
+}
+
+/// `python3`, `Get-Item`, `g++`; not an option, a pattern or a path.
+fn is_plain_name(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
 }
 
 /// Every operand, and what is attached to an option.
@@ -252,7 +294,8 @@ fn attached(option: &str) -> Option<&str> {
     option.find(['/', '\\', '~']).map(|i| &option[i..])
 }
 
-/// `find`: the value of a test on names is a pattern.
+/// `find`: the value of a test on names is a pattern, and that of some others a number or a
+/// letter.
 fn find<'a>(args: &[&'a str]) -> Vec<&'a str> {
     const TEXT: &[&str] = &[
         "-name",
@@ -266,6 +309,12 @@ fn find<'a>(args: &[&'a str]) -> Vec<&'a str> {
         "-lname",
         "-ilname",
         "-printf",
+        "-maxdepth",
+        "-mindepth",
+        "-mmin",
+        "-mtime",
+        "-size",
+        "-type",
     ];
     let mut out = Vec::new();
     let mut words = args.iter().copied();
@@ -283,7 +332,7 @@ fn find<'a>(args: &[&'a str]) -> Vec<&'a str> {
 
 /// `git`: what it searches for is text, and on Windows `HEAD:src/a.ts` is a file in the
 /// repository, not a path.
-fn git<'a>(args: &[&'a str], windows: bool) -> Vec<&'a str> {
+fn git<'a>(args: &[&'a str], windows: bool, lost: bool) -> Vec<&'a str> {
     // The subcommand comes after `-C <dir>` and the like (as in `policy::command`).
     let mut at = 0;
     while args.get(at).is_some_and(|a| a.starts_with('-')) {
@@ -305,6 +354,7 @@ fn git<'a>(args: &[&'a str], windows: bool) -> Vec<&'a str> {
                     && !path.contains("..")
             })
     };
+    let looked_up = |i: usize, word: &str| lost && looked_up_by_git(args, at, i, word, windows);
     let mut out = Vec::new();
     let mut options = true;
     let mut words = args.iter().copied().enumerate();
@@ -328,11 +378,44 @@ fn git<'a>(args: &[&'a str], windows: bool) -> Vec<&'a str> {
             // `-S/api/users`; for `git blame`, `-S` names a file.
         } else if options && word.starts_with('-') {
             out.extend(attached(word));
-        } else if i != at && !in_repository(word) {
+        } else if i != at && !in_repository(word) && !looked_up(i, word) {
             out.push(word);
         }
     }
     out
+}
+
+/// Whether git takes operand `i`, `word`, for a revision or a path in its repository, and
+/// never opens a file of that name itself. The subcommand is at `at`.
+fn looked_up_by_git(args: &[&str], at: usize, i: usize, word: &str, windows: bool) -> bool {
+    // `main`, `HEAD~1`, `origin/main..HEAD`: not `/x`, `./x`, `~/x`, `a/../x` or `D:x`.
+    let named = !word.starts_with('/')
+        && !looks_like_path(&word.replace('/', ""), windows)
+        && !word.split('/').any(|part| part == "..");
+    if i <= at || !named {
+        return false;
+    }
+    let rest = &args[at + 1..];
+    match args[at] {
+        "log" | "show" | "shortlog" | "describe" | "rev-parse" | "status" => true,
+        // `--contents <file>`, `-S <file>`, `-X <file>`
+        "blame" | "ls-files" => {
+            let before = args[i - 1];
+            !before.starts_with('-') || before == "--" || before.contains('=')
+        }
+        // Two files outside a repository are compared as they are.
+        "diff" if rest.iter().any(|a| a.starts_with("--no-in")) => false,
+        "diff" => {
+            let options = rest.iter().position(|a| *a == "--").unwrap_or(rest.len());
+            let operands = rest
+                .iter()
+                .enumerate()
+                .filter(|(at, a)| *at > options || !a.starts_with('-') || **a == "-")
+                .count();
+            operands == 1 || matches!(word.split(['~', '^']).next(), Some("HEAD" | "@"))
+        }
+        _ => false,
+    }
 }
 
 /// Whether a quoted word of a PowerShell line starts with a dash: such a word is text where
@@ -616,13 +699,22 @@ fn exits(cmd: &SimpleCommand) -> bool {
         }
 }
 
-/// Whether a command surely leaves the folders on the disk as they are.
+/// Whether a command surely leaves the folders that are on the disk where they are.
 fn changes_no_folder(cmd: &SimpleCommand) -> bool {
     !cmd.program.contains(['/', '\\'])
         && (is_read_only(cmd)
             || matches!(
                 cmd.program.as_str(),
-                "true" | "false" | ":" | "test" | "[" | "exit" | "set"
+                "true"
+                    | "false"
+                    | ":"
+                    | "test"
+                    | "["
+                    | "exit"
+                    | "set"
+                    | "mkdir"
+                    | "touch"
+                    | "sleep"
             ))
 }
 
@@ -894,6 +986,10 @@ mod tests {
 
     /// The words of `line` checked as paths; the line is split at spaces, `'…'` is one word.
     fn words(line: &str, powershell: bool, windows: bool) -> Vec<String> {
+        words_in(line, powershell, windows, false)
+    }
+
+    fn words_in(line: &str, powershell: bool, windows: bool, lost: bool) -> Vec<String> {
         let mut all = Vec::new();
         let mut word = String::new();
         let mut quoted = false;
@@ -909,7 +1005,7 @@ mod tests {
             program: all.remove(0),
             args: all,
         };
-        path_words(&cmd, line, powershell, windows)
+        path_words(&cmd, line, powershell, windows, lost)
             .into_iter()
             .map(str::to_string)
             .collect()
@@ -968,6 +1064,16 @@ mod tests {
             ("file -f/etc/x", vec!["/etc/x"]),
             ("file -bf~/x", vec!["~/x"]),
             ("ls -la", vec![]),
+            ("ls --color=never", vec![]),
+            ("find /etc -maxdepth 2 -type f", vec!["/etc"]),
+            ("date +%F", vec![]),
+            ("date -u -d yesterday +%F/%T", vec![]),
+            ("date -uf /etc/x +%F", vec!["/etc/x"]),
+            ("date --reference /etc/x", vec!["/etc/x"]),
+            ("date -Ins -f /etc/x", vec!["/etc/x"]),
+            ("whereis python3 g++", vec![]),
+            ("whereis -B sub -f x", vec!["sub", "x"]),
+            ("where sub:x", vec!["sub:x"]),
         ] {
             assert_eq!(words(line, false, false), expected, "{line}");
         }
@@ -991,6 +1097,41 @@ mod tests {
         }
         assert!(looks_like_path("D:x.txt", true) && looks_like_path("D:", true));
         assert!(!looks_like_path("D:x.txt", false) && !looks_like_path("notes", true));
+    }
+
+    #[test]
+    fn a_revision_needs_no_folder() {
+        for (line, expected) in [
+            ("git diff HEAD~1", vec![]),
+            ("git diff --stat origin/main..HEAD", vec![]),
+            ("git diff HEAD~2 HEAD", vec![]),
+            ("git log --oneline -n 5 main", vec![]),
+            ("git show --stat abc123 -- src/a.ts", vec![]),
+            ("git rev-parse --short HEAD", vec![]),
+            ("git describe --tags v1.0", vec![]),
+            ("git blame HEAD~1 -- a.rs", vec![]),
+            // Files, or what can be one.
+            ("git diff a.txt b.txt", vec!["a.txt", "b.txt"]),
+            ("git diff a.txt -- b.txt", vec!["a.txt", "b.txt"]),
+            ("git diff a.txt -", vec!["a.txt"]),
+            ("git diff HEAD~1 a.txt", vec!["a.txt"]),
+            ("git diff --no-index HEAD a.txt", vec!["HEAD", "a.txt"]),
+            ("git diff ../a.txt", vec!["../a.txt"]),
+            ("git log -- a/../../b", vec!["a/../../b"]),
+            ("git show /etc/x ./a ~/b", vec!["/etc/x", "./a", "~/b"]),
+            ("git blame --contents a.txt b.rs", vec!["a.txt"]),
+            ("git blame -S a.txt b.rs", vec!["a.txt"]),
+            ("git blame --contents=a.txt b.rs", vec!["a.txt"]),
+            ("git ls-files -X a.txt", vec!["a.txt"]),
+            ("git -C sub --git-dir x log main", vec!["sub", "x"]),
+            ("cat HEAD", vec!["HEAD"]),
+        ] {
+            assert_eq!(words_in(line, false, false, true), expected, "{line}");
+            assert_eq!(words_in(line, true, true, true), expected, "{line}");
+        }
+        assert_eq!(words_in("git log D:x", true, true, true), ["D:x"]);
+        // Where the folder is known, a file of that name is looked for.
+        assert_eq!(words("git diff HEAD~1", false, false), ["HEAD~1"]);
     }
 
     #[test]
@@ -1033,7 +1174,10 @@ mod tests {
                 .iter()
                 .map(|p| {
                     p.strip_prefix(root)
-                        .map_or("outside".into(), |p| p.display().to_string())
+                        // (Written with `/` on every system.)
+                        .map_or("outside".into(), |p| {
+                            p.display().to_string().replace('\\', "/")
+                        })
                 })
                 .collect()
         })
@@ -1068,6 +1212,9 @@ mod tests {
             ("cd a && cd n || cat x", vec!["a"]),
             // After it a folder may be gone, and the `cd` fail.
             ("mv a z; cd a; cat x", vec!["", "a"]),
+            ("npm run build\ncd a\ncat x", vec!["", "a"]),
+            ("npm run build && cd a && cat x", vec!["a"]),
+            ("mkdir -p a; cd a; cat x", vec!["a"]),
             // Other programs that have such a name.
             ("/usr/bin/cd a; cat x", vec![""]),
             ("command cd a; cat x", vec!["", "a"]),

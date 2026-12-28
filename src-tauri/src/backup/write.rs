@@ -16,8 +16,8 @@ use zip::write::SimpleFileOptions;
 
 use crate::backup::format::{
     ATTACHMENT_EXTS, BackupManifest, DB_ENTRY_NAME, FORMAT_VERSION, MANIFEST_NAME, MAX_ENTRIES,
-    MAX_MANIFEST_BYTES, ManifestFile, REF_EXTS, is_sha256_hex, is_voice_or_clip_stem,
-    is_year_month, validate_entry_shape,
+    MAX_ENTRY_BYTES, MAX_MANIFEST_BYTES, ManifestFile, REF_EXTS, is_sha256_hex,
+    is_voice_or_clip_stem, is_year_month, validate_entry_shape,
 };
 use crate::backup::{BACKUP_COPY_PREFIX, BackupState, digest_hex, utc_stamp};
 use crate::error::{AppError, AppResult};
@@ -82,6 +82,17 @@ fn too_many_files_error(detail: String) -> AppError {
         "backup_too_many_files",
         "There are too many files for one backup.",
         "Save the backup without Studio pictures and videos.",
+        detail,
+    )
+}
+
+/// As [`too_many_files_error`]: the reader refuses a database over its size for one file, and a
+/// backup without it holds no chats.
+fn chats_too_large_error(detail: String) -> AppError {
+    AppError::new(
+        "backup_chats_too_large",
+        "Your chats are too large for one backup.",
+        "Delete chats you no longer need, then try again.",
         detail,
     )
 }
@@ -214,8 +225,22 @@ pub fn create_backup_from_copy(
     inputs: &BackupInputs,
     temp_db: PathBuf,
     copy_info: store::copy::CopyInfo,
+    on_progress: impl FnMut(u64, u64),
+) -> AppResult<BackupResultDto> {
+    write_backup(inputs, temp_db, copy_info, MAX_ENTRY_BYTES, on_progress)
+}
+
+/// [`create_backup_from_copy`] with files of at most `max_file` bytes, which is what the reader
+/// takes: a larger one would make it refuse the whole backup, so it is left out and counted.
+fn write_backup(
+    inputs: &BackupInputs,
+    temp_db: PathBuf,
+    copy_info: store::copy::CopyInfo,
+    max_file: u64,
     mut on_progress: impl FnMut(u64, u64),
 ) -> AppResult<BackupResultDto> {
+    let regular_inside =
+        |file: &Path, root: &Path| regular_inside(file, root).filter(|(_, size)| *size <= max_file);
     let partial_zip = {
         let mut os = inputs.target_zip.as_os_str().to_os_string();
         os.push(format!(".partial-{}", std::process::id()));
@@ -229,6 +254,9 @@ pub fn create_backup_from_copy(
         let db_size = std::fs::metadata(&temp_db)
             .map_err(|e| AppError::internal(e.to_string()))?
             .len();
+        if db_size > max_file {
+            return Err(chats_too_large_error(format!("db_bytes={db_size}")));
+        }
 
         let mut planned: Vec<PendingEntry> = Vec::new();
         let mut seen_lower: HashSet<String> = HashSet::new();
@@ -374,6 +402,10 @@ pub fn create_backup_from_copy(
             // Only a `refs/` name must match its file's hash; those are checked below.
             let any_sha = "0".repeat(64);
             for (rel, real, size) in gfiles {
+                if size > max_file {
+                    missing = missing.saturating_add(1);
+                    continue;
+                }
                 let zip_name = format!("gallery/{rel}");
                 if let Some(ref_file) = rel.strip_prefix("refs/") {
                     let Some((stem, ext)) = ref_file.rsplit_once('.') else {
@@ -459,6 +491,11 @@ pub fn create_backup_from_copy(
                     .map_err(|e| AppError::internal(e.to_string()))?;
                 hasher.update(&buf[..n]);
                 written = written.saturating_add(n as u64);
+                if written > max_file {
+                    return Err(AppError::internal(
+                        "a file grew too large while the backup was being written",
+                    ));
+                }
                 done_bytes = done_bytes.saturating_add(n as u64);
                 let now = Instant::now();
                 if now.duration_since(last_emit) >= PROGRESS_MIN_INTERVAL {
@@ -928,6 +965,54 @@ mod tests {
         let mut z = zip::ZipArchive::new(std::fs::File::open(&inputs.target_zip).unwrap()).unwrap();
         assert!(z.by_name(MANIFEST_NAME).unwrap().size() > 1024 * 1024);
         inspect_backup(&inputs.target_zip).expect("inspect backup");
+    }
+
+    /// The reader refuses a whole backup for one file over its limit (here a small one).
+    #[tokio::test]
+    async fn a_file_too_large_for_the_reader_is_left_out_and_counted() {
+        const LIMIT: u64 = 4 * 1024 * 1024;
+        let dir = TempDir::new().unwrap();
+        let mut inputs = setup_env(dir.path()).await;
+        inputs.include_gallery = true;
+        let temp_db = dir.path().join("copy.db");
+        let write = |limit, on_progress: &mut dyn FnMut(u64, u64)| {
+            let copied = store::copy::copy_database(&inputs.db_path, &temp_db).unwrap();
+            write_backup(&inputs, temp_db.clone(), copied, limit, on_progress)
+        };
+        let before = write(LIMIT, &mut |_, _| {}).expect("create backup");
+
+        let sized = |path: PathBuf, size| {
+            let file = std::fs::File::create(path).unwrap();
+            file.set_len(size).unwrap();
+        };
+        let video = inputs.gallery_dir.join("2026-12/long.mp4");
+        sized(video.clone(), LIMIT + 1);
+        sized(inputs.gallery_dir.join("2026-12/fits.mp4"), LIMIT);
+        sized(
+            inputs.voice_dir.join("clips/2026-12/clip-done.wav"),
+            LIMIT + 1,
+        );
+        let made = write(LIMIT, &mut |_, _| {}).expect("create backup");
+        assert_eq!(made.missing, before.missing + 2);
+        assert_eq!(made.files, before.files, "one more, the clip less");
+        inspect_backup(&inputs.target_zip).expect("inspect backup");
+
+        // One that grows past it once the files were counted: no backup is reported as saved.
+        std::fs::remove_file(&inputs.target_zip).unwrap();
+        sized(video.clone(), LIMIT);
+        write(LIMIT, &mut |done, _| {
+            if done == 0 {
+                sized(video.clone(), LIMIT + 1);
+            }
+        })
+        .unwrap_err();
+        assert!(!inputs.target_zip.exists());
+
+        // The chats themselves are never left out.
+        let err = write(1024, &mut |_, _| {}).unwrap_err();
+        assert_eq!(err.code, "backup_chats_too_large");
+        assert!(!inputs.target_zip.exists());
+        assert!(!temp_db.exists());
     }
 
     /// Names Windows does not allow at all, so there is nothing to test there.

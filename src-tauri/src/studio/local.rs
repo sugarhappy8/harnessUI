@@ -30,6 +30,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -1873,17 +1874,53 @@ fn write_upright(picture: &Turned) -> image::ImageResult<()> {
     upright.save_with_format(&picture.to, image::ImageFormat::Png)
 }
 
+/// Set when what made it is dropped: the caller of a task that cannot be stopped is gone.
+#[derive(Default)]
+struct GoneWhenDropped(Arc<AtomicBool>);
+
+impl Drop for GoneWhenDropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Writes the upright copies `turned` into the run's folder `run_folder`, each with how that
+/// went. Once `stopped`, no more are made and the folder goes: the run was stopped, and what
+/// stopped it may have removed the folder before a copy was written there.
+fn write_all_upright(
+    turned: Vec<Turned>,
+    run_folder: &Path,
+    stopped: impl Fn() -> bool,
+) -> Vec<(Result<(), String>, Turned)> {
+    let mut written = Vec::with_capacity(turned.len());
+    for picture in turned {
+        if stopped() {
+            break;
+        }
+        written.push((write_upright(&picture).map_err(|e| e.to_string()), picture));
+    }
+    if stopped() {
+        match std::fs::remove_dir_all(run_folder) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("a stopped local Studio run's folder stayed: {e}"),
+        }
+    }
+    written
+}
+
 /// Writes the upright copies `turned` that `job` names. A picture that could not be turned is
-/// logged and goes to the engine as it is, as one it cannot turn would.
+/// logged and goes to the engine as it is, as one it cannot turn would. Dropped (Stop), it
+/// leaves nothing in the run's folder.
 async fn write_turned(job: &mut SdJob, turned: Vec<Turned>) {
     if turned.is_empty() {
         return;
     }
+    let caller = GoneWhenDropped::default();
+    let gone = Arc::clone(&caller.0);
+    let run_folder = job.out_dir.clone();
     let written = tokio::task::spawn_blocking(move || {
-        turned
-            .into_iter()
-            .map(|t| (write_upright(&t).map_err(|e| e.to_string()), t))
-            .collect::<Vec<_>>()
+        write_all_upright(turned, &run_folder, || gone.load(Ordering::SeqCst))
     })
     .await
     .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
@@ -2608,6 +2645,7 @@ pub(crate) mod tests {
         SEED_MAX, Started, parse_catalog, validate,
     };
     use async_trait::async_trait;
+    use futures_util::FutureExt;
     use models::catalog::Catalog;
     use models::gen_catalog::{GenCatalog, GenEntry, GenPart, GenRole, Quirk, gen_catalog};
     use models::gguf::testing::diffusion_gguf;
@@ -5322,6 +5360,56 @@ pub(crate) mod tests {
         let upright = image::open(&copy).unwrap().to_rgb8();
         assert_eq!(upright.dimensions(), (16, 32));
         assert!(upright.get_pixel(8, 4)[0] > 150 && upright.get_pixel(8, 28)[2] > 150);
+    }
+
+    /// Stop while a photo is turned leaves no copy of it: the work cannot be stopped, and may
+    /// write after the run's folder was removed.
+    #[test]
+    fn a_stop_while_a_photo_is_turned_leaves_nothing_behind() {
+        let dir = Scratch::new();
+        let photo = dir.path().join("photo.jpg");
+        photo_on_its_side(&photo);
+        let folder = dir.path().join("r1");
+        let turned = |n: usize| {
+            (0..n)
+                .map(|i| Turned {
+                    from: photo.clone(),
+                    to: folder.join(UPRIGHT_FOLDER).join(format!("{i}.png")),
+                })
+                .collect::<Vec<_>>()
+        };
+        // Stopped while the first of two is written.
+        let asked = std::cell::Cell::new(0);
+        let written = write_all_upright(turned(2), &folder, || asked.replace(asked.get() + 1) > 0);
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].0, Ok(()));
+        assert!(!folder.exists());
+        assert_eq!(write_all_upright(turned(2), &folder, || false).len(), 2);
+        assert!(folder.join(UPRIGHT_FOLDER).join("1.png").is_file());
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        // The start dropped before the work gets its turn, the folder removed: it stays so.
+        let one_at_a_time = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        one_at_a_time.block_on(async {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let first = tokio::task::spawn_blocking(move || wait.recv());
+            let mut j = job(&generic("sdxl-inpainting", SdVersion::SdxlInpaint), &{
+                let mut r = generic_req(json!({}));
+                r.refs = vec![added(RefRole::Source, &photo), added(RefRole::Mask, &photo)];
+                r
+            })
+            .unwrap();
+            j.out_dir = folder.clone();
+            let start = write_turned(&mut j, turned(1)).now_or_never();
+            assert!(start.is_none(), "dropped while it waited");
+            go.send(()).unwrap();
+            first.await.unwrap().unwrap();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+        });
+        assert!(!folder.exists());
     }
 
     /// The run writes the upright copy before the engine starts, and the exact command names

@@ -179,8 +179,9 @@ pub struct RuntimeManager {
     /// [0.6.5 D3.2] Idle-unload timer for the local chat model.
     idle: StdMutex<crate::idle::IdleTimer>,
     /// Held while [`Self::stop_server`] runs, so that one stop never resets the status that a
-    /// load set after another stop.
-    stopping: Mutex<()>,
+    /// load set after another stop. It holds the server that was told to stop until it has
+    /// ended: a stop dropped while it waits (a load given up) leaves the wait to the next one.
+    stopping: Mutex<Option<tokio::task::JoinHandle<SupervisorExit>>>,
     /// How many times [`Self::stop_server`] ran, counted while the session is taken: a load
     /// whose number is no longer the newest was unloaded before it had a session to stop.
     stops: AtomicU64,
@@ -204,7 +205,7 @@ impl RuntimeManager {
             report: StdMutex::new(None),
             studio_gate: StdMutex::new(None),
             idle: StdMutex::new(crate::idle::IdleTimer::new(0, crate::idle::system_now_ms())),
-            stopping: Mutex::new(()),
+            stopping: Mutex::new(None),
             stops: AtomicU64::new(0),
         }
     }
@@ -1612,7 +1613,7 @@ impl RuntimeManager {
     /// the change that waits, if one does, is newer and stays. Returns this stop's number
     /// (`stops`), which a load keeps to see a later one.
     pub async fn stop_server(&self) -> u64 {
-        let _stopping = self.stopping.lock().await;
+        let mut stopping = self.stopping.lock().await;
         if let Some(st) = self.app.try_state::<crate::state::AppState>() {
             crate::chat_memory::save_active_before_unload(&self.app, &st).await;
         }
@@ -1623,7 +1624,10 @@ impl RuntimeManager {
         if let Some(session) = taken {
             self.update(|s| s.state = RuntimeStateDto::Stopping);
             session.cancel.cancel();
-            let _ = tokio::time::timeout(Duration::from_secs(15), session.task).await;
+            // No wait between taking the session and this: a dropped stop loses no server.
+            *stopping = Some(session.task);
+        }
+        if wait_for_end(&mut stopping, Duration::from_secs(15)).await {
             tracing::info!("model unloaded");
         }
         self.give_back_borrowed_memory().await;
@@ -1667,6 +1671,17 @@ impl RuntimeManager {
             mem.on_model_unloaded();
         }
     }
+}
+
+/// Waits, at most `limit`, for the task in `ending`, if there is one, then lets go of it; says
+/// whether there was one. Dropped while it waits, it leaves the task there for the next call.
+async fn wait_for_end<T>(ending: &mut Option<tokio::task::JoinHandle<T>>, limit: Duration) -> bool {
+    let Some(task) = ending.as_mut() else {
+        return false;
+    };
+    let _ = tokio::time::timeout(limit, task).await;
+    *ending = None;
+    true
 }
 
 /// One user of the local model (a chat turn, a model check): counted in the busy counter
@@ -3073,6 +3088,41 @@ mod tests {
         assert_eq!(err.code, "backend_unavailable");
     }
 
+    /// "Stop and restart" during the engine test drops a load that is stopping the server before
+    /// it: the next load's stop still waits for that server.
+    #[tokio::test]
+    async fn a_dropped_stop_leaves_the_wait_to_the_next_one() {
+        use futures_util::FutureExt;
+
+        let long = Duration::from_secs(60);
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let mut ending = Some(tokio::spawn(async move {
+            let _ = ended.await;
+        }));
+        for _ in 0..2 {
+            let dropped = wait_for_end(&mut ending, long).now_or_never();
+            assert!(dropped.is_none(), "dropped while it waited");
+        }
+        end.send(()).unwrap();
+        assert!(wait_for_end(&mut ending, long).await);
+        assert!(ending.is_none());
+        assert!(!wait_for_end(&mut ending, long).await);
+
+        // The session's task is kept before anything is waited for.
+        let source = include_str!("runtime_manager.rs").replace("\r\n", "\n");
+        let stop = source
+            .split("    pub async fn stop_server(&self) -> u64 {\n")
+            .nth(1)
+            .and_then(|s| s.split("\n    }\n").next())
+            .expect("stop_server");
+        let kept = stop
+            .split("if let Some(session) = taken {")
+            .nth(1)
+            .and_then(|s| s.split("*stopping = Some(session.task);").next())
+            .expect("the task is kept");
+        assert!(!kept.contains(".await"));
+    }
+
     /// Memory borrowed from a paired computer goes back once no llama-server here uses it: the
     /// model was unloaded or gave up, or it runs on this computer alone.
     #[test]
@@ -3088,7 +3138,9 @@ mod tests {
             "    pub async fn stop_server(&self) -> u64 {\n",
             "\n    }\n",
         );
-        let ended = stop.find("session.task).await").expect("waits for the end");
+        let ended = stop
+            .find("wait_for_end(&mut stopping, ")
+            .expect("waits for the end");
         let back = stop
             .find("self.give_back_borrowed_memory().await;")
             .expect("an unload gives it back");

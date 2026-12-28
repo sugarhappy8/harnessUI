@@ -2133,7 +2133,13 @@ pub(crate) mod tests {
         }
         let seq = h.manager.next_seq();
         let row = h.store.get_creation_run(&id).await.unwrap().unwrap();
-        h.manager.run_dto(&row, seq).await
+        let mut run = h.manager.run_dto(&row, seq).await;
+        // On Windows a path that names no drive gets the gallery's; the fixture names none.
+        for output in &mut run.outputs {
+            let at = output.path.find("/home/me/").unwrap();
+            output.path.drain(..at);
+        }
+        run
     }
 
     /// Installs catalog entry `id` of the bundled catalog, its parts in `models`.

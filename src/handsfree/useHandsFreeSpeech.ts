@@ -108,6 +108,17 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
     lastSpokenKeyRef.current = "";
   }, []);
 
+  /**
+   * Notes what was read aloud last. The function it gives back forgets that text, but nothing
+   * read aloud since: a state event can come before the answer to the call it belongs to.
+   */
+  const markSpoken = useCallback(() => {
+    const before = lastSpokenKeyRef.current;
+    return () => {
+      if (lastSpokenKeyRef.current === before) lastSpokenKeyRef.current = "";
+    };
+  }, []);
+
   /** Silence now. What was spoken stays known, so a reopened pill does not read it out again. */
   const stopSpeaking = useCallback(() => {
     pendingRef.current = null;
@@ -241,5 +252,5 @@ export function useHandsFreeSpeech(status: HandsFreeStatus, disabled?: boolean) 
     };
   }, [forgetSpoken, stopSpeaking]);
 
-  return { speaking, muted, toggleMute, stopSpeaking, forgetSpoken };
+  return { speaking, muted, toggleMute, stopSpeaking, forgetSpoken, markSpoken };
 }

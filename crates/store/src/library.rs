@@ -22,6 +22,10 @@ pub const DEFAULT_LIBRARY_ID: i64 = 1;
 /// Maximum rows returned by [`Store::list_library_files`].
 pub const MAX_LIBRARY_FILES_PAGE: u32 = 200;
 
+/// How many times an unchanged document that could not be read is read, before scans leave it
+/// alone until it changes or [`Store::retry_unreadable_library_docs`] is called.
+const MAX_UNREADABLE_READS: u32 = 3;
+
 sql_enum!(
     /// Supported document kinds in a local library.
     LibraryDocKind, "library document kind" {
@@ -117,7 +121,7 @@ pub struct PendingLibraryDoc {
     pub size_bytes: u64,
     /// Modification time in Unix ms when last scanned.
     pub mtime_ms: i64,
-    /// Number of failed attempts so far.
+    /// Number of failed attempts so far, those to read the file included.
     pub tries: u32,
 }
 
@@ -499,12 +503,29 @@ fn upsert_doc(
     let size_i64 = i64::try_from(size_bytes)
         .map_err(|_| StoreError::InvalidInput("file size out of range".into()))?;
     let tx = conn.transaction()?;
-    let existing: Option<(i64, i64, i64, LibraryDocState, Option<LibrarySkipReason>)> = tx
+    type Existing = (
+        i64,
+        i64,
+        i64,
+        LibraryDocState,
+        Option<LibrarySkipReason>,
+        u32,
+    );
+    let existing: Option<Existing> = tx
         .query_row(
-            "SELECT id, size_bytes, mtime_ms, state, reason FROM library_docs \
+            "SELECT id, size_bytes, mtime_ms, state, reason, tries FROM library_docs \
              WHERE folder_id = ?1 AND rel_path = ?2",
             params![folder_id, rel_path],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?;
 
@@ -526,7 +547,7 @@ fn upsert_doc(
             )?;
             (tx.last_insert_rowid(), needs_reading)
         }
-        Some((doc_id, old_size, old_mtime, old_state, old_reason)) => {
+        Some((doc_id, old_size, old_mtime, old_state, old_reason, old_tries)) => {
             if online_only {
                 if old_state != LibraryDocState::Skipped
                     || old_reason != Some(LibrarySkipReason::OnlineOnly)
@@ -541,21 +562,22 @@ fn upsert_doc(
                 }
                 (doc_id, false)
             } else {
-                // A document the engine failed on is tried again at each scan. So is one that
-                // could not be read: that may have passed (the file was in use, the reader ran
-                // out of time), and its passages are gone until it is read.
+                // A document the engine failed on is tried again at each scan.
                 let changed = old_size != size_i64
                     || old_mtime != mtime_ms
                     || old_state == LibraryDocState::Failed
-                    || matches!(
-                        old_reason,
-                        Some(LibrarySkipReason::OnlineOnly | LibrarySkipReason::Unreadable)
-                    );
-                if changed {
+                    || old_reason == Some(LibrarySkipReason::OnlineOnly);
+                // So is one that could not be read, a few times: that may have passed (the file
+                // was in use, the reader ran out of time), and its passages are gone until it is
+                // read. A damaged file would keep the reader busy at every scan for good.
+                let read_again = old_reason == Some(LibrarySkipReason::Unreadable)
+                    && old_tries < MAX_UNREADABLE_READS;
+                if changed || read_again {
+                    let tries = if changed { 0 } else { old_tries };
                     tx.execute(
                         "UPDATE library_docs SET kind = ?1, size_bytes = ?2, mtime_ms = ?3, \
-                         state = 'pending', reason = NULL, tries = 0 WHERE id = ?4",
-                        params![kind, size_i64, mtime_ms, doc_id],
+                         state = 'pending', reason = NULL, tries = ?5 WHERE id = ?4",
+                        params![kind, size_i64, mtime_ms, doc_id, tries],
                     )?;
                     (doc_id, true)
                 } else {
@@ -586,9 +608,16 @@ fn mark_doc(
         let folder_id: Option<i64> = tx
             .query_row(
                 "UPDATE library_docs SET state = ?1, reason = ?2, \
-                 indexed_at = CASE WHEN ?3 THEN NULL ELSE indexed_at END \
+                 indexed_at = CASE WHEN ?3 THEN NULL ELSE indexed_at END, \
+                 tries = tries + ?5 \
                  WHERE id = ?4 RETURNING folder_id",
-                params![state, reason, outdated, doc_id],
+                params![
+                    state,
+                    reason,
+                    outdated,
+                    doc_id,
+                    u32::from(reason == Some(LibrarySkipReason::Unreadable))
+                ],
                 |r| r.get(0),
             )
             .optional()?;
@@ -605,6 +634,13 @@ fn mark_doc(
         tx.commit()?;
         Ok(())
     })
+}
+
+fn retry_unreadable_docs(conn: &Connection) -> Result<usize, StoreError> {
+    Ok(conn.execute(
+        "UPDATE library_docs SET tries = 0 WHERE state = 'skipped' AND reason = 'unreadable'",
+        [],
+    )?)
 }
 
 fn bump_tries(conn: &Connection, doc_id: i64) -> Result<u32, StoreError> {
@@ -1164,6 +1200,12 @@ impl Store {
         self.call(move |c| bump_tries(c, doc_id)).await
     }
 
+    /// Has the next scan read every document again that could not be read, however often it was
+    /// tried before. Returns how many there are.
+    pub async fn retry_unreadable_library_docs(&self) -> Result<usize, StoreError> {
+        self.call(move |c| retry_unreadable_docs(c)).await
+    }
+
     /// Returns up to `limit` pending documents across all libraries, oldest first.
     pub async fn pending_library_docs(
         &self,
@@ -1641,6 +1683,46 @@ mod tests {
             .await
             .expect("mark");
         assert_eq!(scan(&store, f, "a.txt").await, (doc, false));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_document_is_read_a_few_times_only() {
+        let store = Store::open_in_memory().expect("open");
+        let f = folder(&store, "/tmp/docs").await;
+        // How often it is read, when each scan is followed by a reading that fails.
+        let reads = async || {
+            let mut reads = 0;
+            for _ in 0..10 {
+                let (doc, needs_reading) = scan(&store, f, "damaged.pdf").await;
+                if needs_reading {
+                    reads += 1;
+                    store
+                        .mark_library_doc(
+                            doc,
+                            LibraryDocState::Skipped,
+                            Some(LibrarySkipReason::Unreadable),
+                        )
+                        .await
+                        .expect("mark");
+                }
+            }
+            reads
+        };
+        assert_eq!(reads().await, MAX_UNREADABLE_READS);
+        assert_eq!(reads().await, 0);
+
+        // Asked for by the person, it is tried again.
+        assert_eq!(store.retry_unreadable_library_docs().await.unwrap(), 1);
+        assert_eq!(reads().await, MAX_UNREADABLE_READS);
+
+        // So it is once it has changed.
+        let (_, needs_reading) = store
+            .upsert_library_doc(f, "damaged.pdf".into(), LibraryDocKind::Txt, 9, 9, false)
+            .await
+            .expect("upsert");
+        assert!(needs_reading);
+        let pending = store.pending_library_docs(10).await.expect("pending");
+        assert_eq!(pending[0].tries, 0);
     }
 
     #[tokio::test]

@@ -149,8 +149,12 @@ and the last lines of its error output next to any start-up error.
 | macOS asks to install developer tools | The app never runs Apple's `python3` or `git` stubs; install the Command Line Tools (`xcode-select --install`) or a real Python. |
 | A tool is greyed out with a schema error | The server's input schema uses something the app refuses for safety (for example a `$ref` to another file or URL). Ask the server's author to inline it. |
 
+## Prompts and resources
+
+A connected server's prompts are in the message box's `/` list and `+` menu. Its resources are
+under `@`, with a preview before one is attached.
+
 ## What is not supported in version 1
 
-MCP resources and prompts, skills served over MCP, `.mcpb` bundles, and the legacy HTTP+SSE
-transport. Servers that ask the app to sample from the model are refused; a
+Skills served over MCP, `.mcpb` bundles, and the legacy HTTP+SSE transport. Servers that ask the app to sample from the model are refused; a
 request for roots gets an empty list; a request for user input is declined.

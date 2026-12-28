@@ -53,6 +53,8 @@ pub struct QueueProgress {
     pub total: u64,
     pub last_checked_at: Option<i64>,
     pub missing_folders: HashSet<i64>,
+    /// The model is there, but its engine could not start: the pending files wait.
+    pub cannot_start: bool,
 }
 
 impl Default for QueueProgress {
@@ -63,6 +65,7 @@ impl Default for QueueProgress {
             total: 0,
             last_checked_at: None,
             missing_folders: HashSet::new(),
+            cannot_start: false,
         }
     }
 }
@@ -223,14 +226,30 @@ impl Queue {
     }
 
     fn update_progress(&self, state: LibraryState, done: u64, total: u64, force_emit: bool) {
+        self.report(
+            LibraryChangedEvent {
+                state,
+                done,
+                total,
+                cannot_start: false,
+            },
+            force_emit,
+        );
+    }
+
+    fn report(&self, event: LibraryChangedEvent, force_emit: bool) {
         let changed = {
             let Ok(mut p) = self.inner.progress.lock() else {
                 return;
             };
-            let diff = p.state != state || p.done != done || p.total != total;
-            p.state = state;
-            p.done = done;
-            p.total = total;
+            let diff = p.state != event.state
+                || p.done != event.done
+                || p.total != event.total
+                || p.cannot_start != event.cannot_start;
+            p.state = event.state;
+            p.done = event.done;
+            p.total = event.total;
+            p.cannot_start = event.cannot_start;
             diff
         };
         if !changed && !force_emit {
@@ -253,7 +272,7 @@ impl Queue {
             }
         };
         if allow {
-            (self.on_progress)(LibraryChangedEvent { state, done, total });
+            (self.on_progress)(event);
         }
     }
 }
@@ -623,8 +642,16 @@ fn exceeds_cap(existing: u64, own: u64, new: u64) -> bool {
 /// the next one would fare no better. The queue waits for a wake or the next rescan.
 async fn engine_cannot_start(store: &store::Store, queue: &Queue) -> bool {
     tracing::warn!("the library engine could not start; reading waits");
-    let (d, t) = total_counts(store).await;
-    queue.update_progress(LibraryState::NeedsModel, d, t, true);
+    let (done, total) = total_counts(store).await;
+    queue.report(
+        LibraryChangedEvent {
+            state: LibraryState::NeedsModel,
+            done,
+            total,
+            cannot_start: true,
+        },
+        true,
+    );
     false
 }
 
@@ -1026,9 +1053,21 @@ mod tests {
         for _ in 0..3 {
             assert!(!step(&store, &hello(), &NoStart, &gens, &queue).await);
         }
-        assert_eq!(queue.progress().state, LibraryState::NeedsModel);
+        // The page can tell it from a model that is not there, and how many files wait.
+        let progress = queue.progress();
+        assert_eq!(progress.state, LibraryState::NeedsModel);
+        assert!(progress.cannot_start);
+        assert_eq!((progress.done, progress.total), (0, 2));
         let pending = store.pending_library_docs(10).await.unwrap();
         assert_eq!(pending.iter().map(|d| d.tries).collect::<Vec<_>>(), [0, 0]);
+
+        // It starts after all.
+        let works = HalvingEmbedder {
+            max_len: 1000,
+            calls: AtomicUsize::new(0),
+        };
+        assert!(step(&store, &hello(), &works, &gens, &queue).await);
+        assert!(!queue.progress().cannot_start);
     }
 
     #[tokio::test]

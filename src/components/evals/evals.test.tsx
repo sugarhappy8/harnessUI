@@ -441,6 +441,17 @@ describe("a run that outlives its Settings page", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("does not say it any more once those results are gone", async () => {
+    ipcMock.startBenchmark.mockResolvedValueOnce({ ...run("20261112-100000-cccc", ["passed"]), notSaved: true });
+    await open(<Benchmarks />);
+    await begin("Run the benchmark", "Start the benchmark");
+    expect(screen.getByRole("alert")).toBeTruthy();
+    cleanup();
+    await open(<Benchmarks />);
+    expect(screen.queryByRole("table", { name: "Benchmark results" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("a model check can still be ended, and says why it failed", async () => {
     let fail: (e: unknown) => void = () => undefined;
     ipcMock.startCapabilityCheck.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));

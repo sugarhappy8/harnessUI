@@ -30,6 +30,8 @@ export interface LibraryStatus {
   total: number;
   passages: number;
   lastCheckedAt: number | null;
+  /** With `needsModel`: the model is there, but its engine could not start. */
+  cannotStart?: boolean;
 }
 
 export interface LibraryFile {
@@ -50,6 +52,7 @@ export interface LibraryChangedEvent {
   state: LibraryState;
   done: number;
   total: number;
+  cannotStart?: boolean;
 }
 
 export interface CreatedLibrary {

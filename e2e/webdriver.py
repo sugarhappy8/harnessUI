@@ -99,9 +99,38 @@ class WebDriverError(Exception):
     pass
 
 
+def running_copies(application: str) -> list[int]:
+    """The processes that run `application` now (Linux; elsewhere none are looked for)."""
+    want = os.path.realpath(application)
+    found = []
+    for entry in os.listdir("/proc") if sys.platform == "linux" else []:
+        if entry.isdigit():
+            try:
+                exe = os.readlink(f"/proc/{entry}/exe")
+            except OSError:  # it ended, or is another user's
+                continue
+            if exe.removesuffix(" (deleted)") == want:
+                found.append(int(entry))
+    return found
+
+
+def wait_until_gone(application: str, timeout: float = 30.0) -> None:
+    """Waits for the copy an earlier session left closing. The app runs once per desktop: a
+    second start hands over to the first and ends, and the driver then waits for a page that
+    never comes, for as long as it is let."""
+    deadline = time.monotonic() + timeout
+    while pids := running_copies(application):
+        if time.monotonic() > deadline:
+            raise WebDriverError(f"another copy of {application} is still running: {pids}")
+        time.sleep(0.05)
+
+
 class Session:
     def __init__(self, base: str, capabilities: dict):
         self.base = base.rstrip("/")
+        application = capabilities.get("tauri:options", {}).get("application")
+        if application:
+            wait_until_gone(application)
         r = self._req("POST", "/session", {"capabilities": {"alwaysMatch": capabilities}})
         self.id = r["sessionId"]
 

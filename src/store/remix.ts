@@ -83,6 +83,8 @@ export interface RemixState {
   framing: string | null;
   sound: string | null;
   activeIngredientIds: string[];
+  /** Assets finished while a picture was being written: they join the next video shot. */
+  joinVideoShotIds: string[];
   startFrame: RefItem | null;
   endFrame: RefItem | null;
   motionVideo: RefItem | null;
@@ -393,6 +395,7 @@ const EMPTY_REMIX_DRAFT = {
   framing: null,
   sound: null,
   activeIngredientIds: [] as string[],
+  joinVideoShotIds: [] as string[],
   startFrame: null,
   endFrame: null,
   motionVideo: null,
@@ -505,6 +508,8 @@ export const useRemix = create<RemixState>((set, get) => ({
       ),
       activeIngredientIds:
         intoShot && s.activeProjectId === projectId ? [...s.activeIngredientIds, added.id] : s.activeIngredientIds,
+      joinVideoShotIds:
+        !intoShot && s.activeProjectId === projectId ? [...s.joinVideoShotIds, added.id] : s.joinVideoShotIds,
     }));
     return added;
   },
@@ -528,6 +533,7 @@ export const useRemix = create<RemixState>((set, get) => ({
         ingredients: p.ingredients.filter((i) => i.id !== id),
       })),
       activeIngredientIds: s.activeIngredientIds.filter((x) => x !== id),
+      joinVideoShotIds: s.joinVideoShotIds.filter((x) => x !== id),
     }));
   },
 
@@ -536,9 +542,11 @@ export const useRemix = create<RemixState>((set, get) => ({
       activeIngredientIds: s.activeIngredientIds.includes(id)
         ? s.activeIngredientIds.filter((x) => x !== id)
         : [...s.activeIngredientIds, id],
+      // The user has chosen for this one.
+      joinVideoShotIds: s.joinVideoShotIds.filter((x) => x !== id),
     })),
 
-  clearActiveIngredients: () => set({ activeIngredientIds: [] }),
+  clearActiveIngredients: () => set({ activeIngredientIds: [], joinVideoShotIds: [] }),
 
   addClip: async (input) => {
     const projectId = input.projectId ?? (await get().ensureActiveProject()).project.id;
@@ -583,7 +591,17 @@ export const useRemix = create<RemixState>((set, get) => ({
 
   setActiveClipIndex: (index) => set({ activeClipIndex: Math.max(0, index) }),
 
-  setMode: (mode) => set({ mode, highlightEndFrame: false }),
+  setMode: (mode) =>
+    set((s) => ({
+      mode,
+      highlightEndFrame: false,
+      ...(mode === "image"
+        ? {}
+        : {
+            activeIngredientIds: [...new Set([...s.activeIngredientIds, ...s.joinVideoShotIds])],
+            joinVideoShotIds: [],
+          }),
+    })),
   setPrompt: (prompt) => set({ prompt }),
   appendPromptToken: (token) =>
     set((s) => {
@@ -793,7 +811,7 @@ export const useRemix = create<RemixState>((set, get) => ({
         } else {
           const ref = await api.studioRefFromOutput(first.id);
           // While the next asset is written, the last one is not in its shot unless the user puts
-          // it there: a model that takes no picture would refuse it.
+          // it there: a model that takes no picture would refuse it. It joins the next video shot.
           await get().addIngredient(
             {
               projectId: info.projectId,
