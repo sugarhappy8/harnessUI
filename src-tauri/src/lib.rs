@@ -1373,9 +1373,9 @@ pub fn run() {
 /// the main window before its page has painted.
 fn startup_background(dark: bool) -> (u8, u8, u8) {
     if dark {
-        (0x0e, 0x0f, 0x13)
+        (0x0a, 0x13, 0x18)
     } else {
-        (0xfb, 0xfb, 0xfd)
+        (0xf8, 0xfa, 0xf9)
     }
 }
 
