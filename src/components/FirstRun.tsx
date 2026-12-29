@@ -132,7 +132,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
                 Welcome to <span className="brand-text">{APP_NAME}</span>
               </h1>
             </div>
-            <Scene name="welcome" className="-mt-3 -mr-2 max-sm:hidden" />
+            <Scene name="welcome" className="-mt-3 -mr-2 max-sm:hidden!" />
           </div>
           <p className="mt-1 text-sm text-fg-muted">
             Everything runs on this computer. Pick a model to download, or use one you already have.

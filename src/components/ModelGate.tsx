@@ -88,11 +88,10 @@ function LoadFailed(props: { path: string }) {
               {CANT_OPEN.openVoice}
             </button>
           )}
-          {dead ? (
-            <button type="button" className={PRIMARY_BUTTON} onClick={chooseAnotherModel}>
-              {CANT_OPEN.chooseAnother}
-            </button>
-          ) : (
+          <button type="button" className={dead ? PRIMARY_BUTTON : SECONDARY_BUTTON} onClick={chooseAnotherModel}>
+            {CANT_OPEN.chooseAnother}
+          </button>
+          {!dead && (
             <button
               type="button"
               className={PRIMARY_BUTTON}

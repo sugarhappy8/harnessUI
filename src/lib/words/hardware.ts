@@ -668,6 +668,13 @@ export function usageIcons(now: UsageNow): { kind: "graphics" | "processor" | "m
   return out;
 }
 
+/** The figure that stands alone where there is room for one: the graphics card's, or the first that
+ *  this computer can be asked for ("Graphics card –" would say nothing). */
+export function usageLead(now: UsageNow): "graphics" | "processor" | "memory" {
+  const icons = usageIcons(now);
+  return (icons.find((i) => i.value !== "–") ?? icons[0])?.kind ?? "processor";
+}
+
 /** The usage menu's fixed lines (6.1). */
 export const USAGE_MENU = {
   title: "This computer right now",

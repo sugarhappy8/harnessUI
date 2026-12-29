@@ -14,6 +14,7 @@ import {
   USAGE_MENU,
   usageGapWords,
   usageIcons,
+  usageLead,
   usageLine,
   usageParts,
 } from "../lib/words";
@@ -202,8 +203,9 @@ export function UsageText() {
  * figure, why one is missing, and where the loaded local model went.
  */
 export function UsageLine(props: {
-  /** [0.5.0 B2] In a wide header beside the chat's buttons: one figure (its icon under 64rem),
-   *  three from 96rem. */
+  /** [0.5.0 B2] In a wide header beside the chat's buttons: one figure, by the room its own place
+   *  (the `usage` container) has: its icon and number, then its words and meter, then as many of
+   *  the three as fit whole. */
   crowded?: boolean;
 } = {}) {
   const visible = usePageVisible();
@@ -220,6 +222,7 @@ export function UsageLine(props: {
   // The narrowest form; the header keeps room for its icons by their number (`data-icons`).
   const icons = usageIcons(now);
   const crowded = props.crowded === true;
+  const lead = usageLead(now);
   const model = modelShares(now, placement);
   return (
     <DropdownMenu.Root>
@@ -231,13 +234,13 @@ export function UsageLine(props: {
             className={`block max-w-full min-w-0 rounded-md px-1.5 text-left text-xs whitespace-nowrap text-fg-muted tabular-nums hover:text-fg ${FOCUS_RING}`}
           >
             {crowded ? (
-              // Beside a chat's buttons: the graphics card alone (the processor, on a computer
-              // without one), then all three. Every figure is in the menu it opens.
+              // Beside a chat's buttons: one figure (`usageLead`), then as many of the three as
+              // fit whole. Every figure is in the menu it opens.
               <>
-                <span className={`hidden @min-[64rem]:flex @min-[96rem]:hidden ${FORM}`} data-usage="one">
-                  <Figures parts={usageParts(now, "small").slice(0, 1)} meters model={model} />
+                <span className={`hidden @min-[11.5rem]/usage:flex @min-[22rem]/usage:hidden ${FORM}`} data-usage="one">
+                  <Figures parts={usageParts(now, "small").filter((p) => p.kind === lead)} meters model={model} />
                 </span>
-                <span className={`hidden @min-[96rem]:flex ${FORM}`} data-usage="small">
+                <span className={`hidden @min-[22rem]/usage:flex ${FORM}`} data-usage="small">
                   <Figures parts={usageParts(now, "small")} meters model={model} />
                 </span>
               </>
@@ -254,14 +257,13 @@ export function UsageLine(props: {
                 </span>
               </>
             )}
-            <span className={`inline-flex items-center gap-2 ${crowded ? "@min-[64rem]:hidden" : "@2xl:hidden"}`} data-usage="icons" data-icons={icons.length}>
-              {icons.map((i, at) => {
+            <span className={`inline-flex items-center gap-2 ${crowded ? "@min-[11.5rem]/usage:hidden" : "@2xl:hidden"}`} data-usage="icons" data-icons={icons.length}>
+              {(crowded ? icons.filter((i) => i.kind === lead) : icons).map((i) => {
                 const Icon = ICON[i.kind];
                 return (
                   <span
                     key={i.kind}
-                    // Beside the chat's buttons there is room for the first alone.
-                    className={`inline-flex items-center gap-0.5 ${crowded && at > 0 ? "@2xl:hidden" : ""}`}
+                    className="inline-flex items-center gap-0.5"
                     data-usage-icon={i.kind}
                   >
                     <span role="img" aria-label={i.label} className="inline-flex">

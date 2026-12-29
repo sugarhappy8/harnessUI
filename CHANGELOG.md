@@ -4,9 +4,26 @@ All notable changes, by milestone. Dates are UTC.
 
 ## 0.9.1 (2026-12-26)
 
-Critical reliability, wire-contract, accuracy, and lifecycle fixes across Scheduled Tasks, Hands Free, Connect split-model sessions, Studio Remix, chat export, and conversation privacy.
+A new look, Living light, and several hundred bug fixes from a line-by-line audit of the code. Also reliability fixes for Scheduled Tasks, Hands Free, Connect split-model sessions, Studio Remix, chat export and conversation privacy.
+
+### Added
+- **Living light, the new look (`src/styles/`, `src/components/light/`).** Cool walls and one warm light that falls in through the two windows of the logo, on every screen, in light and dark. The light says what the model does (asleep, loading, ready, thinking, replying, waiting for an answer), and words always say it too. New drawings, meters and motion, which stay still with Reduce motion. An idle window uses no more of the processor than before.
+- **New app icon** in the same colours.
+- **Quick Ask opens links.** Web, email and phone links in its answers open after the usual question.
+
+### Changed
+- **The chat's top bar is one row of one height**, whatever the model does. What a narrow window has no room for is in the bar's menus and tooltips. While Full access is on, the bar or the line under the message box says so in words.
+- **A model that did not load** always offers Model settings and Choose another model, and Try again where that can help.
 
 ### Fixed
+- **Line-by-line audit of `crates/`, `src-tauri/`, `src/` and `scripts/`, with regression tests where practical.** Among them:
+  - **Chats:** very long chats can be deleted, deleting a chat removes its attached files, and the system prompt window always shows and saves this chat's prompt.
+  - **Permissions:** Allow all asks before git commands that discard work also when the line has a redirection or a variable, more settings in a repository's own configuration are checked before git runs, and `~` paths on Windows are checked like any other.
+  - **Backups:** restoring works with accents and other scripts in the folder's name, with several thousand files, and checks the paths of voice books.
+  - **Models:** common integrated graphics are told apart from the real graphics card, split models start and fall back correctly, and Unload when not in use works while the chat is on screen.
+  - **Studio, Voice and Library:** the right companion files for Wan, Z-Image and FLUX.2 models, audiobook parts are read to their end, choosing an existing folder no longer deletes the clips in it, and Library PDFs have page numbers.
+  - **Hands Free:** Stop and Pause work while a model is loading or thinking, and a click that was refused or failed ends the rest of its steps.
+  - **Connect and tools:** switching sharing off stops the computers already connected, other computers are tried again after a failure, and tool servers recover from an expired sign-in.
 - **Scheduled Tasks end-to-end (`crates/store`, `src-tauri/src/schedule.rs`, `src/lib/types/chat.ts`, `src/lib/ipc.ts`, `RepeatDialog.tsx`, `ScheduleSettings.tsx`).** Aligned `ScheduleRule` (`time: "HH:MM"`), `schedule_runs` (`id` + optional `limit`), and `ScheduleRun.state` (`"started"`) across Rust and TypeScript so saving, displaying, and inspecting recent runs all work reliably. Fixed `RepeatDialog` wiping user edits on async title updates and guarded dialog closing while saving. Reordered `execute_run` so per-chat approved folders are copied before `set_chat_project` (preserving `working_folder`), and ensured setup errors transition runs out of `started` to `skipped` while cleaning up orphan chats.
 - **UTF-8 safety & chat privacy (`src-tauri/src/chat_export.rs`, `src-tauri/src/connect/settings.rs`, `src-tauri/src/chat.rs`).** Eliminated byte-slice panics on multi-byte URLs (`is_http_url`) and hostnames (`strip_dot_local`), preserved UTF-8 characters in `encode_md_url` without Latin-1 mojibake, excluded internal `appNote` parts from `message_plain_text` in `compare_differences`, and called `computer.forget_chat` when deleting a chat.
 - **Hands Free accuracy, stability & parser (`crates/computer/src/server_handsfree.rs`, `geometry.rs`, `src-tauri/src/handsfree/`).** Computed `frame_fingerprint` before drawing the cursor marker so pointer motion never defeats unchanged-screen detection or settle retries. Fixed `Box1000Yx` axis ordering in `global_to_model` and prompt examples/cursor labels. Hardened `parser.rs` against `<thinking>...</thinking>` blocks, orphan closing `</think>` tags, and stray unclosed `{` in prose. Gated `screen_unchanged` and settle sleeps on prior mutating actions, rolled back `Thinking` on spawn errors, held `runtime_manager::use_local_model` (`BusyGuard`) for the duration of each run, and marshaled macOS permission prompts onto the main thread.

@@ -10,7 +10,7 @@ import { Scene } from "./light/Scene";
 import { FOCUS_RING } from "./ui/styles";
 
 /** Shown only while no local model is ready or loading (0.7.0 B10.3). */
-function ModelCard(props: { onOpenModels: () => void }) {
+function ModelCard(props: { onOpenModels: () => void; gated: boolean }) {
   const runtime = useApp((s) => s.runtime);
   const options = useApp((s) => s.modelOptions);
   const pickModel = useApp((s) => s.pickModel);
@@ -22,8 +22,12 @@ function ModelCard(props: { onOpenModels: () => void }) {
 
   const recent = options.filter((o) => !o.cantOpen).slice(0, 3);
   return (
-    <div data-empty-model-card className={`${NOTICE_CARD} flex w-full flex-wrap items-center gap-x-5 gap-y-3`}>
-      <Scene name={recent.length > 0 ? "computers" : "downloads"} size="sm" />
+    <div data-empty-model-card className={`${NOTICE_CARD} flex w-full flex-wrap items-center gap-x-5 gap-y-3 ${props.gated ? "@max-[26rem]/empty:hidden" : ""}`}>
+      {/* Beside the words or not at all: above them it would push the message box, and what it says
+          about the approval mode, out of a small window. */}
+      <div className="shrink-0 @max-[26rem]/empty:hidden">
+        <Scene name={recent.length > 0 ? "computers" : "downloads"} size="sm" />
+      </div>
       <div className="flex min-w-56 flex-1 flex-col gap-2">
         <p className="text-title">{recent.length > 0 ? "Pick up where you left off" : "Start with a model"}</p>
         <div className="flex flex-wrap gap-2">
@@ -61,18 +65,20 @@ function ModelCard(props: { onOpenModels: () => void }) {
   );
 }
 
-/** The greeting above the message box, on the same left edge as the box under it. */
-export function EmptyState() {
+/** The greeting above the message box, on the same left edge as the box under it. `gate`: the
+ *  card under this is about the chat's own model (ModelGate.tsx). One that did not load has every
+ *  way on there; one that is not loaded has Load it, which is enough in a narrow chat. */
+export function EmptyState(props: { gate?: "failed" | "notLoaded" | null } = {}) {
   const openModels = () => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }));
   return (
-    <div data-empty-state className="w-full px-4 pt-6 pb-4">
+    <div data-empty-state className="@container/empty w-full px-4 pt-6 pb-4">
       <div className={`mx-auto flex w-full ${CHAT_COLUMN} flex-col items-start gap-5`}>
         <div className="enter flex flex-col items-start gap-3">
           <BrandMark size={40} />
           <h1 className="mt-1 text-hero">{EMPTY.greeting}</h1>
           <p className="max-w-xl text-[0.9375rem] text-fg-muted">{EMPTY.lead}</p>
         </div>
-        <ModelCard onOpenModels={openModels} />
+        {props.gate !== "failed" && <ModelCard onOpenModels={openModels} gated={props.gate === "notLoaded"} />}
       </div>
     </div>
   );

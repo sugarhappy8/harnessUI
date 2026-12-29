@@ -85,7 +85,7 @@ function setVisibility(state: "visible" | "hidden") {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-describe("UsageLine: this computer's usage under the model name", () => {
+describe("UsageLine: this computer's usage beside the model name", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setVisibility("visible");
@@ -298,17 +298,31 @@ describe("UsageLine: this computer's usage under the model name", () => {
     expect(document.querySelector('[data-usage="waiting"]')?.className).toBe("h-5");
   });
 
-  it("B2: beside the chat's buttons it shows the graphics card alone, by its icon under 64rem, and all three from 96rem", async () => {
+  it("B2: beside the chat's buttons its form follows the room its place has: one figure's icon, one in words, then all three", async () => {
     ipcMock.usageNow.mockResolvedValue(usage());
     useApp.setState({ runtime: ready(), detail: chat("local:/models/a.gguf") });
     await act(async () => {
       render(<UsageLine crowded />);
     });
     expect(form("one").textContent).toBe("Graphics card 63%");
-    expect(form("one").className).toContain("hidden @min-[64rem]:flex @min-[96rem]:hidden");
-    expect(form("small").className).toContain("hidden @min-[96rem]:flex");
-    // The button is never empty: its icons hand over to the words, one of them from 42rem.
-    expect(form("icons").className).toContain("@min-[64rem]:hidden");
-    expect([...form("icons").children].map((i) => i.className.includes("@2xl:hidden"))).toEqual([false, true, true]);
+    expect(form("one").className).toContain("hidden @min-[11.5rem]/usage:flex @min-[22rem]/usage:hidden");
+    expect(form("small").className).toContain("hidden @min-[22rem]/usage:flex");
+    // The button is never empty: the icon of that same figure hands over to the words.
+    expect(form("icons").className).toContain("@min-[11.5rem]/usage:hidden");
+    expect([...form("icons").children].map((i) => i.getAttribute("data-usage-icon"))).toEqual(["graphics"]);
+  });
+
+  it("the one figure it has room for is one that says something: not a graphics card nobody can read", async () => {
+    ipcMock.usageNow.mockResolvedValue(usage({ graphics: { kind: "notAvailable", why: "notReadHere" } }));
+    useApp.setState({ runtime: ready(), detail: chat("local:/models/a.gguf") });
+    await act(async () => {
+      render(<UsageLine crowded />);
+    });
+    expect(form("one").textContent).toBe("Processor 12%");
+    expect(form("icons").textContent).toBe("12%");
+    // With room for all, and in its menu, the graphics card is named, with why.
+    expect(form("small").textContent).toBe("Graphics card – · Processor 12% · Memory 53%");
+    await openMenu();
+    expect(menu()).toContain("harnessUI can't read this graphics card on this system yet.");
   });
 });

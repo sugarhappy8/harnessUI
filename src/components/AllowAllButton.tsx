@@ -159,7 +159,9 @@ export function ApprovalModeMenu(props: { chatId: number; compact?: boolean }) {
               className={`${mode === "ask" ? HEADER_CONTROL : `${HEADER_CONTROL_BOX} ${look.button}`} px-2`}
             >
               <Icon size={15} aria-hidden />
-              {!compactAsk && <span className={mode === "ask" ? "hidden @min-[62rem]:inline" : ""}>{label}</span>}
+              {!compactAsk && (
+                <span className={mode === "ask" ? "hidden @min-[62rem]:inline" : compact ? "@max-[27rem]:hidden" : ""}>{label}</span>
+              )}
             </button>
           </DropdownMenu.Trigger>
         </Tip>

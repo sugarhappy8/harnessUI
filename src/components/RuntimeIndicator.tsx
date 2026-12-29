@@ -399,10 +399,19 @@ function StatusChip(props: {
             {status.dot === "amber" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />}
             {status.dot === "red" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />}
             {status.dot === "spinner" && <Loader2 size={13} aria-hidden className="shrink-0 animate-spin text-fg-muted" />}
-            {status.word !== null && <span className="whitespace-nowrap">{status.word}</span>}
+            {status.word !== null && (
+              // The dot, its name and its tip say it in the narrowest chat beside the Panel, where a
+              // percentage has room: the model's name needs the rest.
+              <span className={`whitespace-nowrap ${status.word.endsWith("%") ? "" : "@max-[24rem]/header:hidden"}`}>{status.word}</span>
+            )}
             {showMeter &&
               (meter.kind === "bar" ? (
-                <span data-chip-meter="bar" data-known="" aria-hidden className="meter w-12!">
+                <span
+                  data-chip-meter="bar"
+                  data-known=""
+                  aria-hidden
+                  className={`meter w-12! ${status.word === null ? "" : "@max-[38rem]/header:hidden!"}`}
+                >
                   <span className={`block h-full rounded-full ${meter.tone}`} style={{ width: `${meter.pct}%` }} />
                 </span>
               ) : meter.kind === "empty" ? (
@@ -441,7 +450,7 @@ function StatusChip(props: {
  * the state it has two lines 16 pixels high, and *Stop Studio job* stays on the first, as a
  * note's action does. The sentence is whole in its tooltip.
  * [Task M1] Wrapped whole it would make the header 150 pixels high at 720 pixels wide, past the
- * e2e limit of 112, so it stays cut, and the keyboard reaches it: its tooltip is the app's own
+ * one row of 52 it has, so it stays cut, and the keyboard reaches it: its tooltip is the app's own
  * (shown on hover and on focus, as PlaceMark's), which also describes it to a screen reader, and
  * its words are the whole sentence (the page only hides its end).
  */
@@ -474,6 +483,10 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
     </div>
   );
 }
+
+/** The least room of a state with a second line under it. In a header short of room the model's name
+ *  keeps its 12 characters, and the line's end goes (its tooltip has it whole), never its button. */
+const BAR_LINES = "min-w-[12rem] @max-[68rem]/header:min-w-[9.5rem]";
 
 /** The D3 waiting line: a change waits for the loaded model to be free, and Cancel drops it. */
 function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
@@ -545,7 +558,7 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
       <div
         data-header-state="waiting-for-studio"
         data-lines-below
-        className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs"
+        className={`flex ${BAR_LINES} flex-1 flex-col justify-center text-xs`}
       >
         <StudioWait onError={fail} under={false} />
       </div>
@@ -596,7 +609,7 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
           data-loading-line
           data-split-state={split?.state}
           tabIndex={0}
-          className={`@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted ${FOCUS_RING}`}
+          className={`@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted @max-[62rem]/header:min-w-[9rem] ${FOCUS_RING}`}
           aria-live="polite"
         >
           <span className="w-12 shrink-0">
@@ -689,7 +702,10 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
         className={
           "@container/ready enter-fade flex flex-col justify-center gap-0.5 text-xs leading-tight " +
           (waitLine || top || hasSplitRow
-            ? "min-w-[12rem] flex-1 basis-[19rem]"
+            ? // In the bar its width, not a basis: a size container has none of its own to count.
+              props.inBar
+                ? `${BAR_LINES} w-[19rem] shrink-[3] @min-[96rem]/header:w-[27rem]`
+                : "min-w-[12rem]"
             : props.inBar
               ? "w-6 shrink-0 @min-[78rem]/header:w-[13.75rem] @min-[104rem]/header:w-[19rem]"
               : "min-w-[6.25rem] flex-1 @md:min-w-[9.5rem]")
@@ -1032,7 +1048,7 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
   return (
     <div
       data-lines-below
-      className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight"
+      className={`flex ${BAR_LINES} flex-1 flex-col justify-center text-xs leading-tight`}
     >
       {notLoaded}
       <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />

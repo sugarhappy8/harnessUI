@@ -6003,7 +6003,7 @@
       {
         "path": "src/components/AllowAllButton.tsx",
         "domain": "components",
-        "lines": 214,
+        "lines": 216,
         "components": [
           "APPROVAL_HINTS",
           "APPROVAL_MODES",
@@ -6084,7 +6084,7 @@
       {
         "path": "src/components/ChatView.tsx",
         "domain": "components",
-        "lines": 1446,
+        "lines": 1474,
         "components": [
           "ChatView"
         ]
@@ -6152,7 +6152,7 @@
       {
         "path": "src/components/EmptyState.tsx",
         "domain": "components",
-        "lines": 108,
+        "lines": 114,
         "components": [
           "EmptyFoot",
           "EmptyState"
@@ -6222,7 +6222,7 @@
       {
         "path": "src/components/FolderChip.tsx",
         "domain": "components",
-        "lines": 418,
+        "lines": 419,
         "components": [
           "ALLOW_ALL_TERMINAL",
           "ALL_CHATS_NOTE",
@@ -6323,7 +6323,7 @@
       {
         "path": "src/components/ModelGate.tsx",
         "domain": "components",
-        "lines": 275,
+        "lines": 274,
         "components": [
           "ModelGate"
         ]
@@ -6446,7 +6446,7 @@
       {
         "path": "src/components/RuntimeIndicator.tsx",
         "domain": "components",
-        "lines": 1041,
+        "lines": 1057,
         "components": [
           "RuntimeIndicator"
         ]
@@ -6570,7 +6570,7 @@
       {
         "path": "src/components/UsageLine.tsx",
         "domain": "components",
-        "lines": 289,
+        "lines": 291,
         "components": [
           "UsageLine",
           "UsageText"
@@ -8293,7 +8293,7 @@
       },
       {
         "path": "src/lib/words/hardware.ts",
-        "lines": 678
+        "lines": 685
       },
       {
         "path": "src/lib/words/models.ts",
@@ -8671,6 +8671,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/ChatView.tsx",
+      "language": "typescript",
+      "prodLines": 1474,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/tools/src/terminal.rs",
       "language": "rust",
       "prodLines": 1463,
@@ -8696,13 +8703,6 @@
       "language": "rust",
       "prodLines": 1452,
       "testLines": 823,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/ChatView.tsx",
-      "language": "typescript",
-      "prodLines": 1446,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8972,6 +8972,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/RuntimeIndicator.tsx",
+      "language": "typescript",
+      "prodLines": 1057,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/mcp-host/src/oauth.rs",
       "language": "rust",
       "prodLines": 1054,
@@ -8989,13 +8996,6 @@
       "path": "src/lib/ipc.ts",
       "language": "typescript",
       "prodLines": 1050,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/RuntimeIndicator.tsx",
-      "language": "typescript",
-      "prodLines": 1041,
       "testLines": 0,
       "tier": "over_1000"
     },

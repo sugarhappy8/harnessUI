@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, PanelLeft, Search } from "lucide-react";
+import { ArrowDown, Brain, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderKanban, PanelLeft, Search } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac } from "../lib/shortcut";
 import {
@@ -436,7 +436,8 @@ export function ChatView(
   // the box asks to load a model, and Load it takes the single main button slot (B3.4).
   const gate = detail !== null && gateShows(modelRef, runtime, cantOpen, switching);
   // The card above the box says what the model's state is about: the header only names it.
-  const gateSays = gate || (detail !== null && gateFailed(modelRef, runtime));
+  const failedHere = detail !== null && gateFailed(modelRef, runtime);
+  const gateSays = gate || failedHere;
   // [0.6.5 D3.2b] After an idle unload, the composer stays open; Send reloads the model first.
   const idleUnloaded =
     localPath !== null &&
@@ -697,18 +698,27 @@ export function ChatView(
     </Tip>
   );
 
+  // The first to give way to the model's name. More always has the project (`projectItem`), for the
+  // header with no room for this: the narrowest, and sooner with Allow all or Full access in words.
   const projectLink = activeProject && (
-    <Tip content={PROJECT_WORDS.editProject}>
+    <Tip content={`${PROJECT_WORDS.projectTag(visiblePath(activeProject.name))}\n${PROJECT_WORDS.editProject}`}>
       <button
         type="button"
         data-project-link={activeProject.id}
         onClick={() => useProjects.getState().openEditDialog(activeProject.id)}
-        className={`${HEADER_CONTROL} max-w-[10rem] px-2 text-xs text-fg-muted hover:text-fg`}
+        className={`${HEADER_CONTROL} max-w-[10rem] min-w-12 shrink-[100]! px-2 text-xs text-fg-muted hover:text-fg ${!detail ? "" : chatMode === "ask" ? "@max-[28rem]/header:hidden" : "@max-[72rem]/header:hidden"}`}
       >
         <span className="truncate">{visiblePath(activeProject.name)}</span>
         <span aria-hidden>›</span>
       </button>
     </Tip>
+  );
+
+  const projectItem = activeProject && (
+    <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={() => useProjects.getState().openEditDialog(activeProject.id)}>
+      <FolderKanban size={14} aria-hidden className="shrink-0 text-fg-muted" />
+      <span className="min-w-0 truncate">{PROJECT_WORDS.projectTag(visiblePath(activeProject.name))}</span>
+    </DropdownMenu.Item>
   );
 
   // [0.7.0 B10] Unified empty view (no chat or empty chat) and "More below" sentinel.
@@ -785,15 +795,17 @@ export function ChatView(
         <header
           ref={headerRef}
           data-chat-header
-          className={`${SECTION_BAR} flex-wrap gap-1`}
+          className={`${SECTION_BAR} flex-nowrap gap-1`}
         >
           {showChatsButton}
           {projectLink}
           {detail ? (
             <>
-              {/* [0.5.0 B1.1] Reserve room for ModelPicker (min 9.75rem) plus the compact status
-                  chip beside it so wide Full access controls wrap cleanly before colliding. */}
-              <div className="flex min-w-[min(100%,15.5rem)] grow basis-[15.5rem] items-center gap-1">
+              {/* One row here too, down to the 360 pixels beside the Panel. By the header's width
+                  alone, for the model's name (12 characters of it): Whole computer gives its words
+                  first, then Allow all or Full access and the status chip. Their colour, their
+                  names and their tips stay. */}
+              <div className="flex min-w-0 grow items-center gap-1">
                 <ModelPicker />
                 <CloudMark host={detail.chat.cloudHost} />
                 <ComputerChip computer={detail.chat.computer} compact />
@@ -821,6 +833,7 @@ export function ChatView(
                     panelOpen={workbench.open}
                     onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
                   >
+                    {projectItem}
                     {hasFindableMessages && (
                       <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={openFind}>
                         <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />
@@ -862,11 +875,12 @@ export function ChatView(
       /* One row of one height, whatever the chat does (SECTION_BAR: the same in Studio and Voice,
           so the sill never jumps). From left to right: the model with its state, this computer's
           usage, the reply's figures, the chat's buttons. Nothing here wraps. What a narrower
-          header has no room for goes by the header's width alone, never by what the model does:
-          first the words beside the model's name (they are in its menu), then the usage line's
-          other figures (in its menu), then the words of Thinking, Ask first and Tools (their names
-          stay). The figures' place (`data-model-status`) is kept from the start, so nothing moves
-          when they come. Under 56rem the compact header above takes over.
+          header has no room for goes whole, by the header's width: first the words beside the
+          model's name (they are in its menu), then the usage line's other figures (in its menu; its
+          own room decides, and it keeps one), then the words of Thinking, Ask first and Tools (their
+          names and their tips stay). Allow all and Full access say themselves in words, so with them
+          Thinking's words go sooner. The figures' place (`data-model-status`) is kept from the
+          start, so the model's name never moves when they come. Under 56rem the compact header above takes over.
           The tallest thing in it is two lines of small words (a note on the loaded model), which
           fit in the bar's height. */
       <header
@@ -887,11 +901,11 @@ export function ChatView(
             <ComputerChip computer={detail?.chat.computer} />
             <RuntimeIndicator quiet={gateSays} />
           </div>
-          <div data-model-usage className="min-w-0 flex-1">
+          <div data-model-usage className={detail ? "@container/usage min-w-[3.75rem] flex-1" : "min-w-0 flex-1"}>
             <UsageLine crowded={detail !== null} />
           </div>
           {detail && (
-            <div data-model-status className="flex min-w-[8.5rem] shrink-0 items-center justify-end gap-2">
+            <div data-model-status className="flex min-w-[6rem] shrink-0 items-center justify-end gap-2 @min-[62rem]/header:min-w-[8.5rem]">
               {used !== null && (
                 <span className="enter-fade inline-flex">
                   <ContextMeter used={used} nCtx={nCtx} />
@@ -912,33 +926,46 @@ export function ChatView(
             <FolderChip chatId={detail.chat.id} workingFolder={detail.chat.workingFolder ?? null} />
             {thinkingSwitch && (
               <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <button
-                    type="button"
-                    aria-label={thinkingLabel}
-                    data-picked={thinkingKey === "model" ? undefined : ""}
-                    className={`group ${THINKING_BUTTON}`}
-                  >
-                    <Brain size={15} aria-hidden />
-                    {/* The model's own setting is what nobody changed: the word alone says it is
-                        here. A level that was picked is said at every width. */}
-                    {thinkingKey === "model" ? (
-                      <span className="@max-[72rem]/header:group-has-[[data-lines-below]]/header:hidden">
-                        {THINKING_HEADER.thinking}
-                        <span className="hidden @min-[84rem]/header:inline">
-                          {thinkingLabel.slice(THINKING_HEADER.thinking.length)}
-                        </span>
+                <Tip content={thinkingLabel}>
+                  <DropdownMenu.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label={thinkingLabel}
+                      data-picked={thinkingKey === "model" ? undefined : ""}
+                      className={`group ${THINKING_BUTTON}`}
+                    >
+                      <Brain size={15} aria-hidden />
+                      {/* The model's own setting is what nobody changed: the word alone says it is
+                          here. A level that was picked is what is said first. */}
+                      <span
+                        data-thinking-words
+                        className={
+                          (chatMode === "ask" ? "" : "@max-[72rem]/header:hidden ") +
+                          (thinkingKey === "model" ? "@max-[72rem]/header:group-has-[[data-lines-below]]/header:hidden" : "")
+                        }
+                      >
+                        {thinkingKey === "model" ? (
+                          <>
+                            {THINKING_HEADER.thinking}
+                            <span className="hidden @min-[84rem]/header:inline">
+                              {thinkingLabel.slice(THINKING_HEADER.thinking.length)}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="@max-[72rem]/header:hidden">{THINKING_HEADER.button("")}</span>
+                            {thinkingLevelWord(thinkingKey, thinkingLow)}
+                          </>
+                        )}
                       </span>
-                    ) : (
-                      <span>{thinkingLabel}</span>
-                    )}
-                    <ChevronDown
-                      size={13}
-                      aria-hidden
-                      className="text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180"
-                    />
-                  </button>
-                </DropdownMenu.Trigger>
+                      <ChevronDown
+                        size={13}
+                        aria-hidden
+                        className="text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180"
+                      />
+                    </button>
+                  </DropdownMenu.Trigger>
+                </Tip>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content
                     align="end"
@@ -988,6 +1015,7 @@ export function ChatView(
               panelOpen={workbench.open}
               onPanel={(open) => (open ? openWorkbench() : closeWorkbench())}
             >
+              {projectItem}
               {hasFindableMessages && (
                 <DropdownMenu.Item className={MORE_MENU_ITEM} onSelect={openFind}>
                   <Search size={14} aria-hidden className="shrink-0 text-fg-muted" />
@@ -1030,7 +1058,7 @@ export function ChatView(
       >
         {empty && (
           <div data-empty-center className="flex min-h-full flex-col justify-center py-4">
-            <EmptyState />
+            <EmptyState gate={failedHere ? "failed" : gate ? "notLoaded" : null} />
             {error && (
               <div className={`mx-auto w-full ${CHAT_COLUMN} px-4 pb-2`}>
                 <ErrorBanner error={error} onDismiss={() => showError(null)} />

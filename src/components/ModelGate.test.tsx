@@ -115,6 +115,27 @@ describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
     }
   });
 
+  it("the chat's own model that did not load: why, and every way on, Try again only where it can work", () => {
+    const why = "Not enough memory for this model.";
+    useApp.setState({ runtime: { ...runtime("failed", B), error: { code: "load_failed", message: why, nextStep: "", details: "" } } });
+    gate();
+    expect(screen.getByRole("alert").textContent).toContain("b.gguf did not load");
+    expect(document.querySelector("[data-gate-why]")?.textContent).toBe(why);
+    expect(buttons()).toEqual(["Model settings…", "Choose another model", "Try again"]);
+    const asked = vi.fn();
+    window.addEventListener("app:choose-model", asked);
+    fireEvent.click(screen.getByRole("button", { name: "Choose another model" }));
+    window.removeEventListener("app:choose-model", asked);
+    expect(asked).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // A file no second try can open: the other model is the main way on.
+    useApp.setState({ runtime: { ...runtime("failed", B), loadFailure: { code: "model_file_invalid" } as RuntimeStatus["loadFailure"] } });
+    gate();
+    expect(buttons()).toEqual(["Model settings…", "Choose another model"]);
+    expect(screen.getByRole("button", { name: "Choose another model" }).className).toContain("btn-primary");
+  });
+
   // B3: retargeted to "This chat uses Model B." and "Use Model A instead".
   it("names catalog models by their catalog name, as the header does", () => {
     useApp.setState({

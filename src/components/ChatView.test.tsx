@@ -442,8 +442,9 @@ describe("the header (header-layout)", () => {
     expect([...model.children]).toEqual([line, usage, status]);
     // (The usage line keeps its row's height while its first reading is on its way.)
     expect(usage.querySelector("[data-usage]")).toBeTruthy();
-    for (const c of ["min-w-0", "flex-1"]) expect(classes(usage)).toContain(c);
-    for (const c of ["shrink-0", "min-w-[8.5rem]"]) expect(classes(status)).toContain(c);
+    // It never gives up its icon and number, and its form follows its own room (`usage`).
+    for (const c of ["@container/usage", "min-w-[3.75rem]", "flex-1"]) expect(classes(usage)).toContain(c);
+    for (const c of ["shrink-0", "min-w-[6rem]", "@min-[62rem]/header:min-w-[8.5rem]"]) expect(classes(status)).toContain(c);
     expect(status.querySelector("[data-context-meter]")).toBeTruthy();
     expect(status.contains(screen.getByRole("button", { name: "Thinking: Model's setting" }))).toBe(false);
     const speed = status.querySelector("[data-speed]") as HTMLElement;
@@ -456,7 +457,7 @@ describe("the header (header-layout)", () => {
     show(detail("local:/models/a.gguf", null, []));
     const status = document.querySelector("[data-model-status]") as HTMLElement;
     expect(status.children).toHaveLength(0);
-    expect(status.className.split(" ")).toContain("min-w-[8.5rem]");
+    for (const c of ["min-w-[6rem]", "@min-[62rem]/header:min-w-[8.5rem]"]) expect(status.className.split(" ")).toContain(c);
   });
 
   it("shows the meter's numbers by the header's width, every one of them in its tooltip", () => {
