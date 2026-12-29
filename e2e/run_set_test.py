@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -105,6 +106,20 @@ class RunSetTests(unittest.TestCase):
             finally:
                 closing.kill()
                 closing.wait()
+
+    @unittest.skipUnless(sys.platform == "linux", "copies are looked for on Linux only")
+    def test_a_copy_the_driver_left_open_is_ended_with_its_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = os.path.join(tmp, "app")
+            shutil.copy(shutil.which("sleep") or "/bin/sleep", app)
+            left = subprocess.Popen([app, "60"])
+            # Ended by the test's own parent, a child stays until it is waited for.
+            waiter = threading.Thread(target=left.wait, daemon=True)
+            waiter.start()
+            webdriver.end_copies(app, timeout=0.1)
+            waiter.join(10)
+            self.assertEqual(left.returncode, -9)
+            self.assertEqual(webdriver.running_copies(app), [])
 
 
 if __name__ == "__main__":

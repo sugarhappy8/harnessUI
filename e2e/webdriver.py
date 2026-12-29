@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -125,12 +126,26 @@ def wait_until_gone(application: str, timeout: float = 30.0) -> None:
         time.sleep(0.05)
 
 
+def end_copies(application: str, timeout: float = 5.0) -> None:
+    """Sees the app out after a session. WebKitWebDriver answers "deleted" while another of its
+    threads is still about to kill the app: a driver ended right then leaves the app open."""
+    try:
+        wait_until_gone(application, timeout)
+    except WebDriverError:
+        for pid in running_copies(application):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        wait_until_gone(application)
+
+
 class Session:
     def __init__(self, base: str, capabilities: dict):
         self.base = base.rstrip("/")
-        application = capabilities.get("tauri:options", {}).get("application")
-        if application:
-            wait_until_gone(application)
+        self.application = capabilities.get("tauri:options", {}).get("application")
+        if self.application:
+            wait_until_gone(self.application)
         r = self._req("POST", "/session", {"capabilities": {"alwaysMatch": capabilities}})
         self.id = r["sessionId"]
 
@@ -160,6 +175,8 @@ class Session:
             self._req("DELETE", self._s(""))
         except Exception:
             pass
+        if self.application:
+            end_copies(self.application)
 
     def window_handles(self) -> list[str]:
         return list(self._req("GET", self._s("/window/handles")) or [])
