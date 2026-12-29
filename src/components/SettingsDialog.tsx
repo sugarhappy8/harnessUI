@@ -1,34 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Tabs } from "radix-ui";
-import {
-  Activity,
-  AppWindow,
-  BookOpen,
-  CalendarClock,
-  Cpu,
-  Download,
-  Eye,
-  FileSearch,
-  GitBranch,
-  Globe,
-  GraduationCap,
-  HardDrive,
-  Image,
-  Keyboard,
-  MessageSquareText,
-  Mic,
-  Monitor,
-  MousePointerClick,
-  Network,
-  Plug,
-  RefreshCw,
-  ScrollText,
-  Search,
-  ShieldCheck,
-  SlidersHorizontal,
-  Wrench,
-  X,
-} from "lucide-react";
+import { RefreshCw, Search, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { loadTheme, type ThemeChoice } from "../lib/theme";
 import { switchTheme } from "../lib/themeSwitch";
@@ -81,13 +53,18 @@ import {
   SETTINGS_SECTIONS,
   type SettingsSection,
 } from "./settings/sections";
-import { SECONDARY_BUTTON } from "./studio/styles";
+import { DIALOG_CLOSE, SECONDARY_BUTTON } from "./studio/styles";
 import { MovingLight } from "./light/MovingLight";
 import { ChipGroup } from "./ui/ChipGroup";
 import { SelectField } from "./ui/SelectField";
 import { SwitchField } from "./ui/SwitchField";
 import { FOCUS_RING } from "./ui/styles";
+import { DoneMark, useJustHappened } from "./light/Marks";
+import { Progress } from "./light/Progress";
+import { SECTION_ICONS } from "./settings/icons";
+import { StatusPill } from "./settings/parts";
 import { SettingsCard, SettingsPage } from "./settings/SettingsPage";
+import { LINE_BUTTON } from "./settings/styles";
 import type { DiagnosticsReport, ErrorInfo } from "../lib/types";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -95,34 +72,6 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];
-
-const SECTION_ICONS: Record<SettingsSection, typeof SlidersHorizontal> = {
-  general: SlidersHorizontal,
-  prompts: MessageSquareText,
-  schedules: CalendarClock,
-  quickAsk: Keyboard,
-  handsFree: Eye,
-  runtime: Cpu,
-  endpoints: Plug,
-  myComputers: Monitor,
-  huggingface: Download,
-  studio: Image,
-  voice: Mic,
-  disk: HardDrive,
-  permissions: ShieldCheck,
-  browser: Globe,
-  computer: MousePointerClick,
-  git: GitBranch,
-  search: Search,
-  library: BookOpen,
-  mcp: Wrench,
-  skills: GraduationCap,
-  reverse: FileSearch,
-  otherApps: AppWindow,
-  audit: ScrollText,
-  network: Network,
-  diagnostics: Activity,
-};
 
 const tabClass =
   "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-muted transition-colors data-[state=active]:font-medium data-[state=active]:text-fg hover:bg-bg-muted/70 hover:text-fg";
@@ -198,13 +147,13 @@ function General() {
         <SettingsCard title="Chat and agent limits" description="Defaults for replies, tool limits, and notifications.">
           <div className="space-y-4">
             <StepsPerTurn />
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <SameCallLimit />
             </div>
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <Notifications />
             </div>
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <DefaultSystemPrompt />
             </div>
           </div>
@@ -230,9 +179,9 @@ function General() {
           </p>
         </section>
         {ipc.isTauri() && (
-          <div className="space-y-4 border-t border-border/60 pt-4">
+          <div className="space-y-4 groove pt-4">
             <Updates />
-            <div className="border-t border-border/60 pt-4">
+            <div className="groove pt-4">
               <ModelCatalog />
             </div>
           </div>
@@ -275,6 +224,7 @@ function YourChatsAndData() {
             {EXPORT_WORDS.exportingAll(progress.done, progress.total)}
           </p>
         )}
+        {running && progress && <Progress value={progress.total > 0 ? progress.done / progress.total : null} />}
         {!running && report && (
           <div role="status" className="space-y-1 text-xs text-fg-muted break-words">
             <p>
@@ -398,12 +348,12 @@ function DefaultSystemPrompt() {
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={5}
-        className="w-full rounded-md border border-border bg-bg-subtle p-2 font-mono text-xs"
+        className="w-full niche rounded-lg px-2.5 py-2 font-mono text-xs"
       />
       <button
         type="button"
         onClick={() => void save()}
-        className="mt-1 rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted"
+        className="mt-1 raised rounded-lg px-3 py-1.5 text-sm"
       >
         {saved ? "Saved" : "Save"}
       </button>
@@ -460,7 +410,7 @@ function ModelCatalog() {
           disabled={busy || !info || info.disabledReason !== null}
           aria-describedby={info?.disabledReason ? "catalog-refresh-reason" : undefined}
           onClick={() => void refresh()}
-          className="flex items-center gap-1 rounded-md border border-border px-3 py-1 hover:bg-bg-muted disabled:opacity-40"
+          className="raised rounded-lg flex items-center gap-1 px-3 py-1.5 disabled:opacity-60"
         >
           <RefreshCw size={12} aria-hidden className={busy ? "animate-spin" : ""} /> Refresh catalog
         </button>
@@ -545,7 +495,7 @@ export function Updates() {
         <h3 className="mb-1 text-sm font-medium">Updates</h3>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-fg-muted">Couldn&apos;t check for updates.</span>
-          <button type="button" onClick={readAgain} className="rounded-md border border-border px-3 py-1">
+          <button type="button" onClick={readAgain} className="raised rounded-lg px-3 py-1.5">
             Try again
           </button>
         </div>
@@ -618,7 +568,7 @@ export function Updates() {
               type="button"
               disabled={working || installing}
               onClick={() => void checkNow()}
-              className="rounded-md border border-border px-3 py-1 disabled:opacity-40"
+              className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
             >
               Check now
             </button>
@@ -628,19 +578,20 @@ export function Updates() {
                 type="button"
                 disabled={installing || busy}
                 onClick={() => void install()}
-                className="rounded-lg btn-primary px-3 py-1 font-medium"
+                className="rounded-lg btn-primary px-3 py-1.5 font-medium"
               >
                 {installing ? "Updating…" : "Restart and update"}
               </button>
             )}
           </div>
+          {(installing || status.downloading !== null) && <Progress value={null} />}
           {status.ready && replying && <p className="text-xs text-fg-muted">Updating stops the current reply.</p>}
           {notes && (
             <div
               role="region"
               aria-label="Release notes"
               tabIndex={0}
-              className="max-h-40 overflow-y-auto text-xs break-words whitespace-pre-wrap text-fg-muted"
+              className="niche max-h-40 overflow-y-auto rounded-lg p-2.5 text-xs break-words whitespace-pre-wrap text-fg-muted"
             >
               {notes}
             </div>
@@ -662,6 +613,8 @@ function HuggingFace() {
   const [saved, setSaved] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
   const [account, setAccount] = useState<string | null>(null);
+  // Only a token saved here and now is drawn: `account` comes from saving one.
+  const savedNow = useJustHappened(account !== null);
   const [mirror, setMirror] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -722,10 +675,11 @@ function HuggingFace() {
       >
         {saved ? (
           <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-medium text-success">
+            <StatusPill tone="success">
+              <DoneMark size={12} draw={savedNow} />
               {account ? `Saved (signed in as ${account})` : "A token is saved."}
-            </span>
-            <button type="button" className="text-xs text-fg-muted underline hover:text-fg" onClick={() => void clearToken()}>
+            </StatusPill>
+            <button type="button" className={LINE_BUTTON} onClick={() => void clearToken()}>
               Remove
             </button>
           </div>
@@ -747,12 +701,12 @@ function HuggingFace() {
               value={token}
               placeholder="hf_…"
               onChange={(e) => setToken(e.target.value)}
-              className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1.5"
+              className="min-w-0 flex-1 niche rounded-lg px-2.5 py-1.5"
             />
             <button
               type="submit"
               disabled={busy || !token.trim()}
-              className="btn-primary rounded-md px-3.5 py-1.5 text-sm font-medium disabled:opacity-40"
+              className="btn-primary rounded-lg px-3 py-1.5 text-sm font-medium"
             >
               {busy ? "Checking…" : "Save"}
             </button>
@@ -772,12 +726,12 @@ function HuggingFace() {
             value={mirror}
             placeholder="https://huggingface.co (default)"
             onChange={(e) => setMirror(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
+            className="min-w-0 flex-1 niche rounded-lg px-2.5 py-1.5 font-mono text-xs"
           />
           <button
             type="button"
             onClick={() => void saveMirror()}
-            className="rounded-md border border-border px-3.5 py-1.5 hover:bg-bg-muted"
+            className="raised rounded-lg px-3 py-1.5"
           >
             Save
           </button>
@@ -839,14 +793,14 @@ export function Diagnostics() {
             type="button"
             onClick={() => void run()}
             disabled={busy}
-            className="btn-primary rounded-md px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+            className="btn-primary rounded-lg px-3 py-1.5 text-sm font-medium"
           >
             {busy ? "Running… (this can take a few minutes)" : "Run backend check"}
           </button>
           <button
             type="button"
             onClick={() => void ipc.openLogsFolder().catch((err) => setError(toErrorInfo(err)))}
-            className="rounded-md border border-border px-3.5 py-1.5 text-sm hover:bg-bg-muted"
+            className="raised rounded-lg px-3 py-1.5 text-sm"
           >
             Open logs folder
           </button>
@@ -867,11 +821,11 @@ export function Diagnostics() {
         <>
           {/* The report names the loaded model's path: hidden and direction-changing characters
               show as codes, its lines stay. Copy report copies it as it was written. */}
-          <pre className="max-h-72 overflow-auto rounded-md bg-bg-muted p-3 text-xs whitespace-pre-wrap">
+          <pre className="niche enter-fade max-h-72 overflow-auto rounded-lg p-3 text-xs whitespace-pre-wrap">
             {visibleLines(report)}
           </pre>
-          <div className="flex gap-3 text-xs">
-            <button type="button" className="underline" onClick={() => void writeText(report)}>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <button type="button" className={LINE_BUTTON} onClick={() => void writeText(report)}>
               Copy report
             </button>
             {savedTo && (
@@ -1159,7 +1113,7 @@ export function SettingsDialog(props: {
         >
           <div className="dialog-bar flex items-center justify-between rounded-t-2xl px-5 py-3">
             <Dialog.Title className="text-title">Settings</Dialog.Title>
-            <Dialog.Close className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg" aria-label="Close settings">
+            <Dialog.Close className={DIALOG_CLOSE} aria-label="Close settings">
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>

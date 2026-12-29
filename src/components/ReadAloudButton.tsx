@@ -6,6 +6,7 @@ import { toErrorInfo } from "../store/app";
 import { LIVE, openVoice, openVoiceForModel, readState, retryLive, useReadAloud, type ReadKey, type ReadState } from "../store/readAloud";
 import { CLIP_MAX_CHARS, processorNote, useVoice } from "../store/voice";
 import { ErrorBanner } from "./ErrorBanner";
+import { SoundBars } from "./light/Marks";
 import { ICON_BUTTON } from "./studio/styles";
 import { Tip } from "./ui/Tip";
 
@@ -36,7 +37,7 @@ function label(state: ReadState): string {
 
 function Icon(props: { state: ReadState }) {
   if (props.state === "loading") return <Loader2 size={14} className="animate-spin" aria-hidden />;
-  if (props.state === "playing") return <Square size={12} fill="currentColor" aria-hidden />;
+  if (props.state === "playing") return <Square size={12} fill="currentColor" className="swap-in" aria-hidden />;
   return <Volume2 size={14} aria-hidden />;
 }
 
@@ -207,6 +208,7 @@ export function LiveReadAloud(props: { ended?: boolean }) {
             </button>
           </Tip>
           <span aria-hidden>{label(state)}</span>
+          {state === "playing" && <SoundBars />}
         </div>
       )}
       <ReadAloudNote readKey={LIVE} onRetry={retryLive} />

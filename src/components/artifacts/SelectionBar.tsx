@@ -14,7 +14,7 @@ import {
 } from "./selectionEdit";
 
 const BAR_BUTTON =
-  "rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium hover:border-border-strong hover:bg-bg-muted disabled:opacity-50";
+  "raised rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50";
 
 /** Enter that accepts an input method's word, not one that sends. In WebKit the composition has
  *  ended by then, and only the key's code (229) tells. */
@@ -199,7 +199,7 @@ export function SelectionBar(props: {
                       sendTranslate(languageText);
                     }
                   }}
-                  className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1 text-xs outline-none focus:border-accent"
+                  className="niche min-w-0 flex-1 rounded-md px-2 py-1 text-xs"
                 />
                 <button
                   type="button"
@@ -238,7 +238,7 @@ export function SelectionBar(props: {
                 setCustomOpen(false);
               }
             }}
-            className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1 text-xs outline-none focus:border-accent"
+            className="niche min-w-0 flex-1 rounded-md px-2.5 py-1 text-xs"
           />
           <button
             type="button"

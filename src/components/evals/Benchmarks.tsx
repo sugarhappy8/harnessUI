@@ -4,6 +4,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { BENCHMARK_NOT_SAVED } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
+import { CARD_BUTTON, PRIMARY_BUTTON } from "../studio/styles";
 import { visiblePath } from "../FolderChip";
 import { SelectField } from "../ui/SelectField";
 import { Tip } from "../ui/Tip";
@@ -13,11 +14,13 @@ import {
   useEndpointHost,
   ModelSelect,
   ProgressLine,
+  RESULT_TABLE,
+  ResultMark,
   RunConfirm,
   seconds,
   useModelChoice,
 } from "./shared";
-import type { BenchRun, BenchSummary, BenchTaskInfo, BenchTotals, TaskResult } from "./types";
+import type { BenchRun, BenchSummary, BenchTaskInfo, BenchTotals } from "./types";
 
 function runName(run: { startedAt: number; model: string }): string {
   return `${new Date(run.startedAt).toLocaleString()} · ${visiblePath(run.model)}`;
@@ -27,20 +30,13 @@ export function totalsWords(t: BenchTotals): string {
   return `${t.completed} of ${t.ran} completed${t.skipped ? `, ${t.skipped} skipped` : ""}`;
 }
 
-const STATUS_CLASS: Record<TaskResult["status"], string> = {
-  passed: "text-success",
-  failed: "text-danger",
-  skipped: "text-fg-muted",
-  stopped: "text-fg-muted",
-};
-
 /** One run: a row per task, then the totals. */
 export function RunTable(props: { run: BenchRun }) {
   const { run } = props;
   const t = run.totals;
   return (
-    <div className="overflow-x-auto">
-      <table aria-label="Benchmark results" className="w-full text-left text-xs">
+    <div className={RESULT_TABLE.box}>
+      <table aria-label="Benchmark results" className={RESULT_TABLE.table}>
         <thead className="text-fg-muted">
           <tr>
             <th className="py-1 pr-2 font-normal">Task</th>
@@ -66,13 +62,15 @@ export function RunTable(props: { run: BenchRun }) {
           {run.tasks.map((r) => (
             <tr key={r.name} className="border-t border-border">
               <td className="py-1 pr-2">{r.title}</td>
-              <td className={`py-1 pr-2 ${STATUS_CLASS[r.status]}`}>
+              <td className="py-1 pr-2">
                 {r.note ? (
                   <Tip content={r.note}>
-                    <span>{r.status}</span>
+                    <span>
+                      <ResultMark status={r.status} />
+                    </span>
                   </Tip>
                 ) : (
-                  r.status
+                  <ResultMark status={r.status} />
                 )}
               </td>
               <td className="py-1 pr-2">{r.brokenEdits}</td>
@@ -107,8 +105,8 @@ export function CompareTable(props: { a: BenchRun; b: BenchRun }) {
   const names = [...new Set([...a.tasks, ...b.tasks].map((r) => r.name))];
   const find = (run: BenchRun, name: string) => run.tasks.find((r) => r.name === name);
   return (
-    <div className="overflow-x-auto">
-      <table aria-label="Benchmark comparison" className="w-full text-left text-xs">
+    <div className={RESULT_TABLE.box}>
+      <table aria-label="Benchmark comparison" className={RESULT_TABLE.table}>
         <thead className="text-fg-muted">
           <tr>
             <th className="py-1 pr-2 font-normal">Task</th>
@@ -127,8 +125,8 @@ export function CompareTable(props: { a: BenchRun; b: BenchRun }) {
             return (
               <tr key={name} className="border-t border-border">
                 <td className="py-1 pr-2">{(x ?? y)?.title}</td>
-                <td className={`py-1 pr-2 ${x ? STATUS_CLASS[x.status] : ""}`}>{x?.status ?? "-"}</td>
-                <td className={`py-1 pr-2 ${y ? STATUS_CLASS[y.status] : ""}`}>{y?.status ?? "-"}</td>
+                <td className="py-1 pr-2">{x ? <ResultMark status={x.status} /> : "-"}</td>
+                <td className="py-1 pr-2">{y ? <ResultMark status={y.status} /> : "-"}</td>
                 <td className="py-1 pr-2">{x ? x.failedCommands : "-"}</td>
                 <td className="py-1 pr-2">{y ? y.failedCommands : "-"}</td>
                 <td className="py-1 pr-2">{x ? seconds(x.timeMs) : "-"}</td>
@@ -242,9 +240,9 @@ export function Benchmarks() {
   const problem =
     error ?? benchRun.error ?? (notSaved ? { code: "bench_not_saved", ...BENCHMARK_NOT_SAVED, details: "" } : null);
   return (
-    <section aria-label="Benchmarks" className="mt-6 space-y-3 border-t border-border pt-5">
+    <section aria-label="Benchmarks" className="mt-6 space-y-3 groove pt-5">
       <div>
-        <h3 className="text-sm font-medium">Coding benchmarks</h3>
+        <h3 className="text-section">Coding benchmarks</h3>
         <p className="text-xs text-fg-muted">
           {tasks.length} small coding tasks measure how often a model finishes the work, how many edits and tool calls
           fail, and how long it takes. Results are saved on this computer.
@@ -267,7 +265,7 @@ export function Benchmarks() {
           <button
             type="button"
             onClick={() => void ipc.cancelEval().catch((err) => setError(toErrorInfo(err)))}
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-bg-muted"
+            className={`${CARD_BUTTON} py-1.5`}
           >
             End the benchmark
           </button>
@@ -276,7 +274,7 @@ export function Benchmarks() {
             type="button"
             disabled={!value}
             onClick={() => setConfirm(true)}
-            className="rounded-lg btn-primary px-3 py-1.5 text-sm font-medium"
+            className={`${PRIMARY_BUTTON} py-1.5`}
           >
             Run the benchmark
           </button>
@@ -317,7 +315,7 @@ export function Benchmarks() {
           )}
         </div>
       )}
-      {shown && !running && (other ? <CompareTable a={shown} b={other} /> : <RunTable run={shown} />)}
+      {shown && !running && (other ? <CompareTable key={`${shown.id} ${other.id}`} a={shown} b={other} /> : <RunTable key={shown.id} run={shown} />)}
       <RunConfirm
         open={confirm}
         title="Run the benchmark?"

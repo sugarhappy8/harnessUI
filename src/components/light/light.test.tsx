@@ -18,7 +18,7 @@ const { Changing } = await import("./Changing");
 const { DropVeil, useFilesOver } = await import("./DropVeil");
 const { IconTile } = await import("./IconTile");
 const { ListMotion } = await import("./ListMotion");
-const { DoneMark, FailedMark, useJustHappened } = await import("./Marks");
+const { SoundBars, DoneMark, FailedMark, useJustHappened } = await import("./Marks");
 const { Meter } = await import("./Meter");
 const { MovingLight } = await import("./MovingLight");
 const { Progress } = await import("./Progress");
@@ -44,7 +44,7 @@ describe("ListMotion", () => {
       <>
         <ul ref={list}>
           {props.items.map((i) => (
-            <li key={i} data-item={i} id={`row-${i}`}>
+            <li key={i} data-item={i} id={`row-${i}`} data-tone="warm">
               <button type="button">{i}</button>
             </li>
           ))}
@@ -85,6 +85,10 @@ describe("ListMotion", () => {
     expect(ghost.inert).toBe(true);
     expect(ghost.id).toBe("");
     expect(ghost.hasAttribute("data-item")).toBe(false);
+    // It keeps the colour it had.
+    expect(ghost.dataset.tone).toBe("warm");
+    // The real rows keep the list's end: a gap or a rule under the last one does not come and go.
+    expect(container.querySelector("ul")!.lastElementChild!.id).toBe("row-b");
     motion.moves.find((m) => m.el === ghost)!.animation.onfinish!();
     expect(container.querySelector("ul > [aria-hidden]")).toBeNull();
   });
@@ -342,5 +346,18 @@ describe("drawings", () => {
     const { container } = render(<IconTile icon={Mic} tone="danger" />);
     expect((container.firstElementChild as HTMLElement).dataset.tone).toBe("danger");
     expect(container.firstElementChild!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("moves its sound bars by themselves only where no loudness is known", () => {
+    const { container } = render(
+      <>
+        <SoundBars />
+        <SoundBars level={1.4} ink />
+      </>,
+    );
+    const [alone, level] = [...container.children] as HTMLElement[];
+    expect(alone!.className).not.toContain("voice-bars-level");
+    expect(level!.className).toContain("voice-bars-level");
+    expect(level!.style.getPropertyValue("--level")).toBe("1");
   });
 });

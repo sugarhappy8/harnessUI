@@ -710,6 +710,13 @@ describe("who wrote a reply (0.3.0 C2)", () => {
   /** What a line shows: the model's name, if any. */
   const shown = (line: HTMLElement) => line.querySelector("bdi")?.textContent ?? "";
 
+  // A row that takes the place of the live reply must have its real height at once: the guessed one
+  // made the page slip up at the end of a reply.
+  it("always lays out the newest rows, and leaves the older ones to the browser", () => {
+    show(detail(QWEN, null, [1, 2, 3, 4, 5].map((id) => (id % 2 ? message(id, "user", "hi") : reply(id, "yes", QWEN)))));
+    expect([1, 2, 3, 4, 5].map((id) => rowOf(id).style.contentVisibility || "auto")).toEqual(["auto", "auto", "visible", "visible", "visible"]);
+  });
+
   it("shows a catalog model's name, with its file name as the tooltip (0.4.0)", () => {
     useApp.setState({ modelOptions: [{ ...LISTED[0]!, friendlyName: "Qwen3 8B" }, LISTED[1]!] });
     show(detail(QWEN, null, [message(1, "user", "hi"), reply(2, "hello", QWEN)]));

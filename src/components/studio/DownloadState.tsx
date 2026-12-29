@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowRight, CircleCheck, Pause, Play, X } from "lucide-react";
+import { ArrowRight, Pause, Play, X } from "lucide-react";
 import { formatBytes, formatEta } from "../../lib/format";
 import * as ipc from "../../lib/ipc";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
@@ -9,6 +9,7 @@ import { toErrorInfo } from "../../store/app";
 import { useDownloads } from "../../store/downloads";
 import { useStudio } from "../../store/studio";
 import { Tip } from "../ui/Tip";
+import { DoneMark, useJustHappened } from "../light/Marks";
 import { Progress } from "../light/Progress";
 import { FOCUS_RING } from "../ui/styles";
 
@@ -107,12 +108,13 @@ export function DownloadState(props: { group: DownloadGroup; name: string; onUse
   const nameId = useId();
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<ErrorInfo | null>(null);
+  const ready = useJustHappened(g.status === "done");
 
   if (g.status === "done") {
     return (
       <div data-download-state="done" className="flex w-full flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-sm font-medium text-success">
-          <CircleCheck size={16} aria-hidden />
+          <DoneMark draw={ready} />
           {STUDIO_DOWNLOADS.ready}
         </span>
         {props.onUse && (
@@ -175,7 +177,7 @@ export function DownloadState(props: { group: DownloadGroup; name: string; onUse
           )}
         </div>
       </div>
-      <Progress value={pct / 100} label={LOCAL_MODELS.downloading(name)} state={stalled ? "paused" : "going"} />
+      <Progress value={pct / 100} label={LOCAL_MODELS.downloading(name)} state={g.status === "error" ? "failed" : stalled ? "paused" : "going"} />
       {g.error && (
         <p className="text-sm text-danger">
           {g.error.message} {g.error.nextStep}

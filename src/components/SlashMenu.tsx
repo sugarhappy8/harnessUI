@@ -10,21 +10,21 @@ const slashDescId = (listId: string, index: number) => `${listId}-slash-desc-${i
 function iconFor(row: ComposerActionRow) {
   switch (row.action.kind) {
     case "attach":
-      return <Paperclip size={13} className="shrink-0 text-fg-muted" aria-hidden />;
+      return <Paperclip size={15} className="shrink-0 text-fg-muted" aria-hidden />;
     case "folder":
-      return <FolderPlus size={13} className="shrink-0 text-fg-muted" aria-hidden />;
+      return <FolderPlus size={15} className="shrink-0 text-fg-muted" aria-hidden />;
     case "tools":
-      return <Wrench size={13} className="shrink-0 text-fg-muted" aria-hidden />;
+      return <Wrench size={15} className="shrink-0 text-fg-muted" aria-hidden />;
     case "instructions":
-      return <Terminal size={13} className="shrink-0 text-fg-muted" aria-hidden />;
+      return <Terminal size={15} className="shrink-0 text-fg-muted" aria-hidden />;
     case "skill":
-      return <GraduationCap size={13} className="shrink-0 text-accent" aria-hidden />;
+      return <GraduationCap size={15} className="shrink-0 text-accent" aria-hidden />;
     case "reverseWorkflow":
-      return <Binary size={13} className="shrink-0 text-accent" aria-hidden />;
+      return <Binary size={15} className="shrink-0 text-accent" aria-hidden />;
     case "prompt":
-      return <MessageSquareText size={13} className="shrink-0 text-fg-muted" aria-hidden />;
+      return <MessageSquareText size={15} className="shrink-0 text-fg-muted" aria-hidden />;
     case "mcp":
-      return <Plug size={13} className="shrink-0 text-accent" aria-hidden />;
+      return <Plug size={15} className="shrink-0 text-accent" aria-hidden />;
   }
 }
 
@@ -45,7 +45,7 @@ export function SlashMenu(props: {
     return (
       <div
         role="status"
-        className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-float"
+        className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-pop"
       >
         {COMPOSER_ACTION_WORDS.noMatches}
       </div>
@@ -61,7 +61,7 @@ export function SlashMenu(props: {
       // closes the list.
       onMouseDown={(e) => e.preventDefault()}
       aria-label={COMPOSER_ACTION_WORDS.slashLabel}
-      className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-float"
+      className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-pop"
     >
       {props.rows.map((row, index) => {
         const showHeader = index === 0 || props.rows[index - 1]?.group !== row.group;
@@ -72,7 +72,7 @@ export function SlashMenu(props: {
             {showHeader && (
               <div
                 aria-hidden
-                className="px-3 pt-1.5 pb-0.5 text-xs font-medium tracking-wide text-fg-muted uppercase"
+                className="px-2.5 pt-1.5 pb-0.5 text-xs font-medium text-fg-muted"
               >
                 {row.group}
               </div>
@@ -87,8 +87,8 @@ export function SlashMenu(props: {
                 if (e.movementX !== 0 || e.movementY !== 0) props.onHover(index);
               }}
               onClick={() => props.onChoose(row)}
-              className={`flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-sm ${
-                selected ? "bg-bg-muted" : "hover:bg-bg-subtle"
+              className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm ${
+                selected ? "row-lit relative" : "hover:bg-bg-muted"
               }`}
             >
               {iconFor(row)}
@@ -96,7 +96,7 @@ export function SlashMenu(props: {
                 <div className="flex items-center gap-2">
                   <span className="truncate font-medium text-fg">{row.label}</span>
                   {row.badge && (
-                    <span className="shrink-0 rounded-full border border-border bg-bg-subtle px-1.5 py-0.5 text-xs text-fg-muted">
+                    <span className="tint shrink-0 rounded-full px-1.5 py-0.5 text-xs text-fg-muted">
                       {row.badge}
                     </span>
                   )}

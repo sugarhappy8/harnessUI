@@ -106,7 +106,7 @@ export function MentionPicker(props: {
     return (
       <div
         role="status"
-        className="menu-up-in absolute right-0 bottom-full left-0 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-float"
+        className="menu-up-in absolute right-0 bottom-full left-0 mb-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted shadow-pop"
       >
         {props.indexing ? "Looking through the folders…" : "No matching files or definitions in the approved folders."}
       </div>
@@ -121,7 +121,7 @@ export function MentionPicker(props: {
       // closes the list.
       onMouseDown={(e) => e.preventDefault()}
       aria-label="Files and definitions"
-      className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-surface py-1 shadow-float"
+      className="menu-up-in absolute right-0 bottom-full left-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-pop"
     >
       {props.hits.map((hit, i) => {
         const isSymbol = hit.kind !== "file";
@@ -137,14 +137,14 @@ export function MentionPicker(props: {
               if (e.movementX !== 0 || e.movementY !== 0) props.onHover(i);
             }}
             onClick={() => props.onChoose(hit)}
-            className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm ${
-              selected ? "bg-bg-muted" : "hover:bg-bg-subtle"
+            className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm ${
+              selected ? "row-lit relative" : "hover:bg-bg-muted"
             }`}
           >
             {isSymbol ? (
-              <Braces size={13} className="shrink-0 text-accent" aria-hidden />
+              <Braces size={15} className="shrink-0 text-accent" aria-hidden />
             ) : (
-              <FileText size={13} className="shrink-0 text-fg-muted" aria-hidden />
+              <FileText size={15} className="shrink-0 text-fg-muted" aria-hidden />
             )}
             {isSymbol ? (
               <>
@@ -165,7 +165,7 @@ export function MentionPicker(props: {
           <li
             role="presentation"
             aria-hidden
-            className="px-3 pt-1.5 pb-0.5 text-xs font-medium tracking-wide text-fg-muted uppercase"
+            className="px-2.5 pt-1.5 pb-0.5 text-xs font-medium text-fg-muted"
           >
             {COMPOSER_ACTION_WORDS.mcpResourcesGroup}
           </li>
@@ -184,11 +184,11 @@ export function MentionPicker(props: {
                   if (e.movementX !== 0 || e.movementY !== 0) props.onHover(i);
                 }}
                 onClick={() => props.onChooseResource?.(res)}
-                className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm ${
-                  selected ? "bg-bg-muted" : "hover:bg-bg-subtle"
+                className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm ${
+                  selected ? "row-lit relative" : "hover:bg-bg-muted"
                 }`}
               >
-                <Plug size={13} className="shrink-0 text-accent" aria-hidden />
+                <Plug size={15} className="shrink-0 text-accent" aria-hidden />
                 <span className="truncate text-xs font-medium">{label}</span>
                 <span className="ml-auto truncate text-xs text-fg-muted">{res.server}</span>
               </li>

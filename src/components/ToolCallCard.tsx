@@ -4,6 +4,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useApp } from "../store/app";
 import { TOOL_CARD_EXTRAS } from "./toolcards";
 import { calledTool } from "./CalledTool";
+import { CopyMark, useCopied } from "./light/Copied";
 import { DoneMark, FailedMark, useJustHappened } from "./light/Marks";
 import { Reveal } from "./light/Reveal";
 import { TOOL_ICONS } from "./toolIcons";
@@ -151,7 +152,8 @@ type FullOutputState =
 function FullOutput(props: { id: number }) {
   const chatId = useApp((s) => s.activeChatId);
   const [state, setState] = useState<FullOutputState>({ kind: "closed" });
-  const [copied, setCopied] = useState(false);
+  const [copiedNow, flashCopied] = useCopied();
+  const copied = copiedNow !== null;
 
   async function open() {
     if (chatId === null) return;
@@ -167,10 +169,9 @@ function FullOutput(props: { id: number }) {
     try {
       if (isTauri()) await writeText(text);
       else await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
+      flashCopied("output");
     } catch {
-      setCopied(false);
+      flashCopied(null);
     }
   }
 
@@ -183,7 +184,8 @@ function FullOutput(props: { id: number }) {
           <span className="min-w-0 flex-1 truncate">
             Output #{o.id} · {o.lines.toLocaleString()} lines
           </span>
-          <button type="button" className={button} onClick={() => void copy(o.text)}>
+          <button type="button" className={`inline-flex items-center gap-1.5 ${button}`} onClick={() => void copy(o.text)}>
+            <CopyMark copied={copied} size={13} />
             {copied ? "Copied" : "Copy output"}
           </button>
           <button type="button" className={button} onClick={() => setState({ kind: "closed" })}>

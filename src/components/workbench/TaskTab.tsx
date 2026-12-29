@@ -5,9 +5,15 @@ import * as api from "../task/api";
 import { ClearTaskDialog } from "../task/ClearTaskDialog";
 import { NEXT_STATUS, ConstraintsEditor, StepsEditor, TextEditor } from "../task/TaskEditors";
 import { ChangedFiles, Checks } from "../task/TaskFacts";
-import { ByYou, LinkButton, Section, STEP_LABEL, STEP_MARK, StatusChip, when } from "../task/TaskParts";
+import { ByYou, LinkButton, Section, STEP_LABEL, StatusChip, StepMark, when } from "../task/TaskParts";
 import { toProblem, useTasks } from "../task/state";
+import { Changing } from "../light/Changing";
+import { Progress } from "../light/Progress";
+import { EmptyPanel } from "../light/Scene";
+import { Skeleton } from "../light/Skeleton";
+import { CARD_BUTTON } from "../studio/styles";
 import type { Task, TaskEdit, TaskStatus } from "../task/types";
+import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { INPUT_DELAY_MS, useInputDelay } from "../../lib/useInputDelay";
 
@@ -16,12 +22,7 @@ export const RESUME_MESSAGE = "Continue the task. Start with the next action.";
 
 type Editing = "goal" | "constraints" | "steps" | "next" | null;
 
-function headerButton(tone: "plain" | "accent" = "plain"): string {
-  return (
-    "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs disabled:opacity-50 " +
-    (tone === "accent" ? "border-accent/60 bg-accent/10 text-accent hover:bg-accent/20" : "border-border hover:bg-bg-muted")
-  );
-}
+const HEADER_BUTTON = `raised inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs disabled:opacity-50 ${FOCUS_RING}`;
 
 /** Resume. [0.0.7] It becomes usable as a reply ends, when the app may also bring its window
  *  back after stepping aside for computer use: clicks are ignored for a moment after it
@@ -31,12 +32,12 @@ function ResumeButton(props: { disabled: boolean; hint: string | undefined; onRe
   const btn = (
     <button
       type="button"
-      className={headerButton("accent") + " aria-disabled:opacity-50"}
+      className={HEADER_BUTTON + " aria-disabled:opacity-50"}
       disabled={props.disabled}
       aria-disabled={!armed}
       onClick={() => armedRef.current && props.onResume()}
     >
-      <Play size={12} aria-hidden /> Resume
+      <Play size={12} aria-hidden className="text-accent" /> Resume
     </button>
   );
   return props.hint ? <Tip content={props.hint}>{btn}</Tip> : btn;
@@ -115,7 +116,7 @@ export function TaskTab(props: { chatId: number }) {
     <div role="alert" className="mx-3 mt-3 rounded-lg border border-warning/50 bg-warning/10 p-2 text-xs">
       <p>{problem.message}</p>
       {problem.code === "task_unreadable" && (
-        <button type="button" className={headerButton() + " mt-1.5"} onClick={() => setConfirmClear(true)}>
+        <button type="button" className={HEADER_BUTTON + " mt-1.5"} onClick={() => setConfirmClear(true)}>
           <Trash2 size={12} aria-hidden /> Clear task
         </button>
       )}
@@ -126,19 +127,36 @@ export function TaskTab(props: { chatId: number }) {
   );
 
   if (task === undefined && !problem) {
-    return <p className="p-6 text-sm text-fg-muted" data-chat={chatId}>Reading the task…</p>;
+    return (
+      <div className="space-y-3 p-3" data-chat={chatId}>
+        <p className="sr-only">Reading the task…</p>
+        <Skeleton className="h-6 w-28" />
+        <Skeleton className="h-16 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+      </div>
+    );
   }
 
   if (!task) {
     return (
-      <div data-chat={chatId}>
+      <div data-chat={chatId} className="flex min-h-full flex-col">
         {problemNote}
-        <div className="space-y-3 p-6 text-sm text-fg-muted">
-          <p>
-            No task in this chat yet. When the model records one, or you write a goal, its goal, steps, changed files
-            and checks appear here, and the work can be paused and picked up again later.
-          </p>
-          {editing === "goal" ? (
+        <EmptyPanel
+          scene="steps"
+          className={editing === "goal" ? "" : "grow justify-center"}
+          actions={
+            editing !== "goal" && (
+              <button type="button" className={CARD_BUTTON} onClick={() => setEditing("goal")}>
+                Write a goal
+              </button>
+            )
+          }
+        >
+          No task in this chat yet. When the model records one, or you write a goal, its goal, steps, changed files and
+          checks appear here, and the work can be paused and picked up again later.
+        </EmptyPanel>
+        {editing === "goal" && (
+          <div className="px-6 pb-6 text-sm">
             <TextEditor
               label="Goal"
               value=""
@@ -147,15 +165,14 @@ export function TaskTab(props: { chatId: number }) {
               onApply={(goal) => edit({ goal })}
               onCancel={() => setEditing(null)}
             />
-          ) : (
-            <LinkButton label="Write a goal" onClick={() => setEditing("goal")} />
-          )}
-        </div>
+          </div>
+        )}
         {dialog}
       </div>
     );
   }
 
+  const stepsDone = task.steps.filter((s) => s.status === "done").length;
   const canResume = task.status === "paused" || (task.status === "active" && !runningHere);
 
   return (
@@ -165,7 +182,7 @@ export function TaskTab(props: { chatId: number }) {
         <StatusChip status={task.status} />
         <div className="ml-auto flex flex-wrap gap-1.5">
           {task.status === "active" && (
-            <button type="button" className={headerButton()} disabled={busy} onClick={() => void pause()}>
+            <button type="button" className={HEADER_BUTTON} disabled={busy} onClick={() => void pause()}>
               <Pause size={12} aria-hidden /> Pause
             </button>
           )}
@@ -179,15 +196,15 @@ export function TaskTab(props: { chatId: number }) {
             />
           )}
           {task.status !== "done" ? (
-            <button type="button" className={headerButton()} disabled={busy} onClick={() => void setStatus("done")}>
+            <button type="button" className={HEADER_BUTTON} disabled={busy} onClick={() => void setStatus("done")}>
               <CheckCheck size={12} aria-hidden /> Mark done
             </button>
           ) : (
-            <button type="button" className={headerButton()} disabled={busy} onClick={() => void setStatus("active")}>
+            <button type="button" className={HEADER_BUTTON} disabled={busy} onClick={() => void setStatus("active")}>
               <RotateCcw size={12} aria-hidden /> Reopen
             </button>
           )}
-          <button type="button" className={headerButton()} disabled={busy} onClick={() => setConfirmClear(true)}>
+          <button type="button" className={HEADER_BUTTON} disabled={busy} onClick={() => setConfirmClear(true)}>
             <Trash2 size={12} aria-hidden /> Clear task
           </button>
         </div>
@@ -263,32 +280,39 @@ export function TaskTab(props: { chatId: number }) {
             onCancel={() => setEditing(null)}
           />
         ) : task.steps.length > 0 ? (
-          <ol className="space-y-0.5" aria-label="Steps">
-            {task.steps.map((s, i) => (
-              <li key={`${i}:${s.text}`} className="flex items-start gap-2" data-step-status={s.status}>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="w-5 shrink-0 text-center text-accent"
-                  aria-label={`Step ${i + 1} is ${STEP_LABEL[s.status]}. Change it.`}
-                  onClick={() => {
-                    const steps = task.steps.map((t, j) => ({
-                      text: t.text,
-                      status: j === i ? NEXT_STATUS[t.status] : t.status,
-                    }));
-                    // Not `edit`: another part being edited stays open.
-                    void act(() => api.editTask(chatId, { steps }));
-                  }}
-                >
-                  {STEP_MARK[s.status]}
-                </button>
-                <span className={"min-w-0 break-words " + (s.status === "done" ? "text-fg-muted line-through" : "")}>
-                  {s.text}
-                  {s.byUser && <ByYou />}
-                </span>
-              </li>
-            ))}
-          </ol>
+          <>
+            {/* How far the steps are: a picture and a figure of what the list below says. */}
+            <div aria-hidden className="mb-2 flex items-center gap-2.5 text-xs text-fg-muted tabular-nums">
+              <Progress value={stepsDone / task.steps.length} state={stepsDone === task.steps.length ? "done" : "going"} />
+              <Changing value={`${stepsDone}/${task.steps.length}`} className="shrink-0" />
+            </div>
+            <ol className="space-y-0.5" aria-label="Steps">
+              {task.steps.map((s, i) => (
+                <li key={`${i}:${s.text}`} className="flex items-start gap-2" data-step-status={s.status}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="mt-px grid size-5 shrink-0 place-items-center rounded hover:bg-bg-muted"
+                    aria-label={`Step ${i + 1} is ${STEP_LABEL[s.status]}. Change it.`}
+                    onClick={() => {
+                      const steps = task.steps.map((t, j) => ({
+                        text: t.text,
+                        status: j === i ? NEXT_STATUS[t.status] : t.status,
+                      }));
+                      // Not `edit`: another part being edited stays open.
+                      void act(() => api.editTask(chatId, { steps }));
+                    }}
+                  >
+                    <StepMark status={s.status} />
+                  </button>
+                  <span className={"min-w-0 break-words " + (s.status === "done" ? "text-fg-muted line-through" : "")}>
+                    {s.text}
+                    {s.byUser && <ByYou />}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </>
         ) : (
           <p className="text-xs text-fg-muted">None.</p>
         )}

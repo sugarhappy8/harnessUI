@@ -5,6 +5,8 @@ import clsx from "clsx";
 import type { ErrorInfo } from "../../../lib/types";
 import { STUDIO_GRID, STUDIO_REMIX } from "../../../lib/words";
 import { toErrorInfo } from "../../../store/app";
+import { EmptyPanel } from "../../light/Scene";
+import { Skeleton } from "../../light/Skeleton";
 import { FOCUS_RING } from "../../ui/styles";
 import * as api from "../api";
 import { useOutputUrl } from "../results";
@@ -49,7 +51,7 @@ export function OutputPreview(props: {
       />
     );
   }
-  return <img src={src} alt={props.alt} className={`object-cover ${props.className ?? ""}`} />;
+  return <img src={src} alt={props.alt} className={`enter-fade object-cover ${props.className ?? ""}`} />;
 }
 
 /** How many runs one read of the gallery asks for. */
@@ -119,7 +121,7 @@ export function GalleryPickerDialog(props: {
       <Dialog.Portal>
         <Dialog.Overlay className={`${DIALOG_OVERLAY} z-40`} />
         <Dialog.Content className={`${DIALOG_PANEL} z-50 w-[40rem]`}>
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="dialog-bar flex items-center justify-between gap-2 rounded-t-2xl px-4 py-3">
             <Dialog.Title className="text-title">{STUDIO_REMIX.galleryPicker.title}</Dialog.Title>
             <Dialog.Close asChild>
               <button type="button" aria-label={STUDIO_REMIX.galleryPicker.close} className={DIALOG_CLOSE}>
@@ -155,10 +157,19 @@ export function GalleryPickerDialog(props: {
           )}
           <div className="min-h-48 flex-1 overflow-y-auto p-4">
             {loading ? (
-              <p className="text-sm text-fg-muted">Loading gallery…</p>
+              <>
+                <p className="text-sm text-fg-muted">Loading gallery…</p>
+                <div aria-hidden className="mt-3 grid grid-cols-3 gap-2.5 max-sm:grid-cols-2">
+                  {[0, 1, 2].map((i) => (
+                    <Skeleton key={i} className="aspect-video w-full" />
+                  ))}
+                </div>
+              </>
             ) : items.length === 0 ? (
               !shown?.error &&
-              !shown?.next && <p className="text-sm text-fg-muted">{STUDIO_REMIX.galleryPicker.empty}</p>
+              !shown?.next && (
+                <EmptyPanel scene={effectiveKind === "video" ? "video" : "pictures"}>{STUDIO_REMIX.galleryPicker.empty}</EmptyPanel>
+              )
             ) : (
               <div className="grid grid-cols-3 gap-2.5 max-sm:grid-cols-2">
                 {items.map(({ run, output }) => (
@@ -169,7 +180,7 @@ export function GalleryPickerDialog(props: {
                       props.onPick(run, output);
                       props.onOpenChange(false);
                     }}
-                    className={`group flex flex-col overflow-hidden rounded-xl border border-border bg-bg text-left transition-colors hover:border-accent ${FOCUS_RING}`}
+                    className={`group flex flex-col overflow-hidden rounded-xl slab lift text-left ${FOCUS_RING}`}
                   >
                     <div className="relative aspect-video w-full overflow-hidden bg-bg-muted">
                       <OutputPreview

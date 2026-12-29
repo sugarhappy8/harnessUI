@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { AudioLines, Expand, Film, ImagePlus, Paintbrush, X } from "lucide-react";
 import { INPUT_ROLE, MASK_PAINTER, STUDIO_COMPOSER, STUDIO_REFS } from "../../lib/words";
 import { useStudio, type StudioTab } from "../../store/studio";
+import { DropVeil, useFilesOver } from "../light/DropVeil";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { ExtendPictureDialog, MaskPainter } from "./MaskPainter";
@@ -12,6 +13,8 @@ import {
   fromFiles,
   fromMediaFiles,
   PICTURE_TYPES,
+  refKey,
+  UNDER_VEIL,
   RefThumb,
   RefusalWords,
   useAdding,
@@ -105,6 +108,7 @@ function MultiMediaZone(props: { tab: StudioTab; spec: ParamSpec }) {
     const sources = media === "image" ? fromFiles(files) : fromMediaFiles(files, media);
     add(sources, role, false);
   };
+  const over = useFilesOver(zone);
   useNativeDropOn(zone, (count) => add(fromDrop(count, role, media), role, false));
   const addButton = (
     <button
@@ -113,11 +117,12 @@ function MultiMediaZone(props: { tab: StudioTab; spec: ParamSpec }) {
       data-input-zone
       aria-label={STUDIO_COMPOSER.addInput(spec.label)}
       onClick={() => fileInput.current?.click()}
-      className={`${PICTURE_TILE} border-dashed border-border-strong px-3 text-fg-muted hover:border-accent hover:text-fg ${FOCUS_RING}`}
+      className={`relative ${PICTURE_TILE} border-dashed border-border-strong px-3 text-fg-muted hover:border-accent hover:text-fg ${FOCUS_RING} ${over === "none" ? "" : UNDER_VEIL}`}
       {...dropTarget(take)}
     >
       <Icon size={16} aria-hidden className="shrink-0" />
       <span>{spec.label}</span>
+      <DropVeil over={over} label={spec.label} />
     </button>
   );
   return (
@@ -125,7 +130,7 @@ function MultiMediaZone(props: { tab: StudioTab; spec: ParamSpec }) {
       {items.map(({ item, index }, n) => {
         const name = media === "video" ? STUDIO_REFS.video(n + 1) : media === "audio" ? STUDIO_REFS.audio(n + 1) : STUDIO_REFS.picture(n + 1);
         return (
-          <div key={`${item.sha256}-${index}`} className={`${PICTURE_TILE} border-border bg-surface p-1 pr-1.5`}>
+          <div key={`${item.sha256}-${index}`} data-item={refKey(refs, index)} className={`${PICTURE_TILE} border-border bg-surface p-1 pr-1.5`}>
             <RefThumb sha256={item.sha256} mime={item.mime} alt={name} className="size-10 rounded-lg" />
             <span className="text-xs text-fg-muted">{name}</span>
             <button
@@ -193,6 +198,7 @@ export function InputZone(props: {
     const sources = media === "image" ? fromFiles(first) : fromMediaFiles(first, media);
     add(sources, role, true);
   };
+  const over = useFilesOver(zone);
   useNativeDropOn(zone, () => add(fromDrop(1, role, media), role, true));
   const hint = hintOf(spec, role);
 
@@ -217,7 +223,7 @@ export function InputZone(props: {
           role="group"
           aria-labelledby={labelId}
           data-param={spec.key}
-          className={`relative ${PICTURE_TILE} pr-3 ${item ? "border-border bg-surface pl-1" : "border-dashed border-border-strong pl-2.5 text-fg-muted hover:border-accent hover:text-fg"}`}
+          className={`relative ${PICTURE_TILE} pr-3 ${item ? "border-border bg-surface pl-1" : "border-dashed border-border-strong pl-2.5 text-fg-muted hover:border-accent hover:text-fg"} ${over === "none" ? "" : UNDER_VEIL}`}
         >
           {item ? (
             <RefThumb sha256={item.sha256} mime={item.mime} alt={spec.label} className="size-10 rounded-lg" />
@@ -232,6 +238,7 @@ export function InputZone(props: {
             {required && <span className="text-xs text-fg-muted">{STUDIO_COMPOSER.required}</span>}
           </span>
           {hint ? <Tip content={hint}>{button}</Tip> : button}
+          <DropVeil over={over} label={spec.label} />
           {item && (
             <button
               type="button"

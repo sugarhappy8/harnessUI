@@ -7,6 +7,7 @@ import { Downloads } from "./models/Downloads";
 import { Installed } from "./models/Installed";
 import { useDownloads } from "../store/downloads";
 import { useTalk } from "../store/talk";
+import { Changing } from "./light/Changing";
 import { MovingLight } from "./light/MovingLight";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -131,9 +132,9 @@ export function ModelsDialog(props: { open: boolean; onOpenChange: (open: boolea
                   {activeDownloads > 0 && (
                     <span
                       aria-hidden
-                      className="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/15 px-1.5 text-xs font-medium text-accent tabular-nums"
+                      className="pop-on ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/15 px-1.5 text-xs font-medium text-accent tabular-nums"
                     >
-                      {activeDownloads}
+                      <Changing value={activeDownloads} />
                     </span>
                   )}
                 </Tabs.Trigger>

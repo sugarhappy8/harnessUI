@@ -14,12 +14,35 @@ import { useConnect } from "../../store/connect";
 import { QrPicture } from "./QrPicture";
 import { ScanCamera } from "./ScanCamera";
 import { formatShortDeviceId, relayArgsFromUrl } from "./relayHelpers";
+import { IconTile } from "../light/IconTile";
+import { DoneMark } from "../light/Marks";
+import { MovingLight } from "../light/MovingLight";
+import { Progress } from "../light/Progress";
+import { Scene } from "../light/Scene";
+import { DIALOG_CLOSE, SMALL_BUTTON } from "../studio/styles";
 import { FOCUS_RING } from "../ui/styles";
 
 type Mode = "choose" | "show" | "join";
 type JoinTab = "scan" | "type" | "paste";
 
+const JOIN_TAB =
+  "inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1 text-sm text-fg-muted hover:text-fg " +
+  `aria-selected:font-medium aria-selected:text-fg ${FOCUS_RING}`;
+
 const QR_TEXT_MAX = 311;
+
+/** The two computers, one the other's light now. */
+function Paired(props: { words: string }) {
+  return (
+    <div className="enter flex flex-col items-center gap-3 py-2 text-center">
+      <Scene name="computers" size="sm" />
+      <p className="flex items-center gap-2 text-sm font-medium text-success">
+        <DoneMark size={16} draw />
+        {props.words}
+      </p>
+    </div>
+  );
+}
 
 /** Refusals after which the backend has closed the window whose code is on screen. A `wrong` or
  *  `used` try leaves it open. */
@@ -342,26 +365,27 @@ export function PairDialog() {
     await runPairing(() => ipc.connectPairWithCode(selectedId, codeInput));
   }, [selectedId, codeInput, runPairing]);
 
+  const joinTabs = useRef<HTMLDivElement>(null);
   const digitCount = codeInput.replace(/[^0-9]/g, "").length;
   const selectedName = nearby.find((c) => c.id === selectedId)?.name ?? "the other computer";
 
   const ownRelayReminderBlock = showOwnRelayReminder && status?.thisId ? (
     <div
       data-own-relay-reminder
-      className="space-y-1.5 rounded-lg border border-border bg-bg-muted/40 p-3 text-xs"
+      className="slab space-y-1.5 rounded-xl p-3 text-xs"
     >
       <p className="leading-relaxed text-fg-muted">{CONNECT.ownRelayReminder}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <code className="hidden min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-xs break-all sm:block">
+        <code className="hidden min-w-0 flex-1 niche rounded-lg px-2 py-1 font-mono text-xs break-all sm:block">
           {status.thisId}
         </code>
-        <code className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 font-mono text-xs sm:hidden">
+        <code className="min-w-0 flex-1 niche rounded-lg px-2 py-1 font-mono text-xs sm:hidden">
           {formatShortDeviceId(status.thisId)}
         </code>
         <button
           type="button"
           onClick={() => void handleCopyThisId()}
-          className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-bg-muted"
+          className="raised rounded-lg inline-flex items-center gap-1 px-2.5 py-1 text-xs"
         >
           {idCopied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
           {idCopied ? CONNECT.copied : CONNECT.copy}
@@ -383,11 +407,11 @@ export function PairDialog() {
           data-connect-pair-dialog
           className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-1.5rem)] w-[38rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop"
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3">
-            <Dialog.Title className="text-base font-semibold">{CONNECT.pairTitle}</Dialog.Title>
+          <div className="dialog-bar flex shrink-0 items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">{CONNECT.pairTitle}</Dialog.Title>
             <Dialog.Close
               aria-label={CONNECT.cancel}
-              className="rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg"
+              className={DIALOG_CLOSE}
             >
               <X size={16} aria-hidden />
             </Dialog.Close>
@@ -402,22 +426,18 @@ export function PairDialog() {
                   <button
                     type="button"
                     onClick={() => void openShowWindow()}
-                    className={`flex flex-col items-start gap-2.5 rounded-xl border border-border bg-bg-muted/35 p-4 text-left transition-colors hover:border-accent/40 hover:bg-bg-muted ${FOCUS_RING}`}
+                    className={`choice flex flex-col items-start gap-2.5 rounded-xl p-4 text-left ${FOCUS_RING}`}
                   >
-                    <span className="grid size-9 place-items-center rounded-lg bg-accent/10 text-accent">
-                      <QrCode size={18} aria-hidden />
-                    </span>
+                    <IconTile icon={QrCode} tone="accent" />
                     <span className="text-sm font-medium">{CONNECT.chooseShow}</span>
                     <span className="text-xs leading-relaxed text-fg-muted">{CONNECT.chooseShowHelp}</span>
                   </button>
                   <button
                     type="button"
                     onClick={enterJoin}
-                    className={`flex flex-col items-start gap-2.5 rounded-xl border border-border bg-bg-muted/35 p-4 text-left transition-colors hover:border-accent/40 hover:bg-bg-muted ${FOCUS_RING}`}
+                    className={`choice flex flex-col items-start gap-2.5 rounded-xl p-4 text-left ${FOCUS_RING}`}
                   >
-                    <span className="grid size-9 place-items-center rounded-lg bg-accent/10 text-accent">
-                      <Camera size={18} aria-hidden />
-                    </span>
+                    <IconTile icon={Camera} tone="accent" />
                     <span className="text-sm font-medium">{CONNECT.chooseJoin}</span>
                     <span className="text-xs leading-relaxed text-fg-muted">{CONNECT.chooseJoinHelp}</span>
                   </button>
@@ -429,11 +449,7 @@ export function PairDialog() {
               <div className="space-y-4">
                 {ownRelayReminderBlock}
                 {activeResult?.ok ? (
-                  <div className="space-y-3 text-center">
-                    <p className="text-sm font-medium text-success">
-                      {CONNECT.pairedSuccess(activeResult.name ?? "your other computer")}
-                    </p>
-                  </div>
+                  <Paired words={CONNECT.pairedSuccess(activeResult.name ?? "your other computer")} />
                 ) : windowError ? (
                   <p role="alert" className="text-sm text-danger">
                     {windowError}
@@ -446,7 +462,7 @@ export function PairDialog() {
                     <button
                       type="button"
                       onClick={() => void openShowWindow()}
-                      className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+                      className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium"
                     >
                       {CONNECT.showNewCode}
                     </button>
@@ -461,7 +477,7 @@ export function PairDialog() {
                       <button
                         type="button"
                         onClick={() => void handleCopyWindowText()}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-bg-muted"
+                        className="raised rounded-lg inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
                       >
                         {codeCopied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
                         {codeCopied ? CONNECT.copied : CONNECT.copyCode}
@@ -471,7 +487,7 @@ export function PairDialog() {
                       <p className="text-xs text-fg-muted">{CONNECT.showSteps}</p>
                       <div
                         data-pair-code
-                        className="rounded-lg border border-border bg-bg-muted/60 px-4 py-2 text-center font-mono text-2xl font-semibold tracking-widest tabular-nums"
+                        className="niche rounded-xl px-4 py-3 text-center font-mono text-2xl font-semibold tracking-widest tabular-nums"
                       >
                         {windowData.code}
                       </div>
@@ -481,7 +497,7 @@ export function PairDialog() {
                           <button
                             type="button"
                             onClick={() => void openShowWindow()}
-                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium"
                           >
                             {CONNECT.showNewCode}
                           </button>
@@ -500,7 +516,10 @@ export function PairDialog() {
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm text-fg-muted">{CONNECT.connecting}</p>
+                  <div className="space-y-2">
+                    <p className="text-sm text-fg-muted">{CONNECT.connecting}</p>
+                    <Progress value={null} />
+                  </div>
                 )}
               </div>
             )}
@@ -509,39 +528,38 @@ export function PairDialog() {
               <div className="space-y-4">
                 {ownRelayReminderBlock}
                 {activeResult?.ok ? (
-                  <div className="space-y-3 text-center">
-                    <p className="text-sm font-medium text-success">
-                      {CONNECT.pairedSuccess(activeResult.name ?? selectedName)}
-                    </p>
-                  </div>
+                  <Paired words={CONNECT.pairedSuccess(activeResult.name ?? selectedName)} />
                 ) : pairing ? (
-                  <div className="space-y-3 py-4 text-center">
+                  <div className="flex flex-col items-center gap-3 py-4 text-center">
                     {activeResult?.check && (
                       <div className="space-y-1">
                         <p className="text-xs text-fg-muted">{CONNECT.checkCodeLabel}</p>
                         <p
                           data-pair-check-code
-                          className="font-mono text-3xl font-semibold tracking-widest tabular-nums"
+                          className="niche rounded-xl px-5 py-3 font-mono text-3xl font-semibold tracking-widest tabular-nums"
                         >
                           {activeResult.check}
                         </p>
                       </div>
                     )}
                     <p className="text-sm text-fg-muted">{CONNECT.waitingForHost(selectedName)}</p>
+                    <Progress value={null} className="max-w-64" />
                   </div>
                 ) : (
                   <>
-                    <div className="flex flex-wrap gap-2" role="tablist" aria-label={CONNECT.pairTitle}>
+                    <div
+                      ref={joinTabs}
+                      className="niche relative isolate flex w-fit flex-wrap gap-0.5 rounded-[0.625rem] p-0.5"
+                      role="tablist"
+                      aria-label={CONNECT.pairTitle}
+                    >
+                      <MovingLight within={joinTabs} watch={joinTab} />
                       <button
                         type="button"
                         role="tab"
                         aria-selected={joinTab === "scan"}
                         onClick={() => switchJoinTab("scan")}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
-                          joinTab === "scan"
-                            ? "border-accent bg-accent/10 font-medium text-accent"
-                            : "border-border hover:bg-bg-muted"
-                        } ${FOCUS_RING}`}
+                        className={JOIN_TAB}
                       >
                         <Camera size={14} aria-hidden />
                         {CONNECT.scanTab}
@@ -551,11 +569,7 @@ export function PairDialog() {
                         role="tab"
                         aria-selected={joinTab === "type"}
                         onClick={() => switchJoinTab("type")}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
-                          joinTab === "type"
-                            ? "border-accent bg-accent/10 font-medium text-accent"
-                            : "border-border hover:bg-bg-muted"
-                        } ${FOCUS_RING}`}
+                        className={JOIN_TAB}
                       >
                         <Hash size={14} aria-hidden />
                         {CONNECT.typeTab}
@@ -565,11 +579,7 @@ export function PairDialog() {
                         role="tab"
                         aria-selected={joinTab === "paste"}
                         onClick={() => switchJoinTab("paste")}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
-                          joinTab === "paste"
-                            ? "border-accent bg-accent/10 font-medium text-accent"
-                            : "border-border hover:bg-bg-muted"
-                        } ${FOCUS_RING}`}
+                        className={JOIN_TAB}
                       >
                         <ClipboardPaste size={14} aria-hidden />
                         {CONNECT.pasteTab}
@@ -584,7 +594,7 @@ export function PairDialog() {
                           clearPairResult();
                           setScanPaused(false);
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-bg-muted ${FOCUS_RING}`}
+                        className={`raised rounded-lg inline-flex items-center gap-1.5 px-3 py-1.5 text-sm ${FOCUS_RING}`}
                       >
                         <Camera size={14} aria-hidden />
                         {CONNECT.scanAgain}
@@ -604,14 +614,14 @@ export function PairDialog() {
                             type="button"
                             disabled={loadingNearby}
                             onClick={() => void refreshNearby()}
-                            className="inline-flex items-center gap-1 text-xs text-fg-muted underline hover:text-fg"
+                            className={`inline-flex items-center gap-1 ${SMALL_BUTTON}`}
                           >
                             <RefreshCw size={12} className={loadingNearby ? "animate-spin" : ""} aria-hidden />
                             {CONNECT.nearbyRefresh}
                           </button>
                         </div>
                         {nearby.length === 0 ? (
-                          <div className="space-y-1.5 rounded-lg border border-border bg-bg-muted/50 px-3 py-2.5 text-xs text-fg-muted">
+                          <div className="niche space-y-1.5 rounded-lg px-3 py-2.5 text-xs text-fg-muted">
                             <p>{CONNECT.nearbyEmpty}</p>
                             <p>{CONNECT.typedSameNetworkLine}</p>
                           </div>
@@ -624,10 +634,8 @@ export function PairDialog() {
                                 role="radio"
                                 aria-checked={selectedId === c.id}
                                 onClick={() => setSelectedId(c.id)}
-                                className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm ${
-                                  selectedId === c.id
-                                    ? "border-accent bg-accent/10 font-medium"
-                                    : "border-border hover:bg-bg-muted"
+                                className={`choice flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm ${FOCUS_RING} ${
+                                  selectedId === c.id ? "choice-lit font-medium" : ""
                                 }`}
                               >
                                 <Monitor size={14} className="shrink-0 text-fg-muted" aria-hidden />
@@ -646,7 +654,7 @@ export function PairDialog() {
                             value={codeInput}
                             onChange={(e) => setCodeInput(e.target.value)}
                             placeholder={CONNECT.codeInputPlaceholder}
-                            className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-base tracking-widest"
+                            className="w-full niche rounded-lg px-3 py-2 font-mono text-base tracking-widest"
                           />
                         </label>
                         <div className="flex items-center gap-2">
@@ -654,7 +662,7 @@ export function PairDialog() {
                             type="button"
                             disabled={!selectedId || digitCount !== 6}
                             onClick={() => void handleSubmitCode()}
-                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium"
                           >
                             {CONNECT.pairAction}
                           </button>
@@ -675,7 +683,7 @@ export function PairDialog() {
                               if (pasteError) setPasteError(null);
                             }}
                             placeholder={CONNECT.pasteInputPlaceholder}
-                            className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-xs break-all"
+                            className="w-full niche rounded-lg px-3 py-2 font-mono text-xs break-all"
                           />
                         </label>
                         {pasteError && (
@@ -688,7 +696,7 @@ export function PairDialog() {
                             type="button"
                             disabled={!pasteInput.trim()}
                             onClick={() => void handleSubmitPaste()}
-                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+                            className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium"
                           >
                             {CONNECT.pairAction}
                           </button>
@@ -702,7 +710,7 @@ export function PairDialog() {
                         role="region"
                         aria-label={CONNECT.relayNeededPrompt}
                         data-pair-relay-needed
-                        className="space-y-2 rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs"
+                        className="slab enter space-y-2 rounded-xl p-3.5 text-xs"
                       >
                         <p className="font-medium text-fg">{CONNECT.relayNeededPrompt}</p>
                         <p className="font-mono text-xs text-fg-muted break-all">
@@ -725,7 +733,7 @@ export function PairDialog() {
                               setLocalResult(null);
                               clearPairResult();
                             }}
-                            className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs text-fg hover:bg-bg-muted"
+                            className="raised rounded-lg inline-flex items-center justify-center px-3 py-1.5 text-xs text-fg"
                           >
                             {CONNECT.cancel}
                           </button>
@@ -743,12 +751,12 @@ export function PairDialog() {
           </div>
 
           {/* Sticky footer keeping Done / Cancel visible at 720×480 */}
-          <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3">
+          <div className="flex shrink-0 justify-end gap-2 groove px-5 py-3">
             {activeResult?.ok ? (
               <button
                 type="button"
                 onClick={handleClose}
-                className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium"
+                className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium"
               >
                 {CONNECT.done}
               </button>
@@ -756,7 +764,7 @@ export function PairDialog() {
               <button
                 type="button"
                 onClick={handleClose}
-                className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+                className="raised rounded-lg inline-flex items-center justify-center px-3 py-1.5 text-sm text-fg"
               >
                 {CONNECT.cancel}
               </button>
@@ -789,7 +797,7 @@ export function HostPairRequestDialog() {
           data-connect-host-question
           className="fixed top-1/2 left-1/2 z-50 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-2xl border border-border bg-surface p-5 shadow-pop"
         >
-          <Dialog.Title className="text-base font-semibold">
+          <Dialog.Title className="text-title">
             {req ? CONNECT.hostQuestion(req.name) : ""}
           </Dialog.Title>
           <Dialog.Description className="text-xs text-fg-muted">
@@ -798,7 +806,7 @@ export function HostPairRequestDialog() {
           {req && (
             <div
               data-host-check-code
-              className="rounded-lg border border-border bg-bg-muted/60 px-4 py-3 text-center font-mono text-3xl font-semibold tracking-widest tabular-nums"
+              className="niche rounded-xl px-4 py-3 text-center font-mono text-3xl font-semibold tracking-widest tabular-nums"
             >
               {req.check}
             </div>
@@ -807,14 +815,14 @@ export function HostPairRequestDialog() {
             <button
               type="button"
               onClick={() => void answer(false)}
-              className="inline-flex items-center justify-center rounded-lg border border-border px-3.5 py-1.5 text-sm text-fg hover:bg-bg-muted"
+              className="raised rounded-lg inline-flex items-center justify-center px-3 py-1.5 text-sm text-fg"
             >
               {CONNECT.dontPairAction}
             </button>
             <button
               type="button"
               onClick={() => void answer(true)}
-              className="btn-primary inline-flex items-center justify-center rounded-lg px-3.5 py-1.5 text-sm font-medium disabled:opacity-50"
+              className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-medium"
             >
               {CONNECT.pairAction}
             </button>

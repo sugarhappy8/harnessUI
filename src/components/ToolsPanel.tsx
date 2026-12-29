@@ -12,6 +12,7 @@ import { visiblePath } from "./FolderChip";
 import { CheckboxField } from "./ui/CheckboxField";
 import { RadioField } from "./ui/RadioField";
 import { SwitchField } from "./ui/SwitchField";
+import { SkeletonLines } from "./light/Skeleton";
 import { Tip } from "./ui/Tip";
 import { HEADER_CONTROL } from "./ui/styles";
 
@@ -577,7 +578,7 @@ export function ToolsPanel(props: {
                     </p>
                     <button
                       type="button"
-                      className="mt-1 rounded-md border border-border px-2 py-0.5 hover:bg-bg-muted"
+                      className="raised mt-1 rounded-md px-2 py-0.5"
                       onClick={() => {
                         setOpen(false);
                         window.dispatchEvent(new CustomEvent("app:open-settings", { detail: "browser" }));
@@ -595,7 +596,7 @@ export function ToolsPanel(props: {
                     </p>
                     <button
                       type="button"
-                      className="mt-1 rounded-md border border-border px-2 py-0.5 hover:bg-bg-muted"
+                      className="raised mt-1 rounded-md px-2 py-0.5"
                       onClick={() => {
                         setOpen(false);
                         window.dispatchEvent(new CustomEvent("app:open-settings", { detail: REVERSE }));
@@ -884,14 +885,19 @@ export function ProjectToolsList(props: { projectId: number }) {
   }
 
   if (loading) {
-    return <p className="text-xs text-fg-muted">Loading tools…</p>;
+    return (
+      <div className="space-y-2.5 p-1">
+        <p className="sr-only">Loading tools…</p>
+        <SkeletonLines lines={4} />
+      </div>
+    );
   }
   if (groups.length === 0) {
     return <p className="text-xs text-fg-muted">No tools available.</p>;
   }
 
   return (
-    <div className="max-h-56 space-y-2.5 overflow-y-auto rounded-lg border border-border bg-bg p-3 text-sm">
+    <div className="niche max-h-56 space-y-2.5 overflow-y-auto rounded-lg p-3 text-sm">
       {groups.map(([server, list]) => {
         const names = list.filter((t) => t.available && !t.schemaError).map((t) => t.exposed);
         const allOn = names.length > 0 && names.every((n) => list.find((t) => t.exposed === n)?.enabledInChat);

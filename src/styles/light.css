@@ -66,8 +66,10 @@
 /* Where the light lands: measured from the wall itself, so in a window of any width the light
    stands in the upper right and the words keep a clean ground to the left of it. `--from` is
    where the near window's upper left corner is; the picture has a margin of 0.136 of its width
-   there. The transform moves only while a model wakes or goes to sleep. Its own layer, so words
-   that change over it never make the picture under them be drawn again. */
+   there. The transform moves only while a model wakes or goes to sleep. At rest it has no layer of its
+   own (no `will-change`, no 3D transform): everything over it would become layers as large as the
+   window, and each blink of the caret would put them all together again, four times the work on a
+   computer without graphics acceleration. */
 .room-light {
   --from: 55cqw;
   --size: clamp(40rem, 64cqw, 74rem);
@@ -76,7 +78,6 @@
   left: calc(var(--from) - var(--size) * 0.136);
   width: var(--size);
   aspect-ratio: 1100 / 900;
-  will-change: transform;
   transition: transform 1100ms var(--ease-light);
 }
 /* A conversation: at the side of its column (44rem in the middle), never behind the lines. */
@@ -138,10 +139,10 @@
 /* By state: where it lands. The sun is low before the model wakes. */
 [data-light="asleep"] .room-light,
 [data-light="failed"] .room-light {
-  transform: translate3d(2.5rem, 7rem, 0) scale(0.95);
+  transform: translate(2.5rem, 7rem) scale(0.95);
 }
 [data-light="waking"] .room-light {
-  transform: translate3d(1.25rem, 3.5rem, 0) scale(0.975);
+  transform: translate(1.25rem, 3.5rem) scale(0.975);
 }
 
 /* By section: behind a conversation it is weaker, words come first. At its brightest, behind the
@@ -439,6 +440,17 @@ body:has(> .dialog-overlay[data-state="open"]) .room-day {
   box-shadow: inset 0 1px 0 var(--seam-light);
 }
 
+/* What has the keyboard. These surfaces have a shadow of their own, and it takes the place of
+   FOCUS_RING's (a box-shadow in the utilities layer): the same ring as an outline, outside the
+   layers. A search box has it round the whole niche its field lies in, a picture round the
+   picture. */
+:is(.raised, .slab, .slab-lit, .niche, .choice-lit, .print, .row-lit, .track, .lift, .card-interactive, .voice-orb):focus-visible,
+.niche:has(> input:focus-visible),
+.print:has(> button:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
 /* The side wall: the chat list and a dialog's list of pages, out of the light. */
 .side-wall {
   background:
@@ -560,6 +572,17 @@ body:has(> .dialog-overlay[data-state="open"]) .room-day {
     8px 14px 30px hsl(var(--shadow-color) / 0.3);
   transition: transform 220ms var(--ease-out);
 }
+/* One that opens keeps its lit edge as it comes off the wall. */
+.print.lift:hover {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.22),
+    2px 4px 6px hsl(var(--shadow-color) / 0.3),
+    12px 20px 38px hsl(var(--shadow-color) / 0.34);
+}
+/* Picked among others: the accent goes round it. */
+.print[data-selected] {
+  box-shadow: 0 0 0 3px var(--accent);
+}
 
 /* A voice being made: four bars that speak while it does. */
 .voice-bars {
@@ -583,6 +606,25 @@ body:has(> .dialog-overlay[data-state="open"]) .room-day {
 }
 .voice-bars > i:nth-child(4) {
   animation-delay: -460ms;
+}
+/* The same bars where a real loudness is known (`--level`, 0 to 1): they do not move by themselves. */
+.voice-bars-level > i {
+  animation: none;
+  transform: scaleY(calc(0.22 + 0.78 * var(--level, 0) * var(--part, 1)));
+  transition: transform 90ms linear;
+}
+.voice-bars-level > i:nth-child(1) {
+  --part: 0.62;
+}
+.voice-bars-level > i:nth-child(3) {
+  --part: 0.84;
+}
+.voice-bars-level > i:nth-child(4) {
+  --part: 0.5;
+}
+/* On a button that has a colour of its own. */
+.voice-bars-ink > i {
+  background: currentColor;
 }
 @keyframes voice-bar {
   0%,

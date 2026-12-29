@@ -35,6 +35,7 @@ import { localModelName, modelRefName } from "../lib/modelName";
 import { openVoiceModels } from "../lib/openVoice";
 import { FitPip } from "./FitBadge";
 import { visiblePath } from "./FolderChip";
+import { Scene } from "./light/Scene";
 import { openModelSettings } from "./ModelSettings";
 import { FIT_CACHE_MS, fitCache } from "./models/fitCache";
 import { CutName, useCutNames } from "./studio/CutName";
@@ -428,7 +429,7 @@ export function ModelPicker() {
                   }}
                   placeholder={MODEL_MENU.filterPlaceholder}
                   aria-label={MODEL_MENU.filterLabel}
-                  className={`w-full rounded-lg border border-border bg-bg py-1.5 pr-7 pl-8 text-xs placeholder:text-fg-muted focus:border-border-strong ${FOCUS_RING}`}
+                  className={`niche w-full rounded-lg py-1.5 pr-7 pl-8 text-xs placeholder:text-fg-muted ${FOCUS_RING}`}
                 />
                 {filter && (
                   <button
@@ -454,6 +455,7 @@ export function ModelPicker() {
           )}
           {modelOptions.length === 0 && (
             <div className="px-2.5 py-2 text-xs text-fg-muted">
+              <Scene name="downloads" size="sm" className="mx-auto mb-1" />
               <p>{MODEL_MENU.emptyHint}</p>
               <DropdownMenu.Item
                 onSelect={() => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))}

@@ -29,7 +29,7 @@ function KeyField(props: {
   return (
     <div className="space-y-1">
       <label htmlFor={id} className="block text-xs text-fg-muted">
-        {props.name} API key: <span className={props.isSet ? "text-success" : ""}>{props.isSet ? "set" : "not set"}</span>
+        {props.name} API key: <span className={props.isSet ? "font-medium text-success" : ""}>{props.isSet ? "set" : "not set"}</span>
       </label>
       <div className="flex flex-wrap gap-2">
         <input
@@ -40,7 +40,7 @@ function KeyField(props: {
           placeholder={props.isSet ? "Enter a new key to replace it" : "Paste the key"}
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          className="w-72 rounded-md border border-border bg-bg px-2 py-1 font-mono text-xs"
+          className="w-72 niche rounded-lg px-2 py-1 font-mono text-xs"
         />
         <button
           type="button"
@@ -54,7 +54,7 @@ function KeyField(props: {
               })
               .catch((e) => props.onError(toErrorInfo(e)))
           }
-          className="rounded-md border border-border px-3 py-1 disabled:opacity-40"
+          className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
         >
           Set key
         </button>
@@ -67,7 +67,7 @@ function KeyField(props: {
                 .then(props.onChanged)
                 .catch((e) => props.onError(toErrorInfo(e)))
             }
-            className="rounded-md border border-border px-3 py-1"
+            className="raised rounded-lg px-3 py-1.5"
           >
             Remove key
           </button>
@@ -161,12 +161,7 @@ export function SearchSettings() {
               role="radio"
               aria-checked={provider === p.id}
               onClick={() => choose(p.id)}
-              className={
-                "flex w-full items-baseline gap-2 rounded-lg border px-3 py-2 text-left transition-colors " +
-                (provider === p.id
-                  ? "border-accent bg-accent/10"
-                  : "border-border bg-surface hover:bg-bg-muted")
-              }
+              className={`choice flex w-full flex-wrap items-baseline gap-x-2 rounded-xl px-3 py-2 text-left ${provider === p.id ? "choice-lit" : ""}`}
             >
               <span className="font-medium">{p.name}</span>
               <span className="text-xs text-fg-muted">{p.about}</span>
@@ -197,13 +192,13 @@ export function SearchSettings() {
                 placeholder="http://127.0.0.1:8888"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                className="w-80 rounded-md border border-border bg-bg px-2.5 py-1.5 font-mono text-xs"
+                className="w-80 niche rounded-lg px-2.5 py-1.5 font-mono text-xs"
               />
               <button
                 type="button"
                 disabled={address.trim() === "" || (address.trim() === settings.searxngUrl && !unsaved)}
                 onClick={() => save({ provider: "searxng", searxngUrl: address })}
-                className="rounded-md border border-border bg-surface px-3 py-1.5 hover:bg-bg-muted disabled:opacity-40"
+                className="raised rounded-lg px-3 py-1.5 disabled:opacity-60"
               >
                 Set address
               </button>
@@ -228,7 +223,7 @@ export function SearchSettings() {
             onChange={(v) => save({ pages: Number(v) })}
           />
         </div>
-        <div className="border-t border-border/60 pt-3">
+        <div className="groove pt-3">
           <SwitchField
             label="Match results to the library versions this project uses"
             description="The versions are read from the project files in the chat's working folder (package.json, Cargo.toml, pyproject.toml, requirements.txt, go.mod). When a question is about one of those libraries, its version is added to the search, and its package index (npm, PyPI or crates.io) is asked once where its documentation is. Official documentation is listed first either way."
@@ -245,14 +240,14 @@ export function SearchSettings() {
             type="button"
             disabled={testing || unsaved}
             onClick={() => void test()}
-            className="rounded-md border border-border bg-surface px-3 py-1 text-xs hover:bg-bg-muted disabled:opacity-40"
+            className="raised rounded-lg px-3 py-1 text-xs disabled:opacity-60"
           >
             {testing ? "Searching…" : "Test search"}
           </button>
         }
       >
         {tested ? (
-          <div role="status" className="rounded-lg border border-border bg-surface p-2.5 text-xs">
+          <div role="status" className="slab enter rounded-xl p-3 text-xs">
             {tested.results.length === 0 ? (
               <p>{tested.provider} answered, but with no results.</p>
             ) : (

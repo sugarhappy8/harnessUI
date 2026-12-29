@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Pause, Play, X } from "lucide-react";
+import { AudioLines, Clapperboard, Image, MessageSquare, Pause, Play, X, type LucideIcon } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
@@ -8,11 +8,16 @@ import { BROWSE, DOWNLOAD_KIND_WORDS, DOWNLOAD_VOICE_KIND, LOCAL_MODELS, downloa
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
-import { Scene } from "../light/Scene";
+import { IconTile } from "../light/IconTile";
+import { ListMotion } from "../light/ListMotion";
+import { DoneMark, FailedMark, useJustHappened } from "../light/Marks";
+import { Progress, type ProgressState } from "../light/Progress";
+import { EmptyPanel } from "../light/Scene";
 import { visiblePath } from "../FolderChip";
 import { ApartWords } from "../studio/ApartWords";
 import { CutName, useCutNames } from "../studio/CutName";
-import { PRIMARY_BUTTON } from "../studio/styles";
+import { ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { Tip } from "../ui/Tip";
 import { apartWords, downloadsApart, installedApart } from "../studio/sameName";
 import { Badge } from "./Badge";
 import { tokenAction } from "./gated";
@@ -30,6 +35,35 @@ function apartId(g: DownloadGroup, groups: readonly DownloadGroup[]): string | n
   if (!id?.startsWith("repo:") || !backbone || !mmproj) return g.genModelId ?? g.loraId ?? id;
   const shared = groups.some((o) => o.repo === g.repo && o.voiceBackbone === backbone && o.voiceMmproj !== mmproj);
   return `hf:${g.repo}:${shared ? mmproj : backbone}`;
+}
+
+/** What the download brings: a chat model, a voice, a picture or a video model. */
+function kindIcon(g: DownloadGroup): LucideIcon {
+  if (g.voiceModelId) return AudioLines;
+  if (g.generatorKind) return g.generatorKind === "video" ? Clapperboard : Image;
+  return MessageSquare;
+}
+
+const BAR: Partial<Record<DownloadGroup["status"], ProgressState>> = {
+  done: "done",
+  error: "failed",
+  paused: "paused",
+  cancelled: "paused",
+};
+
+/** Its figures in words, led by a mark once it ended: drawn when that happens on screen. */
+function StateLine(props: { group: DownloadGroup }) {
+  const { status } = props.group;
+  const justDone = useJustHappened(status === "done");
+  const justFailed = useJustHappened(status === "error");
+  return (
+    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-fg-muted">
+      {status === "done" && <DoneMark size={14} draw={justDone} />}
+      {status === "error" && <FailedMark size={14} draw={justFailed} />}
+      {/* 0.1.0 Studio: a picture or video model's row in Get models says it too. */}
+      <p className="min-w-0 tabular-nums">{downloadProgressWords(props.group, formatBytes)}</p>
+    </div>
+  );
 }
 
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
@@ -119,25 +153,32 @@ export function Downloads(props: { onBrowse?: () => void } = {}) {
     <div className="space-y-2">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       {read && groups.length === 0 && (
-        <div className="enter flex flex-col items-center gap-3 px-5 py-14 text-center">
-          <Scene name="downloads" />
-          <p className="text-sm text-fg-muted">No downloads.</p>
-          {props.onBrowse && (
-            <button type="button" onClick={props.onBrowse} className={PRIMARY_BUTTON}>
-              {BROWSE.browseCta}
-            </button>
-          )}
-        </div>
+        <EmptyPanel
+          scene="downloads"
+          title="No downloads."
+          className="py-14"
+          actions={
+            props.onBrowse && (
+              <button type="button" onClick={props.onBrowse} className={PRIMARY_BUTTON}>
+                {BROWSE.browseCta}
+              </button>
+            )
+          }
+        />
       )}
-      <ul ref={list} className="space-y-2">
+      {/* From the first list on: what was there when the page opened is simply there. */}
+      {read && <ListMotion list={list} items={groups.map((g) => g.id)} />}
+      <ul ref={list} className="relative space-y-2.5">
         {groups.map((g, i) => {
           const savedPath = g.savedFile?.path;
           const said = apart[i];
           const toSettings = tokenAction(g.error);
-          const pct = g.bytesTotal > 0 ? Math.min(100, (g.bytesDone / g.bytesTotal) * 100) : 0;
+          const canPause = g.status === "downloading" || g.status === "queued";
+          const canResume = g.status === "paused" || g.status === "error";
           return (
-            <li key={g.id} className="rounded-md border border-border px-3 py-2 text-sm">
-              <div className="flex items-center gap-2">
+            <li key={g.id} data-item={g.id} className="slab rounded-xl px-4 py-3 text-sm">
+              <div className="flex items-center gap-3">
+                <IconTile icon={kindIcon(g)} tone="plain" size="sm" />
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
                     {/* 0.2.0 Studio: a model file added from this computer has no repository (its
@@ -151,46 +192,53 @@ export function Downloads(props: { onBrowse?: () => void } = {}) {
                     {g.voiceModelId && <Badge>{DOWNLOAD_VOICE_KIND}</Badge>}
                   </div>
                   {said && <ApartWords apart={apartWords(said)} className="block text-xs break-words" />}
-                  {/* 0.1.0 Studio: a picture or video model's row in Get models says it too. */}
-                  <p className="text-xs text-fg-muted">{downloadProgressWords(g, formatBytes)}</p>
+                  <StateLine group={g} />
                 </div>
                 {g.status === "done" && savedPath && (
-                  <button type="button" className="text-accent underline" onClick={() => void act(() => revealItemInDir(savedPath))}>
+                  <button type="button" className={`enter-fade shrink-0 ${SECONDARY_BUTTON} py-1`} onClick={() => void act(() => revealItemInDir(savedPath))}>
                     {LOCAL_MODELS.showInFolder}
                   </button>
                 )}
-                {g.status === "downloading" || g.status === "queued" ? (
-                  <button type="button" aria-label="Pause" onClick={() => void act(() => ipc.pauseDownload(g.id))}>
-                    <Pause size={14} aria-hidden />
-                  </button>
-                ) : null}
-                {g.status === "paused" || g.status === "error" ? (
-                  <button type="button" aria-label="Resume" onClick={() => void act(() => ipc.resumeDownload(g.id))}>
-                    <Play size={14} aria-hidden />
-                  </button>
-                ) : null}
-                {g.status !== "done" && g.status !== "cancelled" ? (
-                  <button
-                    type="button"
-                    aria-label="Cancel"
-                    onClick={() => void act(() => ipc.cancelDownload(g.id))}
-                    className="text-fg-muted hover:text-danger"
-                  >
-                    <X size={14} aria-hidden />
-                  </button>
-                ) : null}
+                {g.status !== "done" && g.status !== "cancelled" && (
+                  <div className="-mr-1 flex shrink-0 items-center gap-0.5">
+                    {/* One button for both, so it keeps the keyboard when it is pressed. */}
+                    {(canPause || canResume) && (
+                      <Tip content={canPause ? "Pause" : "Resume"}>
+                        <button
+                          type="button"
+                          aria-label={canPause ? "Pause" : "Resume"}
+                          onClick={() => void act(() => (canPause ? ipc.pauseDownload(g.id) : ipc.resumeDownload(g.id)))}
+                          className={ICON_BUTTON}
+                        >
+                          {canPause ? (
+                            <Pause key="pause" size={15} className="swap-in" aria-hidden />
+                          ) : (
+                            <Play key="play" size={15} className="swap-in" aria-hidden />
+                          )}
+                        </button>
+                      </Tip>
+                    )}
+                    <Tip content="Cancel">
+                      <button
+                        type="button"
+                        aria-label="Cancel"
+                        onClick={() => void act(() => ipc.cancelDownload(g.id))}
+                        className={`${ICON_BUTTON} hover:text-danger`}
+                      >
+                        <X size={15} aria-hidden />
+                      </button>
+                    </Tip>
+                  </div>
+                )}
               </div>
-              <div
-                className="mt-2 h-1.5 overflow-hidden rounded bg-bg-muted"
-                role="progressbar"
-                aria-valuenow={Math.round(pct)}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
-              </div>
+              <Progress
+                className="mt-2.5"
+                value={g.bytesTotal > 0 ? g.bytesDone / g.bytesTotal : 0}
+                label={names[i] ?? ""}
+                state={BAR[g.status] ?? "going"}
+              />
               {g.error && (
-                <p className="mt-1 text-xs text-danger">
+                <p className="mt-2 text-xs text-danger">
                   {g.error.message} {g.error.nextStep}
                   {/* A gated model: the page the token goes on, one click away. */}
                   {toSettings && (

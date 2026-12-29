@@ -858,6 +858,16 @@ describe("Viewer", () => {
     screen.getByText("Raise the limit in Settings → Studio.");
   });
 
+  it("closing goes back to the picture shown last, not to the top of the page", async () => {
+    await showStudio();
+    const tile = (id: string) => document.querySelector(`[data-output-tile="${id}"] button`)!;
+    await click(tile("o1") as HTMLElement);
+    await key({ key: "ArrowRight" });
+    await key({ key: "Escape" });
+    expect(useStudio.getState().viewer).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(tile("o2")));
+  });
+
   it("Edit puts the picture in the tray and focuses the prompt", async () => {
     await showStudio();
     await act(async () => {

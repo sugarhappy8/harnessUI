@@ -614,7 +614,7 @@ export function Sidebar(props: {
             </button>
           </Tip>
         </div>
-        <label className="flex items-center gap-2 niche rounded-lg px-2.5 py-1.5 focus-within:bg-surface focus-within:ring-2 focus-within:ring-focus-ring">
+        <label className="flex items-center gap-2 niche rounded-lg px-2.5 py-1.5">
           <Search size={14} className="shrink-0 text-fg-muted" aria-hidden />
           <span className="sr-only">Search chats</span>
           <input
@@ -729,7 +729,7 @@ export function Sidebar(props: {
               (to ?? newChatRef.current)?.focus();
             }}
           >
-            <AlertDialog.Title className="mb-2 text-base font-semibold">
+            <AlertDialog.Title className="mb-2 text-title">
               {DELETE_CHAT.title}
             </AlertDialog.Title>
             <AlertDialog.Description asChild>

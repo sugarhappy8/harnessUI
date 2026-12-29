@@ -8,7 +8,7 @@ import type { HardwareLine } from "../../lib/types";
 import { capacityGb, GET_MODELS, HARDWARE_STRIP_WORDS } from "../../lib/words";
 
 /**
- * This computer as quiet chips: the graphics card and its memory (on shared memory, the computer's
+ * This computer in short facts: the graphics card and its memory (on shared memory, the computer's
  * memory with it, never the graphics working set; without one, "Processor only"), the computer's
  * memory, and the models folder's free disk. A figure not known is left out.
  */
@@ -68,7 +68,7 @@ export function hardwareFitHint(h: HardwareLine): string | null {
 }
 
 /**
- * Shared "This computer" hardware chips strip. When `hardware` is passed (as in Studio's Get
+ * Shared "This computer" strip: a card with its facts side by side. When `hardware` is passed (as in Studio's Get
  * models, which already has `local.hardware`), draws it directly without an extra IPC call;
  * otherwise queries `this_computer` once on mount and stays hidden until it answers.
  */
@@ -78,14 +78,14 @@ export function HardwareStrip(props: { hardware?: HardwareLine | null; showGuida
   if (!hardware) return null;
   const hint = props.showGuidance ? hardwareFitHint(hardware) : null;
   return (
-    <div className="space-y-1.5">
-      <ul aria-label={HARDWARE_STRIP_WORDS.label} className="flex flex-wrap gap-1.5">
+    <div className="slab enter-fade space-y-1 rounded-xl px-4 py-3">
+      <ul aria-label={HARDWARE_STRIP_WORDS.label} className="flex flex-wrap gap-x-5 gap-y-1.5">
         {hardwareChips(hardware).map(({ icon: Icon, text }) => (
           <li
             key={text}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm text-fg-muted"
+            className="inline-flex items-center gap-2 text-sm font-medium"
           >
-            <Icon size={14} aria-hidden className="shrink-0" />
+            <Icon size={16} aria-hidden className="icon-glass shrink-0 text-accent" />
             {text}
           </li>
         ))}

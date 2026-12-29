@@ -71,7 +71,7 @@ export function NetworkContacts() {
             type="button"
             disabled={busy}
             onClick={() => void refresh()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs hover:bg-bg-muted disabled:opacity-50"
+            className="raised rounded-lg inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 text-xs disabled:opacity-60"
           >
             <RefreshCw size={13} aria-hidden className={busy ? "animate-spin" : undefined} />
             {NETWORK_CONTACTS.refresh}
@@ -79,15 +79,13 @@ export function NetworkContacts() {
         }
       >
         {rows !== null && rows.length === 0 && (
-          <p className="rounded-lg border border-border bg-surface px-3 py-4 text-fg-muted">
-            {NETWORK_CONTACTS.empty}
-          </p>
+          <p className="niche rounded-xl px-3 py-4 text-fg-muted">{NETWORK_CONTACTS.empty}</p>
         )}
         {rows !== null && rows.length > 0 && (
-          <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+          <div className="overflow-x-auto">
             <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-border bg-bg-muted/50 text-fg-muted">
+                <tr className="border-b border-border text-fg-muted">
                   <th scope="col" className="w-28 px-3 py-2 font-medium">
                     {NETWORK_CONTACTS.columns.when}
                   </th>
@@ -104,7 +102,7 @@ export function NetworkContacts() {
                   const fullTime = new Date(row.atMs).toLocaleString();
                   const addr = formatAddress(row);
                   return (
-                    <tr key={`${row.atMs}-${row.reason}-${row.host}-${row.port}-${idx}`} className="border-b border-border last:border-b-0">
+                    <tr key={`${row.atMs}-${row.reason}-${row.host}-${row.port}-${idx}`} className="border-b border-border/60 last:border-b-0">
                       <td className="px-3 py-2 whitespace-nowrap text-fg-muted">
                         <Tip content={fullTime}>
                           <span tabIndex={0} className="rounded-sm">

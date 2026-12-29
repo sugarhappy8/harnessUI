@@ -19,6 +19,8 @@ import { toErrorInfo, useApp } from "../../store/app";
 import { switchModel } from "../../store/modelChange";
 import { useRemix } from "../../store/remix";
 import { isUpscaleRun, listedModel, useStudio, type StudioState } from "../../store/studio";
+import { IconTile } from "../light/IconTile";
+import { Reveal } from "../light/Reveal";
 import * as api from "./api";
 import { COST_TONE_CLASS, costTone, formatUsd } from "./cost";
 import { etaText, timeWords } from "./eta";
@@ -244,30 +246,35 @@ const CARD_ACTION = `${GHOST_BUTTON} first:-ml-2`;
  *  (stopped, or cut off by the app closing). */
 function EndNote(props: {
   failed: boolean;
+  /** It ended while the card was watched. */
+  now: boolean;
   error: RunError;
   charge: string | null;
   detailsOpen: boolean;
   children: ReactNode;
 }) {
   const { failed, error } = props;
-  const Icon = failed ? CircleAlert : Info;
   return (
     <div
       role={failed ? "alert" : "status"}
-      className={clsx(
-        "flex gap-2.5 rounded-xl border p-3",
-        failed ? "border-danger/25 bg-danger/[0.06]" : "border-border bg-bg-subtle",
-      )}
+      className="flex items-start gap-3"
     >
-      <Icon size={16} aria-hidden className={clsx("mt-0.5 shrink-0", failed ? "text-danger" : "text-fg-muted")} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <IconTile
+        icon={failed ? CircleAlert : Info}
+        size="sm"
+        tone={failed ? "danger" : "plain"}
+        className={props.now ? "pop-on" : ""}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1.5">
         <p className="text-sm font-medium break-words">{error.message}</p>
         {error.nextStep && <p className="text-sm break-words text-fg-muted">{error.nextStep}</p>}
         {props.charge && <p className="text-meta">{props.charge}</p>}
-        {props.detailsOpen && error.details && (
-          <pre className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
-            {error.details}
-          </pre>
+        {error.details && (
+          <Reveal open={props.detailsOpen}>
+            <pre className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
+              {error.details}
+            </pre>
+          </Reveal>
         )}
         {props.children}
       </div>
@@ -276,12 +283,13 @@ function EndNote(props: {
 }
 
 /** [0.7.0 C9] Shows the picture forming while a local run runs (`previewVersion > 0`).
- *  Fetches at most once every 500 ms and revokes every previous blob URL. */
+ *  Fetches at most once every 500 ms; holds two frames at most and revokes every older one. */
 function FormingPreview(props: { runId: string; version: number }) {
   const { runId, version } = props;
-  const [url, setUrl] = useState<string | null>(null);
+  // The newest frame, and the one it comes in over, so the picture never blinks between two.
+  const [frames, setFrames] = useState<readonly string[]>([]);
   const lastAt = useRef(0);
-  const urlRef = useRef<string | null>(null);
+  const held = useRef<string[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -294,9 +302,9 @@ function FormingPreview(props: { runId: string; version: number }) {
         .then((buf) => {
           if (!alive) return;
           const next = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
-          if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-          urlRef.current = next;
-          setUrl(next);
+          held.current.push(next);
+          while (held.current.length > 2) URL.revokeObjectURL(held.current.shift() ?? "");
+          setFrames([...held.current]);
         })
         .catch(() => {
           // Preview disappears once the run ends or if a frame is mid-write; ignore quietly.
@@ -310,17 +318,23 @@ function FormingPreview(props: { runId: string; version: number }) {
 
   useEffect(() => {
     return () => {
-      if (urlRef.current) {
-        URL.revokeObjectURL(urlRef.current);
-        urlRef.current = null;
-      }
+      for (const url of held.current) URL.revokeObjectURL(url);
+      held.current = [];
     };
   }, []);
 
-  if (!url) return null;
-  return (
-    <img data-forming-preview src={url} alt={STUDIO_FORMING.alt} className="absolute inset-0 size-full object-cover" />
-  );
+  return frames.map((url, i) => {
+    const newest = i === frames.length - 1;
+    return (
+      <img
+        key={url}
+        data-forming-preview={newest || undefined}
+        src={url}
+        alt={newest ? STUDIO_FORMING.alt : ""}
+        className="enter-fade absolute inset-0 size-full object-cover"
+      />
+    );
+  });
 }
 
 /** One run's card. */
@@ -621,7 +635,7 @@ export function RunCard(props: { run: Run }) {
       )}
 
       {inNote ? (
-        <EndNote failed={failed} error={error} charge={charge} detailsOpen={detailsOpen}>
+        <EndNote failed={failed} now={sawWork} error={error} charge={charge} detailsOpen={detailsOpen}>
           {actions}
         </EndNote>
       ) : (

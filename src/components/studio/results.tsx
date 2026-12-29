@@ -5,6 +5,7 @@ import type { ErrorInfo } from "../../lib/types";
 import { STUDIO_DELETE, STUDIO_TILE, STUDIO_VIEWER } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { visiblePath } from "../FolderChip";
+import { useJustHappened } from "../light/Marks";
 import { CheckboxField } from "../ui/CheckboxField";
 import { FOCUS_RING } from "../ui/styles";
 import * as api from "./api";
@@ -192,7 +193,7 @@ function WhenNear(props: { kind: MediaKind; children: ReactNode }) {
 function TilePicture(props: { output: Output; kind: MediaKind }) {
   const { output } = props;
   const { url } = useOutputUrl(output.id, output.hasThumb, output.mime);
-  return url ? <img src={url} alt="" className="size-full object-cover" /> : <Placeholder kind={props.kind} />;
+  return url ? <img src={url} alt="" className="enter-fade size-full object-cover" /> : <Placeholder kind={props.kind} />;
 }
 
 /** The results of `run` in their order. */
@@ -242,6 +243,21 @@ function tileAction(shown: boolean): string {
   );
 }
 
+/** The star of a result: it pops as it is put on, never for a star that was there already. */
+export function StarMark(props: { starred: boolean; className?: string }) {
+  const now = useJustHappened(props.starred);
+  return (
+    <Star
+      // A mark of its own each time, so one put on again pops again (lib/motion.ts marks what has).
+      key={String(props.starred)}
+      size={14}
+      aria-hidden
+      fill={props.starred ? "currentColor" : "none"}
+      className={clsx(props.className, now && "pop-on")}
+    />
+  );
+}
+
 /** One result's tile: it opens the viewer. Its star (`onStar`) and Delete (`onDelete`, the
  *  grid's) show over it on hover and focus, its star always while starred. In the grid's Select
  *  mode (`select`) it has a box instead, and a click on the picture ticks it. `caption` shows the
@@ -278,10 +294,12 @@ export function ResultTile(props: {
   return (
     <div
       data-output-tile={output.id}
+      data-item={output.id}
       data-selected={selected || undefined}
       style={props.style}
       className={clsx(
         "print group relative shrink-0 overflow-hidden rounded-[0.3rem] bg-bg-muted ring-accent",
+        !select && "lift",
         selected && "ring-[3px]",
         props.className,
       )}
@@ -322,7 +340,7 @@ export function ResultTile(props: {
         </span>
       )}
       {select ? (
-        <div className="absolute top-2 left-2">
+        <div className="pop-on absolute top-2 left-2">
           <CheckboxField
             label={STUDIO_TILE.select(run.kind, n, of, run.prompt)}
             hideLabel
@@ -342,7 +360,7 @@ export function ResultTile(props: {
                 onClick={props.onStar}
                 className={tileAction(output.starred)}
               >
-                <Star size={14} aria-hidden fill={output.starred ? "currentColor" : "none"} />
+                <StarMark starred={output.starred} />
               </button>
             )}
             {props.onDelete && (

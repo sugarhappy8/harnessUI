@@ -163,4 +163,15 @@ describe("ReadDocumentView", () => {
     await act(async () => void render(<ReadDocumentView />));
     expect(api.voiceBooks).toHaveBeenCalledTimes(3);
   });
+
+  it("marks the one chapter that is read now, and none while it is paused", () => {
+    const chapters = [chapter(1, { state: "done" }), chapter(2, { state: "working", partsDone: 1, partsTotal: 4 }), chapter(3)];
+    useBooks.setState({ loaded: true, books: [book({ state: "working", chapters, partsDone: 5, partsTotal: 12 })] });
+    const { container } = render(<ReadDocumentView />);
+    expect(container.querySelectorAll(".row-lit")).toHaveLength(1);
+    expect(container.querySelector(".row-lit")!.textContent).toContain("Chapter 2");
+    act(() => useBooks.setState({ books: [book({ state: "paused", chapters, partsDone: 5, partsTotal: 12 })] }));
+    expect(container.querySelector(".row-lit")).toBeNull();
+    expect(container.querySelector(".voice-bars")).toBeNull();
+  });
 });

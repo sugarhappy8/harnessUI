@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { CheckCircle2, CircleAlert, CircleSlash, Copy } from "lucide-react";
+import { CircleSlash } from "lucide-react";
+import { CopyMark, useCopied } from "../light/Copied";
+import { DoneMark, FailedMark } from "../light/Marks";
 import { when } from "./TaskParts";
 import type { ChangedFile, TaskCheck } from "./types";
 import { Tip } from "../ui/Tip";
@@ -18,7 +20,7 @@ const KIND: Record<ChangedFile["kind"], string> = { created: "new", edited: "edi
 
 /** Files the work changed with the file tools, newest first. A click copies the path. */
 export function ChangedFiles(props: { files: ChangedFile[]; notListed: number }) {
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, flashCopied] = useCopied();
   if (props.files.length === 0) {
     return <p className="text-xs text-fg-muted">None yet.</p>;
   }
@@ -33,8 +35,8 @@ export function ChangedFiles(props: { files: ChangedFile[]; notListed: number })
                 data-path={f.path}
                 onClick={() => {
                   void copy(f.path).then(
-                    () => setCopied(f.path),
-                    () => setCopied(null),
+                    () => flashCopied(f.path),
+                    () => flashCopied(null),
                   );
                 }}
                 className="group flex w-full items-start gap-2 rounded px-1 py-0.5 text-left hover:bg-bg-muted"
@@ -48,8 +50,13 @@ export function ChangedFiles(props: { files: ChangedFile[]; notListed: number })
                   {KIND[f.kind]}
                 </span>
                 <span className="min-w-0 flex-1 font-mono text-xs break-all">{f.shown}</span>
-                <span className="shrink-0 text-xs text-fg-muted">
-                  {copied === f.path ? "copied" : <Copy size={12} className="opacity-0 group-hover:opacity-100" aria-hidden />}
+                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-fg-muted">
+                  <CopyMark
+                    copied={copied === f.path}
+                    size={12}
+                    className={copied === f.path ? "" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"}
+                  />
+                  {copied === f.path && "copied"}
                 </span>
               </button>
             </Tip>
@@ -70,12 +77,12 @@ function verdict(c: TaskCheck): { label: string; tone: string; icon: ReactNode }
     return { label: "did not finish", tone: "text-warning", icon: <CircleSlash size={14} aria-hidden /> };
   }
   if (c.passed) {
-    return { label: "passed", tone: "text-success", icon: <CheckCircle2 size={14} aria-hidden /> };
+    return { label: "passed", tone: "text-success", icon: <DoneMark size={14} /> };
   }
   return {
     label: c.exitCode !== null ? `failed (exit code ${c.exitCode})` : "failed",
     tone: "text-danger",
-    icon: <CircleAlert size={14} aria-hidden />,
+    icon: <FailedMark size={14} />,
   };
 }
 

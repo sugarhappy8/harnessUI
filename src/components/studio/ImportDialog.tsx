@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Dialog, RadioGroup } from "radix-ui";
-import { AlertTriangle, CheckCircle2, FileBox, Loader2, X } from "lucide-react";
+import { AlertTriangle, FileBox, X } from "lucide-react";
 import { clsx } from "clsx";
 import { formatBytes } from "../../lib/format";
 import type { ErrorInfo } from "../../lib/types";
@@ -19,6 +19,9 @@ import {
 } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
+import { IconTile } from "../light/IconTile";
+import { DoneMark } from "../light/Marks";
+import { Progress } from "../light/Progress";
 import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
 import { LocalNotice } from "./LocalNotice";
@@ -233,7 +236,7 @@ export function ImportDialog() {
           }}
           className={DIALOG_PANEL}
         >
-          <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+          <div className="dialog-bar mb-4 flex items-center justify-between gap-3 rounded-t-2xl px-5 py-3">
             <Dialog.Title className="text-title">{kind === "lora" ? IMPORT.addLora : IMPORT.title}</Dialog.Title>
             <Dialog.Close
               aria-label={UI.close}
@@ -314,7 +317,7 @@ export function ImportDialog() {
             {step.at === "done" && (
               <div role="status" className="flex flex-col gap-1">
                 <p className="flex items-center gap-2 text-sm font-medium text-success">
-                  <CheckCircle2 size={16} aria-hidden />
+                  <DoneMark draw />
                   {IMPORT.done}
                 </p>
                 {step.fetching && <p className="text-sm text-fg-muted">{IMPORT.fetching}</p>}
@@ -369,15 +372,7 @@ export function ImportDialog() {
 export function FileHead(props: { name: string; meta: string | null; tone: "muted" | "works" | "cannot" }) {
   return (
     <div className="flex items-center gap-3 rounded-xl border border-border bg-bg px-3 py-2.5">
-      <span
-        aria-hidden
-        className={clsx(
-          "grid size-10 shrink-0 place-items-center rounded-lg",
-          props.tone === "cannot" ? "bg-warning/10 text-warning" : "bg-accent/10 text-accent",
-        )}
-      >
-        <FileBox size={18} />
-      </span>
+      <IconTile icon={FileBox} tone={props.tone === "cannot" ? "warning" : props.tone === "works" ? "accent" : "plain"} />
       <div className="min-w-0">
         <p className="truncate text-sm font-medium">{props.name}</p>
         {props.meta && (
@@ -388,13 +383,15 @@ export function FileHead(props: { name: string; meta: string | null; tone: "mute
   );
 }
 
-/** A step under way, as a quiet spinning line. */
+/** A step under way that nobody can say the end of: its words over a light that goes along. */
 export function Working(props: { words: string }) {
   return (
-    <p role="status" className="flex items-center gap-2 text-sm text-fg-muted">
-      <Loader2 size={14} aria-hidden className="animate-spin" />
-      {props.words}
-    </p>
+    <div className="flex flex-col gap-1.5">
+      <p role="status" className="text-sm text-fg-muted">
+        {props.words}
+      </p>
+      <Progress value={null} />
+    </div>
   );
 }
 
@@ -402,7 +399,7 @@ export function Working(props: { words: string }) {
 export function Problem(props: { error: ErrorInfo }) {
   const { message, nextStep } = problemWords(props.error);
   return (
-    <div role="alert" className="flex items-start gap-2 rounded-xl bg-warning/10 px-3 py-2.5 text-sm">
+    <div role="alert" className="enter-fade flex items-start gap-2 rounded-xl bg-warning/10 px-3 py-2.5 text-sm">
       <AlertTriangle size={15} aria-hidden className="mt-0.5 shrink-0 text-warning" />
       <div className="flex flex-col gap-0.5">
         <p className="font-medium">{message}</p>
@@ -435,13 +432,13 @@ export function ModeQuestion(props: {
         {(["copy", "inPlace"] as const).map((m) => (
           <label
             key={m}
-            className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border px-3 py-2 hover:border-border-strong has-[[data-state=checked]]:border-accent/60 has-[[data-state=checked]]:bg-accent/5"
+            className={`choice flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 ${m === props.mode ? "choice-lit" : ""}`}
           >
             <RadioGroup.Item
               value={m}
               className={`grid size-4 shrink-0 place-items-center rounded-full border border-border-strong bg-surface data-[state=checked]:border-accent ${FOCUS_RING}`}
             >
-              <RadioGroup.Indicator className="size-2 rounded-full bg-accent" />
+              <RadioGroup.Indicator className="pop-on size-2 rounded-full bg-accent" />
             </RadioGroup.Item>
             <span className="text-sm">{words[m]}</span>
           </label>
@@ -511,22 +508,10 @@ function Adding(props: { total: number }) {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="flex items-center gap-2">
-          <Loader2 size={14} aria-hidden className="animate-spin text-fg-muted" />
-          {words}
-        </span>
+        <span>{words}</span>
         <span className="text-fg-muted tabular-nums">{IMPORT.amount(formatBytes(done), formatBytes(total))}</span>
       </div>
-      <div
-        role="progressbar"
-        aria-label={words}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-        className="h-1.5 w-full overflow-hidden rounded-full bg-bg-muted"
-      >
-        <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
-      </div>
+      <Progress value={pct / 100} label={words} size="base" />
     </div>
   );
 }

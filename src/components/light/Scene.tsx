@@ -17,6 +17,9 @@ export type SceneName =
   | "schedule"
   | "library"
   | "tools"
+  | "compare"
+  | "documents"
+  | "steps"
   | "error"
   | "offline";
 
@@ -153,6 +156,35 @@ const DRAWINGS: Record<SceneName, Drawing> = {
         <circle className="scene-fill-far" cx="172" cy="48" r="6" />
       </>
     ),
+  },
+  // Two models side by side, the same questions on both.
+  compare: {
+    nearAt: { x: 34, y: 42, w: 80, h: 76 },
+    farAt: { x: 126, y: 42, w: 80, h: 76 },
+    near: <path className="scene-ink" style={{ strokeWidth: 5 }} d="M50 62h46M50 80h34M50 98h22" />,
+    far: <path className="scene-ink-far" style={{ strokeWidth: 5 }} d="M142 62h28M142 80h46M142 98h34" />,
+  },
+  // A page the model made: its heading, its words and a small chart.
+  documents: {
+    near: (
+      <>
+        <path className="scene-ink" d="M62 60h36" />
+        <path className="scene-ink" opacity="0.45" d="M62 76h24M62 90h24M62 104h18" />
+        <path className="scene-ink" style={{ strokeWidth: 7 }} d="M106 104v-12M119 104v-28M132 104v-19" />
+      </>
+    ),
+    far: <path className="scene-ink-far" d="M156 40h26M156 54h16" />,
+  },
+  // Steps ticked off, and the one that is next.
+  steps: {
+    near: (
+      <>
+        <path className="scene-ink" d="m60 61 5 5 9-10M60 81l5 5 9-10" />
+        <path className="scene-ink" opacity="0.45" d="M86 62h42M86 82h34M86 102h40" />
+        <circle className="scene-lamp" cx="67" cy="102" r="6" />
+      </>
+    ),
+    far: <path className="scene-ink-far" d="m156 42 5 5 9-10M178 42h8M156 60l5 5 9-10" />,
   },
   error: {
     dark: true,

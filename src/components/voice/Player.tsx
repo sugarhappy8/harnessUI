@@ -3,6 +3,7 @@ import { Slider } from "radix-ui";
 import { ChevronDown, CircleAlert, Loader2, Pause, Play, RotateCcw } from "lucide-react";
 import { VOICE } from "../../lib/words";
 import { playbackEnded, playbackStarted, useVoice } from "../../store/voice";
+import { IconTile } from "../light/IconTile";
 import { PANEL_BUTTON } from "../studio/styles";
 import { clock } from "../studio/Working";
 import { MenuButton, MenuRadio } from "../ui/MenuButton";
@@ -254,9 +255,9 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
         }}
       />
       {problem ? (
-        <div role="alert" className="flex gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] p-3">
-          <CircleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-danger" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div role="alert" className="flex items-start gap-3">
+          <IconTile icon={CircleAlert} size="sm" tone="danger" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1.5">
             <p className="text-sm font-medium break-words">{problem.message}</p>
             {problem.nextStep && <p className="text-sm break-words text-fg-muted">{problem.nextStep}</p>}
             <div className="mt-1.5 flex">

@@ -7,6 +7,8 @@ import { useStudio } from "../../../store/studio";
 import { readImage } from "../../Composer";
 import { CheckboxField } from "../../ui/CheckboxField";
 import { SelectField } from "../../ui/SelectField";
+import { MovingLight } from "../../light/MovingLight";
+import { Reveal } from "../../light/Reveal";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
@@ -130,6 +132,7 @@ export function RemixComposer(props: {
     }
   }
 
+  const modes = useRef<HTMLDivElement>(null);
   const modeMeta = STUDIO_REMIX.modes[mode];
   const hasDirectorCues = camera !== null || framing !== null || effectiveSound !== null;
   const needRecommended = !chosen || !chosen.supportsRole;
@@ -142,7 +145,8 @@ export function RemixComposer(props: {
     >
       {/* Flow mode tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="group" aria-label="Flow mode" className="flex flex-wrap items-center gap-1">
+        <div ref={modes} role="group" aria-label="Flow mode" className="relative isolate flex flex-wrap items-center gap-1">
+          <MovingLight within={modes} watch={mode} className="lit-chip" />
           {MODES.map(({ id, icon: Icon }) => {
             const active = mode === id;
             const info = STUDIO_REMIX.modes[id];
@@ -153,8 +157,8 @@ export function RemixComposer(props: {
                   aria-pressed={active}
                   onClick={() => setMode(id)}
                   className={clsx(
-                    "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
-                    active ? "bg-accent/10 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
+                    "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium",
+                    active ? "text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
                     FOCUS_RING,
                   )}
                 >
@@ -253,7 +257,7 @@ export function RemixComposer(props: {
           activeIngredients.map((ing) => (
             <span
               key={ing.id}
-              className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1.5 pl-1 text-xs font-medium text-accent"
+              className="enter-fade inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1.5 pl-1 text-xs font-medium text-accent"
             >
               <RefThumb sha256={ing.refSha256} mime={ing.mime} alt={ing.name} className="size-5 rounded-full" />
               @{ing.name}
@@ -274,7 +278,7 @@ export function RemixComposer(props: {
       </div>
 
       {/* Camera, Framing & Sound Director Bar */}
-      {directorOpen && (
+      <Reveal open={directorOpen}>
         <div
           data-remix-director
           className="flex flex-col gap-1.5 niche rounded-xl px-3 py-2.5"
@@ -302,7 +306,7 @@ export function RemixComposer(props: {
             )}
           </div>
         </div>
-      )}
+      </Reveal>
 
       {/* Shot Prompt Input */}
       <textarea
@@ -318,7 +322,7 @@ export function RemixComposer(props: {
             void handleGenerate();
           }
         }}
-        className={`w-full resize-none rounded-xl border border-border bg-bg px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:border-border-strong ${FOCUS_RING}`}
+        className={`niche w-full resize-none rounded-xl px-3 py-2 text-sm text-fg placeholder:text-fg-muted ${FOCUS_RING}`}
       />
 
       {/* Model picker + auto-add + Generate */}

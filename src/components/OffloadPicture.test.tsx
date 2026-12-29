@@ -161,4 +161,18 @@ describe("OffloadPicture: where the model goes, before it loads", () => {
     expect(bar.getAttribute("aria-label")).toMatch(/^Graphics card · Card\\u\{202E\}evil\\u\{200B\} · 16 GB: /);
     expect(new XMLSerializer().serializeToString(document.body)).not.toMatch(/[\u202E\u200B]/);
   });
+
+  it("draws the parts of a bar end to end, by moving them only", () => {
+    show(picture());
+    const parts = [...document.querySelectorAll<HTMLElement>('[data-bar="graphics"] [role="img"] > div')];
+    const at = parts.map((el) => /^translateX\(([\d.]+)%\) scaleX\(([\d.]+)\)$/.exec(el.style.transform)!.slice(1).map(Number));
+    expect(at.length).toBeGreaterThan(1);
+    let end = 0;
+    for (const [from, share] of at) {
+      expect(from).toBeCloseTo(end * 100, 0);
+      end += share!;
+    }
+    expect(end).toBeLessThanOrEqual(1.001);
+    for (const el of parts) expect(el.style.width).toBe("");
+  });
 });

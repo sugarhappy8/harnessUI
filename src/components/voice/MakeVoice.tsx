@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Checkbox, Dialog } from "radix-ui";
 import clsx from "clsx";
@@ -6,7 +6,6 @@ import {
   ArrowRight,
   Check,
   ChevronRight,
-  CircleCheck,
   FileAudio,
   FileX,
   FolderOpen,
@@ -18,6 +17,7 @@ import {
 } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { listenInEffect } from "../../lib/listen";
+import { MOTION, move } from "../../lib/motion";
 import type { ErrorInfo } from "../../lib/types";
 import { UI, VOICE } from "../../lib/words";
 import { confirmBox } from "../../lib/confirm";
@@ -31,6 +31,11 @@ import {
   useVoice,
 } from "../../store/voice";
 import { GHOST_BUTTON, PANEL_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { DropVeil, useFilesOver } from "../light/DropVeil";
+import { IconTile } from "../light/IconTile";
+import { ListMotion } from "../light/ListMotion";
+import { DoneMark } from "../light/Marks";
+import { Progress } from "../light/Progress";
 import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
 import { lengthWords } from "./Player";
@@ -145,6 +150,19 @@ export function MakeVoice() {
   const speaking = useRef<string | null>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
   const nameBox = useRef<HTMLInputElement>(null);
+  const fileList = useRef<HTMLUListElement>(null);
+  const dropBox = useRef<HTMLDivElement>(null);
+  const filesOver = useFilesOver(dropBox, step !== 1);
+  // Another step comes in from its side: from the right going on, from the left going back.
+  const body = useRef<HTMLDivElement>(null);
+  const stepWas = useRef(step);
+  useLayoutEffect(() => {
+    const from = stepWas.current;
+    if (from === step) return;
+    stepWas.current = step;
+    const back = typeof step === "number" && typeof from === "number" && step < from;
+    move(body.current, [{ opacity: 0, transform: `translateX(${back ? -12 : 12}px)` }, {}], { ms: MOTION.base, name: "step" });
+  }, [step]);
   // Where the focus goes once the dialog closes: the text box after *Use this voice*.
   const toText = useRef(false);
   const reasonId = useId();
@@ -492,7 +510,7 @@ export function MakeVoice() {
           }}
           className="fixed top-1/2 left-1/2 flex max-h-[min(46rem,92vh)] w-[42rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface text-fg shadow-pop"
         >
-          <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
+          <div className="dialog-bar mb-3.5 flex items-start justify-between gap-3 rounded-t-2xl px-5 py-3">
             <div className="flex min-w-0 flex-col gap-0.5">
               <Dialog.Title className="text-title">{VOICE.make.title}</Dialog.Title>
               <p className="text-sm text-fg-muted">{VOICE.make.subtitle}</p>
@@ -523,7 +541,7 @@ export function MakeVoice() {
                         now ? "bg-accent text-accent-fg" : past ? "bg-accent/15 text-accent" : "bg-bg-muted text-fg-muted",
                       )}
                     >
-                      {n}
+                      {past ? <Check size={12} strokeWidth={3} aria-hidden className="pop-on" /> : n}
                     </span>
                     <span className={clsx(now ? "font-medium text-fg" : "text-fg-muted")}>{label}</span>
                   </li>
@@ -532,28 +550,23 @@ export function MakeVoice() {
             </ol>
           )}
 
-          <div data-make-voice-body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto border-t border-border px-5 py-4">
+          <div ref={body} data-make-voice-body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto border-t border-border px-5 py-4">
             {step === 1 && (
               <>
                 {/* Task FW2: once files are listed, the place to drop more is one row, so the
                     list shows below it in a short window (720x480) too. */}
                 <div
+                  ref={dropBox}
                   data-make-voice-drop
                   className={clsx(
-                    "rounded-xl border-2 border-dashed border-border-strong/80 bg-bg-subtle/60",
+                    "niche relative rounded-xl",
                     entries.length === 0
                       ? "flex flex-col items-center gap-2.5 px-4 py-5 text-center"
                       : "flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5",
                   )}
                 >
-                  <span
-                    className={clsx(
-                      "grid shrink-0 place-items-center rounded-xl bg-accent/10 text-accent",
-                      entries.length === 0 ? "size-10" : "size-8",
-                    )}
-                  >
-                    <Upload size={entries.length === 0 ? 20 : 16} aria-hidden />
-                  </span>
+                  <DropVeil over={filesOver} label={VOICE.make.drop} />
+                  <IconTile icon={Upload} size={entries.length === 0 ? "lg" : "sm"} />
                   {entries.length === 0 ? (
                     <>
                       <p className="text-sm font-medium">{VOICE.make.drop}</p>
@@ -583,13 +596,15 @@ export function MakeVoice() {
                 {entries.length > 0 && (
                   <section className="flex flex-col gap-2">
                     <h3 className="text-xs font-medium text-fg-muted">{VOICE.make.files}</h3>
-                    <ul aria-label={VOICE.make.files} className="flex flex-col gap-1.5">
+                    <ListMotion list={fileList} items={entries.map((e) => e.path)} />
+                    <ul ref={fileList} aria-label={VOICE.make.files} className="relative flex flex-col gap-1.5">
                       {entries.map((entry) => {
                         const file = entry.audio ? fileOf(entry.path) : null;
                         const why = !entry.audio ? notReadWhy(entry.path) : (file?.error ?? null);
                         return (
                           <FileRow
                             key={entry.path}
+                            path={entry.path}
                             name={entry.name}
                             why={why}
                             length={file && file.error === null ? lengthWords(file.seconds) : null}
@@ -686,7 +701,7 @@ export function MakeVoice() {
                     />
                   </div>
                 )}
-                <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-bg-subtle/60 p-3.5">
+                <div className="flex niche flex-col gap-2.5 rounded-xl p-3.5">
                   {statement === null ? (
                     <p className="flex items-center gap-2 text-sm text-fg-muted">
                       <Loader2 size={14} aria-hidden className="animate-spin" />
@@ -711,9 +726,7 @@ export function MakeVoice() {
             {step === "done" && made && (
               <>
                 <div className="flex items-start gap-3.5">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-success/10 text-success">
-                    <CircleCheck size={20} aria-hidden />
-                  </span>
+                  <DoneMark size={36} draw />
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <p className="text-title break-words">{VOICE.make.made(made.name)}</p>
                     <p className="text-sm text-fg-muted">{VOICE.make.madeNote}</p>
@@ -750,15 +763,8 @@ export function MakeVoice() {
             <div data-make-voice-total className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3">
               <div className="flex min-w-48 flex-1 flex-col gap-1.5">
                 <p className="text-sm font-medium tabular-nums">{VOICE.make.picked(shownTotal)}</p>
-                <div aria-hidden className="relative h-1.5 overflow-hidden rounded-full bg-border-strong/60">
-                  <div
-                    className={clsx(
-                      "h-full rounded-full transition-[width] duration-200",
-                      chooseReason === null ? "bg-accent" : counted > MOST ? "bg-danger" : "bg-warning",
-                    )}
-                    style={{ width: `${Math.min(1, counted / MOST) * 100}%` }}
-                  />
-                </div>
+                {/* Green once the length is right, red over the most; the words say it too. */}
+                <Progress value={counted / MOST} state={chooseReason === null ? "done" : counted > MOST ? "failed" : "paused"} />
               </div>
               <SoundButton
                 read={readReference}
@@ -785,7 +791,7 @@ export function MakeVoice() {
                   {VOICE.make.done}
                 </button>
                 {cloner && (
-                  <button type="button" className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`} onClick={useIt}>
+                  <button type="button" className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-sm font-medium ${FOCUS_RING}`} onClick={useIt}>
                     {VOICE.make.useIt}
                     <ArrowRight size={14} aria-hidden />
                   </button>
@@ -808,7 +814,7 @@ export function MakeVoice() {
                   disabled={reason !== null}
                   aria-describedby={reason ? reasonId : undefined}
                   onClick={forward}
-                  className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium disabled:opacity-60 ${FOCUS_RING}`}
+                  className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-sm font-medium disabled:opacity-60 ${FOCUS_RING}`}
                 >
                   {saving && <Loader2 size={14} aria-hidden className="animate-spin" />}
                   {step === 3 ? VOICE.make.save : VOICE.make.next}
@@ -824,11 +830,11 @@ export function MakeVoice() {
 
 /** A file on Add audio's list: its name, then its length, why it can't be read, or that it is
  *  being read; and Remove. */
-function FileRow(props: { name: string; why: string | null; length: string | null; reading: boolean; onRemove(): void }) {
+function FileRow(props: { path: string; name: string; why: string | null; length: string | null; reading: boolean; onRemove(): void }) {
   const nameId = useId();
   const Icon = props.why ? FileX : FileAudio;
   return (
-    <li className="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+    <li data-item={props.path} className="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
       <Icon size={16} aria-hidden className={clsx("shrink-0", props.why ? "text-danger" : "text-fg-muted")} />
       <div className="flex min-w-0 flex-1 flex-col">
         <span id={nameId} data-file-name className="truncate text-sm font-medium">

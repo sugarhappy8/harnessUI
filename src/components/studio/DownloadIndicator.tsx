@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import clsx from "clsx";
-import { ArrowDown, CircleCheck } from "lucide-react";
+import { ArrowDown } from "lucide-react";
 import type { DownloadGroup } from "../../lib/types";
 import { DOWNLOAD_KIND_WORDS, SAME_NAME, STUDIO_DOWNLOADS } from "../../lib/words";
 import { useDownloads } from "../../store/downloads";
 import { canPick, useStudio } from "../../store/studio";
 import { visiblePath } from "../FolderChip";
+import { DoneMark, useJustHappened } from "../light/Marks";
 import { FOCUS_RING } from "../ui/styles";
 import { ApartWords } from "./ApartWords";
 import { CutName, useCutNames } from "./CutName";
@@ -75,6 +76,7 @@ export function DownloadIndicator() {
     () => downloadsApart(listed.map((g) => ({ name: g.label, id: g.genModelId ?? g.loraId })), installedApart(installed ?? [])),
     [listed, installed],
   );
+  const allReady = useJustHappened(listed.length > 0 && !listed.some(isRunning));
   // The list closes as it empties (*Clear finished*, the last download cancelled or used) and
   // forgets that it was open: a download that starts later shows the indicator, closed, and
   // never takes the focus (U7 review: it opened by itself, out of the prompt or the panel).
@@ -98,12 +100,12 @@ export function DownloadIndicator() {
         <button
           type="button"
           data-download-indicator
-          className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-medium whitespace-nowrap tabular-nums hover:bg-bg-muted data-[state=open]:bg-bg-muted ${FOCUS_RING}`}
+          className={`enter-fade flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-medium whitespace-nowrap tabular-nums hover:bg-bg-muted data-[state=open]:bg-bg-muted ${FOCUS_RING}`}
         >
           {running.length > 0 ? (
             <Ring pct={together(running)} stalled={stalled} />
           ) : (
-            <CircleCheck size={17} aria-hidden className="shrink-0 text-success" />
+            <DoneMark size={17} draw={allReady} />
           )}
           <span className="@max-3xl:sr-only">{words}</span>
         </button>

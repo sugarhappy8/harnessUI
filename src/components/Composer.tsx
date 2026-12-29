@@ -68,6 +68,7 @@ import {
   CHIP_REMOVE,
   PICTURE_REMOVE,
 } from "./chatStyles";
+import { keyOf } from "./chat/keyOf";
 import {
   type ComposerActionRow,
   composerActions,
@@ -99,6 +100,7 @@ import { TalkPanel, talkHint, type ChatFix } from "./talk/TalkPanel";
 import { MenuButton, MenuItem, MenuSub } from "./ui/MenuButton";
 import { runGlint } from "./light/glint";
 import { DropVeil, useFilesOver } from "./light/DropVeil";
+import { ListMotion } from "./light/ListMotion";
 import { WorkingRing } from "./light/Marks";
 import { useGlide } from "./light/useGlide";
 import { FOCUS_RING } from "./ui/styles";
@@ -880,6 +882,9 @@ export function Composer(props: {
   const glintRef = useRef<HTMLSpanElement>(null);
   useGlide(boxRef, "message-box");
   const cardRef = useRef<HTMLDivElement>(null);
+  // What is attached, and what is mentioned: each comes in and goes by itself.
+  const attachedRef = useRef<HTMLDivElement>(null);
+  const mentionedRef = useRef<HTMLUListElement>(null);
   const filesOver = useFilesOver(cardRef, talking);
 
   async function submit() {
@@ -1071,12 +1076,13 @@ export function Composer(props: {
           <div data-composer-box hidden={talking} className={talking ? "hidden" : "contents"}>
             {(images.length > 0 || documents.length > 0 || audios.length > 0) && (
               <div
+                ref={attachedRef}
                 role="group"
                 aria-label={COMPOSER_WORDS.attachments}
-                className="flex flex-wrap items-center gap-2 px-1 pt-1.5"
+                className="enter-fade relative flex flex-wrap items-center gap-2 px-1 pt-1.5"
               >
                 {images.map((img, i) => (
-                  <div key={`${img.fileName}-${i}`} className="enter-fade relative">
+                  <div key={keyOf(img)} data-item={keyOf(img)} className="relative">
                     <img
                       src={`data:${img.mime};base64,${img.data}`}
                       alt={img.fileName}
@@ -1094,7 +1100,7 @@ export function Composer(props: {
                   </div>
                 ))}
                 {documents.map((d, i) => (
-                  <span key={`${d.fileName}-${i}`} className={ATTACHMENT_CHIP}>
+                  <span key={keyOf(d)} data-item={keyOf(d)} className={ATTACHMENT_CHIP}>
                     <FileText size={12} className="shrink-0 text-fg-muted" aria-hidden />
                     <span className="truncate">{d.fileName}</span>
                     <button
@@ -1121,26 +1127,31 @@ export function Composer(props: {
                 ))}
               </div>
             )}
+            {/* The first ones come with their row; after that each comes, goes and makes room by itself. */}
+            <ListMotion
+              list={attachedRef}
+              items={[...images.map(keyOf), ...documents.map(keyOf), ...audios.map((a) => `audio-${a.id}`)]}
+            />
             {/* [WW2 R2-22] What the box says about what was attached, or could not be: said
                 politely, and always there (one that appears with its words is often not read).
                 Empty, it takes no room: its gap above is taken back. */}
             <div data-composer-notices aria-live="polite" className="flex flex-col gap-1 px-1 text-xs empty:-mt-2">
-              {draft.cut && <span className="text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
-              {draft.filesCut && <span className="text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
-              {draft.problem && <span className="text-danger">{draft.problem}</span>}
+              {draft.cut && <span className="enter-fade text-warning">{COMPOSER_WORDS.tooManyPictures(MAX_IMAGES)}</span>}
+              {draft.filesCut && <span className="enter-fade text-warning">{COMPOSER_WORDS.tooManyFiles(MAX_DOCUMENTS)}</span>}
+              {draft.problem && <span className="enter-fade text-danger">{draft.problem}</span>}
               <DictateLine where="chat" />
               {picturesOff !== null && (
-                <span id={reasonId} className="text-warning">
+                <span id={reasonId} className="enter-fade text-warning">
                   {picturesOff}
                 </span>
               )}
               {queued !== null && (
-                <span role="status" data-queued className="text-fg-muted">
+                <span role="status" data-queued className="enter-fade text-fg-muted">
                   {COMPOSER_WORDS.queued}
                 </span>
               )}
               {unsent && queued === null && (
-                <span data-queue-unsent className="text-warning">
+                <span data-queue-unsent className="enter-fade text-warning">
                   {COMPOSER_WORDS.queueDropped}
                 </span>
               )}
@@ -1152,10 +1163,11 @@ export function Composer(props: {
               </p>
             )}
             {(chips.length > 0 || mcpItems.length > 0) && (
-              <ul aria-label="Mentions" className="flex flex-wrap gap-1.5 px-1">
+              <ul ref={mentionedRef} aria-label="Mentions" className="enter-fade relative flex flex-wrap gap-1.5 px-1">
                 {chips.map((c) => (
                   <li
                     key={c.label}
+                    data-item={c.label}
                     className={`${ATTACHMENT_CHIP} font-mono`}
                     title={c.kind === "file" ? c.input.path : `${c.kind} in ${c.input.path}`} // title: shows the whole cut-off name
                   >
@@ -1174,6 +1186,7 @@ export function Composer(props: {
                 {mcpItems.map((m) => (
                   <li
                     key={m.previewId}
+                    data-item={m.previewId}
                     data-mcp-chip={m.previewId}
                     className={ATTACHMENT_CHIP}
                   >
@@ -1196,6 +1209,7 @@ export function Composer(props: {
                 ))}
               </ul>
             )}
+            <ListMotion list={mentionedRef} items={[...chips.map((c) => c.label), ...mcpItems.map((m) => m.previewId)]} />
             <label className="sr-only" htmlFor="composer">
               Message
             </label>

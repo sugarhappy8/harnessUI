@@ -6,6 +6,7 @@ import { STUDIO_COMPOSER, STUDIO_REFS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { draftModel, placeRef, stillRoles, useStudio, type StudioTab } from "../../store/studio";
 import { readImage } from "../Composer";
+import { DropVeil, useFilesOver } from "../light/DropVeil";
 import { FOCUS_RING } from "../ui/styles";
 import * as api from "./api";
 import { PICTURE_TILE } from "./styles";
@@ -274,11 +275,11 @@ export function RefThumb(props: { sha256: string; mime: string; alt: string; cla
         playsInline
         preload="metadata"
         aria-label={props.alt || undefined}
-        className={`object-cover ${props.className}`}
+        className={`enter-fade object-cover ${props.className}`}
       />
     );
   }
-  return <img src={src} alt={props.alt} className={`object-cover ${props.className}`} />;
+  return <img src={src} alt={props.alt} className={`enter-fade object-cover ${props.className}`} />;
 }
 
 /** What added picture `index` is for, and the menu that moves it to another role the model
@@ -343,9 +344,13 @@ function RoleChip(props: {
   );
 }
 
+/** On a tile while the drop veil lies on it: a tile is as small as the veil's words, and its own
+ *  would show through them. Still there to press, drop on and read out. */
+export const UNDER_VEIL = "[&>*:not([data-drop-veil])]:opacity-0";
+
 /** A stable key for added picture `index`: its bytes' hash and which of the pictures with that
  *  hash it is, so removing one keeps every other thumbnail (and its bytes read) as it was. */
-function refKey(refs: RefItem[], index: number): string {
+export function refKey(refs: RefItem[], index: number): string {
   const sha256 = refs[index]?.sha256 ?? "";
   const same = refs.slice(0, index).filter((r) => r.sha256 === sha256).length;
   return `${sha256} ${same}`;
@@ -364,8 +369,14 @@ export function RefTray(props: { tab: StudioTab }) {
   const { add, error, setError } = useAdding(tab);
   const fileInput = useRef<HTMLInputElement>(null);
   const tray = useRef<HTMLDivElement>(null);
+  const whole = useRef<HTMLElement>(null);
+  const addTile = useRef<HTMLButtonElement>(null);
   const roles = stillRoles(model);
   const takesReferences = roles.some((r) => r.role === "reference");
+  // Where files held over the window would come in: anywhere on the composer, unless its other
+  // zones take their own.
+  const alone = model?.params.filter((p) => p.kind.type === "images").length === 1;
+  const over = useFilesOver(alone ? whole : addTile, !takesReferences);
   // The strip's pictures, with where each is in the draft; the other roles have their zones.
   const strip = refs.flatMap((item, index) => ((item.role ?? "reference") === "reference" ? [{ item, index }] : []));
   useNativeDropOn(tray, (count) => add(fromDrop(count), null));
@@ -389,11 +400,18 @@ export function RefTray(props: { tab: StudioTab }) {
   if (roles.length === 0 && strip.length === 0 && !error) return null;
   return (
     // `contents`: its tiles are items of the composer's row; it stays the drop target.
-    <div ref={tray} data-ref-tray className="contents" {...dropTarget((files) => add(fromFiles(files), null))}>
+    <div
+      ref={(el) => {
+        tray.current = el;
+        whole.current = el?.closest<HTMLElement>("[data-composer]") ?? null;
+      }}
+      data-ref-tray className="contents"
+      {...dropTarget((files) => add(fromFiles(files), null))}
+    >
       {strip.map(({ item, index }, n) => {
         const name = STUDIO_REFS.picture(n + 1);
         return (
-          <div key={refKey(refs, index)} className={`${PICTURE_TILE} border-border bg-surface p-1 pr-1.5`}>
+          <div key={refKey(refs, index)} data-item={refKey(refs, index)} className={`${PICTURE_TILE} border-border bg-surface p-1 pr-1.5`}>
             <RefThumb sha256={item.sha256} mime={item.mime} alt={name} className="size-10 rounded-lg" />
             {roles.length > 1 && (
               <RoleChip tab={tab} index={index} item={item} roles={roles} refs={refs} onRefused={(why) => setError(refusal(why))} />
@@ -411,12 +429,15 @@ export function RefTray(props: { tab: StudioTab }) {
       })}
       {takesReferences && (
         <button
+          ref={addTile}
           type="button"
+          data-item="add"
           onClick={() => fileInput.current?.click()}
-          className={`${PICTURE_TILE} border-dashed border-border-strong px-3 text-fg-muted hover:border-accent hover:text-fg ${FOCUS_RING}`}
+          className={`relative ${PICTURE_TILE} border-dashed border-border-strong px-3 text-fg-muted hover:border-accent hover:text-fg ${FOCUS_RING} ${over === "none" ? "" : UNDER_VEIL}`}
         >
           <ImagePlus size={16} aria-hidden />
-          {STUDIO_COMPOSER.addPicture}
+          <span>{STUDIO_COMPOSER.addPicture}</span>
+          <DropVeil over={over} label={STUDIO_COMPOSER.addPicture} />
         </button>
       )}
       <input

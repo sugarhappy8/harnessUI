@@ -1,4 +1,4 @@
-import { ChevronDown, Images, RectangleHorizontal, RectangleVertical, Square, Timer } from "lucide-react";
+import { ChevronDown, Images, Timer } from "lucide-react";
 import { STUDIO_COMPOSER, STUDIO_FIELDS } from "../../lib/words";
 import { draftModel, useStudio, type StudioTab } from "../../store/studio";
 import { MenuButton, MenuRadio } from "../ui/MenuButton";
@@ -57,13 +57,27 @@ function useFieldMenu(tab: StudioTab, spec: ParamSpec | null, choices: Choice[])
   return { shown, chosen, label, options, pick };
 }
 
-/** The icon for shape `value` ("16:9" is wide, "9:16" tall); a square for anything else. */
+/** Shape `value` drawn at its own sides ("16:9" wide, "9:16" tall); a square for anything else. */
 function ShapeIcon(props: { value: string }) {
   const sides = /^(\d+):(\d+)$/.exec(props.value);
-  const w = Number(sides?.[1]);
-  const h = Number(sides?.[2]);
-  const Icon = sides && w > h ? RectangleHorizontal : sides && h > w ? RectangleVertical : Square;
-  return <Icon size={14} aria-hidden className="shrink-0 text-fg-muted" />;
+  const w = Number(sides?.[1]) || 1;
+  const h = Number(sides?.[2]) || 1;
+  const width = 12 * Math.min(1, w / h);
+  const height = 12 * Math.min(1, h / w);
+  return (
+    <svg aria-hidden viewBox="0 0 14 14" fill="none" className="size-3.5 shrink-0 text-fg-muted">
+      <rect
+        x={(14 - width) / 2}
+        y={(14 - height) / 2}
+        width={width}
+        height={height}
+        rx="1.5"
+        className="icon-glass"
+        stroke="currentColor"
+        strokeWidth="1.25"
+      />
+    </svg>
+  );
 }
 
 /** Shape: the model's shapes as radio items; nothing for a model without a list of shapes. */

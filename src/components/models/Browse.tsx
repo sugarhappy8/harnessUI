@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Download, Loader2, Lock, Search, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { CatalogListEntry, ErrorInfo, HubSort, RepoView, SearchResult } from "../../lib/types";
 import { licenseWords } from "../../lib/abilities";
 import { formatBytes } from "../../lib/format";
+import { move } from "../../lib/motion";
 import { BROWSE, BROWSE_SHOW_WORDS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, useCompare, useRepoInComparison } from "../../store/compare";
 import { ErrorBanner } from "../ErrorBanner";
 import { FitDot } from "../FitBadge";
-import { CARD_OPEN_BUTTON, MODEL_GRID, NOTICE_CARD, PRIMARY_BUTTON, RESULT_CARD, SECONDARY_BUTTON } from "../studio/styles";
+import { ListMotion } from "../light/ListMotion";
+import { EmptyPanel, Scene } from "../light/Scene";
+import { Skeleton } from "../light/Skeleton";
+import { CARD_OPEN_BUTTON, MODEL_CARD, MODEL_GRID, NOTICE_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { ChipGroup } from "../ui/ChipGroup";
 import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
@@ -67,15 +71,15 @@ function ResultSkeletons() {
         <div
           key={k}
           aria-hidden="true"
-          className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-soft"
+          className={MODEL_CARD}
         >
-          <div className="skeleton h-4 w-3/4 rounded-md" />
+          <Skeleton className="h-4 w-3/4" />
           <div className="flex gap-2">
-            <div className="skeleton h-4 w-16 rounded-full" />
-            <div className="skeleton h-4 w-24 rounded-md" />
+            <Skeleton className="h-4 w-16" />
+            <Skeleton className="h-4 w-24" />
           </div>
           <div className="mt-1 flex justify-end">
-            <div className="skeleton h-7 w-28 rounded-lg" />
+            <Skeleton className="h-7 w-28" />
           </div>
         </div>
       ))}
@@ -83,12 +87,12 @@ function ResultSkeletons() {
   );
 }
 
-/** One search result: Studio's result card look; opens the repository; Add to comparison puts it in without a file. */
+/** One search result: a card that comes off the wall under the pointer; opens the repository; Add to comparison puts it in without a file. */
 function ResultRow(props: { repo: SearchResult; onOpen: () => void }) {
   const r = props.repo;
   const compare = useRepoInComparison(r.id);
   return (
-    <li className={`${RESULT_CARD} enter justify-between gap-2 text-sm`}>
+    <li data-item={r.id} className={`${MODEL_CARD} lift relative justify-between gap-2 text-sm`}>
       <div className="min-w-0 space-y-1.5">
         <button
           type="button"
@@ -203,6 +207,16 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [page, setPage] = useState<OpenPage | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // The results change by "Show more" alone: what is new comes in. A new search's are simply there.
+  const [grown, setGrown] = useState(false);
+  const results = useRef<HTMLUListElement>(null);
+  // Back from a model's page, the list comes from the other side than the page did.
+  const place = useRef<HTMLDivElement>(null);
+  const paged = useRef(false);
+  useLayoutEffect(() => {
+    if (paged.current && !page) move(place.current, [{ opacity: 0, transform: "translateX(-12px)" }, {}], { ms: 160, name: "page" });
+    paged.current = page !== null;
+  }, [page]);
   const timer = useRef<number | undefined>(undefined);
   // Of two answers that cross, only the newest search's is kept (as the model list's reads).
   const asked = useRef(0);
@@ -240,6 +254,7 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
       const results = await ipc.hubSearch(q, s, all);
       if (!newest()) return;
       setItems(results.items);
+      setGrown(false);
       setNext(results.next);
       setAnswered(queryKey(q, s, all));
     } catch (err) {
@@ -281,6 +296,7 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
       const results = await ipc.hubSearchNext(next);
       if (!current()) return;
       setItems((old) => [...old, ...results.items]);
+      setGrown(true);
       setNext(results.next);
     } catch (err) {
       if (current()) setError(toErrorInfo(err));
@@ -319,12 +335,12 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
   const activeGoal: RecommendedGoal = showGoalChips ? goal : "all";
   const filteredRecommended = recommended ? recommended.filter((e) => matchesGoal(e, activeGoal)) : null;
   return (
-    <div className="space-y-4">
+    <div ref={place} className="space-y-4">
       <HardwareStrip showGuidance />
       <div className="space-y-2.5">
         {show === "chat" && (
           <div className="space-y-2">
-            <label className="flex h-11 items-center gap-2.5 rounded-xl border border-border bg-bg px-3 shadow-soft transition-[border-color,box-shadow] focus-within:border-accent/60 focus-within:bg-surface focus-within:ring-2 focus-within:ring-focus-ring">
+            <label className="niche flex h-11 items-center gap-2.5 rounded-xl px-3">
               <span className="sr-only">Search Hugging Face</span>
               {busy ? (
                 <Loader2 size={16} className="shrink-0 animate-spin text-accent" aria-hidden />
@@ -372,7 +388,7 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
                     key={term}
                     type="button"
                     onClick={() => pickQuickSearch(term)}
-                    className={`rounded-full border border-border bg-bg-subtle/80 px-2.5 py-0.5 text-xs text-fg-muted hover:border-border-strong hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+                    className={`chip rounded-full px-2.5 py-0.5 text-xs text-fg ${FOCUS_RING}`}
                   >
                     {term}
                   </button>
@@ -432,11 +448,13 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
       {show === "chat" && (
         <>
           {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
+          {/* No connection, and nothing to show from before: the banner's words, as a picture. */}
+          {error?.code === "network" && items.length === 0 && <Scene name="offline" className="mx-auto my-6" />}
           {text.trim() === "" && !error && filteredRecommended && (
             <section aria-labelledby="browse-recommended" className="space-y-2.5">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
-                  <h3 id="browse-recommended" className="text-sm font-semibold">
+                  <h3 id="browse-recommended" className="text-section">
                     {BROWSE.recommended}
                   </h3>
                   <p className="text-xs text-fg-muted">{BROWSE.recommendedNote}</p>
@@ -481,22 +499,24 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
           )}
           <section className="space-y-2.5">
             {(items.length > 0 || none || showSkeletons) && (
-              <h3 className="text-sm font-semibold">{text.trim() === "" ? BROWSE.popular : BROWSE.results}</h3>
+              <h3 className="text-section">{text.trim() === "" ? BROWSE.popular : BROWSE.results}</h3>
             )}
             {compareFull && items.length > 0 && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
             {showSkeletons ? (
               <ResultSkeletons />
             ) : (
-              <ul className={MODEL_GRID}>
+              <ul ref={results} className={`${MODEL_GRID} enter-fade relative`}>
                 {items.map((r) => (
                   <ResultRow key={r.id} repo={r} onOpen={() => setPage({ id: r.id })} />
                 ))}
               </ul>
             )}
+            <ListMotion list={results} items={items.map((r) => r.id)} still={!grown} />
             {none && (
-              <div className="rounded-2xl border border-border bg-bg-subtle/60 px-4 py-6 text-center text-sm text-fg-muted">
-                <p>No matching models.</p>
-                {text.trim() !== "" && (
+              <EmptyPanel
+                scene="search"
+                title="No matching models."
+                actions={text.trim() !== "" && (
                   <button
                     type="button"
                     onClick={() => {
@@ -504,12 +524,12 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
                       setText("");
                       inputRef.current?.focus();
                     }}
-                    className={`mt-2 text-xs text-accent underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
+                    className={SECONDARY_BUTTON}
                   >
                     {BROWSE.clearSearch}
                   </button>
                 )}
-              </div>
+              />
             )}
             {items.some((r) => r.estimate) && <p className="text-xs text-fg-muted">{BROWSE.estimateNote}</p>}
             {next && (
@@ -525,7 +545,7 @@ export function Browse(props: { onStarted: () => void; initialQuery?: string; in
               </div>
             )}
           </section>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-fg-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2 groove pt-3 text-xs text-fg-muted">
             <button
               type="button"
               onClick={() => setAllGguf((v) => !v)}

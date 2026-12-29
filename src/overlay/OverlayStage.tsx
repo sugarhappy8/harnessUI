@@ -29,23 +29,11 @@ function AnnotationItem({ item, guide }: { item: OverlayAnnotation; guide: boole
         }}
         data-annotation-kind="box"
       >
-        <div
-          className={
-            "hf-guide-pulse absolute inset-0 rounded-xl border-2 " +
-            (guide
-              ? "border-accent bg-accent/10 shadow-[0_0_0_4px_rgba(37,99,235,0.18)]"
-              : "border-warning bg-warning/10 shadow-[0_0_0_4px_rgba(245,158,11,0.2)]")
-          }
-        >
-          <span className="absolute -top-0.5 -left-0.5 h-3 w-3 rounded-tl-xl border-t-2 border-l-2 border-accent" />
-          <span className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-tr-xl border-t-2 border-r-2 border-accent" />
-          <span className="absolute -bottom-0.5 -left-0.5 h-3 w-3 rounded-bl-xl border-b-2 border-l-2 border-accent" />
-          <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-br-xl border-b-2 border-r-2 border-accent" />
-        </div>
+        <div className="hf-spot absolute inset-0 rounded-xl" />
         {item.label && (
           <div
             className={
-              "absolute left-1/2 z-10 w-max max-w-xs -translate-x-1/2 rounded-2xl border border-border bg-surface/95 px-3 py-1.5 text-center text-xs font-medium break-words text-fg shadow-lg backdrop-blur-md " +
+              "hf-label absolute left-1/2 z-10 w-max max-w-xs -translate-x-1/2 rounded-2xl px-3 py-1.5 text-center text-xs font-medium break-words text-fg " +
               (placeBelow ? "top-full mt-2.5" : "bottom-full mb-2.5")
             }
           >
@@ -72,34 +60,16 @@ function AnnotationItem({ item, guide }: { item: OverlayAnnotation; guide: boole
         data-annotation-kind={item.kind}
       >
         <div className="relative flex h-9 w-9 items-center justify-center">
-          {item.kind === "ripple" && (
-            <span
-              className={
-                "hf-ripple absolute top-1/2 left-1/2 h-12 w-12 rounded-full border-2 " +
-                (guide ? "border-accent" : "border-warning")
-              }
-            />
-          )}
-          <span
-            className={
-              "hf-ring flex h-9 w-9 items-center justify-center rounded-full border-2 " +
-              (guide
-                ? "border-accent bg-accent/15 shadow-[0_0_24px_rgba(37,99,235,0.45)]"
-                : "border-warning bg-warning/20 shadow-[0_0_24px_rgba(245,158,11,0.45)]")
-            }
-          >
-            <span
-              className={
-                "h-2.5 w-2.5 rounded-full " + (guide ? "bg-accent" : "bg-warning")
-              }
-            />
+          {item.kind === "ripple" && <span className="hf-ripple absolute top-1/2 left-1/2 size-12 rounded-full" />}
+          <span className={`hf-spot relative flex size-9 items-center justify-center rounded-full ${guide && item.kind !== "ripple" ? "ring-once" : ""}`}>
+            <span className="hf-dot size-2.5 rounded-full" />
           </span>
         </div>
       </div>
       {item.label && (
         <div
           className={
-            "pointer-events-none fixed w-max max-w-xs -translate-x-1/2 rounded-2xl border border-border bg-surface/95 px-3 py-1.5 text-center text-xs font-medium break-words text-fg shadow-lg backdrop-blur-md " +
+            "hf-label pointer-events-none fixed w-max max-w-xs -translate-x-1/2 rounded-2xl px-3 py-1.5 text-center text-xs font-medium break-words text-fg " +
             (placeBelow ? "" : "-translate-y-full")
           }
           // Half a line's box off its middle: more lines grow away from the target.
@@ -161,12 +131,8 @@ export function OverlayStage(props: { state?: OverlayStatePayload }) {
   const isGuide = state.mode === "handsfree-guide";
   return (
     <div
-      className="pointer-events-none fixed inset-0"
-      style={{
-        boxShadow: isGuide
-          ? "inset 0 0 0 2px rgba(59,130,246,0.45), inset 0 0 48px rgba(59,130,246,0.2)"
-          : "inset 0 0 0 2px rgba(245,158,11,0.45), inset 0 0 44px rgba(245,158,11,0.18)",
-      }}
+      // `hf-guide` or not is the colour of all of it, and whether its marks land (styles.css).
+      className={`hf-edge pointer-events-none fixed inset-0 ${isGuide ? "hf-guide" : ""}`}
       aria-hidden
       data-overlay-mode={state.mode}
     >

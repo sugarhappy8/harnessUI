@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AlertTriangle, ArrowLeftRight, Check, Copy, Globe, Monitor, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Check, Copy, Globe, Monitor, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type {
   ConnectBlockedReason,
   ConnectRelayDto,
@@ -28,7 +28,14 @@ import {
   relayUrlsMatch,
   validateOwnRelayUrl,
 } from "../connect/relayHelpers";
+import { Changing } from "../light/Changing";
+import { IconTile } from "../light/IconTile";
+import { DoneMark, useJustHappened } from "../light/Marks";
+import { EmptyPanel } from "../light/Scene";
 import { SECONDARY_BUTTON } from "../studio/styles";
+import { PageNotice, StatusPill } from "./parts";
+import { SettingsCard } from "./SettingsPage";
+import { DANGER_BUTTON, LINE_BUTTON, MAIN_BUTTON } from "./styles";
 
 const MACOS_LOCAL_NETWORK_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
@@ -388,14 +395,15 @@ export function MyComputers() {
   }
 
   const devices = status?.devices ?? [];
+  const readyNow = useJustHappened(status?.state === "ready");
   const statusPill =
     status?.state === "blocked"
-      ? { label: CONNECT.stateNeedsNetworkFix, tone: "border-warning/40 bg-warning/10 text-warning" }
+      ? { label: CONNECT.stateNeedsNetworkFix, tone: "warning" as const }
       : status?.state === "ready"
-        ? { label: CONNECT.stateReady, tone: "border-success/40 bg-success/10 text-success" }
+        ? { label: CONNECT.stateReady, tone: "success" as const }
         : {
             label: status?.sharing ? CONNECT.stateNotRunning : CONNECT.stateOff,
-            tone: "border-border bg-bg-muted/60 text-fg-muted",
+            tone: "plain" as const,
           };
 
   return (
@@ -403,18 +411,14 @@ export function MyComputers() {
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
       {/* 1. This computer — hero status card */}
-      <section aria-label={CONNECT.thisComputer} className="space-y-4 rounded-xl border border-border bg-bg-muted/15 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
-            {CONNECT.thisComputer}
-          </h4>
-          <span
-            data-connect-status-pill={status?.state ?? "off"}
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusPill.tone}`}
-          >
-            {statusPill.label}
-          </span>
-        </div>
+      <SettingsCard
+        title={CONNECT.thisComputer}
+        action={
+          <StatusPill tone={statusPill.tone} mark={{ "data-connect-status-pill": status?.state ?? "off" }}>
+            <Changing value={statusPill.label} />
+          </StatusPill>
+        }
+      >
 
         {/* Name field */}
         <div className="space-y-1">
@@ -438,7 +442,7 @@ export function MyComputers() {
                   void saveName();
                 }
               }}
-              className="w-full min-w-0 flex-1 rounded-lg border border-border bg-bg px-3 py-1.5 text-sm"
+              className="w-full min-w-0 flex-1 niche rounded-lg px-3 py-1.5 text-sm"
             />
           </div>
           {nameError && (
@@ -460,64 +464,42 @@ export function MyComputers() {
 
           {/* One-time OS firewall / Local Network notice before first switch-on */}
           {showSystemNotice && (
-            <div
+            <PageNotice
+              icon={ShieldCheck}
               role="region"
-              aria-label={isMac ? CONNECT.noticeMacTitle : CONNECT.noticeWinTitle}
-              className="space-y-2 rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs"
+              label={isMac ? CONNECT.noticeMacTitle : CONNECT.noticeWinTitle}
+              title={isMac ? CONNECT.noticeMacTitle : CONNECT.noticeWinTitle}
+              actions={
+                <>
+                  <button type="button" onClick={() => void toggleSharing(true)} className={MAIN_BUTTON}>
+                    {CONNECT.noticeContinue}
+                  </button>
+                  <button type="button" onClick={() => setShowSystemNotice(false)} className={SECONDARY_BUTTON}>
+                    {CONNECT.cancel}
+                  </button>
+                </>
+              }
             >
-              <p className="font-medium text-fg">
-                {isMac ? CONNECT.noticeMacTitle : CONNECT.noticeWinTitle}
-              </p>
-              <p className="leading-relaxed text-fg-muted">
-                {isMac ? CONNECT.noticeMacBody : CONNECT.noticeWinBody}
-              </p>
-              <div className="flex flex-wrap gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => void toggleSharing(true)}
-                  className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-                >
-                  {CONNECT.noticeContinue}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSystemNotice(false)}
-                  className={SECONDARY_BUTTON}
-                >
-                  {CONNECT.cancel}
-                </button>
-              </div>
-            </div>
+              <p>{isMac ? CONNECT.noticeMacBody : CONNECT.noticeWinBody}</p>
+            </PageNotice>
           )}
 
           {/* Live state line when sharing is on or blocked */}
           {status && (status.sharing || status.state === "blocked") && (
-            <div className="space-y-1.5 pl-6 text-xs" data-connect-state={status.state}>
+            <div className="space-y-1.5 text-xs" data-connect-state={status.state}>
               {status.state === "ready" && (
-                <p className="font-medium text-success">{CONNECT.stateReady}</p>
+                <p className="flex items-center gap-1.5 font-medium text-success">
+                  <DoneMark size={14} draw={readyNow} />
+                  {CONNECT.stateReady}
+                </p>
               )}
               {status.state === "blocked" && (
-                <div className="space-y-2.5 rounded-lg border border-warning/40 bg-warning/10 p-3">
-                  <div className="flex items-start gap-2 text-warning">
-                    <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
-                    <div className="min-w-0 space-y-1.5">
-                      <p className="font-medium">{CONNECT.stateBlocked}</p>
-                      <p className="leading-relaxed text-fg-muted">
-                        {blockedWords(status.blockedReason)}
-                      </p>
-                      {status.blockedReason === "publicProfile" && (
-                        <>
-                          <ol className="list-decimal space-y-1 pl-4 leading-relaxed text-fg">
-                            {CONNECT.blockedPublicSteps.map((step) => (
-                              <li key={step}>{step}</li>
-                            ))}
-                          </ol>
-                          <p className="text-fg-muted">{CONNECT.blockedRelayHint}</p>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                <PageNotice
+                  icon={AlertTriangle}
+                  tone="warning"
+                  title={CONNECT.stateBlocked}
+                  actions={
+                    <>
                     {status.blockedReason === "localNetwork" && (
                       <button
                         type="button"
@@ -542,42 +524,46 @@ export function MyComputers() {
                         {checkingNetwork ? CONNECT.blockedChecking : CONNECT.blockedCheckAgain}
                       </button>
                     )}
-                  </div>
-                </div>
+                    </>
+                  }
+                >
+                      <p>{blockedWords(status.blockedReason)}</p>
+                      {status.blockedReason === "publicProfile" && (
+                        <>
+                          <ol className="list-decimal space-y-1 pl-4 leading-relaxed text-fg">
+                            {CONNECT.blockedPublicSteps.map((step) => (
+                              <li key={step}>{step}</li>
+                            ))}
+                          </ol>
+                          <p className="text-fg-muted">{CONNECT.blockedRelayHint}</p>
+                        </>
+                      )}
+                </PageNotice>
               )}
             </div>
           )}
         </div>
-      </section>
+      </SettingsCard>
 
       {/* 2. Paired computers — elevated right under status so linking & splitting are effortless */}
-      <section aria-label={CONNECT.pairedComputers} className="space-y-3 rounded-xl border border-border p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-0.5">
-            <h4 className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
-              {CONNECT.pairedComputers}
-            </h4>
-            <p className="text-xs text-fg-muted">{CONNECT.splitPickerAutoNote}</p>
-          </div>
-          <button
-            type="button"
-            onClick={openPairDialog}
-            className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-          >
-            <Plus size={14} aria-hidden />
+      <SettingsCard
+        title={CONNECT.pairedComputers}
+        description={CONNECT.splitPickerAutoNote}
+        action={
+          <button type="button" onClick={openPairDialog} className={devices.length === 0 ? `${MAIN_BUTTON} inline-flex items-center gap-1.5` : LINE_BUTTON}>
+            <Plus size={14} aria-hidden className={devices.length === 0 ? "" : "text-accent"} />
             {CONNECT.pairButton}
           </button>
-        </div>
-
+        }
+      >
         {devices.length === 0 ? (
-          <div className="space-y-2 rounded-lg border border-border bg-bg-muted/35 p-4 text-xs">
-            <p className="font-medium text-fg">{CONNECT.pairGuideTitle}</p>
-            <ol className="list-decimal space-y-1 pl-4 text-fg-muted">
+          <EmptyPanel scene="computers" row title={CONNECT.pairGuideTitle} className="py-2">
+            <ol className="list-decimal space-y-1 pl-4">
               <li>{CONNECT.pairGuideStep1}</li>
               <li>{CONNECT.pairGuideStep2}</li>
             </ol>
-            <p className="pt-1 text-fg-muted">{CONNECT.nonePaired}</p>
-          </div>
+            <p className="pt-1.5 text-xs">{CONNECT.nonePaired}</p>
+          </EmptyPanel>
         ) : (
           <div className="space-y-3">
             {devices.map((dev) => {
@@ -589,17 +575,17 @@ export function MyComputers() {
                 <div
                   key={dev.id}
                   data-paired-device={dev.id}
-                  className="space-y-3 rounded-xl border border-border bg-surface p-3.5"
+                  className="slab enter space-y-3 rounded-xl p-3.5"
                 >
                   {/* Row 1: Name + connection state */}
                   <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Monitor size={15} className="shrink-0 text-fg-muted" aria-hidden />
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <IconTile icon={Monitor} size="sm" tone={dev.link.state === "connected" ? "success" : "plain"} />
                       <span className="truncate text-sm font-medium">{dev.name}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       {dev.link.state === "connected" && dev.link.freeMemoryBytes ? (
-                        <span className="rounded-full bg-bg-muted px-2 py-0.5 text-fg-muted tabular-nums">
+                        <span className="tint rounded-full px-2 py-0.5 text-fg-muted tabular-nums">
                           {formatBytes(dev.link.freeMemoryBytes)} free
                         </span>
                       ) : null}
@@ -614,7 +600,7 @@ export function MyComputers() {
                   </div>
 
                   {/* Capability box A: Remote models */}
-                  <div className="space-y-2 rounded-lg border border-border/70 bg-bg-muted/20 p-3">
+                  <div className="groove space-y-2 pt-3">
                     <p className="text-xs font-medium text-fg-muted">{CONNECT.remoteModelsGroup}</p>
                     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-5">
                       <CheckboxField
@@ -631,7 +617,7 @@ export function MyComputers() {
                   </div>
 
                   {/* Capability box B: Split big models across both computers (CN4) */}
-                  <div className="space-y-2 rounded-lg border border-accent/25 bg-accent/5 p-3">
+                  <div className="groove space-y-2 pt-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-fg">
                         <ArrowLeftRight size={13} className="shrink-0 text-accent" aria-hidden />
@@ -686,7 +672,7 @@ export function MyComputers() {
                   {offersDifferentRelay && dev.relay && (
                     <div
                       data-same-relay-offer={dev.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg-muted/40 px-3 py-2 text-xs"
+                      className="niche flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
                     >
                       <span className="text-fg-muted">{CONNECT.sameRelayOffer(dev.name)}</span>
                       <button
@@ -703,30 +689,27 @@ export function MyComputers() {
                   {/* Row 3: Remove on its own line (with inline confirmation naming the computer) */}
                   <div className="pt-0.5">
                     {askingRemove ? (
-                      <div className="space-y-2 rounded-lg border border-danger/30 bg-danger/5 p-2.5 text-xs">
-                        <p className="leading-relaxed text-fg">{CONNECT.removeConfirm(dev.name)}</p>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void confirmRemove(dev.id)}
-                            className="rounded-md bg-danger px-2.5 py-1 text-xs font-medium text-danger-fg hover:bg-danger-hover"
-                          >
-                            {CONNECT.removeConfirmButton}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRemoveId(null)}
-                            className={SECONDARY_BUTTON}
-                          >
-                            {CONNECT.cancel}
-                          </button>
-                        </div>
-                      </div>
+                      <PageNotice
+                        icon={Trash2}
+                        tone="danger"
+                        actions={
+                          <>
+                            <button type="button" onClick={() => void confirmRemove(dev.id)} className={DANGER_BUTTON}>
+                              {CONNECT.removeConfirmButton}
+                            </button>
+                            <button type="button" onClick={() => setConfirmRemoveId(null)} className={SECONDARY_BUTTON}>
+                              {CONNECT.cancel}
+                            </button>
+                          </>
+                        }
+                      >
+                        <p className="text-fg">{CONNECT.removeConfirm(dev.name)}</p>
+                      </PageNotice>
                     ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmRemoveId(dev.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-fg-muted hover:bg-bg-muted hover:text-danger"
+                        className={`${LINE_BUTTON} text-fg-muted hover:text-danger`}
                       >
                         <Trash2 size={12} aria-hidden />
                         {CONNECT.remove}
@@ -753,10 +736,10 @@ export function MyComputers() {
             </div>
           </div>
         )}
-      </section>
+      </SettingsCard>
 
       {/* 3. Away from home (Relay) */}
-      <section aria-label={CONNECT.relaySwitch} className="space-y-3 rounded-xl border border-border p-4" data-connect-relay-section>
+      <section aria-label={CONNECT.relaySwitch} className="groove space-y-3 pt-5" data-connect-relay-section>
         <SwitchField
           label={
             <span className="flex items-center gap-1.5 font-medium">
@@ -772,38 +755,36 @@ export function MyComputers() {
 
         {/* One-time relay privacy notice (remembered as connectRelayNoticeSeen) */}
         {showRelayNotice && (
-          <div
+          <PageNotice
+            icon={Globe}
             role="region"
-            aria-label={CONNECT.relayNoticeTitle}
-            data-connect-relay-notice
-            className="space-y-2 rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs"
+            label={CONNECT.relayNoticeTitle}
+            mark={{ "data-connect-relay-notice": "" }}
+            title={CONNECT.relayNoticeTitle}
+            actions={
+              <>
+                <button type="button" onClick={() => void continueAfterRelayNotice()} className={MAIN_BUTTON}>
+                  {CONNECT.noticeContinue}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRelayNotice(false);
+                    setPendingOfferUrl(null);
+                  }}
+                  className={SECONDARY_BUTTON}
+                >
+                  {CONNECT.cancel}
+                </button>
+              </>
+            }
           >
-            <p className="font-medium text-fg">{CONNECT.relayNoticeTitle}</p>
-            <p className="leading-relaxed text-fg-muted">{CONNECT.relayNoticeBody}</p>
-            <div className="flex flex-wrap gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => void continueAfterRelayNotice()}
-                className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-              >
-                {CONNECT.noticeContinue}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRelayNotice(false);
-                  setPendingOfferUrl(null);
-                }}
-                className={SECONDARY_BUTTON}
-              >
-                {CONNECT.cancel}
-              </button>
-            </div>
-          </div>
+            <p>{CONNECT.relayNoticeBody}</p>
+          </PageNotice>
         )}
 
         {anywhereChecked && !showRelayNotice && (
-          <div className="space-y-3 rounded-lg border border-border bg-bg-muted/30 p-3 text-xs">
+          <div className="enter-fade space-y-3 text-xs">
             <RadioField
               label={CONNECT.relaySwitch}
               hideLabel
@@ -852,7 +833,7 @@ export function MyComputers() {
                       setRelayFieldError(null);
                     }
                   }}
-                  className="w-full rounded-lg border border-border bg-bg px-3 py-1.5 font-mono text-xs"
+                  className="w-full niche rounded-lg px-3 py-1.5 font-mono text-xs"
                 />
               </div>
             )}
@@ -868,7 +849,7 @@ export function MyComputers() {
                 type="button"
                 disabled={relayBusy}
                 onClick={() => void saveRelayChoice()}
-                className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+                className="btn-primary inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium"
               >
                 {CONNECT.relaySave}
               </button>
@@ -893,15 +874,15 @@ export function MyComputers() {
 
         {/* This computer's id (with responsive middle-cut and full-64-char Copy) */}
         {status?.thisId && (
-          <div className="space-y-1 border-t border-border/60 pt-3 text-xs" data-connect-this-id>
+          <div className="space-y-1 pt-1 text-xs" data-connect-this-id>
             <span className="block font-medium text-fg-muted">{CONNECT.thisComputerId}</span>
             <div className="flex flex-wrap items-start gap-2">
-              <code className="hidden min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1.5 font-mono text-xs leading-relaxed break-all sm:block">
+              <code className="hidden min-w-0 flex-1 niche rounded-lg px-2.5 py-1.5 font-mono text-xs leading-relaxed break-all sm:block">
                 {status.thisId}
               </code>
               <code
                 data-connect-this-id-short
-                className="min-w-0 flex-1 rounded-md border border-border bg-bg-muted/50 px-2.5 py-1.5 font-mono text-xs leading-relaxed sm:hidden"
+                className="min-w-0 flex-1 niche rounded-lg px-2.5 py-1.5 font-mono text-xs leading-relaxed sm:hidden"
               >
                 {formatShortDeviceId(status.thisId)}
               </code>
@@ -919,10 +900,7 @@ export function MyComputers() {
       </section>
 
       {/* 4. Host options */}
-      <section aria-label="Host options" className="space-y-3 rounded-xl border border-border p-4">
-        <h4 className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
-          Host options
-        </h4>
+      <SettingsCard title="Host options">
         <SwitchField
           label={CONNECT.allowRemoteLoad}
           description={CONNECT.allowRemoteLoadHelp}
@@ -948,7 +926,7 @@ export function MyComputers() {
           checked={status?.keepAwake ?? false}
           onChange={(checked) => void updateOptions({ keepAwake: checked })}
         />
-      </section>
+      </SettingsCard>
 
       <PairDialog />
     </div>

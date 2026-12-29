@@ -5,6 +5,7 @@ import { Eraser, FlipHorizontal2, Paintbrush, RotateCcw, Trash2, X } from "lucid
 import { isMacNow } from "../../lib/shortcut";
 import { MASK_PAINTER } from "../../lib/words";
 import type { MaskStrokesState } from "../../store/studio";
+import { MovingLight } from "../light/MovingLight";
 import { FOCUS_RING } from "../ui/styles";
 import * as api from "./api";
 import {
@@ -32,6 +33,9 @@ const MAX_SIZE = 200;
 const MIN_SOFT = 0;
 const MAX_SOFT = 50;
 const MAX_PREVIEW_DIM = 512;
+
+/** A button of the painter's bar; *Invert* is pressed while it is on. */
+const BAR_BUTTON = `raised inline-flex items-center gap-1 rounded-lg px-2 py-1 text-fg-muted hover:text-fg disabled:opacity-40 ${FOCUS_RING}`;
 
 /** Loads `source` bytes from Studio refs as an object URL and its natural dimensions: `loaded` once
  *  the picture drawn has said them (`onLoad`), `failed` when it could not be read or drawn. */
@@ -92,8 +96,8 @@ export function MaskPainter(props: {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content className="fixed top-1/2 left-1/2 flex h-[42rem] max-h-[calc(100vh-1rem)] w-[54rem] max-w-[calc(100vw-1rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface shadow-pop">
-          <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-            <Dialog.Title className="text-base font-semibold">{MASK_PAINTER.title}</Dialog.Title>
+          <div className="dialog-bar flex items-center justify-between rounded-t-2xl px-5 py-2.5">
+            <Dialog.Title className="text-title">{MASK_PAINTER.title}</Dialog.Title>
             <Dialog.Close
               className={`rounded-lg p-1 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
               aria-label={MASK_PAINTER.cancel}
@@ -146,6 +150,7 @@ function MaskPainterBody(props: {
     return emptyMaskHistory();
   });
 
+  const tools = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeStrokeRef = useRef<Stroke | null>(null);
   const mac = useMemo(() => isMacNow(), []);
@@ -306,15 +311,14 @@ function MaskPainterBody(props: {
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-bg-subtle/60 px-4 py-2 text-xs">
-        <div className="flex items-center gap-1" role="group" aria-label="Tool">
+        <div ref={tools} className="niche relative isolate flex items-center gap-0.5 rounded-[0.625rem] p-0.5" role="group" aria-label="Tool">
+          <MovingLight within={tools} watch={tool} />
           <button
             type="button"
             aria-pressed={tool === "brush"}
             onClick={() => setTool("brush")}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 ${FOCUS_RING} ${
-              tool === "brush"
-                ? "border-accent bg-accent/15 font-medium text-fg"
-                : "border-border bg-surface text-fg-muted hover:text-fg"
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 ${FOCUS_RING} ${
+              tool === "brush" ? "font-medium text-fg" : "text-fg-muted hover:text-fg"
             }`}
           >
             <Paintbrush size={13} aria-hidden />
@@ -324,10 +328,8 @@ function MaskPainterBody(props: {
             type="button"
             aria-pressed={tool === "eraser"}
             onClick={() => setTool("eraser")}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 ${FOCUS_RING} ${
-              tool === "eraser"
-                ? "border-accent bg-accent/15 font-medium text-fg"
-                : "border-border bg-surface text-fg-muted hover:text-fg"
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 ${FOCUS_RING} ${
+              tool === "eraser" ? "font-medium text-fg" : "text-fg-muted hover:text-fg"
             }`}
           >
             <Eraser size={13} aria-hidden />
@@ -368,11 +370,7 @@ function MaskPainterBody(props: {
             type="button"
             aria-pressed={history.inverted}
             onClick={() => setHistory((h) => ({ ...h, inverted: !h.inverted }))}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 ${FOCUS_RING} ${
-              history.inverted
-                ? "border-accent bg-accent/15 font-medium text-fg"
-                : "border-border bg-surface text-fg-muted hover:text-fg"
-            }`}
+            className={BAR_BUTTON}
           >
             <FlipHorizontal2 size={13} aria-hidden />
             {MASK_PAINTER.invert}
@@ -380,7 +378,7 @@ function MaskPainterBody(props: {
           <button
             type="button"
             onClick={() => setHistory((h) => clearStrokes(h))}
-            className={`inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-fg-muted hover:text-fg ${FOCUS_RING}`}
+            className={BAR_BUTTON}
           >
             <Trash2 size={13} aria-hidden />
             {MASK_PAINTER.clear}
@@ -389,7 +387,7 @@ function MaskPainterBody(props: {
             type="button"
             disabled={history.strokes.length === 0}
             onClick={() => setHistory((h) => undoStroke(h))}
-            className={`inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-fg-muted hover:text-fg disabled:opacity-40 ${FOCUS_RING}`}
+            className={BAR_BUTTON}
           >
             <RotateCcw size={13} aria-hidden />
             {MASK_PAINTER.undo}
@@ -406,7 +404,7 @@ function MaskPainterBody(props: {
               draggable={false}
               onLoad={(e) => onLoad(e.currentTarget)}
               onError={onError}
-              className="max-h-[28rem] max-w-full select-none rounded-lg object-contain"
+              className="enter-fade max-h-[28rem] max-w-full select-none rounded-lg object-contain"
             />
           )}
           <canvas
@@ -508,8 +506,8 @@ export function ExtendPictureDialog(props: {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content className="fixed top-1/2 left-1/2 w-[30rem] max-w-[calc(100vw-1rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-          <div className="mb-3 flex items-center justify-between">
-            <Dialog.Title className="text-base font-semibold">{MASK_PAINTER.extendTitle}</Dialog.Title>
+          <div className="dialog-bar -mx-5 -mt-5 mb-4 flex items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">{MASK_PAINTER.extendTitle}</Dialog.Title>
             <Dialog.Close
               className={`rounded-lg p-1 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
               aria-label={MASK_PAINTER.cancel}

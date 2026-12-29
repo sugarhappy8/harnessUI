@@ -19,6 +19,7 @@ import { useStudio } from "../../../store/studio";
 import { ErrorBanner } from "../../ErrorBanner";
 import { CheckboxField } from "../../ui/CheckboxField";
 import { SelectField } from "../../ui/SelectField";
+import { Reveal } from "../../light/Reveal";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
@@ -109,6 +110,14 @@ export function RemixView() {
         r.status !== "blocked" &&
         r.status !== "interrupted",
     );
+
+  // Those that will be shots of this project, each at its place at the end of the strip.
+  const makingShots = inFlightRuns.flatMap((run) => {
+    const info = trackedRuns[run.id];
+    return info?.addAs === "clip" && info.projectId === active?.project.id
+      ? [{ id: run.id, label: info.label, share: run.progress }]
+      : [];
+  });
 
   // Shots that were not made, or not added, each said until it is dismissed.
   const shotError = Object.entries(trackedRuns).find(([, info]) => info.error);
@@ -310,7 +319,7 @@ export function RemixView() {
       </div>
 
       {/* Collapsible Visual Bible panel */}
-      {bibleOpen && active && (
+      <Reveal open={bibleOpen && active !== null}>
         <div
           data-remix-visual-bible
           className="flex flex-col gap-2 border-b border-border bg-bg-subtle px-4 py-3"
@@ -345,7 +354,7 @@ export function RemixView() {
             className={`${BOX} w-full resize-none bg-surface`}
           />
         </div>
-      )}
+      </Reveal>
 
       {error && (
         <div className="px-4 pt-3">
@@ -360,7 +369,7 @@ export function RemixView() {
       {notice && (
         <div
           role="status"
-          className="mx-4 mt-2.5 flex items-center justify-between rounded-xl border border-accent/30 bg-accent/10 px-3 py-2 text-xs font-medium text-accent"
+          className="enter mx-4 mt-2.5 flex items-center justify-between rounded-xl border border-accent/30 bg-accent/10 px-3 py-2 text-xs font-medium text-accent"
         >
           <span>{notice}</span>
         </div>
@@ -380,6 +389,7 @@ export function RemixView() {
             <SceneTimeline
               projectId={active.project.id}
               clips={active.clips}
+              making={makingShots}
               onAddFromGallery={() => setGalleryClipOpen(true)}
               onNotice={setNotice}
               onError={fail}

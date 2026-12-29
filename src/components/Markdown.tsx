@@ -1,5 +1,5 @@
 import { createContext, isValidElement, memo, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
+import { ChevronDown, ChevronUp, WrapText } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -12,6 +12,7 @@ import { CITATION_ELEMENT, remarkCitations } from "./sources/citations";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
+import { CopyMark, useCopied } from "./light/Copied";
 
 // How an answer's blocks look since 0.3.0 Task C2, on the section's grey page: headings on the
 // app's type scale; a table and a code block each in a frame of its own (`surface` inside, a
@@ -53,7 +54,7 @@ export function SafeLink(props: { href?: string; children?: React.ReactNode }) {
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
         <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[32rem] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-          <AlertDialog.Title className="mb-2 font-semibold">Open this link?</AlertDialog.Title>
+          <AlertDialog.Title className="mb-2 text-title">Open this link?</AlertDialog.Title>
           <AlertDialog.Description className="mb-1 text-sm text-fg-muted">
             It opens in your web browser. Host:
           </AlertDialog.Description>
@@ -118,7 +119,8 @@ function countLines(text: string): number {
  *  the code as written, then the code itself. */
 function CodeBlock(props: { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedNow, flashCopied] = useCopied();
+  const copied = copiedNow !== null;
   const [wrap, setWrap] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const child = props.children;
@@ -134,10 +136,9 @@ function CodeBlock(props: { children?: ReactNode }) {
     try {
       if (isTauri()) await writeText(text);
       else await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      flashCopied("code");
     } catch {
-      setCopied(false);
+      flashCopied(null);
     }
   }
   return (
@@ -184,11 +185,12 @@ function CodeBlock(props: { children?: ReactNode }) {
           <button
             type="button"
             onClick={() => void copy()}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${
+            // As wide with either word: the buttons beside it keep their place.
+            className={`inline-flex min-w-[5.25rem] shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-bg-muted hover:text-fg ${
               copied ? "text-success" : ""
             } ${FOCUS_RING}`}
           >
-            {copied ? <Check size={12} aria-hidden className="text-success" /> : <Copy size={12} aria-hidden />}
+            <CopyMark copied={copied} size={12} />
             {copied ? "Copied" : "Copy code"}
           </button>
         </div>
@@ -257,7 +259,7 @@ function Citation(props: { n: number; children?: ReactNode }) {
         data-citation={props.n}
         aria-label={`Source ${props.n}: ${label}`}
         onClick={() => citations.onOpen(props.n)}
-        className="mx-0.5 inline-flex h-[1.35em] min-w-[1.35em] items-center justify-center rounded-md border border-border bg-bg-muted px-1 align-baseline text-[0.72em] leading-none font-medium text-accent tabular-nums hover:border-accent"
+        className="mx-0.5 inline-flex h-[1.35em] min-w-[1.35em] items-center justify-center rounded-md tint px-1 align-baseline text-[0.72em] leading-none font-medium text-accent tabular-nums hover:underline"
       >
         {props.n}
       </button>
@@ -296,7 +298,7 @@ function extractTableRows(table: HTMLTableElement): string[][] {
 /** A Markdown table framed with Copy CSV / Copy table actions and keyboard-scrollable body. */
 function TableBlock(props: { children?: ReactNode }) {
   const tableRef = useRef<HTMLTableElement>(null);
-  const [copiedKind, setCopiedKind] = useState<"tsv" | "csv" | null>(null);
+  const [copiedKind, flashCopied] = useCopied<"tsv" | "csv">();
 
   async function copy(kind: "tsv" | "csv") {
     const table = tableRef.current;
@@ -306,15 +308,14 @@ function TableBlock(props: { children?: ReactNode }) {
     try {
       if (isTauri()) await writeText(text);
       else await navigator.clipboard.writeText(text);
-      setCopiedKind(kind);
-      setTimeout(() => setCopiedKind((cur) => (cur === kind ? null : cur)), 1500);
+      flashCopied(kind);
     } catch {
-      setCopiedKind(null);
+      flashCopied(null);
     }
   }
 
   return (
-    <div className="my-3 w-fit max-w-full overflow-hidden rounded-xl border border-border bg-surface">
+    <div className="slab my-3 w-fit max-w-full overflow-hidden rounded-xl">
       <div className="flex min-h-8 items-center gap-1.5 border-b border-border bg-bg-subtle py-1 pr-1.5 pl-3 text-meta">
         <span>{CHAT_WORDS.table}</span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -325,7 +326,7 @@ function TableBlock(props: { children?: ReactNode }) {
               copiedKind === "csv" ? "text-success" : ""
             } ${FOCUS_RING}`}
           >
-            {copiedKind === "csv" ? <Check size={12} aria-hidden className="text-success" /> : <Copy size={12} aria-hidden />}
+            <CopyMark copied={copiedKind === "csv"} size={12} />
             {copiedKind === "csv" ? "Copied CSV" : "Copy CSV"}
           </button>
           <button
@@ -335,7 +336,7 @@ function TableBlock(props: { children?: ReactNode }) {
               copiedKind === "tsv" ? "text-success" : ""
             } ${FOCUS_RING}`}
           >
-            {copiedKind === "tsv" ? <Check size={12} aria-hidden className="text-success" /> : <Copy size={12} aria-hidden />}
+            <CopyMark copied={copiedKind === "tsv"} size={12} />
             {copiedKind === "tsv" ? "Copied" : "Copy table"}
           </button>
         </div>

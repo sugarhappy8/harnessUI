@@ -22,7 +22,14 @@
 .enter[data-entered],
 .enter-fade[data-entered],
 .tab-enter[data-entered],
-.toast-in[data-entered] {
+.toast-in[data-entered],
+.swap-in[data-entered],
+.pop-on[data-entered],
+.work-ring[data-entered],
+.mark-draw[data-entered],
+.mark-draw [data-entered],
+.ring-once[data-entered]::before,
+.exposed[data-entered]::after {
   animation: none;
 }
 
@@ -260,6 +267,10 @@ details[open] > :not(summary) {
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface-lit) 75%, transparent), transparent);
   transform: translateX(-100%);
   animation: sheen 1.8s ease-in-out infinite;
+}
+
+.skeleton-rests::after {
+  animation-iteration-count: 6;
 }
 
 /* A button that changes between the main action and a quiet one: at once. A gradient cannot fade,

@@ -4,7 +4,6 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   AppWindow,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -22,7 +21,11 @@ import { ARTIFACT_EDIT, RUN_SCRIPTS } from "../../lib/words";
 import * as ipc from "../../lib/ipc";
 import { toErrorInfo, turnChatId, useApp } from "../../store/app";
 import { isLoadedNow } from "../../store/modelChange";
+import { useCopied } from "../light/Copied";
+import { DoneMark } from "../light/Marks";
 import { MovingLight } from "../light/MovingLight";
+import { EmptyPanel } from "../light/Scene";
+import { Skeleton, SkeletonLines } from "../light/Skeleton";
 import { Markdown } from "../Markdown";
 import * as api from "../artifacts/api";
 import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
@@ -54,7 +57,7 @@ const KIND_ICON: Record<ArtifactKind, ComponentType<{ size?: number; className?:
 type Mode = "preview" | "source";
 
 const SMALL_BUTTON =
-  "rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:border-border-strong hover:bg-bg-muted disabled:opacity-50";
+  "raised rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50";
 const ICON_BUTTON = "rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40";
 
 /**
@@ -216,7 +219,7 @@ export function ArtifactsTab(props: { chatId: number }) {
   // Each with the artifact it is about: a request can show another one while it is open.
   const [renaming, setRenaming] = useState<{ id: number; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ArtifactDto | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, flashCopied] = useCopied();
   const [busy, setBusy] = useState(false);
 
   // A request to show an artifact (the model just saved it, or "Open artifact" on a tool
@@ -331,14 +334,21 @@ export function ArtifactsTab(props: { chatId: number }) {
   );
 
   if (list === null) {
-    return <p className="p-6 text-sm text-fg-muted">Loading…</p>;
+    return (
+      <div className="space-y-3 p-3">
+        <p className="sr-only">Loading…</p>
+        <Skeleton rests className="h-8" />
+        <Skeleton rests className="h-8" />
+        <SkeletonLines rests lines={5} className="px-2 pt-4" />
+      </div>
+    );
   }
   if (list.length === 0) {
     return (
-      <div className="p-6 text-sm text-fg-muted">
+      <EmptyPanel scene="documents" className="h-full justify-center">
         <p className="mb-2">Documents, pages and diagrams the model makes in this chat appear here.</p>
         <p>Ask for one, for example a page that converts units, a diagram of a process, or a written plan.</p>
-      </div>
+      </EmptyPanel>
     );
   }
 
@@ -371,8 +381,8 @@ export function ArtifactsTab(props: { chatId: number }) {
                 aria-current={chosen ? "true" : undefined}
                 onClick={() => select(a.id, null)}
                 className={
-                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm " +
-                  (chosen ? "bg-bg-muted font-medium" : "hover:bg-bg-muted/70")
+                  "relative flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm " +
+                  (chosen ? "row-lit font-medium" : "hover:bg-bg-muted/70")
                 }
               >
                 <Icon size={14} className="shrink-0 text-accent" aria-hidden />
@@ -388,7 +398,10 @@ export function ArtifactsTab(props: { chatId: number }) {
       </ul>
 
       {!shown || !artifact ? (
-        <p className="p-6 text-sm text-fg-muted">Loading…</p>
+        <div className="p-6">
+          <p className="sr-only">Loading…</p>
+          <SkeletonLines rests lines={6} />
+        </div>
       ) : (
         <>
           <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
@@ -450,7 +463,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                       setRenaming(null);
                     }
                   }}
-                  className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1 text-sm"
+                  className="niche min-w-0 flex-1 rounded-lg px-2 py-1 text-sm"
                 />
                 <button type="submit" className={SMALL_BUTTON} disabled={busy}>
                   Rename
@@ -578,8 +591,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                       void act(async () => {
                         if (inApp()) await writeText(sourceText);
                         else await navigator.clipboard.writeText(sourceText);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
+                        flashCopied("source");
                       })
                     }
                   >
@@ -588,9 +600,9 @@ export function ArtifactsTab(props: { chatId: number }) {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            {copied && (
+            {copied !== null && (
               <span role="status" className="flex items-center gap-1 text-fg-muted">
-                <Check size={12} aria-hidden /> Copied
+                <DoneMark size={13} draw /> Copied
               </span>
             )}
           </div>
@@ -730,17 +742,17 @@ export function ArtifactsTab(props: { chatId: number }) {
       <AlertDialog.Root open={confirmDelete !== null} onOpenChange={(open) => !open && setConfirmDelete(null)}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-          <AlertDialog.Content className="fixed top-1/2 left-1/2 w-96 max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-5 shadow-pop">
-            <AlertDialog.Title className="mb-2 font-semibold">Delete this artifact?</AlertDialog.Title>
+          <AlertDialog.Content className="fixed top-1/2 left-1/2 w-96 max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
+            <AlertDialog.Title className="mb-2 text-title">Delete this artifact?</AlertDialog.Title>
             <AlertDialog.Description className="mb-4 text-sm text-fg-muted">
               {confirmDelete
                 ? `"${confirmDelete.title}" and ${confirmDelete.versions === 1 ? "its one version" : `its ${confirmDelete.versions} versions`} are removed from this computer. This cannot be undone.`
                 : ""}
             </AlertDialog.Description>
             <div className="flex justify-end gap-2">
-              <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 text-sm">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Cancel className="raised rounded-lg px-3 py-1.5 text-sm">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-danger px-3 py-1.5 text-sm text-danger-fg hover:bg-danger-hover"
+                className="rounded-lg bg-danger px-3 py-1.5 text-sm text-danger-fg hover:bg-danger-hover"
                 onClick={() => {
                   if (!confirmDelete) return;
                   const { id } = confirmDelete;

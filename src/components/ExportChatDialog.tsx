@@ -11,6 +11,7 @@ import { EXPORT_WORDS } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { fileName } from "./artifacts/when";
 import { ErrorBanner } from "./ErrorBanner";
+import { DoneMark } from "./light/Marks";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { CheckboxField } from "./ui/CheckboxField";
 import { RadioField } from "./ui/RadioField";
@@ -146,8 +147,8 @@ export function ExportChatDialog(props: ExportChatDialogProps) {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0 z-40" />
         <Dialog.Content className="enter fixed top-1/2 left-1/2 z-50 w-[30rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <Dialog.Title className="text-base font-semibold">{title}</Dialog.Title>
+          <div className="dialog-bar -mx-5 -mt-5 mb-4 flex items-center justify-between gap-2 rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">{title}</Dialog.Title>
             <Dialog.Close
               aria-label={EXPORT_WORDS.close}
               className={`rounded-md p-1 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
@@ -196,9 +197,12 @@ export function ExportChatDialog(props: ExportChatDialogProps) {
             {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
             {status && (
-              <p role="status" className="rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm break-words">
-                {status}
-              </p>
+              <div className="niche enter-fade flex items-start gap-2 rounded-lg px-3 py-2 text-sm">
+                <DoneMark draw className="mt-0.5" />
+                <p role="status" className="min-w-0 break-words">
+                  {status}
+                </p>
+              </div>
             )}
 
             <div className="flex justify-end gap-2 pt-1">

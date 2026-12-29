@@ -35,17 +35,28 @@ function places(list: HTMLElement, limit: number): Map<string, Place> {
   return found;
 }
 
+/** The marks the kit's own rules colour a part by: a copy keeps them, or a finished bar would turn
+ *  back to the lamp's colour as it goes. */
+const DRAWN_BY = new Set(["data-tone", "data-progress", "data-unknown", "data-selected", "data-state"]);
+
 /** A picture of an item that has gone, fading where it stood. The item itself is off the page
  *  already, so nothing waits for this: it holds no focus, no name and no mark a test could find. */
 function fadeAway(list: HTMLElement, was: Place): void {
   const ghost = was.el.cloneNode(true) as HTMLElement;
   for (const el of [ghost, ...ghost.querySelectorAll<HTMLElement>("*")]) {
-    for (const { name } of [...el.attributes]) if (name === "id" || name === "role" || name.startsWith("data-")) el.removeAttribute(name);
+    for (const { name } of [...el.attributes]) {
+      if (name === "id" || name === "role" || (name.startsWith("data-") && !DRAWN_BY.has(name))) el.removeAttribute(name);
+    }
+    // A copy is new to the page: without this it would come in again as it goes.
+    el.classList.remove("enter", "enter-fade", "exposed");
+    el.dataset.entered = "";
   }
   ghost.setAttribute("aria-hidden", "true");
   ghost.inert = true;
   ghost.style.cssText = `position:absolute;margin:0;pointer-events:none;top:${was.top}px;left:${was.left}px;width:${was.width}px;height:${was.height}px`;
-  list.append(ghost);
+  // Not first and not last where the list has two items left: rules for its ends (a gap, a rule
+  // between rows) still find the real ones, so nothing under the list jumps.
+  list.insertBefore(ghost, list.lastElementChild);
   const going = move(ghost, [{ opacity: 1 }, { opacity: 0, transform: "scale(0.98)" }], { ms: MOTION.quick, ease: "ease-out" });
   if (!going) {
     ghost.remove();

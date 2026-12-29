@@ -1,4 +1,5 @@
 // [0.8.7] Compact expandable models, voice/speech readiness, mode & speed tray for Hands Free.
+import { useRef } from "react";
 import { CheckCircle2, Download, Eye, Hand, Loader2, Mic, Play, Volume2, Zap } from "lucide-react";
 import { sortMicrophones, type MicrophoneDevice } from "../lib/dictate/devices";
 import type {
@@ -9,6 +10,7 @@ import type {
 } from "../lib/types";
 import { formatBytes } from "../lib/format";
 import { HANDS_FREE } from "../lib/words";
+import { MovingLight } from "../components/light/MovingLight";
 import { FOCUS_RING } from "../components/ui/styles";
 
 const SPEEDS: readonly HandsFreeSpeed[] = ["turbo", "balanced", "sharp"];
@@ -65,7 +67,7 @@ function StatusChip(props: {
         <button
           type="button"
           onClick={props.onAction}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 ${FOCUS_RING}`}
+          className={`inline-flex shrink-0 items-center gap-1 btn-primary rounded-full px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
         >
           <Download size={11} aria-hidden />
           <span>{props.actionLabel}</span>
@@ -120,23 +122,26 @@ export function HandsFreeModelsTray(props: {
     onOpenVoiceSettings,
   } = props;
 
+  const modes = useRef<HTMLDivElement>(null);
+  const speeds = useRef<HTMLDivElement>(null);
+
   return (
     <div className="hf-drawer space-y-2.5 border-t px-3.5 py-3 text-xs">
       {/* Mode + Speed compact controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className="flex items-center rounded-full bg-bg-muted/80 p-0.5"
+          ref={modes}
+          className="niche relative isolate flex items-center rounded-full p-0.5"
           role="group"
           aria-label={HANDS_FREE.defaultModeLabel}
         >
+          <MovingLight within={modes} watch={mode} className="lit-slab rounded-full!" />
           <button
             type="button"
             onClick={() => onModeChange("act")}
             aria-pressed={mode === "act"}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-all ${FOCUS_RING} ${
-              mode === "act"
-                ? "bg-surface text-fg shadow-sm"
-                : "text-fg-muted hover:text-fg"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${FOCUS_RING} ${
+              mode === "act" ? "text-fg" : "text-fg-muted hover:text-fg"
             }`}
           >
             <Hand size={11} aria-hidden />
@@ -146,10 +151,8 @@ export function HandsFreeModelsTray(props: {
             type="button"
             onClick={() => onModeChange("guide")}
             aria-pressed={mode === "guide"}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-all ${FOCUS_RING} ${
-              mode === "guide"
-                ? "bg-surface text-fg shadow-sm"
-                : "text-fg-muted hover:text-fg"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${FOCUS_RING} ${
+              mode === "guide" ? "text-fg" : "text-fg-muted hover:text-fg"
             }`}
           >
             <Eye size={11} aria-hidden />
@@ -158,20 +161,20 @@ export function HandsFreeModelsTray(props: {
         </div>
 
         <div
-          className="flex items-center rounded-full bg-bg-muted/80 p-0.5"
+          ref={speeds}
+          className="niche relative isolate flex items-center rounded-full p-0.5"
           role="group"
           aria-label={HANDS_FREE.speedLabel}
         >
+          <MovingLight within={speeds} watch={speed} className="lit-slab rounded-full!" />
           {SPEEDS.map((sp) => (
             <button
               key={sp}
               type="button"
               onClick={() => onSpeedChange(sp)}
               aria-pressed={speed === sp}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium transition-all ${FOCUS_RING} ${
-                speed === sp
-                  ? "bg-surface text-fg shadow-sm"
-                  : "text-fg-muted hover:text-fg"
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${FOCUS_RING} ${
+                speed === sp ? "text-fg" : "text-fg-muted hover:text-fg"
               }`}
             >
               {sp === "turbo" && <Zap size={10} className="text-warning" aria-hidden />}
@@ -192,7 +195,7 @@ export function HandsFreeModelsTray(props: {
             <button
               type="button"
               onClick={onBrowseModels}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-bg-muted px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
+              className={`inline-flex shrink-0 items-center gap-1 raised rounded-full px-2.5 py-1 text-xs font-medium text-fg ${FOCUS_RING}`}
             >
               <Download size={11} aria-hidden />
               <span>{HANDS_FREE.noVisionBrowse}</span>
@@ -206,7 +209,7 @@ export function HandsFreeModelsTray(props: {
                   type="button"
                   disabled={loadingModelPath !== null}
                   onClick={() => onLoadVision(m.path)}
-                  className={`inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-60 ${FOCUS_RING}`}
+                  className={`inline-flex items-center gap-1.5 btn-primary rounded-full px-2.5 py-1 text-xs font-medium disabled:opacity-60 ${FOCUS_RING}`}
                 >
                   {loadingModelPath === m.path ? (
                     <Loader2 size={11} className="animate-spin" aria-hidden />
@@ -292,11 +295,7 @@ export function HandsFreeModelsTray(props: {
                   type="button"
                   onClick={() => onSelectMic(null)}
                   aria-pressed={!selectedMicId}
-                  className={`rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
-                    !selectedMicId
-                      ? "bg-surface text-fg shadow-sm"
-                      : "bg-bg-muted/70 text-fg-muted hover:text-fg"
-                  }`}
+                  className={`raised rounded-full px-2 py-0.5 text-xs font-medium text-fg-muted ${FOCUS_RING}`}
                 >
                   {HANDS_FREE.micAuto}
                 </button>
@@ -306,11 +305,7 @@ export function HandsFreeModelsTray(props: {
                     type="button"
                     onClick={() => onSelectMic(mic.deviceId)}
                     aria-pressed={selectedMicId === mic.deviceId}
-                    className={`max-w-[200px] truncate rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${FOCUS_RING} ${
-                      selectedMicId === mic.deviceId
-                        ? "bg-surface text-fg shadow-sm"
-                        : "bg-bg-muted/70 text-fg-muted hover:text-fg"
-                    }`}
+                    className={`raised max-w-[200px] truncate rounded-full px-2 py-0.5 text-xs font-medium text-fg-muted ${FOCUS_RING}`}
                   >
                     {mic.label}
                     {mic.isLoopback ? ` (${HANDS_FREE.micSystemAudio})` : ""}
@@ -343,7 +338,7 @@ export function HandsFreeModelsTray(props: {
                 key={goal}
                 type="button"
                 onClick={() => onRunGoal(goal)}
-                className={`max-w-full truncate rounded-full border border-border/70 bg-bg-muted/70 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface ${FOCUS_RING}`}
+                className={`max-w-full truncate raised rounded-full px-2.5 py-1 text-xs font-medium text-fg ${FOCUS_RING}`}
               >
                 {goal}
               </button>

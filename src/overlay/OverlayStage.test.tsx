@@ -86,4 +86,13 @@ describe("OverlayStage", () => {
     expect(screen.getByText("Click Export")).toBeTruthy();
     expect(screen.getByText("2")).toBeTruthy();
   });
+
+  it("marks where to press as a guide's, and what the app presses itself as its own", () => {
+    const mark = { id: "a", kind: "ring" as const, x: 0.5, y: 0.5, label: "Save" };
+    const { container, rerender } = render(<OverlayStage state={{ mode: "handsfree-guide", annotations: [mark] }} />);
+    expect(container.querySelector(".hf-guide .ring-once")).not.toBeNull();
+    rerender(<OverlayStage state={{ mode: "handsfree-act", annotations: [{ ...mark, kind: "ripple" }] }} />);
+    expect(container.querySelector(".hf-guide")).toBeNull();
+    expect(container.querySelector(".hf-ripple")).not.toBeNull();
+  });
 });

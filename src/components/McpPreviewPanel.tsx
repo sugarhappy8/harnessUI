@@ -23,7 +23,7 @@ export function McpPreviewPanel(props: {
     <section
       aria-label={SAVED_PROMPT_WORDS.mcpFromOutside(props.item.server)}
       data-mcp-preview
-      className="mb-2 rounded-xl border border-warning/40 bg-surface p-3 shadow-soft"
+      className="slab enter mb-2 rounded-xl p-3"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -42,7 +42,7 @@ export function McpPreviewPanel(props: {
           <X size={14} aria-hidden />
         </button>
       </div>
-      <pre className="mt-2 max-h-48 overflow-auto rounded-lg border border-border bg-bg p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-fg">
+      <pre className="niche mt-2 max-h-48 overflow-auto rounded-lg p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-fg">
         {props.item.text}
       </pre>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">

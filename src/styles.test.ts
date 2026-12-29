@@ -187,6 +187,23 @@ describe("the primary button's focus mark (0.3.0 P1)", () => {
     expect(rule).toMatch(/outline:\s*2px solid var\(--focus\);/);
     expect(rule).toMatch(/outline-offset:\s*2px;/);
   });
+
+  // The same holds for every surface of the kit: a button, a field or a card with a shadow of its
+  // own would show no focus at all.
+  it("is an outline on every surface a control can be, whose own shadow hides the ring", () => {
+    const kit = readFileSync(resolve(__dirname, "styles/light.css"), "utf8") + css;
+    const rule = /:is\(([^)]*)\):focus-visible,[^{]*\{([^}]*)\}/.exec(kit)!;
+    expect(rule[2]).toMatch(/outline:\s*2px solid var\(--focus-ring\);/);
+    const marked = rule[1]!.split(",").map((name) => name.trim());
+    // Drawn round what holds controls, never a control itself.
+    const boxes = ["sill", "side-wall", "dialog-bar", "groove", "said", "composer", "brand-tile", "hf-capsule", "hf-edge", "hf-spot", "hf-label"];
+    const withShadow = [...kit.matchAll(/^\.([a-z-]+)(?:,[^{]*)? \{([^}]*)\}/gm)]
+      .filter(([, name, body]) => /box-shadow:/.test(body!) && !boxes.includes(name!))
+      .map(([, name]) => `.${name}`);
+    for (const surface of [".raised", ".slab", ".niche", ".choice-lit", ".row-lit"]) expect(withShadow).toContain(surface);
+    const others = withShadow.filter((name) => !marked.includes(name) && name !== ".btn-primary");
+    expect(others).toEqual([]);
+  });
 });
 
 // [0.3.0 VP2 item 15] A switch that is off was a track of --bg-muted on the dialog's white or
@@ -383,15 +400,32 @@ describe("no fixed px font sizes (0.5.0 E1.2)", () => {
 });
 
 describe("Hands Free's capsule and ripple", () => {
-  it("shows its state in the Dark theme too: the dark rule weighs no more than the states after it", () => {
-    const dark = ':where(.dark, [data-theme="dark"]) .hf-capsule';
-    expect(block(dark)).toContain("border-color");
-    expect(css).not.toMatch(/^\s*(\.dark|\[data-theme="dark"\]) \.hf-capsule/m);
-    expect(css.indexOf("\n.hf-capsule--listening {")).toBeGreaterThan(css.indexOf(dark));
+  it("shows its state in both themes: its colours are tokens, with no rule of its own for the dark ones", () => {
+    expect(css).not.toMatch(/(\.dark|data-theme="dark"\])[^{]*\.hf-/);
+    const from = css.indexOf("\n.voice-orb {");
+    const own = css.slice(from, css.indexOf(".hf-ripple {", from));
+    expect(own).toContain('.hf-capsule[class*="hf-capsule--"] {');
+    expect(own.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+  });
+
+  it("blurs nothing: the window behind is another program's", () => {
+    expect(css).not.toMatch(/\.hf-[^{}]*\{[^}]*(backdrop-filter|filter: blur)/);
   });
 
   it("keeps the ripple on its point under Reduce motion, where the animation that centres it is off", () => {
     const still = css.slice(css.lastIndexOf("  .hf-ripple {"));
     expect(still.slice(0, still.indexOf("}"))).toContain("transform: translate(-50%, -50%);");
+  });
+});
+
+describe("what a small change costs", () => {
+  it("keeps the wall's light out of a layer of its own: all over it would be put together again at every change", () => {
+    const light = readFileSync(resolve(__dirname, "styles/light.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(light).not.toMatch(/will-change|translate3d|translateZ|rotate3d|matrix3d|perspective|backface-visibility/);
+  });
+
+  it("keeps a new figure in the chat's top bar from laying out the window", () => {
+    const chat = readFileSync(resolve(__dirname, "components/ChatView.tsx"), "utf8");
+    expect(chat).toMatch(/group\/header h-\[3\.25rem\][^`]*contain-strict/);
   });
 });

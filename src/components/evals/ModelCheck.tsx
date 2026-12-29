@@ -3,6 +3,7 @@ import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
 import { toErrorInfo, useApp } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
+import { CARD_BUTTON, LINK_BUTTON, PRIMARY_BUTTON } from "../studio/styles";
 import { visiblePath } from "../FolderChip";
 import { Tip } from "../ui/Tip";
 import { patchEvalRun, startEvalRun, useEvalRuns } from "./evalRun";
@@ -11,6 +12,8 @@ import {
   useEndpointHost,
   ModelSelect,
   ProgressLine,
+  RESULT_TABLE,
+  ResultMark,
   RunConfirm,
   arrivalWords,
   useModelChoice,
@@ -88,9 +91,9 @@ export function ModelCheck() {
   const host = useEndpointHost(value);
   const problem = error ?? check.error;
   return (
-    <section aria-label="Model check" className="mt-6 space-y-3 border-t border-border pt-5">
+    <section aria-label="Model check" className="mt-6 space-y-3 groove pt-5">
       <div>
-        <h3 className="text-sm font-medium">Tested settings</h3>
+        <h3 className="text-section">Tested settings</h3>
         <p className="text-xs text-fg-muted">
           An optional check of how well a model calls tools, edits files and recovers from a failed edit. The settings
           that work best are used in chats with that model. Nothing runs unless you start it.
@@ -111,7 +114,7 @@ export function ModelCheck() {
           <button
             type="button"
             onClick={() => void ipc.cancelEval().catch((err) => setError(toErrorInfo(err)))}
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-bg-muted"
+            className={`${CARD_BUTTON} py-1.5`}
           >
             End the check
           </button>
@@ -120,7 +123,7 @@ export function ModelCheck() {
             type="button"
             disabled={!value || current?.available === false}
             onClick={() => setConfirm(true)}
-            className="rounded-lg btn-primary px-3 py-1.5 text-sm font-medium"
+            className={`${PRIMARY_BUTTON} py-1.5`}
           >
             Check this model
           </button>
@@ -133,11 +136,11 @@ export function ModelCheck() {
           <p className="text-xs text-fg-muted">
             Checked {new Date(profile.checkedAt).toLocaleString()} · <bdi dir="ltr">{visiblePath(profile.label)}</bdi>
           </p>
-          <p aria-label="Chosen settings" className="text-sm">
+          <p aria-label="Chosen settings" className="text-sm font-medium">
             {chosenWords(profile)}
           </p>
-          <div className="overflow-x-auto">
-            <table aria-label="Check results" className="w-full text-left text-xs">
+          <div className={RESULT_TABLE.box}>
+            <table aria-label="Check results" className={RESULT_TABLE.table}>
               <thead className="text-fg-muted">
                 <tr>
                   <th className="py-1 pr-3 font-normal">Settings</th>
@@ -161,9 +164,9 @@ export function ModelCheck() {
                       </td>
                       {PROBES.map((p) => {
                         const r = v.probes.find((x) => x.probe === p.name);
-                        const label = r ? (r.passed ? "passed" : "failed") : "-";
+                        const label = r ? <ResultMark status={r.passed ? "passed" : "failed"} /> : "-";
                         return (
-                          <td key={p.name} className={`py-1 pr-3 ${r?.passed ? "text-success" : "text-fg-muted"}`}>
+                          <td key={p.name} className="py-1 pr-3">
                             {r?.note ? (
                               <Tip content={r.note}>
                                 <span>{label}</span>
@@ -182,7 +185,7 @@ export function ModelCheck() {
               </tbody>
             </table>
           </div>
-          <button type="button" onClick={() => void forget()} className="text-xs text-fg-muted underline hover:text-fg">
+          <button type="button" onClick={() => void forget()} className={`${LINK_BUTTON} -ml-2`}>
             Forget these settings
           </button>
         </div>

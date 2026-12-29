@@ -604,7 +604,7 @@ export function HubFileDialog(props: {
   return (
     <Dialog.Root open={role !== null} onOpenChange={(open) => !open && props.onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-fg/30" />
+        <Dialog.Overlay className="dialog-overlay fixed inset-0 z-50" />
         <Dialog.Content
           aria-describedby={undefined}
           onCloseAutoFocus={(e) => {
@@ -660,7 +660,7 @@ function HubFileBody(props: { role: PartRole; onClose(): void; onUse(role: PartR
 
   return (
     <>
-      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="dialog-bar flex items-center justify-between gap-3 rounded-t-2xl px-5 py-3">
         <Dialog.Title className="text-title">{FILES.hubTitle(SLOT_LABEL[role])}</Dialog.Title>
         <Dialog.Close aria-label={UI.close} className={ICON_BUTTON}>
           <X size={16} aria-hidden />

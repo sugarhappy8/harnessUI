@@ -86,9 +86,9 @@ export function SearchBox(props: {
         e.preventDefault();
         ask();
       }}
-      className="flex h-14 items-center gap-3 rounded-2xl border border-border bg-surface pr-2 pl-4 shadow-soft focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring"
+      className="niche flex h-11 items-center gap-2.5 rounded-xl pr-1.5 pl-3"
     >
-      <Search size={20} aria-hidden className="shrink-0 text-fg-muted" />
+      <Search size={16} aria-hidden className="shrink-0 text-fg-muted" />
       <input
         type="search"
         aria-label={props.label}
@@ -101,11 +101,11 @@ export function SearchBox(props: {
           setText(value);
           if (value.trim() === "") props.onSearch("");
         }}
-        className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden"
+        className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden"
       />
       <button
         type="submit"
-        className={`btn-primary inline-flex h-10 shrink-0 items-center rounded-xl px-4 text-sm font-medium ${FOCUS_RING}`}
+        className={`raised inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-sm font-medium ${FOCUS_RING}`}
       >
         {props.button}
       </button>

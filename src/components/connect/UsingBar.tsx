@@ -1,6 +1,12 @@
 import { Monitor, X } from "lucide-react";
 import { CONNECT } from "../../lib/words";
 import { useConnect } from "../../store/connect";
+import { IconTile } from "../light/IconTile";
+import { ICON_BUTTON } from "../studio/styles";
+
+/** The shape of the app's other bars at the top (`TopBar` in AppNotices). */
+const BAR =
+  "enter-fade flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-1.5 text-xs text-fg";
 
 /**
  * Slim bar at the top of the host window (above the main content, never covering the chat header)
@@ -24,16 +30,16 @@ export function UsingBar() {
       <div
         role="status"
         data-connect-using-bar="active"
-        className="flex shrink-0 items-center justify-between gap-3 border-b border-accent/30 bg-accent/10 px-4 py-1.5 text-xs text-fg"
+        className={BAR}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <Monitor size={13} className="shrink-0 text-accent" aria-hidden />
+          <IconTile icon={Monitor} size="sm" tone="lamp" />
           <span className="truncate font-medium">{CONNECT.usingBar(activeNames)}</span>
         </div>
         <button
           type="button"
           onClick={() => void stopNow().catch(() => undefined)}
-          className="shrink-0 rounded-md border border-border bg-surface px-2.5 py-0.5 text-xs font-medium hover:bg-bg-muted"
+          className="shrink-0 raised rounded-lg px-2.5 py-1 text-xs font-medium"
         >
           {CONNECT.usingBarStop}
         </button>
@@ -46,14 +52,14 @@ export function UsingBar() {
       <div
         role="status"
         data-connect-using-bar="stopped"
-        className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-bg-muted/80 px-4 py-1.5 text-xs text-fg"
+        className={BAR}
       >
         <span>{CONNECT.usingBarStopped}</span>
         <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => void setSharing(true).catch(() => undefined)}
-            className="rounded-md border border-border bg-surface px-2.5 py-0.5 text-xs font-medium hover:bg-bg-muted"
+            className="raised rounded-lg px-2.5 py-1 text-xs font-medium"
           >
             {CONNECT.usingBarSwitchOn}
           </button>
@@ -61,7 +67,7 @@ export function UsingBar() {
             type="button"
             aria-label={CONNECT.cancel}
             onClick={dismissStoppedBanner}
-            className="rounded p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
+            className={ICON_BUTTON}
           >
             <X size={13} aria-hidden />
           </button>
@@ -75,14 +81,14 @@ export function UsingBar() {
       <div
         role="status"
         data-connect-using-bar="notice"
-        className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-bg-muted/70 px-4 py-1.5 text-xs text-fg"
+        className={BAR}
       >
         <span className="truncate">{notice}</span>
         <button
           type="button"
           aria-label={CONNECT.cancel}
           onClick={clearNotice}
-          className="shrink-0 rounded p-0.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
+          className={ICON_BUTTON}
         >
           <X size={13} aria-hidden />
         </button>

@@ -7,6 +7,7 @@ import { aboutWords, CHAT_WORDS } from "../../lib/words";
 import { useApp } from "../../store/app";
 import { BrandMark } from "../Brand";
 import { visiblePath } from "../FolderChip";
+import { Reveal } from "../light/Reveal";
 import { Markdown } from "../Markdown";
 import { ReplyChangesRow } from "../ReplyChanges";
 import { FOCUS_RING } from "../ui/styles";
@@ -175,15 +176,15 @@ export function SummaryDivider(props: { text: string }) {
         </span>
         <span className="h-px flex-1 bg-border" aria-hidden />
       </div>
-      {open && (
+      <Reveal open={open}>
         <div
-          className="rounded-xl border border-border bg-surface px-3 py-2 text-sm whitespace-pre-wrap break-words text-fg-muted"
+          className="slab rounded-xl px-3 py-2 text-sm whitespace-pre-wrap break-words text-fg-muted"
           aria-label="Summary of earlier messages"
           data-summary-text
         >
           {props.text}
         </div>
-      )}
+      </Reveal>
     </div>
   );
 }

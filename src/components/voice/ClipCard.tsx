@@ -13,8 +13,10 @@ import { units } from "../studio/middleCut";
 import { SavedTo } from "../studio/results";
 import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD, TRACK } from "../studio/styles";
 import { clock } from "../studio/Working";
+import { IconTile } from "../light/IconTile";
 import { SoundBars } from "../light/Marks";
 import { Progress } from "../light/Progress";
+import { Reveal } from "../light/Reveal";
 import { lengthWords, Player } from "./Player";
 import type { VoiceClip } from "./types";
 import { chosenModel, voiceName, voiceWords } from "./VoicePicker";
@@ -360,7 +362,7 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
       : null;
 
   return (
-    <article ref={cardRef} data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={working || error ? RUN_CARD : TRACK}>
+    <article ref={cardRef} data-voice-clip={clip.id} data-item={clip.id} data-state={clip.state} aria-labelledby={headingId} className={working || error ? RUN_CARD : TRACK}>
       <div className="flex min-w-0 flex-col gap-0.5">
         {/* The first line, and at its right the clip's length. */}
         <div className="flex items-baseline gap-3">
@@ -432,9 +434,9 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
       {hasSound && <Player clip={clip} describedBy={headingId} />}
 
       {error && (
-        <div role="alert" className="flex gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] p-3">
-          <CircleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-danger" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div role="alert" className="flex items-start gap-3">
+          <IconTile icon={CircleAlert} size="sm" tone="danger" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1.5">
             <p className="text-sm font-medium break-words">{error.message}</p>
             {error.nextStep && <p className="text-sm break-words text-fg-muted">{error.nextStep}</p>}
             {/* The engine's own last lines, under their button, which stays where it is. */}
@@ -451,11 +453,11 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
                 </button>
               </div>
             )}
-            {detailsOpen && error.details && (
-              <pre className="max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
+            <Reveal open={detailsOpen && error.details !== ""}>
+              <pre className="niche max-h-40 overflow-y-auto rounded-md p-2 text-xs break-words whitespace-pre-wrap text-fg-muted">
                 {error.details}
               </pre>
-            )}
+            </Reveal>
           </div>
         </div>
       )}

@@ -220,6 +220,15 @@ describe("LibrarySettings (0.6.5 C1.7)", () => {
     }
   });
 
+  it("a read that failed leaves no shape of what never comes, also once its message is dismissed", async () => {
+    libraryStatusMock.mockRejectedValue({ kind: "other", message: "The library could not be read." });
+    const { container } = render(<LibrarySettings />);
+    expect(container.querySelector(".skeleton")).not.toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(container.querySelector(".skeleton")).toBeNull();
+  });
+
   it("the end of a check asks for no other one", async () => {
     libraryStatusMock.mockResolvedValue(makeStatus());
     await act(async () => {

@@ -196,15 +196,15 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
   return (
     <div className="space-y-3" data-connect-scan>
       {cameraState === "noCamera" ? (
-        <p className="rounded-lg border border-border bg-bg-muted/60 px-3 py-4 text-sm text-fg-muted">
+        <p className="niche rounded-xl px-3 py-4 text-sm text-fg-muted">
           {CONNECT.noCamera}
         </p>
       ) : cameraState === "denied" ? (
-        <p className="rounded-lg border border-border bg-bg-muted/60 px-3 py-4 text-sm text-fg-muted">
+        <p className="niche rounded-xl px-3 py-4 text-sm text-fg-muted">
           {CONNECT.cameraDenied}
         </p>
       ) : cameraState === "failed" || cameraState === "ended" ? (
-        <div className="space-y-3 rounded-lg border border-border bg-bg-muted/60 px-3 py-4 text-sm text-fg-muted">
+        <div className="niche space-y-3 rounded-xl px-3 py-4 text-sm text-fg-muted">
           <p role="status">{cameraState === "failed" ? CONNECT.cameraFailed : CONNECT.scanEnded}</p>
           <button
             type="button"
@@ -212,21 +212,28 @@ export function ScanCamera(props: { onDecoded: (qrText: string) => void }) {
               setCameraState("starting");
               setRun((n) => n + 1);
             }}
-            className={`inline-flex items-center rounded-lg border border-border px-3 py-1.5 text-sm text-fg hover:bg-bg-muted ${FOCUS_RING}`}
+            className={`raised rounded-lg inline-flex items-center px-3 py-1.5 text-sm text-fg ${FOCUS_RING}`}
           >
             {CONNECT.scanAgain}
           </button>
         </div>
       ) : (
         <div className="flex flex-col items-center gap-2">
-          <div className="relative h-[240px] w-[320px] max-w-full overflow-hidden rounded-xl border border-border bg-black">
+          <div className="relative h-60 w-80 max-w-full overflow-hidden rounded-xl bg-black">
             <video
               ref={videoRef}
               muted
               playsInline
-              className="h-full w-full object-cover"
+              className={`h-full w-full object-cover transition-opacity duration-200 ${cameraState === "live" ? "" : "opacity-0"}`}
               aria-label={CONNECT.scanTab}
             />
+            {/* Where the code goes. */}
+            <div className="pointer-events-none absolute inset-6 text-white" aria-hidden>
+              <span className="absolute top-0 left-0 size-6 rounded-tl-lg border-t-2 border-l-2 border-current" />
+              <span className="absolute top-0 right-0 size-6 rounded-tr-lg border-t-2 border-r-2 border-current" />
+              <span className="absolute bottom-0 left-0 size-6 rounded-bl-lg border-b-2 border-l-2 border-current" />
+              <span className="absolute right-0 bottom-0 size-6 rounded-br-lg border-r-2 border-b-2 border-current" />
+            </div>
           </div>
           {cameraState === "newer" && (
             <p role="alert" className="text-xs text-warning">

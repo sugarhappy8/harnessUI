@@ -13,6 +13,7 @@ import {
 import { STUDIO_REMIX } from "../../../lib/words";
 import { clipText, useRemix } from "../../../store/remix";
 import { useStudio } from "../../../store/studio";
+import { EmptyPanel } from "../../light/Scene";
 import { FOCUS_RING } from "../../ui/styles";
 import { Tip } from "../../ui/Tip";
 import * as api from "../api";
@@ -248,23 +249,25 @@ export function ScenePlayer(props: {
     return (
       <div
         data-remix-player-empty
-        className="flex min-h-56 shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border-strong p-8 text-center"
+        className="niche shrink-0 rounded-2xl"
       >
-        <span className="grid size-12 place-items-center rounded-2xl bg-accent/10 text-accent">
-          <Clapperboard size={24} aria-hidden />
-        </span>
-        <div className="max-w-md space-y-1">
-          <h3 className="text-base font-semibold text-fg">{STUDIO_REMIX.player.emptyTitle}</h3>
-          <p className="text-sm text-fg-muted">{STUDIO_REMIX.player.emptyBody}</p>
-        </div>
-        <button
-          type="button"
-          onClick={props.onAddFromGallery}
-          className={`${SECONDARY_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`}
+        <EmptyPanel
+          scene="video"
+          title={STUDIO_REMIX.player.emptyTitle}
+          titleAs="h3"
+          actions={
+            <button
+              type="button"
+              onClick={props.onAddFromGallery}
+              className={`${SECONDARY_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`}
+            >
+              <FolderPlus size={15} aria-hidden className="text-accent" />
+              {STUDIO_REMIX.timeline.addFromGallery}
+            </button>
+          }
         >
-          <FolderPlus size={15} aria-hidden className="text-accent" />
-          {STUDIO_REMIX.timeline.addFromGallery}
-        </button>
+          {STUDIO_REMIX.player.emptyBody}
+        </EmptyPanel>
       </div>
     );
   }
@@ -355,7 +358,7 @@ export function ScenePlayer(props: {
             onClick={togglePlay}
             className={`btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${FOCUS_RING}`}
           >
-            {playing ? <Pause size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+            {playing ? <Pause key="pause" size={14} aria-hidden className="swap-in" /> : <Play key="play" size={14} aria-hidden />}
             {playing ? STUDIO_REMIX.player.pause : STUDIO_REMIX.player.play}
           </button>
           <Tip content={STUDIO_REMIX.player.nextShot}>

@@ -44,7 +44,7 @@ export function SlideOver(props: {
             props.width === "half" ? "w-1/2 min-w-[28rem]" : "w-[26rem]"
           } ${FOCUS_RING}`}
         >
-          <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="dialog-bar flex items-center justify-between gap-3 px-4 py-3">
             <Dialog.Title className="text-title">{props.title}</Dialog.Title>
             <Dialog.Close
               aria-label={UI.close}

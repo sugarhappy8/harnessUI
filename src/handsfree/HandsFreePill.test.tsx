@@ -4,6 +4,7 @@ import { HandsFreePill } from "./HandsFreePill";
 import handsfreePage from "../../handsfree.html?raw";
 import type { HandsFreeStatus } from "../lib/types";
 import * as ipc from "../lib/ipc";
+import { DEFAULT_HANDSFREE_STATUS } from "../store/handsfree";
 import { setListenerFactory } from "../lib/talk/listener";
 import type { VadEvent } from "../lib/talk/vad";
 
@@ -576,5 +577,24 @@ describe("HandsFreePill", () => {
       expect(ipc.handsfreeStartTask).toHaveBeenCalledWith("Open System Settings", "act", "balanced"),
     );
     clearRecentGoals();
+  });
+
+  it("says on its button and its line what it does, and stands still while it waits for the person", () => {
+    const at = (phase: HandsFreeStatus["phase"]) => {
+      const { container, unmount } = render(<HandsFreePill initialStatus={{ ...DEFAULT_HANDSFREE_STATUS, phase, stepIndex: 6, maxSteps: 24 }} />);
+      const sill = container.querySelector<HTMLElement>(".hf-sill");
+      const seen = {
+        tone: container.querySelector<HTMLElement>(".voice-orb")!.dataset.tone,
+        done: sill?.style.getPropertyValue("--done"),
+        going: sill?.hasAttribute("data-going"),
+      };
+      unmount();
+      return seen;
+    };
+    expect(at("thinking")).toEqual({ tone: "work", done: "0.25", going: true });
+    expect(at("acting")).toEqual({ tone: "act", done: "0.25", going: true });
+    expect(at("guiding")).toEqual({ tone: "work", done: "0.25", going: false });
+    expect(at("done")).toEqual({ tone: "done", done: "1", going: false });
+    expect(at("idle")).toEqual({ tone: "ready", done: undefined, going: undefined });
   });
 });

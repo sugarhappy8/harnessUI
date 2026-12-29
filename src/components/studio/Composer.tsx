@@ -13,6 +13,7 @@ import {
   type StudioTab,
 } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
+import { ListMotion } from "../light/ListMotion";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { ChipsRow } from "./AdvancedDrawer";
@@ -23,7 +24,7 @@ import { etaText } from "./eta";
 import { InputZones } from "./InputZones";
 import { ModelChip } from "./ModelChip";
 import { fitWarnings, WarningLines } from "./ModelCard";
-import { RefTray } from "./RefTray";
+import { refKey, RefTray } from "./RefTray";
 import { COMPOSER_CHIP, SECONDARY_BUTTON } from "./styles";
 import type { MediaModel, RefItem, RefRole } from "./types";
 
@@ -142,6 +143,7 @@ export function Composer(props: { tab: StudioTab }) {
     return d.target === "thisComputer" ? (s.local?.installed.find((m) => m.model.id === d.model)?.fit ?? null) : null;
   });
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
   const warnId = useId();
   // What Create would cost or take, and what holds it back, read out with it.
   const aboutId = useId();
@@ -235,7 +237,8 @@ export function Composer(props: { tab: StudioTab }) {
         data-composer
         className="composer @container flex flex-col gap-2 rounded-2xl p-2.5"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div ref={strip} className="relative flex flex-wrap items-center gap-2">
+          <ListMotion key={tab} list={strip} items={draft.refs.map((_, i) => refKey(draft.refs, i))} />
           <RefTray tab={tab} />
           {model && <InputZones tab={tab} model={model} />}
           <textarea

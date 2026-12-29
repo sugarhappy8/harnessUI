@@ -1,8 +1,9 @@
 // [0.6.5 B7.1] Collapsible group row for 2+ consecutive tool calls in a reply.
 import { useState } from "react";
-import { ChevronRight, Wrench } from "lucide-react";
+import { ChevronRight, Loader2, Wrench } from "lucide-react";
 import { TOOL_GROUP } from "../lib/words";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
+import { DoneMark, useJustHappened } from "./light/Marks";
 import { Reveal } from "./light/Reveal";
 import { FOCUS_RING } from "./ui/styles";
 
@@ -45,6 +46,10 @@ export function ToolGroup(props: {
 
   const failedCount = calls.filter(isFailed).length;
   const waitingCount = calls.filter((c) => waitingIds.has(c.callId)).length;
+  // All went well: a tick on the row, drawn when it happens in front of the person. What did not is
+  // said in its words.
+  const allDone = !running && calls.length > 0 && calls.every((c) => c.status === "ok");
+  const justDone = useJustHappened(allDone);
   const head = running ? TOOL_GROUP.using(calls.length) : TOOL_GROUP.used(calls.length);
   const countParts: string[] = [];
   if (failedCount > 0) countParts.push(TOOL_GROUP.failed(failedCount));
@@ -78,6 +83,9 @@ export function ToolGroup(props: {
             · {TOOL_GROUP.waiting(waitingCount)}
           </span>
         )}
+        {/* Open, the card that runs says it by itself. */}
+        {running && !open && waitingCount === 0 && <Loader2 size={14} className="ml-auto shrink-0 animate-spin text-fg-muted" aria-hidden />}
+        {allDone && <DoneMark draw={justDone} className="ml-auto" />}
       </button>
       <Reveal open={open}>
         <div className="space-y-1.5 pt-1.5 pl-4">

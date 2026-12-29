@@ -25,6 +25,7 @@ vi.mock("../api");
 
 const api = await import("../api");
 const { RemixView } = await import("./RemixView");
+const { SceneTimeline } = await import("./SceneTimeline");
 
 const INITIAL_STUDIO = useStudio.getState();
 const INITIAL_REMIX = useRemix.getState();
@@ -202,6 +203,28 @@ describe("RemixView workbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "Plan in Chat" }));
     expect(useStudio.getState().view).toBe("chat");
     expect(draftOf(useApp.getState().activeChatId).text).toContain("Cyber Noir Short");
+  });
+
+  it("shows where a shot being made will stand without counting it", () => {
+    const strip = (making?: { id: string; label: string; share: number | null }[]) => (
+      <Tooltip.Provider>
+        <SceneTimeline
+          projectId="proj-1"
+          clips={makeProject().clips}
+          making={making}
+          onAddFromGallery={() => {}}
+          onNotice={() => {}}
+          onError={() => {}}
+        />
+      </Tooltip.Provider>
+    );
+    const { container, rerender } = render(strip([{ id: "run-new", label: "Neon chase", share: null }]));
+    const tile = container.querySelector("[data-remix-making]");
+    expect(tile?.getAttribute("aria-hidden")).toBe("true");
+    expect(tile?.previousElementSibling?.getAttribute("data-remix-clip")).toBe("clip-1");
+    expect(screen.getByText("1 shot")).toBeTruthy();
+    rerender(strip());
+    expect(container.querySelector("[data-remix-making]")).toBeNull();
   });
 
   it("auto-attaches completed tracked Remix runs onto the project timeline", async () => {

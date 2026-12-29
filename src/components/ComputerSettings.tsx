@@ -10,7 +10,10 @@ import { toErrorInfo, useApp } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { RadioField } from "./ui/RadioField";
 import { SelectField } from "./ui/SelectField";
+import { Progress } from "./light/Progress";
+import { PageNotice } from "./settings/parts";
 import { SettingsCard } from "./settings/SettingsPage";
+import { LINE_BUTTON } from "./settings/styles";
 
 const CONVENTIONS: { value: Convention; label: string; models: string }[] = [
   { value: "pixels", label: "Pixels of the image the model saw", models: "Qwen2.5-VL family: UI-TARS-1.5, Fara-7B, Holo1.5" },
@@ -193,10 +196,9 @@ export function ComputerSettings() {
     <div className="space-y-4 text-sm">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
       {!status.available && (
-        <p className="flex items-start gap-1 text-warning">
-          <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
-          Computer use is not available on this system.
-        </p>
+        <PageNotice icon={AlertTriangle} tone="warning">
+          <p className="pt-1 text-sm">Computer use is not available on this system.</p>
+        </PageNotice>
       )}
       {mac && (
         <SettingsCard
@@ -220,7 +222,7 @@ export function ComputerSettings() {
               )}
               <button
                 type="button"
-                className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs hover:bg-bg-muted"
+                className="raised rounded-lg px-2.5 py-1 text-xs"
                 onClick={refresh}
               >
                 Check again
@@ -242,7 +244,7 @@ export function ComputerSettings() {
                 {p.name}: {p.ok ? "allowed" : "not allowed"}
               </span>
               {!p.ok && (
-                <button type="button" className="text-accent underline" onClick={() => openSettingsPane(p.url)}>
+                <button type="button" className={LINE_BUTTON} onClick={() => openSettingsPane(p.url)}>
                   Open System Settings
                 </button>
               )}
@@ -294,7 +296,7 @@ export function ComputerSettings() {
               testingRound !== null ? (
                 <button
                   type="button"
-                  className="rounded-md border border-border bg-surface px-3 py-1 text-xs hover:bg-bg-muted"
+                  className="raised rounded-lg px-3 py-1 text-xs"
                   onClick={cancelClickTest}
                 >
                   {CLICK_TEST.cancel}
@@ -303,7 +305,7 @@ export function ComputerSettings() {
                 <button
                   type="button"
                   disabled={!status.available || !model || askingRemote}
-                  className="rounded-md border border-border bg-surface px-3 py-1 text-xs hover:bg-bg-muted disabled:opacity-50"
+                  className="raised rounded-lg px-3 py-1 text-xs disabled:opacity-60"
                   onClick={startClickTest}
                 >
                   {CLICK_TEST.button}
@@ -312,19 +314,19 @@ export function ComputerSettings() {
             }
           >
             {askingRemote && (
-              <div role="region" aria-label={CLICK_TEST.button} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-xs">
+              <div role="region" aria-label={CLICK_TEST.button} className="slab enter space-y-2 rounded-xl p-3 text-xs">
                 <p>{CLICK_TEST.askRemote(serviceName)}</p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className="btn-primary rounded-md px-3 py-1 font-medium"
+                    className="btn-primary rounded-lg px-3 py-1.5 font-medium"
                     onClick={() => void runClickTest(true)}
                   >
                     {CLICK_TEST.send}
                   </button>
                   <button
                     type="button"
-                    className="rounded-md border border-border px-3 py-1 hover:bg-bg-muted"
+                    className="raised rounded-lg px-3 py-1.5"
                     onClick={cancelClickTest}
                   >
                     {CLICK_TEST.cancel}
@@ -333,9 +335,12 @@ export function ComputerSettings() {
               </div>
             )}
             {testingRound !== null && (
-              <p role="status" className="text-xs text-fg-muted">
-                {CLICK_TEST.round(testingRound)}
-              </p>
+              <div className="space-y-1.5">
+                <p role="status" className="text-xs text-fg-muted">
+                  {CLICK_TEST.round(testingRound)}
+                </p>
+                <Progress value={(testingRound - 1) / CLICK_TEST_ROUNDS} />
+              </div>
             )}
             {testResult && (
               <div className="space-y-1.5 text-xs" data-click-test-result>
@@ -355,7 +360,7 @@ export function ComputerSettings() {
                         <span>{CLICK_TEST.better(betterGrid.label)}</span>
                         <button
                           type="button"
-                          className="rounded-md border border-border bg-surface px-2.5 py-1 hover:bg-bg-muted"
+                          className="raised rounded-lg px-2.5 py-1.5"
                           onClick={() => void choose(betterGrid.value)}
                         >
                           {CLICK_TEST["use"](modelDisplay)}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties, type Ref } from "react";
 
 /** Whether `flag` turned true while this was on screen: what is new to the person is drawn, what
  *  was so all along (an old chat's finished tool, a model that was ready) is simply there. */
@@ -58,10 +58,28 @@ export function WorkingRing() {
   return <span aria-hidden className="work-ring" />;
 }
 
-/** Sound being made or played: four bars that move while it is. Beside words that say so. */
-export function SoundBars(props: { className?: string }) {
+/** Sound being made or played: four bars that move while it is. Beside words that say so. With a
+ *  `level` (0 to 1) they stand as high as the sound really is and never move by themselves; who
+ *  knows it at every frame sets `--level` on them through `ref`. `ink`: in the colour of the words
+ *  around them, not the lamp's. */
+export function SoundBars({
+  className = "",
+  level,
+  ink,
+  ref,
+}: {
+  className?: string;
+  level?: number;
+  ink?: boolean;
+  ref?: Ref<HTMLSpanElement>;
+}) {
   return (
-    <span aria-hidden className={`voice-bars shrink-0 ${props.className ?? ""}`}>
+    <span
+      ref={ref}
+      aria-hidden
+      className={`voice-bars shrink-0 ${level === undefined ? "" : "voice-bars-level"} ${ink ? "voice-bars-ink" : ""} ${className}`}
+      style={level === undefined ? undefined : ({ "--level": Math.min(1, Math.max(0, level)) } as CSSProperties)}
+    >
       <i />
       <i />
       <i />

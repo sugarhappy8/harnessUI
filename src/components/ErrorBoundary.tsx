@@ -86,21 +86,21 @@ export function WindowErrorBoundary(props: {
           : ({ reset }) => (
               <div
                 role="alert"
-                className="flex flex-col items-center justify-center gap-2 rounded-xl border border-danger/40 bg-surface p-4 text-center text-sm text-fg shadow-lg"
+                className="flex flex-col items-center justify-center gap-2 slab rounded-2xl p-4 text-center text-sm text-fg"
               >
                 <p className="font-medium">Something went wrong.</p>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={reset}
-                    className="rounded-lg border border-border bg-bg px-3 py-1 text-xs font-medium hover:bg-bg-muted"
+                    className="raised rounded-lg px-3 py-1 text-xs font-medium"
                   >
                     Try again
                   </button>
                   <button
                     type="button"
                     onClick={() => window.location.reload()}
-                    className="rounded-lg border border-border bg-bg px-3 py-1 text-xs font-medium hover:bg-bg-muted"
+                    className="raised rounded-lg px-3 py-1 text-xs font-medium"
                   >
                     Reload
                   </button>

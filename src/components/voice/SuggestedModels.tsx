@@ -57,7 +57,7 @@ function Pill(props: { children: ReactNode; accent?: boolean }) {
     <span
       className={clsx(
         "inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs",
-        props.accent ? "bg-accent/10 font-medium text-accent" : "bg-bg-muted text-fg-muted",
+        props.accent ? "bg-accent/10 font-medium text-accent" : "chip text-fg",
       )}
     >
       {props.children}
@@ -66,6 +66,7 @@ function Pill(props: { children: ReactNode; accent?: boolean }) {
 }
 
 const ACTION = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 disabled:opacity-60 ${FOCUS_RING}`;
+const QUIET_ACTION = `${SECONDARY_BUTTON} inline-flex items-center gap-1.5 font-medium`;
 const SAMPLE_ACTION = `${SECONDARY_BUTTON} inline-flex items-center gap-1.5 text-xs disabled:opacity-60 ${FOCUS_RING}`;
 
 /** What the banner was given when a suggested model's download last could not start. */
@@ -82,7 +83,12 @@ function sampleVoice(model: VoiceModel | null, chosen: VoiceChoice, voices: read
 }
 
 /** One suggested model. */
-function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean }) {
+function SuggestedCard(props: {
+  model: SuggestedVoiceModel;
+  topPick?: boolean;
+  /** Its Download is the page's main action: the first model's, as on Models' recommended cards. */
+  main?: boolean;
+}) {
   const { model } = props;
   const nameId = useId();
   const done = useVoice((s) => s.doneDownloads);
@@ -253,12 +259,12 @@ function SuggestedCard(props: { model: SuggestedVoiceModel; topPick?: boolean })
                 </button>
               )}
               {inUse ? null : installedId !== null ? (
-                <button type="button" aria-describedby={nameId} className={ACTION} onClick={() => pickModelAndFocus(installedId)}>
+                <button type="button" aria-describedby={nameId} className={QUIET_ACTION} onClick={() => pickModelAndFocus(installedId)}>
                   {STUDIO_DOWNLOADS.useIt}
                   <ArrowRight size={14} aria-hidden />
                 </button>
               ) : (
-                <button type="button" aria-describedby={nameId} disabled={starting} className={ACTION} onClick={start}>
+                <button type="button" aria-describedby={nameId} disabled={starting} className={props.main ? ACTION : QUIET_ACTION} onClick={start}>
                   <Download size={14} aria-hidden />
                   {VOICE.card.download}
                 </button>
@@ -279,7 +285,7 @@ export function SuggestedModels(props: { clonesOnly?: boolean }) {
   return (
     <div data-suggested-models className={SUGGESTED_GRID}>
       {shown.map((model, i) => (
-        <SuggestedCard key={model.catalogId} model={model} topPick={i === 0 && shown.length > 1} />
+        <SuggestedCard key={model.catalogId} model={model} topPick={i === 0 && shown.length > 1} main={i === 0} />
       ))}
     </div>
   );

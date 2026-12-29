@@ -11,8 +11,8 @@ export function Badge(props: { children: React.ReactNode; title?: string; tone?:
       data-tone={props.tone}
       tabIndex={props.title ? 0 : undefined}
       className={clsx(
-        "rounded border px-1.5 py-0.5 text-xs",
-        props.tone === "danger" ? "border-danger/40 bg-danger/10 text-danger" : "border-border text-fg-muted",
+        "rounded-full px-2 py-0.5 text-xs",
+        props.tone === "danger" ? "bg-danger/10 text-danger" : "chip text-fg",
         props.title && FOCUS_RING,
       )}
     >

@@ -1,15 +1,21 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { ArrowLeft, Check, CircleSlash, Download, ExternalLink, Lock } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight, CircleSlash, Download, ExternalLink, Lock } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo, RepoView, VariantView } from "../../lib/types";
 import { licenseWords, quantWords } from "../../lib/abilities";
 import { formatBytes, formatParams } from "../../lib/format";
+import { move } from "../../lib/motion";
 import { CANT_OPEN, REPO_PAGE, refusedFileWords, tokensWithWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, useAddToComparison, useCompare } from "../../store/compare";
 import { ErrorBanner } from "../ErrorBanner";
 import { FitBadge } from "../FitBadge";
 import { SafeLink } from "../Markdown";
+import { DoneMark } from "../light/Marks";
+import { Meter } from "../light/Meter";
+import { Reveal } from "../light/Reveal";
+import { Skeleton } from "../light/Skeleton";
+import { GHOST_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { SwitchField } from "../ui/SwitchField";
 import { Badge } from "./Badge";
 import { bestFile } from "./bestFile";
@@ -60,14 +66,21 @@ function CompareVariant(props: { view: RepoView; variant: VariantView }) {
  * the checks of the page's files run, `checking`). That click reads the file first, as every
  * click does, and then starts or says why not.
  */
-function DownloadSlot(props: { variant: VariantView; checking: boolean; starting: boolean; onDownload: () => void }) {
+function DownloadSlot(props: {
+  variant: VariantView;
+  /** The page's main action: the best file's. With none marked, no Download is filled. */
+  main: boolean;
+  checking: boolean;
+  starting: boolean;
+  onDownload: () => void;
+}) {
   const labelId = useId();
   const check = props.variant.check ?? null;
   const refused = refusedFileWords(check);
   if (refused) {
     // As tall as the Download it stands for, so the row keeps its height when a check answers.
     // Its reason is the row's line under the file's name (R3-33).
-    return <span className="border border-transparent py-1 text-xs text-fg-muted">{refused.short}</span>;
+    return <span className="border border-transparent py-1 text-sm text-fg-muted">{refused.short}</span>;
   }
   const read = check === "opens";
   // One line whatever it says, so the row keeps its height when the check answers.
@@ -87,13 +100,13 @@ function DownloadSlot(props: { variant: VariantView; checking: boolean; starting
         disabled={props.starting}
         aria-describedby={read ? undefined : labelId}
         className={
-          "flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium " +
+          "inline-flex items-center gap-1.5 border " +
           // Filled only once the file was read and opens: no promise before the check. The same
           // box either way, so the row keeps its height when the check answers.
-          (read ? "btn-primary border border-transparent" : "border border-border hover:bg-bg-muted disabled:opacity-60")
+          (read && props.main ? `${PRIMARY_BUTTON} border-transparent` : `${SECONDARY_BUTTON} px-3 py-1 ${read ? "font-medium" : ""}`)
         }
       >
-        <Download size={12} aria-hidden /> Download
+        <Download size={14} aria-hidden /> Download
       </button>
     </>
   );
@@ -187,17 +200,23 @@ export function RepoDetail(props: {
     }
   }
 
+  // It comes from the side it leads to; Browse comes back from the other.
+  const place = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    move(place.current, [{ opacity: 0, transform: "translateX(12px)" }, {}], { ms: 160, name: "page" });
+  }, []);
+
   const hfUrl = `https://huggingface.co/${props.repoId}`;
   return (
-    <div className="enter space-y-3">
-      <button type="button" onClick={props.onBack} className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-xs text-fg-muted hover:bg-bg-muted hover:text-fg">
-        <ArrowLeft size={12} aria-hidden /> Back to results
+    <div ref={place} className="space-y-3">
+      <button type="button" onClick={props.onBack} className={`${GHOST_BUTTON} -ml-2`}>
+        <ArrowLeft size={14} aria-hidden /> Back to results
       </button>
       {error && <ErrorBanner error={error} action={tokenAction(error)} onDismiss={() => setError(null)} />}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3
-            className="truncate text-base font-semibold"
+            className="truncate text-title"
             title={props.repoId} // title: shows the whole cut-off name
           >
             {props.repoId}
@@ -242,13 +261,13 @@ export function RepoDetail(props: {
             <div
               key={k}
               aria-hidden="true"
-              className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3.5 py-3"
+              className="slab flex items-center justify-between gap-3 rounded-xl px-4 py-3"
             >
               <div className="flex-1 space-y-2">
-                <div className="skeleton h-4 w-44 rounded-md" />
-                <div className="skeleton h-3 w-64 rounded-md" />
+                <Skeleton className="h-4 w-44" />
+                <Skeleton className="h-3 w-64" />
               </div>
-              <div className="skeleton h-7 w-24 rounded-lg" />
+              <Skeleton className="h-7 w-24" />
             </div>
           ))}
         </div>
@@ -277,25 +296,33 @@ export function RepoDetail(props: {
               <li
                 key={v.label}
                 className={
-                  "flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition-colors " +
-                  (v.label === best
-                    ? "border-accent/40 bg-accent/5"
-                    : "border-border bg-surface hover:border-border-strong")
+                  "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-3 text-sm " +
+                  (v.label === best ? "choice choice-lit" : "slab")
                 }
               >
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">
-                    <Outside text={v.label} cap={80} />
-                    <span className="ml-2 text-xs font-normal text-fg-muted">
-                      {formatBytes(v.totalSize)}
-                      {v.files.length > 1 ? ` · ${v.files.length} parts` : ""}
-                    </span>
-                    {v.label === best && (
-                      <span className="ml-2 font-normal">
-                        <Badge title={REPO_PAGE.bestHint}>{REPO_PAGE.best}</Badge>
+                <div className="min-w-56 flex-1">
+                  <div className="flex items-center gap-3">
+                    <p className="text-section">
+                      <Outside text={v.label} cap={80} />
+                      <span className="ml-2 text-xs font-normal text-fg-muted tabular-nums">
+                        {formatBytes(v.totalSize)}
+                        {v.files.length > 1 ? ` · ${v.files.length} parts` : ""}
                       </span>
+                      {v.label === best && (
+                        <span className="ml-2 font-normal">
+                          <Badge title={REPO_PAGE.bestHint}>{REPO_PAGE.best}</Badge>
+                        </span>
+                      )}
+                    </p>
+                    {/* What it takes of the free memory, one under the other: the figures are in the words. */}
+                    {v.fit && !cantOpen && v.fit.availableBytes > 0 && (
+                      <Meter
+                        className="ml-auto h-1.5! w-16! max-md:hidden"
+                        value={v.installed || v.check === "opens" ? v.fit.neededBytes / v.fit.availableBytes : null}
+                        model={v.fit.neededBytes / v.fit.availableBytes}
+                      />
                     )}
-                  </p>
+                  </div>
                   {/* What the file is like, in plain words; nothing for an upload's own label
                       this app does not know (no guessing). */}
                   {quantLine(v.label) && <p data-quant className="text-xs text-fg-muted">{quantLine(v.label)}</p>}
@@ -318,20 +345,28 @@ export function RepoDetail(props: {
                     <p className="text-xs text-fg-muted">No checksum is published for this file.</p>
                   )}
                 </div>
-                <CompareVariant view={view} variant={v} />
-                {v.installed ? (
-                  <span className="flex items-center gap-1 text-xs text-success">
-                    <Check size={12} aria-hidden /> Installed
-                  </span>
-                ) : cantOpen ? (
-                  <Tip content={noUpdate ? noUpdate.title : CANT_OPEN.title}>
-                    <span className="text-xs text-fg-muted">
-                      {noUpdate ? noUpdate.short : CANT_OPEN.short}
+                <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-3">
+                  <CompareVariant view={view} variant={v} />
+                  {v.installed ? (
+                    <span className="flex items-center gap-1.5 text-sm font-medium text-success">
+                      <DoneMark size={15} /> Installed
                     </span>
-                  </Tip>
-                ) : (
-                  <DownloadSlot variant={v} checking={checking} starting={starting} onDownload={() => void download(v)} />
-                )}
+                  ) : cantOpen ? (
+                    <Tip content={noUpdate ? noUpdate.title : CANT_OPEN.title}>
+                      <span className="text-xs text-fg-muted">
+                        {noUpdate ? noUpdate.short : CANT_OPEN.short}
+                      </span>
+                    </Tip>
+                  ) : (
+                    <DownloadSlot
+                      variant={v}
+                      main={v.label === best}
+                      checking={checking}
+                      starting={starting}
+                      onDownload={() => void download(v)}
+                    />
+                  )}
+                </div>
               </li>
             ))}
             {view.variants.length === 0 && (
@@ -345,14 +380,15 @@ export function RepoDetail(props: {
           )}
           {view.card && (
             <div>
-              <button type="button" className="text-xs underline" onClick={() => setShowCard((s) => !s)}>
+              <button type="button" aria-expanded={showCard} className={`${GHOST_BUTTON} -ml-2`} onClick={() => setShowCard((s) => !s)}>
+                <ChevronRight size={14} className={`transition-transform ${showCard ? "rotate-90" : ""}`} aria-hidden />
                 {showCard ? "Hide model card" : "Show model card"}
               </button>
-              {showCard && (
-                <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-bg-muted p-3 text-xs whitespace-pre-wrap">
+              <Reveal open={showCard}>
+                <pre className="niche mt-2 max-h-64 overflow-auto rounded-xl p-3 text-xs whitespace-pre-wrap">
                   {shown(view.card, CARD_CHARS, true)}
                 </pre>
-              )}
+              </Reveal>
             </div>
           )}
         </>

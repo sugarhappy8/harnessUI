@@ -6,7 +6,7 @@
 import { FOCUS_RING } from "../ui/styles";
 
 /** A text box, number box, select or text area. */
-export const BOX = `rounded-md border border-border bg-bg px-2 py-1 text-sm focus:border-border-strong disabled:opacity-60 ${FOCUS_RING}`;
+export const BOX = `niche rounded-lg px-2 py-1 text-sm disabled:opacity-60 ${FOCUS_RING}`;
 
 /** A small text button: *Reset all*, *Edit JSON*, *Save as setup…*, *Cancel*. */
 export const SMALL_BUTTON = `rounded-md px-1.5 py-0.5 text-xs text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
@@ -45,7 +45,7 @@ export const MODEL_CARD = "slab flex min-w-0 flex-col gap-2.5 rounded-xl p-4";
 /** A Hugging Face result's card in Get models: a card that a pointer lifts, whose heading
  *  button (`CARD_OPEN_BUTTON`) covers it, so the whole card opens the result. Voice's results
  *  are drawn with it too (0.3.0 Task W5). */
-export const RESULT_CARD = `${MODEL_CARD} relative transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-float`;
+export const RESULT_CARD = `${MODEL_CARD} lift relative`;
 
 /** The heading button of a result's card: its area covers the card (`RESULT_CARD`), and its
  *  focus ring is drawn round the card. */
@@ -63,7 +63,7 @@ export const DIALOG_OVERLAY = "dialog-overlay fixed inset-0";
 export const DIALOG_CLOSE = `rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40 ${FOCUS_RING}`;
 
 /** Such a dialog's main button at its foot: *Add*, *Done*. */
-export const DIALOG_PRIMARY = `btn-primary h-9 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`;
+export const DIALOG_PRIMARY = `btn-primary h-9 rounded-lg px-4 text-sm font-medium ${FOCUS_RING}`;
 
 /** Get models' grid of cards: two or three columns in its width, one on the narrowest. */
 export const MODEL_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3";

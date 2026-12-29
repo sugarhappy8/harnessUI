@@ -22,7 +22,7 @@ import { useProjects } from "../store/projects";
 import { followReplies } from "../store/readAloud";
 import { changeWaits, holdsModel, isLoadedNow, switchingTo, useWaiting } from "../store/modelChange";
 import { MessageItem } from "./MessageItem";
-import { move, MOTION } from "../lib/motion";
+import { move, MOTION, wantsStill } from "../lib/motion";
 import { Composer } from "./Composer";
 import type { ChatFix } from "./talk/TalkPanel";
 import { ModelPicker } from "./ModelPicker";
@@ -41,6 +41,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 import { ToolGroup } from "./ToolGroup";
 import { ToolsPanel } from "./ToolsPanel";
+import { Changing } from "./light/Changing";
 import { ApprovalModeMenu } from "./AllowAllButton";
 import { FolderChip, visiblePath } from "./FolderChip";
 import { ApprovalCard } from "./ApprovalCard";
@@ -103,6 +104,9 @@ function continuesReply(shown: MessageDto[], i: number): boolean {
 
 /** [0.3.0 C2] How such a step follows the one above it: closely, the turns' own gap taken back. */
 const CONTINUES = " -mt-4.5";
+
+/** A row that is laid out also where it is not seen (`.message-row` in styles.css). */
+const DRAWN_ROW = { contentVisibility: "visible" } as const;
 
 /** [0.3.0 C4] The header's own buttons, in the look every control of the header shares
  *  (`HEADER_CONTROL`: quiet ghost buttons, and only a control that holds a state shows it: here a
@@ -343,7 +347,7 @@ export function ChatView(
     const el = columnRef.current?.querySelector<HTMLElement>(`[data-message-row="${activeMatchId}"]`);
     if (el) {
       follow(false);
-      el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      el.scrollIntoView?.({ behavior: wantsStill() ? "auto" : "smooth", block: "center" });
     }
   }, [findOpen, activeMatchId, follow]);
   const onScroll = useCallback(() => {
@@ -369,7 +373,7 @@ export function ChatView(
     (smooth: boolean) => {
       const el = scrollerRef.current;
       if (!el) return;
-      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth && !wantsStill() ? "smooth" : "auto" });
       lastTopRef.current = el.scrollTop;
       follow(true);
     },
@@ -868,7 +872,9 @@ export function ChatView(
       <header
         ref={headerRef}
         data-chat-header
-        className={`${SECTION_BAR} group/header flex-nowrap gap-x-1.5`}
+        // Its size never depends on what stands in it. Said to the browser too, or each new figure
+        // of the computer's usage lays out and paints the whole window again (WebKit).
+        className={`${SECTION_BAR} group/header h-[3.25rem] flex-nowrap gap-x-1.5 contain-strict`}
       >
         {/* [WW5 Q-1] While the chat list is folded, the one way back to it on screen (Ctrl/⌘ B
             does the same): with the Panel open too, as the person asks for it. */}
@@ -1091,6 +1097,9 @@ export function ChatView(
               data-find-match={isMatch ? "" : undefined}
               data-find-active={isActiveMatch ? "" : undefined}
               className={"message-row space-y-2" + (continuesReply(shown, i) ? CONTINUES : "") + highlightClass}
+              // The newest rows are always laid out: a reply takes the place of its live text at the
+              // height it has, never for a moment at the guessed one, which let the page slip up.
+              style={i >= shown.length - 3 ? DRAWN_ROW : undefined}
             >
               {m.role === "assistant" && !continuesReply(shown, i) && <ReplyAuthor modelRef={m.modelRef} />}
               {m.carriedFrom != null && (
@@ -1227,14 +1236,18 @@ export function ChatView(
                         <span />
                       </div>
                       <span data-wait-line className="min-w-0 truncate text-meta">
-                        {waitText}
+                        <Changing value={waitText} className="max-w-full truncate align-bottom" />
                       </span>
                     </div>
                   );
                 })()
               )}
-              {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not. */}
-              <LiveReadAloud />
+              {/* [0.3.0 W4] Read aloud as it is written: getting ready, Stop reading, or why not.
+                  Under words it is at least as tall as the row of small buttons that a stored reply
+                  has there (MessageItem.tsx), so the words stay where they are when it is stored. */}
+              <div className={live.text ? "min-h-6" : "contents"}>
+                <LiveReadAloud />
+              </div>
               {live.notes.map((n, i) => (
                 <p key={i} className="text-meta">
                   {n}
@@ -1292,9 +1305,9 @@ export function ChatView(
           <div
             data-more-below
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center bg-gradient-to-t from-bg-subtle via-bg-subtle/80 to-transparent pt-6 pb-2 text-xs text-fg-muted"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center pb-2 text-xs text-fg-muted"
           >
-            <span className="inline-flex items-center gap-1">
+            <span className="raised inline-flex items-center gap-1 rounded-full px-2.5 py-1">
               <ChevronDown size={14} aria-hidden />
               {EMPTY.moreBelow}
             </span>

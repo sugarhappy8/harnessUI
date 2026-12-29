@@ -9,6 +9,8 @@ import { useDownloads } from "../../store/downloads";
 import { useTalk, type TalkNeed, type TalkNeedKind, type TalkPause, type TalkPauseFix, type TalkPhase } from "../../store/talk";
 import { useVoice } from "../../store/voice";
 import { MODE_LOOK } from "../AllowAllButton";
+import { ListMotion } from "../light/ListMotion";
+import { Progress } from "../light/Progress";
 import { DictateLine } from "../MicButton";
 import { progressWords } from "../studio/DownloadState";
 import { COMPOSER_CHIP } from "../studio/styles";
@@ -133,6 +135,7 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
   const mode = useApprovalMode((s) => (chatId === null ? s.defaultMode : (s.modes[chatId] ?? s.defaultMode)));
   const warning = modeWarning(mode);
   const panel = useRef<HTMLDivElement>(null);
+  const needList = useRef<HTMLUListElement>(null);
   // What the screen reader was told last: changed only in the phases it is told about, and with the
   // mode's warning once (A10).
   const [told, setTold] = useState(() => toldNow({ line: "", warning: null, warned: null }, phase, line, warning));
@@ -214,7 +217,8 @@ export function TalkPanel(props: { chatFix?: ChatFix }) {
             </p>
             {end}
           </div>
-          <ul className="flex flex-col gap-1.5">
+          <ul ref={needList} className="relative flex flex-col gap-1.5">
+            <ListMotion list={needList} items={needs.map((n) => n.need)} />
             {needs.map((n) => (
               <NeedRow key={n.need} need={n} chatFix={props.chatFix === undefined ? "choose" : props.chatFix} />
             ))}
@@ -371,7 +375,8 @@ function NeedRow(props: { need: TalkNeed; chatFix: ChatFix }) {
   return (
     <li
       data-need={need.need}
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-border bg-bg-subtle px-3 py-2"
+      data-item={need.need}
+      className="niche flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-3 py-2"
     >
       <Icon size={16} aria-hidden className="shrink-0 text-fg-muted" />
       {/* Where the keyboard goes when this need's button goes away (its download started). */}
@@ -476,16 +481,12 @@ function VoiceNeed(props: { need: TalkNeed }) {
   const again = download.status === "paused" ? DICTATE.resume : download.status === "error" ? DICTATE.tryAgain : null;
   return (
     <div className="flex basis-full flex-wrap items-center gap-2.5 pl-7 text-xs text-fg-muted">
-      <div
-        role="progressbar"
-        aria-label={props.need.line}
-        aria-valuenow={Math.round(pct)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-bg-muted"
-      >
-        <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
-      </div>
+      <Progress
+        value={pct / 100}
+        label={props.need.line}
+        state={download.status === "paused" ? "paused" : download.status === "error" ? "failed" : "going"}
+        className="w-28! shrink-0"
+      />
       <span className="min-w-0 tabular-nums">{progressWords(download)}</span>
       {again !== null && <GetButton key={again} need={props.need} again={again} />}
       {download.error && (

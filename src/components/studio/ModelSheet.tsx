@@ -21,6 +21,7 @@ import { IMPORT, LOCAL_FIT_SHORT, MODEL_SHEET, SETUP, STUDIO_ACTIONS, STUDIO_DOC
 import { toErrorInfo } from "../../store/app";
 import { FITTING, fittingEntry, makesKind, useStudio, type SheetFilter, type StudioTab } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
+import { FitGauge } from "../FitBadge";
 import { ChipGroup } from "../ui/ChipGroup";
 import { SlideOver } from "../ui/SlideOver";
 import { PanelBoundary } from "../CrashNotice";
@@ -40,7 +41,7 @@ import {
 import { ApartWords } from "./ApartWords";
 import { CutName, useCutNames } from "./CutName";
 import { LocalMark } from "./LocalMark";
-import { fitDotClass } from "./ModelCard";
+import { fitVerdict } from "./ModelCard";
 import { apartWords, cutApart, installedApart } from "./sameName";
 import { SECONDARY_BUTTON } from "./styles";
 import type { InstalledLocal, LocalModels } from "./types";
@@ -50,7 +51,7 @@ import type { InstalledLocal, LocalModels } from "./types";
 // sheet from the right on a window narrower than 1000 px. At its top a search box, focused as it
 // opens, and the All · On this computer · Cloud chips; the kind follows the tab. Then Recent (up
 // to four tiles, not repeated below), On this computer (each installed model on one line: its
-// name, type, size, a fit dot whose tooltip is the warning when it may not fit, its LoRAs, and
+// name, type, size, a fit gauge whose tooltip is the warning when it may not fit, its LoRAs, and
 // what it lacks) and each cloud endpoint's models (name, at most two icons for what it can do,
 // its notes behind an info icon, and its price). An endpoint without a key, or without its lists,
 // is one row with its fix. Its foot has *Add a model file* and *Get more models*. The arrow keys
@@ -317,7 +318,7 @@ function SheetBody(props: {
       className={clsx("@container flex min-h-0 flex-col", sheet ? "-m-4 h-[calc(100%+2rem)]" : "flex-auto")}
     >
       <div className="flex flex-col gap-2.5 border-b border-border px-3 pt-3 pb-2.5">
-        <label className="flex h-10 items-center gap-2 rounded-xl border border-border bg-bg px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
+        <label className="niche flex h-10 items-center gap-2 rounded-xl px-3">
           <Search size={16} aria-hidden className="shrink-0 text-fg-muted" />
           <input
             ref={searchRef}
@@ -444,7 +445,7 @@ export function RecentTiles(props: {
   return (
     <section aria-labelledby={id}>
       <SectionHead id={id} icon={<History size={14} aria-hidden />} title={MODEL_SHEET.recent} note={null} />
-      <ul className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2 px-1 pt-0.5">
+      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-2 px-1 pt-0.5">
         {props.rows.map((row) => {
           const here = row.installed !== null;
           const apart = row.installed && props.apart?.get(row.installed.id);
@@ -559,7 +560,7 @@ function GetListRow(props: { tab: StudioTab; group: SheetCloudGroup }) {
 /**
  * One model on one line. On this computer: its name (and, while another installed model has that
  * name, what tells them apart: `apart`), its type ("SDXL · picture"), "untested
- * set-up" where true, its size, the LoRAs the draft attaches, and a fit dot whose tooltip is the
+ * set-up" where true, its size, the LoRAs the draft attaches, and a fit gauge whose tooltip is the
  * warning or its fit and time; a model that needs setting up says so instead (picking it opens
  * Settings → Files). In the cloud: its name, at most two icons for what it can do, its price or
  * "price unknown". A model's notes are behind an info icon. A model Studio cannot use says why
@@ -661,7 +662,7 @@ export function SheetRow(props: {
         </span>
       </button>
       <span className="flex w-24 shrink-0 items-center justify-end gap-1">
-        {installed && !needsSetup && !unusable && <FitDot tab={props.tab} installed={installed} />}
+        {installed && !needsSetup && !unusable && <FitMark tab={props.tab} installed={installed} />}
         {notes && (
           <Tip content={notes}>
             <button
@@ -678,13 +679,12 @@ export function SheetRow(props: {
   );
 }
 
-/** An installed model's fit dot, coloured by its fit word as a card's is (`fitDotClass`): green
- *  when it fits, amber when slow or after the chat model is unloaded, red when it may not fit;
- *  its short word sits beside the dot and its tooltip says which, or the warning. */
-function FitDot(props: { tab: StudioTab; installed: InstalledLocal }) {
+/** An installed model's fit gauge, by its fit word as a card's is (`fitVerdict`): green when it
+ *  fits, amber when slow or after the chat model is unloaded, red when it may not fit;
+ *  its short word sits beside it and its tooltip says which, or the warning. */
+function FitMark(props: { tab: StudioTab; installed: InstalledLocal }) {
   const { installed } = props;
   const words = fitWords(installed, props.tab);
-  const colour = fitDotClass(installed.fit);
   return (
     <Tip content={words}>
       <span
@@ -693,7 +693,7 @@ function FitDot(props: { tab: StudioTab; installed: InstalledLocal }) {
         aria-label={words}
         className={`inline-flex h-6 items-center gap-1.5 rounded-full px-1 ${FOCUS_RING}`}
       >
-        <span aria-hidden className={`size-2 shrink-0 rounded-full ${colour}`} />
+        <FitGauge verdict={fitVerdict(installed.fit)} />
         <span aria-hidden className="text-xs whitespace-nowrap text-fg-muted">
           {LOCAL_FIT_SHORT[installed.fit.word]}
         </span>
@@ -713,7 +713,7 @@ export function SheetFooter(props: { onAddFile(): void; onGetMore(): void }) {
       <button
         type="button"
         onClick={props.onGetMore}
-        className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium ${FOCUS_RING}`}
+        className={`btn-primary inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-sm font-medium ${FOCUS_RING}`}
       >
         <Download size={15} aria-hidden />
         {MODEL_SHEET.getMore}

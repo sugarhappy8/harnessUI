@@ -320,12 +320,20 @@ describe("what a file's row promises before the click", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("fills only the best file's Download once one is marked", async () => {
+    await open({ ...NOTHING_READ, variants: [{ ...variant("Q8_0", "opens"), bits: 8.5 }, { ...variant("Q4_K_M", "opens"), bits: 4.8 }] });
+    const download = (label: string) => within(rowOf(label)).getByRole("button", { name: "Download" }).className;
+    expect(download("Q8_0")).toContain("btn-primary");
+    expect(download("Q4_K_M")).toContain("raised");
+    expect(download("Q4_K_M")).not.toContain("btn-primary");
+  });
+
   it("keeps Download and the verdict for a file it read and can open", async () => {
     await open(NOTHING_READ);
     const row = rowOf("Q8_0");
     expect(within(row).queryByText("Not checked yet")).toBeNull();
     expect(row.textContent).toContain("Fits");
-    expect(within(row).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
+    expect(within(row).getByRole("button", { name: "Download" }).getAttribute("aria-describedby")).toBeNull();
   });
 
   it("reads the file first when Download is clicked, and says why when the app then refuses it", async () => {
@@ -442,13 +450,13 @@ describe("the rows of a page fill in after it shows", () => {
       expect(button.getAttribute("aria-describedby")).toBe(words.id);
     }
     // The row known when the page was made keeps its word.
-    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
+    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" }).getAttribute("aria-describedby")).toBeNull();
 
     await act(async () => checks.settle({ "alpha-Q4_K_M.gguf": "layout", "alpha-Q5_K_M.gguf": "opens", "alpha-Q6_K.gguf": null }));
     expect(screen.queryByText("Checking…")).toBeNull();
     expect(within(rowOf("Q4_K_M")).getByText("Can't be read")).toBeTruthy();
     expect(within(rowOf("Q4_K_M")).queryByRole("button", { name: "Download" })).toBeNull();
-    expect(within(rowOf("Q5_K_M")).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
+    expect(within(rowOf("Q5_K_M")).getByRole("button", { name: "Download" }).getAttribute("aria-describedby")).toBeNull();
     expect(rowOf("Q5_K_M").textContent).toContain("Fits");
     // No verdict in the answer: "Not checked yet", and the click reads the file first.
     expect(within(rowOf("Q6_K")).getByText("Not checked yet")).toBeTruthy();

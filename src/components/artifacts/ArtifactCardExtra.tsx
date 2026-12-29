@@ -29,7 +29,7 @@ function ArtifactCardExtra(props: { saved: SavedArtifact }) {
           useArtifacts.getState().requestFocus(chatId, saved.id, saved.version);
           useApp.getState().openWorkbench("artifacts");
         }}
-        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:border-border-strong hover:bg-bg-muted"
+        className="flex shrink-0 items-center gap-1.5 raised rounded-lg px-2.5 py-1 text-xs font-medium"
       >
         <PanelsTopLeft size={13} aria-hidden />
         Open artifact

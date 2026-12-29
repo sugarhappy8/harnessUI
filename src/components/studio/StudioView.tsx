@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { Tabs } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
+import { move } from "../../lib/motion";
 import type { ErrorInfo } from "../../lib/types";
 import { STUDIO_GRID, STUDIO_PANEL, UI } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -67,6 +68,9 @@ const ENDED: ReadonlySet<Run["status"]> = new Set<Run["status"]>(["done", "faile
 /** The runs of `live` that have ended. */
 const endedOf = (live: Record<string, Run>): ReadonlySet<string> =>
   new Set(Object.values(live).flatMap((r) => (ENDED.has(r.status) ? [r.id] : [])));
+
+/** The tabs from left to right. */
+const SIDE: readonly string[] = ["image", "video", "remix"];
 
 /** The card stream of `tab`: the gallery's runs with each run's newest state, and the runs
  *  reported since (`live`) that it has not read, oldest first (the newest just above the composer).
@@ -228,6 +232,23 @@ export function StudioView() {
 
   const tabValue = remixView ? "remix" : tab;
 
+  // What takes the page comes in from the side its tab is on; Get models and the grid lie over the
+  // stream and only fade. The composer stays where it is between Pictures and Video.
+  const place = localView ? "models" : remixView ? "remix" : grid ? "grid" : tab;
+  const wasPlace = useRef(place);
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const from = wasPlace.current;
+    wasPlace.current = place;
+    if (from === place) return;
+    const [a, b] = [SIDE.indexOf(from), SIDE.indexOf(place)];
+    const by = a < 0 || b < 0 ? 0 : b > a ? 14 : -14;
+    // A page of its own comes in whole, a stream or the grid above the composer.
+    const comes = place === "remix" || from === "remix" ? page.current : scroller.current;
+    for (const el of comes?.querySelectorAll<HTMLElement>(".enter, .enter-fade") ?? []) el.dataset.entered = "";
+    move(comes, [{ opacity: 0, transform: `translateX(${by}px)` }, { opacity: 1, transform: "none" }], { name: "arrive" });
+  }, [place]);
+
   return (
     <Tabs.Root
       value={tabValue}
@@ -239,7 +260,7 @@ export function StudioView() {
       data-studio-view
     >
       <TopBar onError={fail} />
-      <Tabs.Content value={tabValue} className="flex min-h-0 flex-1 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+      <Tabs.Content ref={page} value={tabValue} className="flex min-h-0 flex-1 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
         {remixView && !localView ? (
           <RemixView />
         ) : (
@@ -329,10 +350,14 @@ export function StudioView() {
  */
 function DockedPanel(props: { tab: StudioTab; focusIn: boolean; onClose(): void }) {
   const close = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const focusIn = useRef(props.focusIn);
   useEffect(() => {
     const opener = focusIn.current ? document.activeElement : null;
-    if (focusIn.current) close.current?.focus();
+    if (focusIn.current) {
+      close.current?.focus();
+      move(panel.current, [{ opacity: 0, transform: "translateX(14px)" }, { opacity: 1, transform: "none" }]);
+    }
     return () => {
       // Back where focus was, unless it has gone somewhere else meanwhile.
       const now = document.activeElement;
@@ -349,6 +374,7 @@ function DockedPanel(props: { tab: StudioTab; focusIn: boolean; onClose(): void 
   };
   return (
     <aside
+      ref={panel}
       aria-label={STUDIO_PANEL.title}
       data-studio-panel
       onKeyDown={onKeyDown}

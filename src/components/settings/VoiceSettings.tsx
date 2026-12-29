@@ -40,7 +40,7 @@ import { VoicesList } from "../voice/VoicesList";
 // *Talk* (0.5.0 A8.2): *How long a pause ends my turn*, Short, Normal or Long, which Talk reads
 // each time it starts listening (store/talk.ts).
 
-const BUTTON = "rounded-md border border-border px-3 py-1 text-sm hover:bg-bg-muted disabled:opacity-60";
+const BUTTON = "raised rounded-lg px-3 py-1.5 text-sm disabled:opacity-60";
 const HELP = "text-xs text-fg-muted";
 
 /** The read-aloud speeds offered (design 6.7: 0.75× to 1.5×). */
@@ -427,6 +427,7 @@ function Speed(props: { value: number; error: ErrorInfo | null; onChange: (v: nu
       </p>
       <ChipGroup
         label={VOICE_SETTINGS.speed}
+        look="tabs"
         labelledBy={labelId}
         value={String(props.value)}
         options={speeds.map((s) => ({ value: String(s), label: VOICE_SETTINGS.times(s) }))}
@@ -451,6 +452,7 @@ function TalkPauseField(props: { value: TalkPausePref; error: ErrorInfo | null; 
       </p>
       <ChipGroup
         label={VOICE_SETTINGS.talkPause}
+        look="tabs"
         labelledBy={labelId}
         size="md"
         value={props.value}

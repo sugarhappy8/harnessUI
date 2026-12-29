@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { AlertDialog } from "radix-ui";
-import { FlaskConical } from "lucide-react";
+import { Check, FlaskConical, Minus, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ModelOption, Provider } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { visiblePath } from "../FolderChip";
+import { IconTile } from "../light/IconTile";
+import { Progress } from "../light/Progress";
+import { CARD_BUTTON, DIALOG_PANEL, PRIMARY_BUTTON } from "../studio/styles";
 import { SelectField } from "../ui/SelectField";
 import type { EvalProgress } from "./types";
 
@@ -125,12 +128,40 @@ export function ModelSelect(props: {
 export function ProgressLine(props: { progress: EvalProgress | null; idle: string }) {
   const p = props.progress;
   const text = p && p.total > 0 ? `${p.current || "Finishing"} (${Math.min(p.done + 1, p.total)} of ${p.total})` : props.idle;
+  // The tasks that have ended: how far one task is, nobody can say.
+  const share = p && p.total > 0 ? p.done / p.total : null;
   return (
-    <p role="status" className="text-xs text-fg-muted">
-      {text}
-    </p>
+    <div className="enter slab space-y-2 rounded-xl px-4 py-3">
+      <p role="status" className="text-sm tabular-nums">
+        {text}
+      </p>
+      <Progress value={share} />
+    </div>
   );
 }
+
+const RESULT = {
+  passed: { icon: Check, tone: "text-success" },
+  failed: { icon: X, tone: "text-danger" },
+  other: { icon: Minus, tone: "text-fg-muted" },
+} as const;
+
+/** How one task or check went: the word, and a mark whose shape says it too. */
+export function ResultMark(props: { status: string }) {
+  const { icon: Icon, tone } = RESULT[props.status === "passed" || props.status === "failed" ? props.status : "other"];
+  return (
+    <span className={`inline-flex items-center gap-1 font-medium ${tone}`}>
+      <Icon size={13} strokeWidth={2.5} className="shrink-0" aria-hidden />
+      {props.status}
+    </span>
+  );
+}
+
+/** What a table of results looks like: cut into the page, its head quiet, its figures in line. */
+export const RESULT_TABLE = {
+  box: "enter niche overflow-x-auto rounded-xl px-3.5 py-1.5",
+  table: "w-full text-left text-xs tabular-nums [&_td]:py-1.5 [&_td:last-child]:whitespace-nowrap [&_th]:py-1.5",
+} as const;
 
 /** The plain-words confirmation shown before a run starts. Cancel has the focus. */
 export function RunConfirm(props: {
@@ -146,10 +177,10 @@ export function RunConfirm(props: {
     <AlertDialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 flex max-h-[90vh] w-[32rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-border bg-surface text-sm shadow-pop">
+        <AlertDialog.Content className={`${DIALOG_PANEL} text-sm`}>
           <div className="min-h-0 flex-1 overflow-y-auto p-5 pb-3">
-            <AlertDialog.Title className="flex items-center gap-2 text-base font-semibold">
-              <FlaskConical size={18} className="shrink-0 text-accent" aria-hidden />
+            <AlertDialog.Title className="flex items-center gap-3 text-title">
+              <IconTile icon={FlaskConical} size="sm" />
               {props.title}
             </AlertDialog.Title>
             <AlertDialog.Description className="mt-2 text-fg-muted">
@@ -183,13 +214,13 @@ function StartButtons(props: { label: string; onStart: () => void }) {
     return () => window.clearTimeout(t);
   }, []);
   return (
-    <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3">
-      <AlertDialog.Cancel className="rounded-md border border-border px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
+    <div className="flex shrink-0 justify-end gap-2 groove px-5 py-3">
+      <AlertDialog.Cancel className={`${CARD_BUTTON} py-1.5`}>Cancel</AlertDialog.Cancel>
       <button
         type="button"
         aria-disabled={!armed}
         onClick={() => armed && props.onStart()}
-        className="rounded-lg btn-primary px-3 py-1.5 font-medium aria-disabled:opacity-50"
+        className={`${PRIMARY_BUTTON} py-1.5 aria-disabled:opacity-50`}
       >
         {props.label}
       </button>

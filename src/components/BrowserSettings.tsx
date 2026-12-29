@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Download, Trash2, X } from "lucide-react";
+import { AlertTriangle, Download, Globe, Trash2, X } from "lucide-react";
 import { confirmBox } from "../lib/confirm";
 import * as ipc from "../lib/ipc";
 import type {
@@ -14,7 +14,10 @@ import { BROWSER_CHATS, OLD_BROWSER } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
 import { visiblePath } from "./FolderChip";
+import { IconTile } from "./light/IconTile";
+import { Progress } from "./light/Progress";
 import { SettingsCard } from "./settings/SettingsPage";
+import { SMALL_BUTTON } from "./studio/styles";
 import { SwitchField } from "./ui/SwitchField";
 
 /** "about 200 MB": the download size to the nearest 10 MB. */
@@ -194,22 +197,13 @@ export function BrowserSettings() {
   // Offered only when nothing else can be used; an installed or half-downloaded one always
   // shows, so it can be removed.
   const showOwn = own.state !== "notInstalled" || (own.offered && !status.found && !s.path);
-  const pct = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
+  const part = progress && progress.total > 0 ? progress.done / progress.total : 0;
   // The download's bar, with Stop: shown in place of the first download's button, and under the
   // old browser's line while the new version comes in.
   const bar = (
     <div>
-      <div
-        className="h-1.5 overflow-hidden rounded bg-bg-muted"
-        role="progressbar"
-        aria-label="Browser download"
-        aria-valuenow={Math.round(pct)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="mt-1 flex items-center justify-between text-xs text-fg-muted">
+      <Progress value={part} label="Browser download" />
+      <div className="mt-1.5 flex items-center justify-between text-xs text-fg-muted">
         <span>
           {progress?.unpacking
             ? "Checking and unpacking…"
@@ -219,7 +213,7 @@ export function BrowserSettings() {
           <button
             type="button"
             onClick={() => void ipc.cancelAgentBrowserDownload().catch((e) => setError(toErrorInfo(e)))}
-            className="flex items-center gap-1 hover:text-danger"
+            className={SMALL_BUTTON}
           >
             <X size={13} aria-hidden /> Stop
           </button>
@@ -234,10 +228,15 @@ export function BrowserSettings() {
       <SettingsCard title="Browser used">
         {status.found ? (
           <>
-            <p>{status.kind}</p>
-            <p className="font-mono text-xs break-all text-fg-muted">
-              <bdi dir="ltr">{visiblePath(status.found)}</bdi>
-            </p>
+            <div className="flex items-center gap-3">
+              <IconTile icon={Globe} tone="accent" />
+              <div className="min-w-0">
+                <p className="font-medium">{status.kind}</p>
+                <p className="font-mono text-xs break-all text-fg-muted">
+                  <bdi dir="ltr">{visiblePath(status.found)}</bdi>
+                </p>
+              </div>
+            </div>
           </>
         ) : (
           // The reason can name the browser chosen in Settings: its path with hidden characters as codes.
@@ -252,7 +251,7 @@ export function BrowserSettings() {
                 .then(refresh)
                 .catch((e) => setError(toErrorInfo(e)))
             }
-            className="rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted"
+            className="raised rounded-lg px-3 py-1.5"
           >
             Choose a browser…
           </button>
@@ -265,7 +264,7 @@ export function BrowserSettings() {
                   .then(refresh)
                   .catch((e) => setError(toErrorInfo(e)))
               }
-              className="px-3 py-1 text-fg-muted underline"
+              className={SMALL_BUTTON}
             >
               Use the installed one
             </button>
@@ -282,7 +281,7 @@ export function BrowserSettings() {
             type="button"
             disabled={clearingSignins}
             onClick={() => void clearSavedSignins()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
+            className="raised rounded-lg inline-flex items-center gap-1.5 px-3 py-1.5 disabled:opacity-60"
           >
             <Trash2 size={13} aria-hidden />
             {clearingSignins ? BROWSER_CHATS.clearing : BROWSER_CHATS.clearButton}
@@ -321,7 +320,7 @@ export function BrowserSettings() {
                   <button
                     type="button"
                     disabled
-                    className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1 font-medium"
+                    className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1.5 font-medium"
                   >
                     <Download size={13} aria-hidden /> {OLD_BROWSER.downloading}
                   </button>
@@ -331,7 +330,7 @@ export function BrowserSettings() {
                 <button
                   type="button"
                   onClick={() => void updateOwn()}
-                  className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1 font-medium"
+                  className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1.5 font-medium"
                 >
                   <Download size={13} aria-hidden /> {OLD_BROWSER.download}
                 </button>
@@ -349,7 +348,7 @@ export function BrowserSettings() {
               type="button"
               disabled={downloading}
               onClick={() => void removeOwn("Remove the agent's browser? You can download it again later.")}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted disabled:opacity-60"
+              className="raised rounded-lg inline-flex items-center gap-1.5 px-3 py-1.5 disabled:opacity-60"
             >
               <Trash2 size={13} aria-hidden /> Remove
             </button>
@@ -361,7 +360,7 @@ export function BrowserSettings() {
                 <button
                   type="button"
                   onClick={() => void downloadOwn()}
-                  className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1 font-medium"
+                  className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1.5 font-medium"
                 >
                   <Download size={13} aria-hidden />
                   {own.state === "partial"
@@ -373,7 +372,7 @@ export function BrowserSettings() {
                 <button
                   type="button"
                   onClick={() => void removeOwn("Delete the part that is already downloaded?")}
-                  className="text-xs text-fg-muted underline"
+                  className={SMALL_BUTTON}
                 >
                   Delete the partial download
                 </button>
@@ -405,7 +404,7 @@ export function BrowserSettings() {
       </SettingsCard>
       <SettingsCard ariaLabel="Strict sites">
         <div className="space-y-1.5">
-          <label className="font-semibold text-fg" htmlFor="strict-sites">
+          <label className="text-section" htmlFor="strict-sites">
             Strict sites
           </label>
           <p className="text-xs text-fg-muted">
@@ -418,12 +417,12 @@ export function BrowserSettings() {
           value={strict}
           onChange={(e) => setStrict(e.target.value)}
           rows={3}
-          className="w-full rounded-md border border-border bg-bg p-2 font-mono text-xs"
+          className="w-full niche rounded-lg px-2.5 py-2 font-mono text-xs"
         />
         <button
           type="button"
           onClick={() => void saveStrict(s)}
-          className="rounded-md border border-border bg-surface px-3 py-1 hover:bg-bg-muted"
+          className="raised rounded-lg px-3 py-1.5"
         >
           Save strict sites
         </button>

@@ -40,6 +40,7 @@ import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
 import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
+import { Meter } from "./light/Meter";
 import { Progress } from "./light/Progress";
 import { Tip } from "./ui/Tip";
 
@@ -401,11 +402,15 @@ function StatusChip(props: {
             {status.word !== null && <span className="whitespace-nowrap">{status.word}</span>}
             {showMeter &&
               (meter.kind === "bar" ? (
-                <span data-chip-meter="bar" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted">
+                <span data-chip-meter="bar" data-known="" aria-hidden className="meter w-12!">
                   <span className={`block h-full rounded-full ${meter.tone}`} style={{ width: `${meter.pct}%` }} />
                 </span>
               ) : meter.kind === "empty" ? (
-                <span data-chip-meter="empty" aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" />
+                // Nothing to show yet: a gauge before the bar says that it is one.
+                <span data-chip-meter="empty" aria-hidden className="flex shrink-0 items-center gap-1.5 text-fg-muted">
+                  <Gauge size={14} />
+                  <Meter value={null} />
+                </span>
               ) : (
                 <Gauge data-chip-meter="gauge" size={14} aria-hidden className="shrink-0 text-fg-muted" />
               ))}

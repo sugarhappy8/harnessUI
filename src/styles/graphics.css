@@ -61,6 +61,12 @@
   background: var(--groove);
   box-shadow: inset 0 0 0 1px var(--niche-edge);
 }
+/* One over the whole of a card, for what fills a disk. */
+.meter-wide {
+  display: block;
+  width: 100%;
+  height: 0.5rem;
+}
 .meter > i {
   position: absolute;
   inset: 0;

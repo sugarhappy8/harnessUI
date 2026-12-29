@@ -13,8 +13,7 @@ import { ErrorBanner } from "../ErrorBanner";
 import { DownloadState, isRunning } from "../studio/DownloadState";
 import { Section } from "../studio/GetModels";
 import { LicenceBadge } from "../studio/ModelCard";
-import { MODEL_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
-import { FOCUS_RING } from "../ui/styles";
+import { MODEL_CARD, SECONDARY_BUTTON } from "../studio/styles";
 
 // [0.4.0 B2] Voice → Get models: the speech model that lets the person speak instead of typing,
 // as one card drawn as a suggested voice model's is (SuggestedModels.tsx): its name and where it
@@ -22,7 +21,7 @@ import { FOCUS_RING } from "../ui/styles";
 // downloads the card shows the download (studio/DownloadState.tsx); once it is on this computer,
 // "Installed" and Remove, which asks first. Nothing shows when the catalog offers no speech model.
 
-const ACTION = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 disabled:opacity-60 ${FOCUS_RING}`;
+const ACTION = `${SECONDARY_BUTTON} inline-flex items-center gap-1.5 font-medium`;
 
 /** The download the card shows: the offer's own while it runs, or one of its repository's that
  *  finished in this session. */

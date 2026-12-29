@@ -1069,195 +1069,194 @@ body.overlay-body {
   animation: glow-pulse 1.1s ease-in-out infinite;
 }
 
-/* [0.8.7] Hands Free flagship floating capsule, living orb & click-through overlay animations. */
-@keyframes hf-ring {
-  0%, 100% { transform: scale(1); opacity: 0.96; }
-  50% { transform: scale(1.1); opacity: 0.8; }
+/* The windows that float over other programs (Hands Free, the pointers on the screen), and the round
+   button of a voice, which Talk has too. They are cheap: nothing blurs, since the window behind is
+   never theirs to blur, and what moves is a line, a ring or four bars. */
+
+/* The round button of a voice says what the voice does now. Petrol while it is the person's to speak,
+   the lamp's while the model speaks or waits for an answer. */
+.voice-orb {
+  --tone: var(--accent);
+  border: 2px solid color-mix(in srgb, var(--tone) 70%, transparent);
+  color: var(--tone);
+  background: linear-gradient(160deg, var(--surface-lit), var(--surface));
+  box-shadow: 1px 2px 5px hsl(var(--shadow-color) / 0.16);
+}
+/* It can be pressed to speak, or it hears a voice now. */
+.voice-orb:is([data-tone="ready"], [data-tone="hear"]) {
+  border-width: 0;
+  color: var(--action-fg);
+  background: linear-gradient(160deg, var(--action-hi), var(--action-lo));
+  box-shadow:
+    inset 1px 1px 0 var(--action-edge),
+    1px 3px 8px var(--action-cast);
+}
+.voice-orb[data-tone="work"] {
+  border-color: var(--border-strong);
+  background: var(--bg-muted);
+}
+.voice-orb[data-tone="rest"] {
+  --tone: var(--fg-muted);
+  border-color: var(--border-strong);
+}
+.voice-orb:is([data-tone="speak"], [data-tone="wait"]) {
+  --tone: var(--lit-ink);
+  background: linear-gradient(160deg, var(--row-lit), var(--surface));
+}
+.voice-orb[data-tone="act"] {
+  --tone: var(--warning);
+}
+.voice-orb[data-tone="done"] {
+  --tone: var(--success);
+}
+.voice-orb[data-tone="failed"] {
+  --tone: var(--danger);
 }
 
-@keyframes hf-ripple {
-  0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0.9; }
-  100% { transform: translate(-50%, -50%) scale(1.75); opacity: 0; }
-}
-
-@keyframes hf-guide-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.82; }
-}
-
-@keyframes hf-orb-halo {
-  0%, 100% { transform: scale(1); opacity: 0.6; }
-  50% { transform: scale(1.22); opacity: 0.2; }
-}
-
-@keyframes hf-eq {
-  0%, 100% { transform: scaleY(0.55); opacity: 0.85; }
-  50% { transform: scaleY(1.15); opacity: 1; }
-}
-
-@keyframes hf-shimmer {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
-}
-
-@keyframes hf-drawer-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
+/* Hands Free's bar. Its shadow stays inside the few pixels its window has around it. */
 .hf-capsule {
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  backdrop-filter: blur(28px) saturate(165%);
-  -webkit-backdrop-filter: blur(28px) saturate(165%);
-  border: 1px solid color-mix(in srgb, var(--border) 85%, white 12%);
+  --surface: var(--pop);
+  --surface-lit: var(--pop-lit);
+  border: 1px solid var(--pop-edge);
+  background: linear-gradient(170deg, var(--pop-lit), var(--pop) 60%);
   box-shadow:
-    0 20px 50px -18px rgba(0, 0, 0, 0.34),
-    0 6px 18px -6px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 color-mix(in srgb, white 22%, transparent);
-  transition: box-shadow 260ms ease, border-color 260ms ease, background-color 260ms ease;
+    inset 1px 1px 0 var(--edge-lit),
+    1px 3px 9px hsl(var(--shadow-color) / 0.3);
 }
-
-/* :where adds no weight: the state rules below must win over this one, as they win over the one above. */
-:where(.dark, [data-theme="dark"]) .hf-capsule {
-  background: rgba(15, 27, 34, 0.88);
-  border-color: rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 24px 60px -16px rgba(0, 0, 0, 0.65),
-    0 8px 22px -8px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
-}
-
-.hf-capsule--listening {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
-    0 20px 56px -14px color-mix(in srgb, var(--accent) 42%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-
+/* What it does, along its edge. */
+.hf-capsule--listening,
 .hf-capsule--thinking,
 .hf-capsule--guiding {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
-    0 20px 52px -14px color-mix(in srgb, var(--accent) 36%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --hf-tone: var(--accent);
 }
-
 .hf-capsule--acting {
-  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--warning) 32%, transparent),
-    0 20px 52px -14px color-mix(in srgb, var(--warning) 36%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --hf-tone: var(--warning);
 }
-
 .hf-capsule--speaking {
-  border-color: color-mix(in srgb, var(--lamp) 55%, transparent);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--lamp) 32%, transparent),
-    0 20px 52px -14px color-mix(in srgb, var(--lamp) 35%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --hf-tone: var(--lit-ink);
 }
-
 .hf-capsule--done {
-  border-color: color-mix(in srgb, var(--success) 48%, transparent);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--success) 26%, transparent),
-    0 20px 48px -14px color-mix(in srgb, var(--success) 30%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --hf-tone: var(--success);
+}
+.hf-capsule--error {
+  --hf-tone: var(--danger);
+}
+.hf-capsule[class*="hf-capsule--"] {
+  border-color: color-mix(in srgb, var(--hf-tone) 70%, var(--pop-edge));
 }
 
-.hf-capsule--error {
-  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+/* The sill between its row and what is under it: as long as the steps that are done. A glint goes
+   along it only while the model works, not while it waits for the person's next step. */
+.hf-sill {
+  position: relative;
+  overflow: hidden;
+  height: 2px;
+  background: var(--border);
+}
+.hf-sill > i,
+.hf-sill[data-going]::after {
+  position: absolute;
+  inset: 0;
+}
+.hf-sill > i {
+  background: linear-gradient(90deg, var(--lit-from), var(--lit-to));
+  transform: scaleX(var(--done, 0));
+  transform-origin: left;
+  transition: transform 320ms var(--ease-light);
+}
+.hf-sill[data-going]::after {
+  content: "";
+  right: 70%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: hf-glint 1.9s var(--ease-in-out) infinite;
+}
+@keyframes hf-glint {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(335%);
+  }
 }
 
 .hf-drawer {
-  border-color: color-mix(in srgb, var(--border) 65%, transparent);
-  animation: hf-drawer-in 180ms ease-out;
+  border-color: var(--border);
+  animation: fold-in var(--t-base) var(--ease-out);
 }
 
 .hf-chip {
-  background: color-mix(in srgb, var(--bg-muted) 72%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
 }
 
-.hf-orb {
+/* The pointers on the screen: over any picture, so each has a pale or dark rim of its own around
+   its colour. Petrol shows where to press, the warning colour what the app presses itself. */
+.hf-edge {
+  --hf-tone: var(--warning);
+}
+.hf-edge.hf-guide {
+  --hf-tone: var(--accent);
+}
+/* That the app has the screen is there at once and never moves. */
+.hf-edge {
   box-shadow:
-    0 4px 14px -2px rgba(0, 0, 0, 0.28),
-    inset 0 1px 1px rgba(255, 255, 255, 0.35);
+    inset 0 0 0 2px color-mix(in srgb, var(--hf-tone) 75%, transparent),
+    inset 0 0 2.75rem color-mix(in srgb, var(--hf-tone) 22%, transparent);
 }
-
-.hf-orb-idle {
-  background: linear-gradient(135deg, #17566b 0%, #1d6d86 60%, #2b8a94 100%);
+.hf-spot {
+  border: 2px solid var(--hf-tone);
+  background: color-mix(in srgb, var(--hf-tone) 12%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--pop) 75%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--pop) 55%, transparent);
 }
-
-.hf-orb-listen {
-  background: linear-gradient(135deg, #2b8fa9 0%, #1d7f9c 45%, #146078 100%);
+.hf-dot {
+  background: var(--hf-tone);
 }
-
-.hf-orb-think {
-  background: linear-gradient(135deg, #0e4457 0%, #17566b 55%, #1d7f9c 100%);
+.hf-label {
+  border: 1px solid var(--pop-edge);
+  background: var(--pop);
+  box-shadow: var(--shadow-md);
 }
-
-.hf-orb-act {
-  background: linear-gradient(135deg, #c4541d 0%, #96390f 100%);
+/* A new place to look at: it lands on its spot, once, and one ring goes out from it. */
+.hf-guide .hf-spot,
+.hf-guide .hf-label {
+  animation: hf-land var(--t-base) var(--ease-out);
 }
-
-.hf-orb-speak {
-  background: linear-gradient(135deg, #c07a1c 0%, #8f5208 100%);
+.hf-guide .ring-once::before {
+  border-color: var(--hf-tone);
 }
-
-.hf-orb-done {
-  background: linear-gradient(135deg, #2a9466 0%, #166a48 100%);
+@keyframes hf-land {
+  from {
+    opacity: 0;
+    scale: 1.12;
+  }
 }
-
-.hf-orb-error {
-  background: linear-gradient(135deg, #c8453f 0%, #a3262b 100%);
-}
-
-.hf-orb-halo {
-  background: inherit;
-  filter: blur(8px);
-  animation: hf-orb-halo 1.6s ease-in-out infinite;
-}
-
-.hf-eq-bar {
-  animation: hf-eq 0.9s ease-in-out infinite;
-}
-
-.hf-aurora-bar {
-  overflow: hidden;
-}
-.hf-aurora-bar::before {
-  content: "";
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, var(--accent) 30%, var(--lamp) 70%, transparent);
-  animation: hf-shimmer 2.1s linear infinite;
-}
-
-.hf-ring {
-  animation: hf-ring 1.4s ease-in-out infinite;
-}
-
+/* A press of the app's own. */
 .hf-ripple {
-  animation: hf-ripple 0.95s ease-out infinite;
+  border: 2px solid var(--hf-tone);
+  opacity: 0;
+  animation: hf-ripple 0.95s ease-out 2;
 }
-
-.hf-guide-pulse {
-  animation: hf-guide-pulse 1.8s ease-in-out infinite;
+@keyframes hf-ripple {
+  from {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.75);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hf-ring,
+  .hf-sill[data-going]::after,
   .hf-ripple,
-  .hf-guide-pulse,
-  .hf-orb-halo,
-  .hf-eq-bar,
-  .hf-aurora-bar::before,
   .hf-drawer {
     animation: none;
+  }
+  .hf-sill[data-going]::after {
+    opacity: 0;
   }
   .hf-ripple {
     opacity: 0.45;

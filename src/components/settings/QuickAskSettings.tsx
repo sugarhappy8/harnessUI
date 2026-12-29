@@ -6,9 +6,10 @@ import { QUICK_ASK } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { ErrorBanner } from "../ErrorBanner";
 import { SwitchField } from "../ui/SwitchField";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { SECONDARY_BUTTON } from "../studio/styles";
 import { SettingsCard } from "./SettingsPage";
 import { keyEventToAccelerator } from "./accelerator";
+import { MAIN_BUTTON } from "./styles";
 
 export function QuickAskSettings() {
   const [settings, setSettings] = useState<QuickAskSettingsDto>({ shortcut: null, includeCopied: false });
@@ -88,14 +89,14 @@ export function QuickAskSettings() {
           <button
             type="button"
             onClick={() => void ipc.quickaskOpen().catch((err) => setError(toErrorInfo(err)))}
-            className={PRIMARY_BUTTON}
+            className={MAIN_BUTTON}
           >
             {QUICK_ASK.tryIt}
           </button>
         }
       >
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-xs">
+          <span className={`niche rounded-lg px-3 py-1.5 font-mono text-xs ${recording ? "outline-2 outline-accent" : ""}`}>
             {recording ? QUICK_ASK.shortcutRecording : (settings.shortcut ?? QUICK_ASK.shortcutOff)}
           </span>
           <button

@@ -54,6 +54,10 @@ describe("motion", () => {
     expect(el.dataset.entered).toBeUndefined();
     ended("rise-in");
     expect(el.dataset.entered).toBe("");
+    // One-off marks too: a tick or a star does not come on again when its section is shown again.
+    const mark = document.body.appendChild(document.createElement("i"));
+    mark.dispatchEvent(Object.assign(new Event("animationend", { bubbles: true }), { animationName: "swap-in" }));
+    expect(mark.dataset.entered).toBe("");
     setHidden(true);
     expect(document.documentElement.hasAttribute("data-window-hidden")).toBe(true);
     setHidden(false);

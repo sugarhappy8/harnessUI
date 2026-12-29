@@ -9,7 +9,16 @@ import { formatBytes } from "../lib/format";
 import { PACK_OLDER, PACKS } from "../lib/words";
 import { toErrorInfo } from "../store/app";
 import { ErrorBanner } from "./ErrorBanner";
+import { DoneMark, useJustHappened } from "./light/Marks";
+import { Progress } from "./light/Progress";
 import { SettingsCard } from "./settings/SettingsPage";
+import { CARD_BUTTON, GHOST_BUTTON, LINK_BUTTON } from "./studio/styles";
+
+/** A pack that is here: its tick is drawn when that happens on screen. */
+function Installed(props: { done: boolean }) {
+  const draw = useJustHappened(props.done);
+  return props.done && <DoneMark size={15} draw={draw} />;
+}
 
 /**
  * CUDA and ROCm as optional, verified downloads (decisions D1, D2, D4). Each file is
@@ -106,12 +115,14 @@ export function BackendDownloads(props: { onChanged: () => void }) {
         {packs.map((p) => {
           const pr = progress[p.id];
           const running = p.state === "downloading" || (pr && !pr.finished);
-          const pct = pr && pr.total > 0 ? Math.min(100, (pr.done / pr.total) * 100) : 0;
           return (
-            <li key={p.id} className="rounded-md border border-border px-3 py-2 text-sm">
-              <div className="flex items-center gap-2">
+            <li key={p.id} className="slab rounded-xl px-4 py-3 text-sm">
+              <div className="flex items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium">{p.title}</p>
+                  <p className="flex items-center gap-1.5 font-medium">
+                    {p.title}
+                    <Installed done={p.state === "installed"} />
+                  </p>
                   <p className="text-xs text-fg-muted">
                     {p.requirements} · {formatBytes(p.downloadBytes)}
                   </p>
@@ -136,7 +147,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
                     type="button"
                     aria-label={`Remove ${p.title}`}
                     onClick={() => void remove(p)}
-                    className="flex items-center gap-1 text-xs text-fg-muted hover:text-danger"
+                    className={`${GHOST_BUTTON} shrink-0 hover:text-danger`}
                   >
                     <Trash2 size={13} aria-hidden /> Remove
                   </button>
@@ -144,7 +155,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
                   <button
                     type="button"
                     onClick={() => void ipc.cancelPackDownload(p.id).catch((err) => setError(toErrorInfo(err)))}
-                    className="flex items-center gap-1 text-xs text-fg-muted hover:text-danger"
+                    className={`${GHOST_BUTTON} shrink-0 hover:text-danger`}
                   >
                     <X size={13} aria-hidden /> Cancel
                   </button>
@@ -153,24 +164,17 @@ export function BackendDownloads(props: { onChanged: () => void }) {
                     type="button"
                     disabled={!p.available}
                     onClick={() => setConfirm(p)}
-                    className="flex items-center gap-1 rounded-lg btn-primary px-3 py-1 text-xs font-medium"
+                    className={`${CARD_BUTTON} font-medium inline-flex shrink-0 items-center gap-1.5`}
                   >
-                    <Download size={12} aria-hidden /> {p.state === "partial" ? "Resume" : "Download"}
+                    <Download size={14} aria-hidden /> {p.state === "partial" ? "Resume" : "Download"}
                   </button>
                 )}
               </div>
               {running && (
                 <div className="mt-2">
-                  <div
-                    className="h-1.5 overflow-hidden rounded bg-bg-muted"
-                    role="progressbar"
-                    aria-valuenow={Math.round(pct)}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  >
-                    <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
-                  </div>
-                  <p className="mt-1 text-xs text-fg-muted">
+                  {/* How far the unpacking is, nobody can say. */}
+                  <Progress value={pr?.unpacking ? null : pr && pr.total > 0 ? pr.done / pr.total : 0} label={p.title} />
+                  <p className="mt-1.5 text-xs text-fg-muted tabular-nums">
                     {pr?.unpacking ? "Verifying and unpacking…" : `${formatBytes(pr?.done ?? 0)} of ${formatBytes(p.downloadBytes)}`}
                   </p>
                 </div>
@@ -183,7 +187,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0" />
           <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[30rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-            <AlertDialog.Title className="text-base font-semibold">Download {confirm?.title}?</AlertDialog.Title>
+            <AlertDialog.Title className="text-title">Download {confirm?.title}?</AlertDialog.Title>
             <AlertDialog.Description className="mt-2 text-sm text-fg-muted">
               {formatBytes(confirm?.downloadBytes)} from GitHub. This backend includes software under:{" "}
               <span className="text-fg">{confirm?.licenseName}</span>. Downloading means you accept these terms.
@@ -191,14 +195,14 @@ export function BackendDownloads(props: { onChanged: () => void }) {
             {confirm && (
               <button
                 type="button"
-                className="mt-2 flex items-center gap-1 text-xs underline"
+                className={`${LINK_BUTTON} mt-1 -ml-2`}
                 onClick={() => void openUrl(confirm.licenseUrl)}
               >
                 Read the license <ExternalLink size={11} aria-hidden />
               </button>
             )}
             <div className="mt-4 flex justify-end gap-2 text-sm">
-              <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Cancel className={`${CARD_BUTTON} py-1.5`}>Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
                 className="rounded-lg btn-primary px-3 py-1.5 font-medium"
                 onClick={() => confirm && void start(confirm)}

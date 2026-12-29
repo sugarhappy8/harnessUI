@@ -24,10 +24,12 @@ import { COMPARE_FULL, COMPARE_LIMIT, sameEntry, useAddToComparison, useCompare 
 import { askTooLarge, isLoadedNow, unloadModel } from "../../store/modelChange";
 import { StateWindow } from "../Brand";
 import { ErrorBanner } from "../ErrorBanner";
+import { FitGauge } from "../FitBadge";
 import { visiblePath } from "../FolderChip";
 import { ModelSettings } from "../ModelSettings";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
-import { Scene } from "../light/Scene";
+import { ListMotion } from "../light/ListMotion";
+import { EmptyPanel } from "../light/Scene";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { Badge } from "./Badge";
@@ -41,8 +43,6 @@ const ROW_ACTION =
   "inline-flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-bg-muted hover:text-fg disabled:opacity-60 " + FOCUS_RING;
 /** And those that are an icon. */
 const ROW_ICON = `grid size-8 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
-
-const DOT: Record<Verdict, string> = { green: "bg-success", yellow: "bg-warning", red: "bg-danger" };
 
 /** [0.7.0 B19] Shared chat-model removal flow used by both Installed and Settings -> Models and disk. */
 export async function askAndRemoveChatModel(
@@ -109,6 +109,7 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
   // Each model's fit at its own settings (`model_load_info`), by path.
   const [infos, setInfos] = useState<Record<string, ModelLoadInfo>>({});
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
+  const rows = useRef<HTMLUListElement>(null);
   const pickModel = useApp((s) => s.pickModel);
   const modelOptions = useApp((s) => s.modelOptions);
   const compared = useCompare((s) => s.entries);
@@ -284,7 +285,7 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
       </div>
       {compareFull && <p className="text-xs text-fg-muted">{COMPARE_FULL}</p>}
       {(models?.length ?? 0) >= 5 && (
-        <label className="flex h-9 items-center gap-2 rounded-xl border border-border bg-bg px-3 focus-within:border-accent/60 focus-within:bg-surface focus-within:ring-2 focus-within:ring-focus-ring">
+        <label className="niche flex h-9 items-center gap-2 rounded-xl px-3">
           <Search size={14} className="shrink-0 text-fg-muted" aria-hidden />
           <span className="sr-only">{BROWSE.filterInstalledLabel}</span>
           <input
@@ -313,7 +314,9 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
           )}
         </label>
       )}
-      <ul className="space-y-2">
+      {/* A model that was added or deleted; not the filter as it is typed, which is another list. */}
+      {models !== null && <ListMotion key={filter} list={rows} items={visibleModels.map((m) => m.id)} />}
+      <ul ref={rows} className="relative space-y-2.5">
         {visibleModels.map((m) => (
           <Row
             key={m.id}
@@ -326,39 +329,40 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
           />
         ))}
         {models !== null && models.length > 0 && visibleModels.length === 0 && (
-          <li className="rounded-xl border border-border bg-bg-subtle/60 px-4 py-5 text-center text-sm text-fg-muted">
+          <li className="px-4 py-5 text-center text-sm text-fg-muted">
             No installed models match “{filter.trim()}”.
           </li>
         )}
         {models?.length === 0 && (
-          <li className="enter flex flex-col items-center gap-3 rounded-2xl border border-border bg-bg-subtle/60 px-5 py-7 text-center">
-            <Scene name="downloads" size="md" />
-            <div className="space-y-1">
-              <p className="text-sm font-semibold text-fg">{BROWSE.emptyInstalledTitle}</p>
-              <p className="text-xs text-fg-muted">
-                No models yet. Find one under Browse, or import a GGUF file you already have.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-              {props.onBrowse && (
-                <button
-                  type="button"
-                  onClick={props.onBrowse}
-                  className={`${PRIMARY_BUTTON} inline-flex items-center gap-1.5`}
-                >
-                  <Search size={14} aria-hidden />
-                  {BROWSE.browseCta}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void importFile()}
-                className={`inline-flex items-center gap-1.5 ${SECONDARY_BUTTON}`}
-              >
-                <FolderOpen size={14} aria-hidden />
-                {INSTALLED_WORDS.addFile}
-              </button>
-            </div>
+          <li>
+            <EmptyPanel
+              scene="downloads"
+              title={BROWSE.emptyInstalledTitle}
+              actions={
+                <>
+                  {props.onBrowse && (
+                    <button
+                      type="button"
+                      onClick={props.onBrowse}
+                      className={`${PRIMARY_BUTTON} inline-flex items-center gap-1.5`}
+                    >
+                      <Search size={14} aria-hidden />
+                      {BROWSE.browseCta}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void importFile()}
+                    className={`inline-flex items-center gap-1.5 ${SECONDARY_BUTTON}`}
+                  >
+                    <FolderOpen size={14} aria-hidden />
+                    {INSTALLED_WORDS.addFile}
+                  </button>
+                </>
+              }
+            >
+              No models yet. Find one under Browse, or import a GGUF file you already have.
+            </EmptyPanel>
           </li>
         )}
       </ul>
@@ -418,6 +422,7 @@ function Row(props: {
   const measured = cantOpen ? null : measuredSpeedLine(m.measuredSpeed);
   return (
     <li
+      data-item={m.id}
       data-model-row={isLoaded ? "loaded" : "resting"}
       className={clsx(
         "relative flex items-start gap-3 rounded-xl p-4 text-sm",
@@ -434,7 +439,7 @@ function Row(props: {
             <bdi dir="ltr">{title}</bdi>
           </p>
           {isLoaded && (
-            <span data-model-loaded className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-success">
+            <span data-model-loaded className="enter-fade inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-success">
               <span className="size-1.5 rounded-full bg-success" aria-hidden />
               Loaded
             </span>
@@ -469,7 +474,7 @@ function Row(props: {
         {info && verdict && (
           <Tip content={`With this model's settings: remembers ${tokensWithWords(info.resolved.ctx)}`}>
             <span tabIndex={0} className={`mt-1 flex w-fit items-center gap-1.5 rounded-sm text-xs text-fg-muted ${FOCUS_RING}`}>
-              <span className={`inline-block h-2 w-2 rounded-full ${DOT[verdict]}`} aria-hidden />
+              <FitGauge verdict={verdict} />
               {FIT_WORDS[verdict]}
             </span>
           </Tip>

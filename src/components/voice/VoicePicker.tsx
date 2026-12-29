@@ -6,6 +6,7 @@ import { kokoroVoiceName } from "../../lib/voiceNames";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useVoice, voicesUnsure, voiceToUse } from "../../store/voice";
+import { IconTile } from "../light/IconTile";
 import { COMPOSER_CHIP } from "../studio/styles";
 import { OPTION, POPUP } from "../ui/styles";
 import type { Voice, VoiceChoice, VoiceModel } from "./types";
@@ -234,8 +235,8 @@ export function VoicePicker(props: { onMakeVoice?: () => void; onManageVoices?: 
               )}
               {error && (
                 <>
-                  <div role="alert" className="mx-1 mb-1 flex gap-2 rounded-lg border border-danger/25 bg-danger/[0.06] p-2.5">
-                    <CircleAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+                  <div role="alert" className="mx-1 mb-1 flex items-start gap-2.5 p-1.5">
+                    <IconTile icon={CircleAlert} size="sm" tone="danger" />
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-sm font-medium break-words">{error.message}</p>
                       {error.nextStep && <p className="text-xs break-words text-fg-muted">{error.nextStep}</p>}

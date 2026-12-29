@@ -56,15 +56,18 @@ Choose by what the thing is, not by how it should look.
 | `.raised` | a button or tile that is not the main action. `aria-pressed` gives it the accent |
 | `.chip` | a soft pill on a card |
 | `.tint` | a word marked off from its line on any ground: code in a sentence, a count, a state |
-| `.niche`, `.groove`, `.track` | cut into the wall: a search box, a row of tabs, what a bar runs in |
+| `.niche`, `.groove`, `.track` | cut into the wall: whatever is typed into (a field, a search box, a text area), a row of tabs, what a bar runs in |
 | `.side-wall` | a list beside the work, in the shade |
 | `.row-lit` | the open row of a list, the lamp at its side |
 | `.choice`, `.choice-lit` | a card that is one of several answers, and the chosen one |
-| `.dialog-bar` | the title bar of a dialog |
+| `.dialog-bar` | the title bar of a dialog that has a close button, its title in `text-title`. A short question without one has no bar |
+| `.voice-orb` | the round button of Talk and Hands free: its light by `data-tone` |
 | `.said` | what the person wrote |
 | `.facts` | small facts about one thing in one line, a dot between two, none left hanging where it wraps |
 | `fade-ends`, `fade-foot` | on what scrolls: its cut ends go into the shade. The content has as much room there (`pb-7`), so its last line is never in it for good. Not in a box lower than 28rem |
 | `.btn-primary` | the main action. One a view, two at the most. In a list of cards only the recommended one, the rest `.raised` |
+
+Whatever has the keyboard shows it. Components take `FOCUS_RING` or `FIELD_FOCUS` (`ui/styles.ts`); those draw with a shadow, which a surface's own shadow would hide, so the surfaces themselves have an outline (`:focus-visible` in `light.css`; a search box has it round the whole `.niche`). A new surface with a shadow goes into that list: `styles.test.ts` fails until it does.
 
 ## The light
 
@@ -89,7 +92,7 @@ Choose by what the thing is, not by how it should look.
 2. An idle screen has **no** running animation, and a model that waits for an answer is idle. The graphics card belongs to the model. While it writes, one thing moves: the caret.
 3. What keeps moving does so because something is happening, and says what. It stops while the window is not seen (`data-window-hidden`).
 4. What the person did has happened by the time it is drawn. Nothing waits for a movement, nothing takes the keyboard or the pointer meanwhile.
-5. Entrances take 120 to 280 ms and play once for each thing. Lists do not come in one row after another.
+5. Entrances and one-off marks (a tick, a star, a ring) take 120 to 280 ms and play once for each thing: `lib/motion.ts` marks what has come with `data-entered`, and a section that is hidden and shown again keeps still. Lists do not come in one row after another.
 6. Text that is being written is never moved, faded or measured for effect.
 7. With less motion asked for, everything is at its place at once and says the same.
 8. Menus and dialogs of Radix move as they open and never as they close (a closing one would keep the page blocked).
@@ -105,7 +108,7 @@ move(el, [{ opacity: 0 }, { opacity: 1 }], { ms: MOTION.quick, ease: EASE.out, n
 
 ### A list whose rows come, go and change places
 
-The rows carry `data-item`, the list is `relative`. `still` while the whole list changes (a search), `limit` for very long ones.
+The rows carry `data-item`, the list is `relative`. `still` while the whole list changes (a search), `limit` for very long ones. What goes fades as a copy without words or keyboard: it stands before the last row, so `first:` and `last:` rules keep to the real rows, and it keeps the `data-` words that colour it.
 
 ```tsx
 <ul ref={list} className="relative">
@@ -147,11 +150,26 @@ The bar shows what is really there and never runs ahead. Its sheen moves only wh
 
 ### How something went
 
-`<DoneMark draw={useJustHappened(done)} />`, `<FailedMark draw={…} />`: drawn once when it happens in front of the person, simply there otherwise. `<WorkingRing />` is the lamp's ring round a button that can stop the work (it comes on and stands still), `<SoundBars />` is for sound being made. All are pictures: words or an accessible name say the same.
+`<DoneMark draw={useJustHappened(done)} />`, `<FailedMark draw={…} />`: drawn once when it happens in front of the person, simply there otherwise. `<WorkingRing />` is the lamp's ring round a button that can stop the work (it comes on and stands still), `<SoundBars />` is for sound being made: with `level` the bars stand as high as the sound is, with `ink` they take the colour of the words. A thing that failed is led by `<IconTile icon={CircleAlert} tone="danger" size="sm" />`, on the same card as before. All are pictures: words or an accessible name say the same.
+
+### Copied
+
+```tsx
+const [copied, flash] = useCopied();
+<button onClick={() => void copy(text).then(() => flash(id))}>
+  <CopyMark copied={copied === id} /> {copied === id ? WORDS.copied : WORDS.copy}
+</button>
+```
+
+Every Copy button has these two, so all of them say it for as long.
+
+### How well a model fits
+
+`<FitGauge verdict="yellow" />` (`FitBadge.tsx`): three bars, three, two or one of them lit. A word stands beside it, always. There is no other mark for a fit.
 
 ### Loading
 
-`<Skeleton className="h-4 w-40" />`, `<SkeletonLines lines={3} />`: the shape of what comes, unseen for the first 150 ms.
+`<Skeleton className="h-4 w-40" />`, `<SkeletonLines lines={3} />`: the shape of what comes, unseen for the first 150 ms. Only while something is on its way: once a read has failed, the shape goes and stays away, also after its message was dismissed. `rests` is for what may never answer: its sheen stops after some ten seconds.
 
 ### Files held over the window
 
@@ -186,11 +204,22 @@ There is one kind of drawing: the two panes, which become what the place is for.
 </EmptyPanel>
 ```
 
-`<Scene name size still />` is the drawing alone. Names: `welcome`, `chat`, `search`, `pictures`, `video`, `voice`, `downloads`, `computers`, `schedule`, `library`, `tools`, and two where no light comes through, `error` and `offline`. Large (`lg`) where the page is empty, `md` in a panel, `sm` beside words. A new one is an entry in `DRAWINGS`: two or three strokes of 3 on the near pane, one or two on the far one.
+`<Scene name size still />` is the drawing alone. Names: `welcome`, `chat`, `search`, `pictures`, `video`, `voice`, `downloads`, `computers`, `schedule`, `library`, `tools`, `compare`, `documents`, `steps`, and two where no light comes through, `error` and `offline`. Large (`lg`) where the page is empty, `md` in a panel, `sm` beside words. A new one is an entry in `DRAWINGS`: two or three strokes of 3 on the near pane, one or two on the far one.
 
 Icons are lucide's. In buttons and rows they stay bare. One that leads a card or a notice stands in `<IconTile icon={HardDrive} tone="accent" />`: `plain` for a thing, `accent` for an offer, `lamp` for the model, `success`, `warning`, `danger` for how it went. No stars, wands or sparkles for the model's work: use the thing it makes.
 
-`<Meter value={0.4} model={0.3} />` is a quiet reading beside its figure, the model's part of it lit. `ClipWave` with `useClipPeaks` draws a clip's sound: worked out once in the browser, only for clips on screen of up to three minutes; without it the plain bar stays.
+`<Meter value={0.4} model={0.3} />` is a quiet reading beside its figure, the model's part of it lit; `value={null}` is a reading nobody has. `.meter-wide` is one over a whole card, for what fills a disk. `ClipWave` with `useClipPeaks` draws a clip's sound: worked out once in the browser, only for clips on screen of up to three minutes; without it the plain bar stays.
+
+## Settings pages
+
+A page is `settings/SettingsPage.tsx`: its icon (`settings/icons.ts`), title and one line, then sections with an `h3` in `text-section`, a groove between two. Cards only for things (a server, a model), not round a section.
+
+| Part | For |
+|---|---|
+| `Fold` (`SettingsPage.tsx`) | what few people change: a `<details>` with the turning chevron, closed |
+| `StatusPill` (`parts.tsx`) | how one thing is, beside its name |
+| `PageNotice` (`parts.tsx`) | a notice or a question on the page. An error is an `ErrorBanner` |
+| `MAIN_BUTTON`, `LINE_BUTTON`, `DANGER_BUTTON` (`styles.ts`) | the page's one filled button, a quiet one on a line (Add… too, its icon in the accent), the one that deletes |
 
 ## Do and do not
 

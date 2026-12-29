@@ -1,6 +1,6 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useRef } from "react";
-import { ArrowDownToLine, FileAudio, Loader2, MessageSquare, RotateCcw, Square } from "lucide-react";
+import { ArrowDownToLine, FileAudio, MessageSquare, RotateCcw, Square } from "lucide-react";
 import type { TranscriptFormat } from "../../lib/dictate/types";
 import { confirmBox } from "../../lib/confirm";
 import { TRANSCRIBE_WORDS } from "../../lib/words";
@@ -12,6 +12,7 @@ import { ErrorBanner } from "../ErrorBanner";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { isAudio, KINDS, notReadWhy } from "./MakeVoice";
 import { DropVeil, useFilesOver } from "../light/DropVeil";
+import { Progress } from "../light/Progress";
 import { EmptyPanel } from "../light/Scene";
 import { useDroppedFiles } from "./useDroppedFiles";
 
@@ -106,11 +107,11 @@ export function TranscribeView() {
   const hasTranscript = segments.length > 0;
 
   return (
-    <div ref={view} data-transcribe-view className="relative mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-4 pb-8">
+    <div ref={view} data-transcribe-view className="relative mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 pt-5 pb-8 max-sm:px-4">
       <DropVeil over={filesOver} label={TRANSCRIBE_WORDS.dropHere} className="rounded-2xl" />
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-lg font-semibold">{TRANSCRIBE_WORDS.title}</h2>
+        <div className="min-w-72 flex-1">
+          <h2 className="text-view-title">{TRANSCRIBE_WORDS.title}</h2>
           <p className="mt-0.5 text-sm text-fg-muted">{TRANSCRIBE_WORDS.subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -144,11 +145,12 @@ export function TranscribeView() {
       {error && <ErrorBanner error={error} onDismiss={() => useTranscribe.getState().dismissError()} />}
 
       {working && (
-        <div role="status" className="flex items-center gap-2 rounded-xl border border-border bg-surface p-3 text-sm">
-          <Loader2 size={15} aria-hidden className="shrink-0 animate-spin text-accent" />
-          <span className="min-w-0 flex-1 truncate">
+        <div role="status" className="slab enter flex flex-col gap-2.5 rounded-xl p-4 text-sm">
+          <span className="min-w-0 truncate tabular-nums">
             {baseName(filePath)} · {TRANSCRIBE_WORDS.progress(doneSeconds)}
           </span>
+          {/* How long the recording is, is only known at its end. */}
+          <Progress value={null} />
         </div>
       )}
 
@@ -163,7 +165,7 @@ export function TranscribeView() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-fg-muted">
               {filePath && <span className="font-medium text-fg">{baseName(filePath)}</span>}
-              {unsaved && <span className="rounded-full bg-warning/15 px-2 py-0.5 font-medium text-warning">{TRANSCRIBE_WORDS.unsavedNote}</span>}
+              {unsaved && <span className="tint rounded-full px-2 py-0.5 font-medium text-warning">{TRANSCRIBE_WORDS.unsavedNote}</span>}
               {notice === "saved" && <span className="text-success">{TRANSCRIBE_WORDS.saved}</span>}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -192,9 +194,13 @@ export function TranscribeView() {
             </p>
           )}
 
-          <div className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
+          <div className="slab flex flex-col gap-2 rounded-2xl p-4">
             {segments.map((seg, i) => (
-              <div key={`${seg.startS}-${i}`} className="flex items-baseline gap-3 text-sm">
+              <div
+                key={`${seg.startS}-${i}`}
+                // Only the line that was just heard comes in, however many there are.
+                className={`flex items-baseline gap-3 text-sm ${working && i === segments.length - 1 ? "enter-fade" : ""}`}
+              >
                 <span className="w-16 shrink-0 font-mono text-xs text-fg-muted tabular-nums">{formatStamp(seg.startS)}</span>
                 <p className="min-w-0 flex-1 leading-relaxed break-words whitespace-pre-wrap">{seg.text}</p>
               </div>

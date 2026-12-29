@@ -2,7 +2,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode, 
 import { Dialog } from "radix-ui";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { ChevronLeft, ChevronRight, Cloud, Copy, MoreHorizontal, Star, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Cloud, Copy, MoreHorizontal, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { ErrorInfo } from "../../lib/types";
 import {
@@ -46,9 +46,11 @@ import * as api from "./api";
 import { valueWords } from "./canonical";
 import { COST_TONE_CLASS, costTone, formatUsd } from "./cost";
 import { tookWords } from "./eta";
-import { ConfirmDelete, resultsOf, SavedTo, useOutputUrl } from "./results";
+import { ConfirmDelete, resultsOf, SavedTo, StarMark, useOutputUrl } from "./results";
+import { Changing } from "../light/Changing";
 import { LocalMark } from "./LocalMark";
 import { CARD_BUTTON } from "./styles";
+import { StandIn, ViewerFrame } from "./ViewerFrame";
 import type { Company, MediaModel, ModelChoice, Output, RequestPreview, Run, StudioEndpoint } from "./types";
 
 // Studio's viewer (0.1.0 Task B9; design Wireframe 4, local addendum; 0.5.0 B20.1): one result
@@ -203,6 +205,11 @@ export function capturePoster(video: HTMLVideoElement): string | null {
   return data.startsWith(JPEG_DATA) ? data.slice(data.indexOf(",") + 1) : null;
 }
 
+/** The result's size in pixels, when it is known. */
+function sidesOfOutput(output: Output): readonly [number, number] | null {
+  return output.width && output.height ? [output.width, output.height] : null;
+}
+
 /** The result itself: a picture in an `img` element, a video from its `blob:` URL, whose poster
  *  frame is kept as its thumbnail the first time it plays when it has none; why it cannot be
  *  shown when its bytes cannot be read (a video too big to play here, as a notice: Show in
@@ -210,6 +217,8 @@ export function capturePoster(video: HTMLVideoElement): string | null {
 function Media(props: { run: Run; output: Output; videoRef: RefObject<HTMLVideoElement | null> }) {
   const { run, output, videoRef } = props;
   const { url, error } = useOutputUrl(output.id, false, output.mime);
+  // Whether the result itself is drawn: until then its tile's small picture stands in for it.
+  const [drawn, setDrawn] = useState(false);
   // Whether its poster frame has been sent to be kept, while this result is shown.
   const posterSent = useRef(false);
   const keepPoster = (video: HTMLVideoElement) => {
@@ -225,18 +234,24 @@ function Media(props: { run: Run; output: Output; videoRef: RefObject<HTMLVideoE
       .catch((e: unknown) => console.warn("Studio: a video's poster frame could not be kept", e));
   };
   if (error) return <ErrorBanner error={error} tone={error.code === "studio_too_big_to_show" ? "notice" : "error"} />;
-  if (!url) return null;
-  return run.kind === "video" ? (
-    <video
-      data-testid="studio-video"
-      ref={videoRef}
-      src={url}
-      controls
-      onPlaying={(e) => keepPoster(e.currentTarget)}
-      className="max-h-full max-w-full"
-    />
-  ) : (
-    <img src={url} alt={run.prompt} className="max-h-full max-w-full object-contain" />
+  const sides = sidesOfOutput(output);
+  return (
+    <>
+      {!drawn && sides && <StandIn outputId={output.id} sides={sides} />}
+      {!url ? null : run.kind === "video" ? (
+        <video
+          data-testid="studio-video"
+          ref={videoRef}
+          src={url}
+          controls
+          onLoadedData={() => setDrawn(true)}
+          onPlaying={(e) => keepPoster(e.currentTarget)}
+          className="relative max-h-full max-w-full"
+        />
+      ) : (
+        <img src={url} alt={run.prompt} onLoad={() => setDrawn(true)} className="relative max-h-full max-w-full object-contain" />
+      )}
+    </>
   );
 }
 
@@ -558,7 +573,17 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
             content.current?.focus();
           }}
           onCloseAutoFocus={(e) => {
-            if (!promptNext.current) return;
+            if (!promptNext.current) {
+              // Nothing Radix knows opened it: back to the tile of the result last shown, else to
+              // the one it was opened from.
+              const tile = [shownId, props.outputId]
+                .map((id) => document.querySelector<HTMLElement>(`[data-output-tile="${CSS.escape(id)}"] button`))
+                .find((button) => button !== null);
+              if (!tile) return;
+              e.preventDefault();
+              tile.focus();
+              return;
+            }
             e.preventDefault();
             window.dispatchEvent(new Event("app:focus-studio-prompt"));
           }}
@@ -569,7 +594,11 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
           <Dialog.Title className="sr-only">{STUDIO_VIEWER.title(run?.kind ?? "image")}</Dialog.Title>
           <section className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 items-center justify-center bg-black/85 p-4">
-              {run && output && <Media key={output.id} run={run} output={output} videoRef={video} />}
+              {run && output && (
+                <ViewerFrame outputId={output.id} index={index} sides={sidesOfOutput(output)}>
+                  <Media key={output.id} run={run} output={output} videoRef={video} />
+                </ViewerFrame>
+              )}
             </div>
             {outputs.length > 0 && (
               <div className="flex items-center justify-center gap-3 border-t border-border py-1.5 text-sm">
@@ -578,17 +607,17 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                   aria-label={STUDIO_VIEWER.previous}
                   disabled={index <= 0}
                   onClick={() => move(-1)}
-                  className="rounded-md p-1 hover:bg-bg-muted disabled:opacity-40"
+                  className={`rounded-md p-1 hover:bg-bg-muted disabled:opacity-40 ${FOCUS_RING}`}
                 >
                   <ChevronLeft size={16} aria-hidden />
                 </button>
-                <span className="tabular-nums">{STUDIO_VIEWER.position(index + 1, outputs.length)}</span>
+                <Changing value={STUDIO_VIEWER.position(index + 1, outputs.length)} className="tabular-nums" />
                 <button
                   type="button"
                   aria-label={STUDIO_VIEWER.next}
                   disabled={index >= outputs.length - 1}
                   onClick={() => move(1)}
-                  className="rounded-md p-1 hover:bg-bg-muted disabled:opacity-40"
+                  className={`rounded-md p-1 hover:bg-bg-muted disabled:opacity-40 ${FOCUS_RING}`}
                 >
                   <ChevronRight size={16} aria-hidden />
                 </button>
@@ -597,7 +626,7 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
             {run && output && (
               <div className="flex flex-wrap items-center gap-1 border-t border-border px-3 py-2">
                 <button type="button" aria-pressed={output.starred} disabled={busy} onClick={star} className={ACTION}>
-                  <Star size={14} aria-hidden fill={output.starred ? "currentColor" : "none"} className="mr-1 inline" />
+                  <StarMark key={output.id} starred={output.starred} className="mr-1 inline" />
                   {STUDIO_VIEWER.star}
                 </button>
                 <button type="button" onClick={again} className={ACTION}>
@@ -793,7 +822,7 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                   </ul>
                 )}
                 {offer && (
-                  <div role="status" className="flex flex-col gap-1.5 rounded-lg border border-border bg-bg-subtle p-2.5">
+                  <div role="status" className="enter-fade flex flex-col gap-1.5 rounded-lg border border-border bg-bg-subtle p-2.5">
                     <p>{offer.text}</p>
                     <div className="flex flex-wrap gap-2">
                       {offer.choice && offer.name && (
@@ -867,7 +896,7 @@ export function Viewer(props: { outputId: string; onClose(): void }) {
                         type="button"
                         aria-expanded={shownPreview !== null}
                         onClick={seeRequest}
-                        className="self-start rounded-lg border border-border px-2.5 py-1 text-xs hover:border-border-strong"
+                        className={`raised self-start rounded-lg px-2.5 py-1 text-xs ${FOCUS_RING}`}
                       >
                         {local ? STUDIO_ADVANCED.seeCommand : STUDIO_ADVANCED.seeRequest}
                       </button>

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, Check, ChevronLeft, ChevronRight, Copy, FileText, Gauge, GitBranch, Palette, Pencil, RotateCcw, Scale, X } from "lucide-react";
+import { AtSign, ChevronLeft, ChevronRight, FileText, Gauge, GitBranch, Palette, Pencil, RotateCcw, Scale, X } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ImageInput, MessageDto } from "../lib/types";
 import { CHAT_WORDS, COMPARE_ANSWERS, STUDIO_CHAT_LINK, THINKING_HEADER, TOOL_CARD, VOICE_POLISH } from "../lib/words";
@@ -19,6 +19,9 @@ import { BOX, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/sty
 import { FOCUS_RING } from "./ui/styles";
 import { ATTACHMENT_CHIP, CHIP_REMOVE, PICTURE_REMOVE } from "./chatStyles";
 import { Tip } from "./ui/Tip";
+import { CopyMark, useCopied } from "./light/Copied";
+import { SoundBars } from "./light/Marks";
+import { Skeleton } from "./light/Skeleton";
 
 // How a message is drawn (0.3.0 Task C2), on the section's grey page with Studio's look. The
 // person's message is a bubble at the right, at most 80% of the column, with its pictures, files
@@ -74,16 +77,22 @@ function AttachedImage(props: { id: number; small?: boolean; studio?: OpenInStud
       alive = false;
     };
   }, [props.id]);
-  if (!src) return <div className={(props.small ? "size-16" : "size-24") + " rounded-xl bg-bg-muted"} aria-label="Image" />;
+  if (!src) {
+    return (
+      <div aria-label="Image">
+        <Skeleton rests className={props.small ? "size-16 rounded-xl" : "size-24 rounded-xl"} />
+      </div>
+    );
+  }
   if (props.small) {
-    return <img src={src} alt="Attached image" className="size-16 rounded-xl border border-border object-cover" />;
+    return <img src={src} alt="Attached image" className="enter-fade size-16 rounded-xl border border-border object-cover" />;
   }
   // Never wider than the message's own width, however narrow the chat is.
   const picture = (
     <img
       src={src}
       alt="Attached image"
-      className="max-h-48 max-w-[min(20rem,100%)] rounded-xl border border-border object-contain shadow-soft"
+      className="enter-fade max-h-48 max-w-[min(20rem,100%)] rounded-xl border border-border object-contain shadow-soft"
     />
   );
   const studio = props.studio;
@@ -200,7 +209,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
   const documents = m.documents ?? [];
   const mentions = m.mentions ?? [];
   const [kept, setKept] = useState<number[]>([]);
-  const [copied, setCopied] = useState(false);
+  const [copiedNow, flashCopied] = useCopied();
+  const copied = copiedNow !== null;
   // [0.1.0 B11] *Open in Studio* on its way, and why the last one did not add the picture.
   const [opening, setOpening] = useState(false);
   const [notInStudio, setNotInStudio] = useState<{ why: string; nextStep: string } | null>(null);
@@ -251,10 +261,9 @@ export const MessageItem = memo(function MessageItem(props: Props) {
     try {
       if (isTauri()) await writeText(m.text);
       else await navigator.clipboard.writeText(m.text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
+      flashCopied("message");
     } catch {
-      setCopied(false);
+      flashCopied(null);
     }
   }
 
@@ -268,7 +277,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         {editing ? (
           <form
             // A card, as Studio's: the message's attachments, its text in a field, then the buttons.
-            className="flex w-full max-w-[80%] min-w-0 flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-soft"
+            className="flex w-full max-w-[80%] min-w-0 flex-col gap-3 slab enter rounded-2xl p-4"
             onSubmit={(e) => {
               e.preventDefault();
               // [0.0.7 P6a review] A box opened before a reply started stays open: it sends once
@@ -524,7 +533,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
           )}
         </div>
       )}
-      <div className="mt-1 flex items-center gap-2 text-meta">
+      {/* What comes under a reply as it ends fades in: the words above it stay as they are. */}
+      <div className={`mt-1 flex items-center gap-2 text-meta${props.fresh ? " enter-fade" : ""}`}>
         <BranchSwitcher message={m} onSwitch={props.onSwitchBranch} busy={props.busy} />
         {m.status === "stopped" && <span>Stopped</span>}
         {m.tokensPerSecond !== null && m.status !== "streaming" && (
@@ -552,7 +562,7 @@ export const MessageItem = memo(function MessageItem(props: Props) {
                 onClick={() => void copy()}
                 className={`${ACTION}${copied ? " text-success" : ""}`}
               >
-                {copied ? <Check size={14} aria-hidden className="swap-in text-success" /> : <Copy size={14} aria-hidden />}
+                <CopyMark copied={copied} />
               </button>
             )}
             {canRead && <ReadAloudButton messageId={m.id} text={m.text} className={ACTION} />}
@@ -580,6 +590,8 @@ export const MessageItem = memo(function MessageItem(props: Props) {
               </button>
             )}
             {canRead && <SaveAsClipButton text={m.text} className={ACTION} onResult={setClipNote} />}
+            {/* Last in its row, so nothing beside it moves. */}
+            {readAloud === "playing" && <SoundBars className="ml-1.5" />}
           </div>
         )}
       </div>

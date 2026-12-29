@@ -178,7 +178,7 @@ export function ApprovalCard(props: {
           />
         </label>
       )}
-      <div className="mt-4 flex flex-wrap items-start gap-x-1 gap-y-1.5">
+      <div className="mt-4 flex flex-wrap items-start gap-x-2.5 gap-y-2.5">
         <button
           type="button"
           onClick={() => decide("allowOnce")}
@@ -200,7 +200,7 @@ export function ApprovalCard(props: {
         {/* [0.4.0 A2] Each answer that lasts for the chat says what it covers under its button (not
             inside it: the button's name stays its label). */}
         {!always && (
-          <div className="flex flex-col items-start gap-1.5">
+          <div className="flex min-w-0 grow basis-52 flex-col items-start gap-1.5">
             <button
               type="button"
               onClick={() => decide("allowForChat")}
@@ -210,13 +210,13 @@ export function ApprovalCard(props: {
             >
               {APPROVAL_CHOICES.tool.label}
             </button>
-            <p id={`approval-${request.id}-tool-help`} className="w-0 min-w-full text-meta">
+            <p id={`approval-${request.id}-tool-help`} className="text-meta">
               {APPROVAL_CHOICES.tool.help}
             </p>
           </div>
         )}
         {!always && !allowAll && (
-          <div className="flex flex-col items-start gap-1.5">
+          <div className="flex min-w-0 grow basis-52 flex-col items-start gap-1.5">
             <button
               type="button"
               onClick={() => armedRef.current && allowAllInChat()}
@@ -226,7 +226,7 @@ export function ApprovalCard(props: {
             >
               {APPROVAL_CHOICES.everything.label}
             </button>
-            <p id={`approval-${request.id}-everything-help`} className="w-0 min-w-full text-meta">
+            <p id={`approval-${request.id}-everything-help`} className="text-meta">
               {APPROVAL_CHOICES.everything.help}
             </p>
           </div>
@@ -241,7 +241,7 @@ export function ApprovalCard(props: {
           {request.server === "media" ? "Don't" : "Deny"}
         </button>
         {!showNote && (
-          <button type="button" className={`${GHOST_BUTTON} -mr-1.5 ml-auto h-9 px-1.5`} onClick={() => setShowNote(true)}>
+          <button type="button" className={`${GHOST_BUTTON} ml-auto h-9`} onClick={() => setShowNote(true)}>
             Add a note
           </button>
         )}

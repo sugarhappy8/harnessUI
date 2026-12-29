@@ -471,4 +471,43 @@ describe("Models → Downloads", () => {
     await act(async () => listening());
     expect(ipcMock.listDownloads).toHaveBeenCalledTimes(1);
   });
+
+  it("pauses and resumes with one button, which keeps the keyboard, and names its bar", async () => {
+    const group = {
+      id: "g1",
+      repo: "someone/sample-GGUF",
+      label: "Q4_K_M",
+      fileCount: 1,
+      bytesDone: 250,
+      bytesTotal: 1000,
+      status: "downloading" as const,
+      error: null,
+      bytesPerSecond: null,
+      unverified: false,
+    };
+    let tell: (g: DownloadGroup) => void = () => undefined;
+    ipcMock.onDownloadProgress.mockImplementationOnce((async (f: (g: DownloadGroup) => void) => {
+      tell = f;
+      return () => undefined;
+    }) as never);
+    ipcMock.listDownloads.mockResolvedValue([group]);
+    await act(async () => {
+      render(<Downloads />);
+    });
+    const button = screen.getByRole("button", { name: "Pause" });
+    button.focus();
+    const bar = screen.getByRole("progressbar", { name: "someone/sample-GGUF · Q4_K_M" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("25");
+    await act(async () => {
+      tell({ ...group, status: "paused" });
+    });
+    expect(screen.getByRole("button", { name: "Resume" })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(bar.getAttribute("data-progress")).toBe("paused");
+    await act(async () => {
+      tell({ ...group, bytesDone: 1000, status: "done" });
+    });
+    expect(bar.getAttribute("data-progress")).toBe("done");
+    expect(document.querySelector('[data-mark="done"]')!.getAttribute("class")).toContain("mark-draw");
+  });
 });

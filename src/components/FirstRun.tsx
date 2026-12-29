@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Cpu, Download, FileUp, Globe } from "lucide-react";
+import { ChevronRight, Cpu, Download, FileUp, Globe } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import * as ipc from "../lib/ipc";
 import type { CatalogSuggestion, ErrorInfo, FirstRunInfo } from "../lib/types";
@@ -13,9 +13,11 @@ import { ErrorBanner } from "./ErrorBanner";
 import { BrandMark } from "./Brand";
 import { QuestionHost } from "./ModelSettings";
 import { Outside } from "./models/Compare";
-import { SECONDARY_BUTTON } from "./studio/styles";
+import { LINK_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { RadioField } from "./ui/RadioField";
+import { FOCUS_RING } from "./ui/styles";
 import { Scene } from "./light/Scene";
+import { Skeleton } from "./light/Skeleton";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 
 function hardwareLine(info: FirstRunInfo): string {
@@ -145,12 +147,24 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
           />
         )}
         {info && (
-          <p className="flex items-center gap-2 text-sm">
-            <Cpu size={16} aria-hidden className="icon-glass shrink-0 text-accent" /> {hardwareLine(info)}
+          <p className="niche enter-fade flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm">
+            <Cpu size={17} aria-hidden className="icon-glass shrink-0 text-accent" /> {hardwareLine(info)}
           </p>
         )}
+        {/* The place of what this computer has and of the first models, so the card does not grow. */}
+        {!info && !error && (
+          <div aria-hidden className="space-y-5">
+            <Skeleton className="h-10 rounded-xl!" />
+            <div className="space-y-2">
+              <Skeleton className="h-4 w-36" />
+              {[0, 1, 2].map((k) => (
+                <Skeleton key={k} className="h-[4.75rem] rounded-xl!" />
+              ))}
+            </div>
+          </div>
+        )}
         {info && (
-          <div className="space-y-2">
+          <div className="enter-fade space-y-2">
             {list.length > 0 ? (
               <RadioField
                 label="Suggested models"
@@ -170,8 +184,11 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
                   ),
                   extra:
                     selected === s.id ? (
-                      <details className="mt-1.5 pl-6 text-xs text-fg-muted">
-                        <summary className="cursor-pointer select-none hover:text-fg">{FIRST_RUN.details}</summary>
+                      <details className="group/fold mt-1.5 pl-6 text-xs text-fg-muted">
+                        <summary className={`flex w-fit cursor-pointer list-none items-center gap-1 rounded select-none hover:text-fg [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+                          <ChevronRight size={13} aria-hidden className="shrink-0 transition-transform group-open/fold:rotate-90" />
+                          {FIRST_RUN.details}
+                        </summary>
                         <p className="mt-1 font-mono">
                           {s.quant}
                           {s.repo ? ` · ${s.repo}` : ""}
@@ -190,7 +207,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
                 </p>
               </>
             )}
-            <button type="button" className="text-xs underline" onClick={() => setShowAll((v) => !v)}>
+            <button type="button" className={`${LINK_BUTTON} -ml-2`} onClick={() => setShowAll((v) => !v)}>
               {showAll ? "Show only models that fit" : "Show all suggestions"}
             </button>
           </div>

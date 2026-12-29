@@ -59,7 +59,20 @@ export function move(
 function entered(e: AnimationEvent): void {
   if ((e.target instanceof HTMLElement || e.target instanceof SVGElement) && ENTRANCES.has(e.animationName)) e.target.dataset.entered = "";
 }
-const ENTRANCES = new Set(["rise-in", "fade-in", "tab-in", "toast-in", "pane-in-near", "pane-in-far"]);
+const ENTRANCES = new Set([
+  "rise-in",
+  "fade-in",
+  "tab-in",
+  "toast-in",
+  "pane-in-near",
+  "pane-in-far",
+  "swap-in",
+  "ring-in",
+  "draw-over",
+  "shake-once",
+  "ring-out",
+  "exposed",
+]);
 
 /** `data-window-hidden` on the page while the window is not seen: everything that keeps moving
  *  stops (styles/motion.css), whatever the webview does by itself. */

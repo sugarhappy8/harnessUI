@@ -1,8 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { AudioLines, Ellipsis, Hand, Mic, type LucideIcon } from "lucide-react";
+import { Ellipsis, Hand, Mic, type LucideIcon } from "lucide-react";
+import { EASE, move } from "../../lib/motion";
 import { TALK } from "../../lib/words";
 import { readAloudLevel } from "../../store/readAloud";
 import { useTalk, type TalkPause, type TalkPhase } from "../../store/talk";
+import { SoundBars } from "../light/Marks";
 import { FOCUS_RING } from "../ui/styles";
 import { scaleOf, smooth, speakingLevel, visualLevel } from "./motion";
 
@@ -51,21 +53,17 @@ function moves(phase: TalkPhase): boolean {
   return phase === "listening" || phase === "hearing" || phase === "speaking";
 }
 
-/** The soft disc that grows (`halo`), the ring and its middle (`core`) and the icon's colour
- *  (`ink`), by tone. */
-const LOOK: Record<CircleTone, { halo: string; core: string; ink: string; icon: LucideIcon }> = {
-  listen: { halo: "bg-accent/12", core: "border-accent/70 bg-surface", ink: "text-accent", icon: Mic },
-  hear: {
-    halo: "bg-accent/20",
-    core: "border-transparent bg-linear-to-br from-accent to-accent-2 shadow-float",
-    ink: "text-accent-fg",
-    icon: Mic,
-  },
-  work: { halo: "bg-fg-muted/10", core: "border-border-strong bg-bg-muted", ink: "text-fg-muted", icon: Ellipsis },
-  speak: { halo: "bg-success/15", core: "border-success/70 bg-surface", ink: "text-success", icon: AudioLines },
-  wait: { halo: "bg-warning/15", core: "border-warning/70 bg-surface", ink: "text-warning", icon: Hand },
-  rest: { halo: "bg-fg-muted/8", core: "border-border-strong bg-surface", ink: "text-fg-muted", icon: Mic },
-  failed: { halo: "bg-danger/10", core: "border-danger/60 bg-surface", ink: "text-danger", icon: Mic },
+/** The soft disc that grows (`halo`), the colour of what stands on the button (`ink`) and its icon,
+ *  by tone. The button's own look is `.voice-orb` in styles.css, as Hands Free's. While a voice is
+ *  heard or speaks, bars as high as its sound stand in the icon's place. */
+const LOOK: Record<CircleTone, { halo: string; ink: string; icon: LucideIcon | null }> = {
+  listen: { halo: "bg-accent/12", ink: "text-accent", icon: Mic },
+  hear: { halo: "bg-accent/20", ink: "text-(--action-fg)", icon: null },
+  work: { halo: "bg-fg-muted/10", ink: "text-accent", icon: Ellipsis },
+  speak: { halo: "bg-lamp/25", ink: "text-lit-ink", icon: null },
+  wait: { halo: "bg-lamp/15", ink: "text-lit-ink", icon: Hand },
+  rest: { halo: "bg-fg-muted/8", ink: "text-fg-muted", icon: Mic },
+  failed: { halo: "bg-danger/10", ink: "text-danger", icon: Mic },
 };
 
 const REDUCE = "(prefers-reduced-motion: reduce)";
@@ -101,6 +99,8 @@ export function TalkCircle(props: { className?: string }) {
   const moving = moves(phase);
   const disc = useRef<HTMLSpanElement>(null);
   const core = useRef<HTMLSpanElement>(null);
+  const bars = useRef<HTMLSpanElement>(null);
+  const ring = useRef<HTMLSpanElement>(null);
   /** The size shown now (0..1), kept from one run of the frames to the next. */
   const shown = useRef(0);
 
@@ -126,6 +126,7 @@ export function TalkCircle(props: { className?: string }) {
       }
       // The ring grows a little with it, so the circle reads as one.
       if (core.current) core.current.style.transform = `scale(${(1 + (scale - 1) * 0.3).toFixed(4)})`;
+      bars.current?.style.setProperty("--level", shown.current.toFixed(3));
     };
     const frame = (t: number) => {
       if (!alive) return;
@@ -151,6 +152,15 @@ export function TalkCircle(props: { className?: string }) {
     };
   }, [still, moving]);
 
+  // It listens (again): one ring goes out. Not after each pause in what the person says.
+  const was = useRef<TalkPhase | null>(null);
+  useEffect(() => {
+    const before = was.current;
+    was.current = phase;
+    if (phase !== "listening" || before === "hearing" || before === "listening") return;
+    move(ring.current, [{ opacity: 0.8 }, { opacity: 0, transform: "scale(1.4)" }], { ms: 600, ease: EASE.out, name: "listen" });
+  }, [phase]);
+
   return (
     <button
       type="button"
@@ -162,7 +172,7 @@ export function TalkCircle(props: { className?: string }) {
       onClick={() => {
         if (acts) useTalk.getState().tap();
       }}
-      className={`group relative grid size-24 shrink-0 place-items-center rounded-full transition-colors duration-300 aria-disabled:cursor-default aria-disabled:active:[transform:none] [@media(max-height:599px)]:size-16 ${look.ink} ${FOCUS_RING} focus-visible:ring-offset-4 focus-visible:ring-offset-surface ${props.className ?? ""}`}
+      className={`group relative grid size-24 shrink-0 place-items-center rounded-full aria-disabled:cursor-default aria-disabled:active:[transform:none] [@media(max-height:599px)]:size-16 ${look.ink} ${FOCUS_RING} focus-visible:ring-offset-4 focus-visible:ring-offset-surface ${props.className ?? ""}`}
     >
       <span
         ref={disc}
@@ -171,19 +181,25 @@ export function TalkCircle(props: { className?: string }) {
         aria-hidden
         className={`absolute inset-0 rounded-full transition-colors duration-300 will-change-transform ${look.halo}`}
       />
+      <span ref={ring} aria-hidden className="absolute inset-2 rounded-full border-2 border-accent opacity-0" />
       <span
         ref={core}
         aria-hidden
-        className={`absolute inset-2.5 rounded-full border-2 transition-colors duration-300 [@media(max-height:599px)]:inset-1.5 ${acts ? "group-hover:brightness-105 group-active:brightness-95" : ""} ${look.core}`}
+        data-tone={tone}
+        className="voice-orb absolute inset-2.5 rounded-full [@media(max-height:599px)]:inset-1.5"
       />
       {tone === "work" && (
         // Working: a slow arc around the ring (none with reduced motion, as styles.css stops it).
         <span
           aria-hidden
-          className="absolute inset-1 rounded-full border-2 border-transparent border-t-fg-muted/70 motion-safe:animate-[spin_1.6s_linear_infinite]"
+          className="absolute inset-1 rounded-full border-2 border-transparent border-t-accent motion-safe:animate-[spin_1.6s_linear_infinite]"
         />
       )}
-      <Icon size={26} strokeWidth={2} aria-hidden className="relative [@media(max-height:599px)]:size-5" />
+      {Icon === null ? (
+        <SoundBars key={tone} ref={bars} ink level={still ? 0.6 : 0} className="relative h-7! gap-[3px] [@media(max-height:599px)]:h-5!" />
+      ) : (
+        <Icon key={tone} size={26} strokeWidth={2} aria-hidden className="swap-in relative [@media(max-height:599px)]:size-5" />
+      )}
     </button>
   );
 }

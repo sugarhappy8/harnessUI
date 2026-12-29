@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BadgeCheck, CheckCircle2, CircleAlert, FileText, FolderOpen, Globe } from "lucide-react";
+import { BadgeCheck, CircleAlert, FileText, FolderOpen, Globe } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import { LIBRARY_SOURCE_WORDS } from "../../lib/words";
 import { toErrorInfo, useApp } from "../../store/app";
@@ -8,6 +8,9 @@ import { checkQuotes, type QuoteCheck } from "../sources/quotes";
 import { useSources } from "../sources/state";
 import type { Source } from "../sources/types";
 import { SECONDARY_BUTTON } from "../studio/styles";
+import { wantsStill } from "../../lib/motion";
+import { DoneMark } from "../light/Marks";
+import { EmptyPanel } from "../light/Scene";
 import { Tip } from "../ui/Tip";
 
 function when(ms: number): string {
@@ -36,7 +39,7 @@ function QuoteResults(props: { check: QuoteCheck }) {
       {quotes.map((q) => (
         <li key={`${q.messageId}:${q.quote}`} className="flex items-start gap-2 text-xs" data-quote-found={q.found}>
           {q.found ? (
-            <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-success" aria-hidden />
+            <DoneMark size={14} className="mt-0.5" />
           ) : (
             <CircleAlert size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden />
           )}
@@ -58,7 +61,7 @@ function SourceCard(props: { chatId: number; source: Source; check: QuoteCheck; 
   const ref = useRef<HTMLElement>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   useEffect(() => {
-    if (props.focused) ref.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    if (props.focused) ref.current?.scrollIntoView?.({ block: "start", behavior: wantsStill() ? "auto" : "smooth" });
   }, [props.focused]);
 
   async function handleOpenFile() {
@@ -86,7 +89,7 @@ function SourceCard(props: { chatId: number; source: Source; check: QuoteCheck; 
       data-source-kind={isLibrary ? "library" : "web"}
       aria-label={`Source ${s.n}`}
       className={
-        "rounded-xl border bg-surface p-3 text-sm shadow-soft " + (props.focused ? "border-accent" : "border-border")
+        "rounded-xl p-3 text-sm " + (props.focused ? "slab-lit" : "slab")
       }
     >
       <header className="flex items-start gap-2">
@@ -244,9 +247,11 @@ export function SourcesTab(props: { chatId: number }) {
   );
   if (!sources || sources.length === 0) {
     return (
-      <p className="p-6 text-sm text-fg-muted" data-chat={props.chatId}>
-        Pages a web search retrieved for this chat appear here, with the text the answer relied on.
-      </p>
+      <div data-chat={props.chatId} className="h-full">
+        <EmptyPanel scene="search" className="h-full justify-center">
+          Pages a web search retrieved for this chat appear here, with the text the answer relied on.
+        </EmptyPanel>
+      </div>
     );
   }
   const focused = focus && focus.chatId === props.chatId ? focus : null;

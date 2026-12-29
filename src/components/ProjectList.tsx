@@ -1,13 +1,14 @@
 // [0.6.5 C3.4a] Sidebar Projects block above day/month groups.
 import { useState, type ReactNode } from "react";
 import { AlertDialog, DropdownMenu } from "radix-ui";
-import { ChevronDown, ChevronRight, Folder, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Folder, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ChatSummary, Project } from "../lib/types";
 import { PROJECT_WORDS } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { useProjects } from "../store/projects";
 import { useStudio } from "../store/studio";
 import { visiblePath } from "./FolderChip";
+import { Reveal } from "./light/Reveal";
 import { ICON_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 import { FOCUS_RING, OPTION, POPUP } from "./ui/styles";
 import { Tip } from "./ui/Tip";
@@ -75,12 +76,12 @@ export function ProjectList(props: {
                   onClick={() => void updateProject(p.id, { folded: !p.folded }).catch(fail)}
                   className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-sm font-medium ${FOCUS_RING}`}
                 >
-                  {p.folded ? (
-                    <ChevronRight size={13} className="shrink-0 text-fg-muted" aria-hidden />
-                  ) : (
-                    <ChevronDown size={13} className="shrink-0 text-fg-muted" aria-hidden />
-                  )}
-                  <Folder size={13} className="shrink-0 text-accent" aria-hidden />
+                  <ChevronRight
+                    size={13}
+                    className={`shrink-0 text-fg-muted transition-transform ${p.folded ? "" : "rotate-90"}`}
+                    aria-hidden
+                  />
+                  <Folder size={13} className="icon-glass shrink-0 text-accent" aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{displayName}</span>
                   {p.chats > 0 && <span className="shrink-0 text-xs text-fg-muted">{p.chats}</span>}
                 </button>
@@ -127,7 +128,7 @@ export function ProjectList(props: {
                 </div>
               </div>
 
-              {!p.folded && totalCount > 0 && (
+              <Reveal open={!p.folded && totalCount > 0}>
                 <ul className="mt-0.5 ml-1.5 space-y-0.5 border-l border-border/60 pl-1" data-project-chats={p.id}>
                   {shown.map((c) => props.renderChatRow(c))}
                   {hasMore && (
@@ -146,7 +147,7 @@ export function ProjectList(props: {
                     </li>
                   )}
                 </ul>
-              )}
+              </Reveal>
             </li>
           );
         })}
@@ -161,7 +162,7 @@ export function ProjectList(props: {
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay fixed inset-0 z-50" />
           <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 w-96 max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 text-sm shadow-pop">
-            <AlertDialog.Title className="mb-2 text-base font-semibold">
+            <AlertDialog.Title className="mb-2 text-title">
               {confirmDelete ? PROJECT_WORDS.deleteConfirmTitle(visiblePath(confirmDelete.name)) : ""}
             </AlertDialog.Title>
             <AlertDialog.Description className="mb-4 text-fg-muted">

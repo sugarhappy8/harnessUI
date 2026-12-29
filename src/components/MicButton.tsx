@@ -175,7 +175,7 @@ export function MicButton({
           {working ? (
             <Loader2 size={16} className="animate-spin" aria-hidden />
           ) : recording ? (
-            <Square size={13} fill="currentColor" aria-hidden />
+            <Square key="stop" size={13} fill="currentColor" className="swap-in" aria-hidden />
           ) : (
             <Mic size={16} aria-hidden />
           )}

@@ -4,6 +4,8 @@ import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { playbackEnded, playbackStarted } from "../../store/voice";
+import { IconTile } from "../light/IconTile";
+import { SoundBars } from "../light/Marks";
 import { PANEL_BUTTON } from "../studio/styles";
 
 // A short sound with one button (0.3.0 Task W3): the reference in *Make a voice*, a voice in
@@ -26,9 +28,9 @@ export function ProblemNote(props: {
 }) {
   const { error } = props;
   return (
-    <div role="alert" className="flex gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] p-3">
-      <CircleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-danger" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <div role="alert" className="flex items-start gap-3">
+      <IconTile icon={CircleAlert} size="sm" tone="danger" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1.5">
         {props.title && <p className="text-sm font-medium break-words">{props.title}</p>}
         <p className={props.title ? "text-sm break-words text-fg-muted" : "text-sm font-medium break-words"}>{error.message}</p>
         {error.nextStep && <p className="text-sm break-words text-fg-muted">{error.nextStep}</p>}
@@ -208,6 +210,8 @@ export function SoundToggle(props: {
   label: string;
   disabled?: boolean;
   describedBy?: string;
+  /** Not on the button when what plays shows its sound itself (the list of voices). */
+  bars?: boolean;
 }) {
   const { sound } = props;
   return (
@@ -222,11 +226,12 @@ export function SoundToggle(props: {
       {sound.reading ? (
         <Loader2 size={14} aria-hidden className="animate-spin" />
       ) : sound.playing ? (
-        <Square size={13} aria-hidden fill="currentColor" />
+        <Square key="stop" size={13} aria-hidden fill="currentColor" className="swap-in" />
       ) : (
-        <Play size={14} aria-hidden fill="currentColor" />
+        <Play key="play" size={14} aria-hidden fill="currentColor" className="swap-in" />
       )}
       {sound.playing ? VOICE.sound.stop : props.label}
+      {sound.playing && props.bars !== false && <SoundBars className="h-3!" />}
     </button>
   );
 }

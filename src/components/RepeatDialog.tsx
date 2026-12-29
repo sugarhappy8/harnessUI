@@ -1,7 +1,7 @@
 // [0.7.0 C14] Dialog to create or edit a scheduled task from a chat or Settings -> Scheduled tasks.
 import { useState } from "react";
 import { Dialog } from "radix-ui";
-import { CalendarClock, X } from "lucide-react";
+import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import type { ErrorInfo, ScheduleRuleKind, ScheduleSummary } from "../lib/types";
 import { SCHEDULES } from "../lib/words";
@@ -41,13 +41,10 @@ export function RepeatDialog(props: {
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay fixed inset-0" />
         <Dialog.Content className="fixed top-1/2 left-1/2 w-[30rem] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-pop">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <CalendarClock size={16} className="text-accent" aria-hidden />
-              <Dialog.Title className="text-base font-semibold">
-                {existing ? SCHEDULES.dialogEditTitle : SCHEDULES.dialogTitle}
-              </Dialog.Title>
-            </div>
+          <div className="dialog-bar -mx-5 -mt-5 mb-4 flex items-center justify-between rounded-t-2xl px-5 py-3">
+            <Dialog.Title className="text-title">
+              {existing ? SCHEDULES.dialogEditTitle : SCHEDULES.dialogTitle}
+            </Dialog.Title>
             <Dialog.Close
               disabled={saving}
               className={`rounded-lg p-1 text-fg-muted hover:bg-bg-muted hover:text-fg disabled:opacity-40 ${FOCUS_RING}`}

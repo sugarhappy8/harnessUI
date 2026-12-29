@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import type {
   ExpertsChoice,
   FastAttention,
@@ -23,7 +24,9 @@ import {
   leaveFreeWords,
   threadsOfWords,
 } from "../lib/words";
+import { LINK_BUTTON } from "./studio/styles";
 import { SelectField } from "./ui/SelectField";
+import { FOCUS_RING } from "./ui/styles";
 
 /** Every Fine control setting at Automatic: what the app does without Fine control. */
 export const FINE_AUTO: FineSettings = {
@@ -334,12 +337,15 @@ export function FineControl(props: {
 
   return (
     <details
-      className="rounded-md border border-border px-3 py-2"
+      className="group/fold slab rounded-xl px-4 py-3"
       data-section="fine"
       open={open}
       onToggle={(e) => onToggle(e.currentTarget.open)}
     >
-      <summary className="cursor-pointer text-sm font-medium">{fineSummary(picture, apple, changed)}</summary>
+      <summary className={`flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-sm font-medium select-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+        <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-muted transition-transform group-open/fold:rotate-90" />
+        <span className="min-w-0">{fineSummary(picture, apple, changed)}</span>
+      </summary>
       <div className="mt-3 space-y-4">
         {layersSetting}
         {expertsSetting}
@@ -351,7 +357,7 @@ export function FineControl(props: {
           type="button"
           onClick={() => onChange({ ...FINE_AUTO })}
           disabled={disabled || !changed}
-          className="text-xs text-fg-muted underline hover:text-fg disabled:no-underline disabled:opacity-40"
+          className={`${LINK_BUTTON} -ml-2 disabled:no-underline`}
         >
           {words.reset}
         </button>

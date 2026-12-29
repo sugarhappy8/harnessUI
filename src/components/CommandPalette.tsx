@@ -26,7 +26,8 @@ import {
   X,
 } from "lucide-react";
 import { formatBytes } from "../lib/format";
-import { applyTheme, loadTheme, type ThemeChoice } from "../lib/theme";
+import { loadTheme, type ThemeChoice } from "../lib/theme";
+import { switchTheme } from "../lib/themeSwitch";
 import type { ModelOption } from "../lib/types";
 import { COMMAND_PALETTE, HANDS_FREE, SETTINGS_PLAIN_WORDS } from "../lib/words";
 import { useApp } from "../store/app";
@@ -36,6 +37,7 @@ import { useStudio } from "../store/studio";
 import { setActiveSplitPeer } from "./connect/SplitLoadControl";
 import { visiblePath } from "./FolderChip";
 import { SETTINGS_SECTIONS } from "./settings/sections";
+import { MovingLight } from "./light/MovingLight";
 import { FOCUS_RING } from "./ui/styles";
 
 type GroupKey = keyof typeof COMMAND_PALETTE.groups;
@@ -295,7 +297,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
         icon,
         active: theme === nextTheme,
         onSelect: run(() => {
-          applyTheme(nextTheme);
+          switchTheme(nextTheme);
           setTheme(nextTheme);
         }),
       });
@@ -498,7 +500,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
                 <X size={13} aria-hidden />
               </button>
             )}
-            <kbd className="hidden shrink-0 rounded border border-border bg-bg-muted px-1.5 py-0.5 font-mono text-xs text-fg-muted sm:inline-block">
+            <kbd className="hidden shrink-0 rounded-md tint px-1.5 py-0.5 font-mono text-xs text-fg-muted sm:inline-block">
               Esc
             </kbd>
           </div>
@@ -508,8 +510,9 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
             id="command-palette-list"
             role="listbox"
             aria-label={COMMAND_PALETTE.title}
-            className="min-h-0 flex-1 overflow-y-auto p-2"
+            className="relative isolate min-h-0 flex-1 scroll-py-6 overflow-y-auto fade-foot p-2 pb-6"
           >
+            <MovingLight within={listRef} watch={`${clampedActive} ${query}`} className="lit-row" />
             {grouped.length === 0 ? (
               <p role="status" className="px-3 py-8 text-center text-sm text-fg-muted">
                 {COMMAND_PALETTE.empty}
@@ -536,9 +539,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
                           if (e.movementX !== 0 || e.movementY !== 0) setActiveIndex(index);
                         }}
                         onClick={item.onSelect}
-                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition-colors ${
-                          selected ? "bg-accent/12 text-fg" : "text-fg hover:bg-bg-muted/70"
-                        } ${FOCUS_RING}`}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-fg ${selected ? "" : "hover:bg-bg-muted/70"} ${FOCUS_RING}`}
                       >
                         {item.icon}
                         <span className="min-w-0 flex-1">
@@ -561,7 +562,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-border bg-bg-subtle/60 px-4 py-2 text-xs text-fg-muted">
+          <div className="flex items-center justify-between groove px-4 py-2 text-xs text-fg-muted">
             <span>{COMMAND_PALETTE.hint}</span>
           </div>
         </Dialog.Content>

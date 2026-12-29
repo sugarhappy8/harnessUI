@@ -112,7 +112,7 @@ function Body(props: {
   const videoOnly = estimate.reasons.length === 1 && estimate.reasons[0] === "video";
   return (
     <>
-      <AlertDialog.Title className="shrink-0 text-base font-semibold">
+      <AlertDialog.Title className="shrink-0 text-title">
         {STUDIO_CONFIRM.title(kind, countOf(model, req.params))}
       </AlertDialog.Title>
       <AlertDialog.Description asChild>

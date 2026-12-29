@@ -351,7 +351,7 @@ export function warns(m: InstalledLocal): boolean {
   return m.fit.word === "notHere" || m.fit.videoOnProcessor;
 }
 
-/** The words of an installed model's fit dot: the warning when it may not fit ("May not fit
+/** The words of an installed model's fit mark: the warning when it may not fit ("May not fit
  *  this computer: needs 6 GB of graphics memory. It may fail or be very slow.") or makes a
  *  video on the processor; else its fit word and its time here ("Fits · about 2 min a
  *  picture"). */
