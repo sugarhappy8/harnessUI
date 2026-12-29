@@ -2,7 +2,7 @@
 
 All notable changes, by milestone. Dates are UTC.
 
-## 0.9.1 (2026-12-26)
+## 1.0.0 (2026-12-29)
 
 A new look, Living light, and several hundred bug fixes from a line-by-line audit of the code. Also reliability fixes for Scheduled Tasks, Hands Free, Connect split-model sessions, Studio Remix, chat export and conversation privacy.
 
