@@ -961,7 +961,7 @@ export function ChatView(
                       <ChevronDown
                         size={13}
                         aria-hidden
-                        className={`text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180 ${chatMode === "ask" ? "" : "@max-[62rem]/header:hidden"}`}
+                        className={`text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180 ${chatMode === "ask" ? "" : "@max-[72rem]/header:hidden"}`}
                       />
                     </button>
                   </DropdownMenu.Trigger>
