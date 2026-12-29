@@ -224,6 +224,9 @@ export function UsageLine(props: {
   const crowded = props.crowded === true;
   const lead = usageLead(now);
   const model = modelShares(now, placement);
+  // The room the one figure needs with its words and meter, in a wide font too ("Graphics card" is
+  // the longest name).
+  const long = lead === "graphics";
   return (
     <DropdownMenu.Root>
       <Tip content={usageLine(now, "wide")}>
@@ -237,7 +240,7 @@ export function UsageLine(props: {
               // Beside a chat's buttons: one figure (`usageLead`), then as many of the three as
               // fit whole. Every figure is in the menu it opens.
               <>
-                <span className={`hidden @min-[11.5rem]/usage:flex @min-[22rem]/usage:hidden ${FORM}`} data-usage="one">
+                <span className={`hidden ${long ? "@min-[11.5rem]/usage:flex" : "@min-[9.5rem]/usage:flex"} @min-[22rem]/usage:hidden ${FORM}`} data-usage="one">
                   <Figures parts={usageParts(now, "small").filter((p) => p.kind === lead)} meters model={model} />
                 </span>
                 <span className={`hidden @min-[22rem]/usage:flex ${FORM}`} data-usage="small">
@@ -257,7 +260,7 @@ export function UsageLine(props: {
                 </span>
               </>
             )}
-            <span className={`inline-flex items-center gap-2 ${crowded ? "@min-[11.5rem]/usage:hidden" : "@2xl:hidden"}`} data-usage="icons" data-icons={icons.length}>
+            <span className={`inline-flex items-center gap-2 ${!crowded ? "@2xl:hidden" : long ? "@min-[11.5rem]/usage:hidden" : "@min-[9.5rem]/usage:hidden"}`} data-usage="icons" data-icons={icons.length}>
               {(crowded ? icons.filter((i) => i.kind === lead) : icons).map((i) => {
                 const Icon = ICON[i.kind];
                 return (

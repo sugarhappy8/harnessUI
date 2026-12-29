@@ -126,7 +126,7 @@ export function ContextMeter(props: { used: number; nCtx: number | null }) {
         aria-label={tip}
         className={`flex shrink-0 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted tabular-nums ${FOCUS_RING}`}
       >
-        <span className="block h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+        <span className="block h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted @max-[62rem]/header:w-8" aria-hidden>
           <span
             className={"block h-full origin-left rounded-full transition-transform duration-500 " + tone}
             style={{ transform: `scaleX(${pct / 100})` }}

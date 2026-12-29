@@ -320,6 +320,9 @@ describe("UsageLine: this computer's usage beside the model name", () => {
     });
     expect(form("one").textContent).toBe("Processor 12%");
     expect(form("icons").textContent).toBe("12%");
+    // Its shorter name needs less room for its words.
+    expect(form("one").className).toContain("hidden @min-[9.5rem]/usage:flex @min-[22rem]/usage:hidden");
+    expect(form("icons").className).toContain("@min-[9.5rem]/usage:hidden");
     // With room for all, and in its menu, the graphics card is named, with why.
     expect(form("small").textContent).toBe("Graphics card – · Processor 12% · Memory 53%");
     await openMenu();

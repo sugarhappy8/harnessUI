@@ -397,7 +397,8 @@ function StatusChip(props: {
             className={`${HEADER_CONTROL} min-w-7 justify-center px-2`}
           >
             {status.dot === "amber" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />}
-            {status.dot === "red" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />}
+            {/* Where the word just fits beside the model's name, the word alone. */}
+            {status.dot === "red" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger @min-[24rem]/header:@max-[30rem]/header:hidden" />}
             {status.dot === "spinner" && <Loader2 size={13} aria-hidden className="shrink-0 animate-spin text-fg-muted" />}
             {status.word !== null && (
               // The dot, its name and its tip say it in the narrowest chat beside the Panel, where a
@@ -486,7 +487,7 @@ function StudioWait(props: { onError: (err: unknown) => void; under: boolean }) 
 
 /** The least room of a state with a second line under it. In a header short of room the model's name
  *  keeps its 12 characters, and the line's end goes (its tooltip has it whole), never its button. */
-const BAR_LINES = "min-w-[12rem] @max-[68rem]/header:min-w-[9.5rem]";
+const BAR_LINES = "min-w-[15rem] @max-[67rem]/header:min-w-[10.75rem] @max-[57rem]/header:min-w-[9.5rem]";
 
 /** The D3 waiting line: a change waits for the loaded model to be free, and Cancel drops it. */
 function WaitingLine(props: { words: string; onError: (err: unknown) => void }) {
@@ -609,10 +610,10 @@ function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
           data-loading-line
           data-split-state={split?.state}
           tabIndex={0}
-          className={`@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted @max-[62rem]/header:min-w-[9rem] ${FOCUS_RING}`}
+          className={`@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted @max-[62rem]/header:min-w-[8rem] ${FOCUS_RING}`}
           aria-live="polite"
         >
-          <span className="w-12 shrink-0">
+          <span className="w-12 shrink-0 @max-[62rem]/header:w-6">
             <Progress value={pct === null ? null : pct / 100} />
           </span>
           <span className="flex h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4">

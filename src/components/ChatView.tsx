@@ -905,7 +905,7 @@ export function ChatView(
             <UsageLine crowded={detail !== null} />
           </div>
           {detail && (
-            <div data-model-status className="flex min-w-[6rem] shrink-0 items-center justify-end gap-2 @min-[62rem]/header:min-w-[8.5rem]">
+            <div data-model-status className="flex min-w-[5rem] shrink-0 items-center justify-end gap-2 @min-[62rem]/header:min-w-[8.5rem]">
               {used !== null && (
                 <span className="enter-fade inline-flex">
                   <ContextMeter used={used} nCtx={nCtx} />
@@ -961,7 +961,7 @@ export function ChatView(
                       <ChevronDown
                         size={13}
                         aria-hidden
-                        className="text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180"
+                        className={`text-fg-muted transition-transform duration-150 group-data-[state=open]:rotate-180 ${chatMode === "ask" ? "" : "@max-[62rem]/header:hidden"}`}
                       />
                     </button>
                   </DropdownMenu.Trigger>
