@@ -622,14 +622,17 @@ describe("ModelFilesSection", () => {
   it("the other models' files are read again once the installed models change", async () => {
     await renderSection();
     const offered = async () => {
-      press(within(row("Decoder (VAE)")).getByRole("button", { name: "Change" }));
+      const change = within(row("Decoder (VAE)")).getByRole("button", { name: "Change" });
+      press(change);
       await act(async () => {
         fireEvent.click(screen.getByRole("menuitem", { name: "A file on this computer" }));
       });
       await flush();
       const found = screen.queryByRole("menuitem", { name: /sdxl\.vae\.safetensors/ }) !== null;
       fireEvent.keyDown(screen.getAllByRole("menu")[0]!, { key: "Escape" });
-      await flush();
+      // A closed menu gives the focus back a moment later. A menu opened before that would lose
+      // the focus to it, and close.
+      await waitFor(() => expect(document.activeElement).toBe(change));
       return found;
     };
     expect(await offered()).toBe(true);
