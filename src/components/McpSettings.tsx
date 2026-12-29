@@ -325,7 +325,7 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
           type="button"
           disabled={!json.trim()}
           onClick={() => void check()}
-          className="rounded-md bg-accent px-3 py-1 text-sm text-accent-fg disabled:opacity-40"
+          className="rounded-lg btn-primary px-3 py-1 text-sm font-medium"
         >
           Check
         </button>
@@ -390,7 +390,7 @@ function AddServers(props: { onDone: () => void; onError: (e: ErrorInfo) => void
               type="button"
               disabled={!ack || chosen.size === 0}
               onClick={() => void add()}
-              className="rounded-md bg-accent px-3 py-1 text-sm text-accent-fg disabled:opacity-40"
+              className="rounded-lg btn-primary px-3 py-1 text-sm font-medium"
             >
               Add {chosen.size === 1 ? "server" : `${chosen.size} servers`}
             </button>

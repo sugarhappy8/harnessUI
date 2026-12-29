@@ -311,7 +311,7 @@ describe("what a file's row promises before the click", () => {
     // No verdict and no filled button: nothing positive before the file is read.
     expect(row.textContent).not.toContain("Fits");
     const button = within(row).getByRole("button", { name: "Download" });
-    expect(button.className).not.toContain("bg-accent");
+    expect(button.className).not.toContain("btn-primary");
     expect(button.getAttribute("aria-describedby")).toBe(label.id);
     expect(label.getAttribute("data-tip")).toBe(
       "The app could not read this file yet. Download reads it first, and starts only if this version can open it.",
@@ -325,7 +325,7 @@ describe("what a file's row promises before the click", () => {
     const row = rowOf("Q8_0");
     expect(within(row).queryByText("Not checked yet")).toBeNull();
     expect(row.textContent).toContain("Fits");
-    expect(within(row).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
+    expect(within(row).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
   });
 
   it("reads the file first when Download is clicked, and says why when the app then refuses it", async () => {
@@ -438,17 +438,17 @@ describe("the rows of a page fill in after it shows", () => {
       expect(within(r).queryByText("Not checked yet")).toBeNull();
       expect(r.textContent).not.toContain("Fits");
       const button = within(r).getByRole("button", { name: "Download" });
-      expect(button.className).not.toContain("bg-accent");
+      expect(button.className).not.toContain("btn-primary");
       expect(button.getAttribute("aria-describedby")).toBe(words.id);
     }
     // The row known when the page was made keeps its word.
-    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
+    expect(within(rowOf("Q8_0")).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
 
     await act(async () => checks.settle({ "alpha-Q4_K_M.gguf": "layout", "alpha-Q5_K_M.gguf": "opens", "alpha-Q6_K.gguf": null }));
     expect(screen.queryByText("Checking…")).toBeNull();
     expect(within(rowOf("Q4_K_M")).getByText("Can't be read")).toBeTruthy();
     expect(within(rowOf("Q4_K_M")).queryByRole("button", { name: "Download" })).toBeNull();
-    expect(within(rowOf("Q5_K_M")).getByRole("button", { name: "Download" }).className).toContain("bg-accent");
+    expect(within(rowOf("Q5_K_M")).getByRole("button", { name: "Download" }).className).toContain("btn-primary");
     expect(rowOf("Q5_K_M").textContent).toContain("Fits");
     // No verdict in the answer: "Not checked yet", and the click reads the file first.
     expect(within(rowOf("Q6_K")).getByText("Not checked yet")).toBeTruthy();

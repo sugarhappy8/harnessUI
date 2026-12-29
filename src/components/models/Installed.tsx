@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, FolderOpen, Plus, Search, Settings2, Sparkles, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, FolderOpen, Plus, Search, Settings2, Trash2, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
@@ -22,10 +22,12 @@ import {
 import { toErrorInfo, useApp } from "../../store/app";
 import { COMPARE_FULL, COMPARE_LIMIT, sameEntry, useAddToComparison, useCompare } from "../../store/compare";
 import { askTooLarge, isLoadedNow, unloadModel } from "../../store/modelChange";
+import { StateWindow } from "../Brand";
 import { ErrorBanner } from "../ErrorBanner";
 import { visiblePath } from "../FolderChip";
 import { ModelSettings } from "../ModelSettings";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
+import { Scene } from "../light/Scene";
 import { FOCUS_RING } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { Badge } from "./Badge";
@@ -33,6 +35,12 @@ import { CantOpenLine } from "./CantOpen";
 import { tokenAction } from "./gated";
 import { ImageFileLine, seesImages } from "./ImageFile";
 import * as studioApi from "../studio/api";
+
+/** A row's lesser actions: words in the small size, a ground under the pointer. */
+const ROW_ACTION =
+  "inline-flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-bg-muted hover:text-fg disabled:opacity-60 " + FOCUS_RING;
+/** And those that are an icon. */
+const ROW_ICON = `grid size-8 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
 
 const DOT: Record<Verdict, string> = { green: "bg-success", yellow: "bg-warning", red: "bg-danger" };
 
@@ -262,14 +270,14 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
             </>
           )}
         </span>
-        <div className="flex shrink-0 flex-wrap gap-3">
-          <button type="button" className="underline hover:text-fg" onClick={openDiskSettings}>
+        <div className="-mr-1.5 flex shrink-0 flex-wrap gap-1">
+          <button type="button" className={ROW_ACTION} onClick={openDiskSettings}>
             {DISK_WORDS.seeAll}
           </button>
-          <button type="button" className="flex items-center gap-1 underline" onClick={() => void chooseFolder()}>
+          <button type="button" className={ROW_ACTION} onClick={() => void chooseFolder()}>
             <FolderOpen size={12} aria-hidden /> Change folder
           </button>
-          <button type="button" className="underline" onClick={() => void importFile()}>
+          <button type="button" className={ROW_ACTION} onClick={() => void importFile()}>
             {INSTALLED_WORDS.addFile}
           </button>
         </div>
@@ -324,9 +332,7 @@ export function Installed(props: { onClose: () => void; onBrowse?: () => void })
         )}
         {models?.length === 0 && (
           <li className="enter flex flex-col items-center gap-3 rounded-2xl border border-border bg-bg-subtle/60 px-5 py-7 text-center">
-            <span className="grid size-10 place-items-center rounded-xl bg-accent/10 text-accent" aria-hidden>
-              <Sparkles size={20} />
-            </span>
+            <Scene name="downloads" size="md" />
             <div className="space-y-1">
               <p className="text-sm font-semibold text-fg">{BROWSE.emptyInstalledTitle}</p>
               <p className="text-xs text-fg-muted">
@@ -409,71 +415,73 @@ function Row(props: {
   const isLoaded = isLoadedNow(runtime, m.path) || (!!m.loadedAs && isLoadedNow(runtime, m.loadedAs));
   const title = visiblePath(localModelName(m.path, m.fileName, options)?.text ?? m.fileName);
   const contextLength = m.summary?.contextLength || null;
+  const measured = cantOpen ? null : measuredSpeedLine(m.measuredSpeed);
   return (
     <li
+      data-model-row={isLoaded ? "loaded" : "resting"}
       className={clsx(
-        "flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm shadow-soft transition-colors",
-        isLoaded
-          ? "border-accent/40 bg-accent/[0.04]"
-          : "border-border bg-surface hover:border-border-strong",
+        "relative flex items-start gap-3 rounded-xl p-4 text-sm",
+        isLoaded ? "slab-lit" : "slab transition-colors hover:border-border-strong",
       )}
     >
+      <span className="mt-0.5">
+        <StateWindow state={isLoaded ? "ready" : "off"} />
+      </span>
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p data-model-name className="truncate font-medium">
+        {/* Its name, and as small chips what it can do. */}
+        <div data-model-title className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
+          <p data-model-name className="truncate text-title">
             <bdi dir="ltr">{title}</bdi>
           </p>
           {isLoaded && (
-            <span
-              data-model-loaded
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success"
-            >
+            <span data-model-loaded className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-success">
               <span className="size-1.5 rounded-full bg-success" aria-hidden />
               Loaded
             </span>
           )}
+          {m.summary?.templateTools && <Skill>tools</Skill>}
+          {m.summary?.templateThinking && <Skill>thinking</Skill>}
+          {seesImages(m) && <Skill>vision</Skill>}
         </div>
-        {/* Beside the size, only what the model can do. */}
-        <div data-model-badges className="mt-1 flex flex-wrap items-center gap-1">
-          <Badge>{formatBytes(m.sizeBytes)}</Badge>
-          {m.summary?.templateTools && <Badge>tools</Badge>}
-          {m.summary?.templateThinking && <Badge>thinking</Badge>}
-          {seesImages(m) && <Badge>vision</Badge>}
-          {contextLength !== null && <Badge title="The most this model can remember">{INSTALLED_WORDS.remembers(contextLength)}</Badge>}
+        {/* What it takes, how fast it is and what it holds, in plain words. */}
+        <div data-model-badges className="facts mt-0.5 text-xs text-fg-muted">
+          <span className="tabular-nums">{formatBytes(m.sizeBytes)}</span>
+          {measured && (
+            <span data-measured-speed>
+              {measured.text}
+              {measured.stale && <> · {MODEL_SPEED.stale}</>}
+            </span>
+          )}
+          {contextLength !== null && (
+            <Tip content="The most this model can remember">
+              <span tabIndex={0} className={`rounded-sm ${FOCUS_RING}`}>
+                {INSTALLED_WORDS.remembers(contextLength)}
+              </span>
+            </Tip>
+          )}
         </div>
         {cantOpen && <CantOpenLine id={whyId} architecture={m.summary?.architecture} why={m.cantOpenWhy} />}
-        {!cantOpen && <ImageFileLine model={m} onChanged={props.onChanged} />}
         {!cantOpen && m.speedupOffer && !m.speedupPath && !m.speedupUnreadable && (
           <p data-speedup-available className="mt-1 text-xs text-fg-muted">
             {SPEEDUP_WORDS.installedAvailable}
           </p>
         )}
-        {!cantOpen &&
-          (() => {
-            const measured = measuredSpeedLine(m.measuredSpeed);
-            if (!measured) return null;
-            return (
-              <p data-measured-speed className="mt-1 text-xs text-fg-muted">
-                {measured.text}
-                {measured.stale && <> · {MODEL_SPEED.stale}</>}
-              </p>
-            );
-          })()}
-        <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
-          {info && verdict && (
-            <Tip content={`With this model's settings: remembers ${tokensWithWords(info.resolved.ctx)}`}>
-              <span tabIndex={0} className="flex items-center gap-1.5 rounded-sm">
-                <span className={`inline-block h-2 w-2 rounded-full ${DOT[verdict]}`} aria-hidden />
-                {FIT_WORDS[verdict]}
-              </span>
-            </Tip>
-          )}
+        {info && verdict && (
+          <Tip content={`With this model's settings: remembers ${tokensWithWords(info.resolved.ctx)}`}>
+            <span tabIndex={0} className={`mt-1 flex w-fit items-center gap-1.5 rounded-sm text-xs text-fg-muted ${FOCUS_RING}`}>
+              <span className={`inline-block h-2 w-2 rounded-full ${DOT[verdict]}`} aria-hidden />
+              {FIT_WORDS[verdict]}
+            </span>
+          </Tip>
+        )}
+        <div className="mt-1.5 -ml-1.5 flex flex-wrap items-center gap-x-1 text-xs text-fg-muted">
+          {!cantOpen && <ImageFileLine model={m} onChanged={props.onChanged} />}
           {compare.added ? (
             <button
               type="button"
               onClick={compare.remove}
               aria-label={`Remove from comparison: ${name}`}
-              className="flex items-center gap-1 underline hover:text-fg"
+              className={ROW_ACTION}
             >
               <Check size={12} aria-hidden /> Remove from comparison
             </button>
@@ -484,75 +492,81 @@ function Row(props: {
                 onClick={() => void compare.add()}
                 disabled={compare.full}
                 aria-label={`Add to comparison: ${name}`}
-                className="flex items-center gap-1 underline hover:text-fg disabled:no-underline disabled:opacity-50"
+                className={ROW_ACTION}
               >
                 <Plus size={12} aria-hidden /> Add to comparison
               </button>
             </Tip>
           )}
-        </div>
-        {/* [0.5.0 B18.1] The file's own facts, shut until asked for. */}
-        <details data-model-details className="mt-1 text-xs text-fg-muted">
-          <summary className={clsx("w-fit cursor-pointer rounded select-none hover:text-fg", FOCUS_RING)}>
-            {INSTALLED_WORDS.details}
-          </summary>
-          <div className="mt-1.5 space-y-1.5">
-            <p className="break-all text-fg">
-              <bdi dir="ltr">{name}</bdi>
-            </p>
-            <div className="flex flex-wrap items-center gap-1">
-              {m.repo && <Badge>{visiblePath(m.repo)}</Badge>}
-              {m.summary?.quantization && <Badge>{visiblePath(m.summary.quantization)}</Badge>}
-              {contextLength !== null && <Badge>{tokensWithWords(contextLength)}</Badge>}
-              {m.summary?.isMoe && (
-                <Badge title="It uses only part of itself at a time, so it runs faster than its size suggests.">
-                  uses part of itself at a time
-                </Badge>
-              )}
-              {m.source === "import" && <Badge>imported</Badge>}
+          {/* [0.5.0 B18.1] The file's own facts, shut until asked for; open, they take a row of their own. */}
+          <details data-model-details className="group/details open:basis-full">
+            <summary className={`${ROW_ACTION} w-fit cursor-pointer list-none select-none`}>
+              <ChevronRight size={12} aria-hidden className="transition-transform group-open/details:rotate-90" />
+              {INSTALLED_WORDS.details}
+            </summary>
+            <div className="mt-1.5 ml-1.5 space-y-1.5">
+              <p className="break-all text-fg">
+                <bdi dir="ltr">{name}</bdi>
+              </p>
+              <div className="flex flex-wrap items-center gap-1">
+                {m.repo && <Badge>{visiblePath(m.repo)}</Badge>}
+                {m.summary?.quantization && <Badge>{visiblePath(m.summary.quantization)}</Badge>}
+                {contextLength !== null && <Badge>{tokensWithWords(contextLength)}</Badge>}
+                {m.summary?.isMoe && (
+                  <Badge title="It uses only part of itself at a time, so it runs faster than its size suggests.">
+                    uses part of itself at a time
+                  </Badge>
+                )}
+                {m.source === "import" && <Badge>imported</Badge>}
+              </div>
             </div>
-          </div>
-        </details>
+          </details>
+        </div>
       </div>
-      <Tip content="Settings for this model">
-        <button
-          type="button"
-          onClick={props.onSettings}
-          aria-label={`Settings for this model: ${name}`}
-          className="text-fg-muted hover:text-fg"
-        >
-          <Settings2 size={15} aria-hidden />
-        </button>
-      </Tip>
-      {isLoaded && (
-        <button
-          type="button"
-          onClick={() => void unloadModel(runtime)}
-          aria-label={`Unload ${name}`}
-          className={`${SECONDARY_BUTTON} inline-flex h-7 items-center px-2.5 text-xs`}
-        >
-          Unload
-        </button>
-      )}
-      <Tip content={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}>
-        <button
-          type="button"
-          onClick={props.onUse}
-          disabled={cantOpen}
-          aria-describedby={cantOpen ? whyId : undefined}
-          className="inline-flex h-7 items-center rounded-md bg-accent px-3 text-xs text-accent-fg disabled:opacity-40"
-        >
-          Use
-        </button>
-      </Tip>
-      <button
-        type="button"
-        aria-label={`Delete ${name}`}
-        onClick={props.onRemove}
-        className="text-fg-muted hover:text-danger"
-      >
-        <Trash2 size={14} aria-hidden />
-      </button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Tip content="Settings for this model">
+          <button
+            type="button"
+            onClick={props.onSettings}
+            aria-label={`Settings for this model: ${name}`}
+            className={ROW_ICON}
+          >
+            <Settings2 size={15} aria-hidden />
+          </button>
+        </Tip>
+        {isLoaded && (
+          <button
+            type="button"
+            onClick={() => void unloadModel(runtime)}
+            aria-label={`Unload ${name}`}
+            className={`${SECONDARY_BUTTON} inline-flex h-8 items-center`}
+          >
+            Unload
+          </button>
+        )}
+        <Tip content={cantOpen ? (m.cantOpenWhy ? CANT_OPEN[m.cantOpenWhy].title : CANT_OPEN.title) : undefined}>
+          <button
+            type="button"
+            onClick={props.onUse}
+            disabled={cantOpen}
+            aria-describedby={cantOpen ? whyId : undefined}
+            // Not the filled button: every row has one, and none of them is the next step.
+            className={`${SECONDARY_BUTTON} inline-flex h-8 items-center px-3.5 font-medium`}
+          >
+            Use
+          </button>
+        </Tip>
+        <Tip content={`Delete ${name}`}>
+          <button type="button" aria-label={`Delete ${name}`} onClick={props.onRemove} className={`${ROW_ICON} hover:text-danger`}>
+            <Trash2 size={15} aria-hidden />
+          </button>
+        </Tip>
+      </div>
     </li>
   );
+}
+
+/** Something the model can do. */
+function Skill(props: { children: string }) {
+  return <span className="chip rounded-full px-2 py-0.5 text-xs leading-4 text-fg">{props.children}</span>;
 }

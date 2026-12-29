@@ -754,7 +754,7 @@ export function OtherApps() {
                   onClick={() => chooseApp(app === a.app ? null : a.app)}
                   className={
                     "rounded-md border px-3 py-1 " +
-                    (app === a.app ? "border-accent bg-accent text-accent-fg" : "border-border hover:bg-bg-muted")
+                    (app === a.app ? "border-accent bg-accent/10 font-medium text-accent" : "border-border hover:bg-bg-muted")
                   }
                 >
                   {a.label}

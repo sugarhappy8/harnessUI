@@ -123,6 +123,7 @@ export function StudioView() {
     const outer = column.current;
     return outer && getComputedStyle(outer).overflowY !== "visible" ? outer : scroller.current;
   };
+  const atWork = useMemo(() => Object.values(live).filter((r) => r.kind === tab).length, [live, tab]);
   const queue = useMemo(() => queueSummary(Object.values(live).filter((r) => r.kind === tab)), [live, tab]);
   // The banner's error, and whether a read of what is saved gave it: a read that works puts
   // that one away, but not an action's (a failed *Get the list* stays until dismissed).
@@ -253,7 +254,7 @@ export function StudioView() {
             >
               <main
                 ref={scroller}
-                className="min-h-0 flex-1 overflow-y-auto [@media(max-height:28rem)]:flex-[1_0_auto] [@media(max-height:28rem)]:overflow-y-visible"
+                className="min-h-0 flex-1 overflow-y-auto fade-ends [@media(max-height:28rem)]:mask-none [@media(max-height:28rem)]:flex-[1_0_auto] [@media(max-height:28rem)]:overflow-y-visible"
               >
                 {localView ? (
                   <>
@@ -288,7 +289,8 @@ export function StudioView() {
                           <RunCard key={run.id} run={run} />
                         ))}
                         {queue && (
-                          <p data-queue-strip className="text-xs text-fg-muted" aria-live="polite">
+                          // One run says it itself, right above: the strip is then only for a screen reader.
+                          <p data-queue-strip className={atWork > 1 ? "text-xs text-fg-muted" : "sr-only"} aria-live="polite">
                             {queue}
                           </p>
                         )}

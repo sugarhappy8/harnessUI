@@ -539,7 +539,7 @@ export function PairDialog() {
                         onClick={() => switchJoinTab("scan")}
                         className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
                           joinTab === "scan"
-                            ? "border-accent bg-accent text-accent-fg"
+                            ? "border-accent bg-accent/10 font-medium text-accent"
                             : "border-border hover:bg-bg-muted"
                         } ${FOCUS_RING}`}
                       >
@@ -553,7 +553,7 @@ export function PairDialog() {
                         onClick={() => switchJoinTab("type")}
                         className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
                           joinTab === "type"
-                            ? "border-accent bg-accent text-accent-fg"
+                            ? "border-accent bg-accent/10 font-medium text-accent"
                             : "border-border hover:bg-bg-muted"
                         } ${FOCUS_RING}`}
                       >
@@ -567,7 +567,7 @@ export function PairDialog() {
                         onClick={() => switchJoinTab("paste")}
                         className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
                           joinTab === "paste"
-                            ? "border-accent bg-accent text-accent-fg"
+                            ? "border-accent bg-accent/10 font-medium text-accent"
                             : "border-border hover:bg-bg-muted"
                         } ${FOCUS_RING}`}
                       >

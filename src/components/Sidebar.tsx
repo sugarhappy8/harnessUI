@@ -26,8 +26,12 @@ import {
   studioTabTip,
 } from "../lib/words";
 import { localModelName, runtimeModelText } from "../lib/modelName";
-import { BrandMark } from "./Brand";
+import { BrandMark, StateWindow } from "./Brand";
 import { visiblePath } from "./FolderChip";
+import { ListMotion } from "./light/ListMotion";
+import { MovingLight } from "./light/MovingLight";
+import { Changing } from "./light/Changing";
+import { Scene } from "./light/Scene";
 import { MoveToProjectMenu } from "./MoveToProjectMenu";
 import { ProjectList } from "./ProjectList";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
@@ -58,22 +62,15 @@ function moveAmongSections(e: KeyboardEvent<HTMLElement>) {
 }
 
 /** The section tabs (Chat, Studio, Voice): a labelled segmented row. The shown section is the
- *  selected tab (`aria-selected`), lifted like a pressed segment; the others wait under the
- *  pointer or the keyboard. */
+ *  selected tab (`aria-selected`), on the light that goes from tab to tab (MovingLight). */
 const SECTION_TAB =
-  "relative min-w-0 flex-1 whitespace-nowrap rounded-md px-2 py-1 text-center text-sm font-medium text-fg-muted " +
-  "hover:text-fg aria-selected:bg-surface aria-selected:text-fg aria-selected:shadow-soft " +
+  "relative min-w-0 flex-1 whitespace-nowrap rounded-md px-2 py-1.5 text-center text-sm font-medium text-fg-muted " +
+  "hover:text-fg aria-selected:text-fg " +
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 
-/** [0.3.0 C4] The open chat's row: a card on the list. In a dark theme the surface is almost
- *  the list's own ground, and a chat under the pointer would be brighter than the open one, so
- *  there the row keeps the muted ground it had. Dark is the theme chosen in Settings, or the
- *  system's unless light is chosen: the two rules of styles.css, written out whole because the
- *  stylesheet is built from the class names it finds in this file. */
-const CURRENT_ROW =
-  "bg-surface shadow-soft ring-1 ring-border " +
-  "[:root[data-theme=dark]_&]:bg-bg-muted " +
-  "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted";
+/** [0.3.0 C4] The open chat's row: a card in the light, with the lamp at its side (`.row-lit` in
+ *  styles/light.css, which has its colours for both themes). */
+const CURRENT_ROW = "row-lit";
 
 /** A chat row's Rename and Delete, over the end of the row. See-through until wanted, never
  *  `display: none`, which takes a button out of the tab order: they show while the pointer is
@@ -105,7 +102,7 @@ function HandsFreeLaunchButton(props: { onError: (e: unknown) => void }) {
       {active && (
         <span
           aria-hidden
-          className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse"
+          className="pop-on h-2 w-2 shrink-0 rounded-full bg-lamp ring-3 ring-lamp/25"
         />
       )}
     </button>
@@ -139,19 +136,7 @@ function RuntimeChip(props: { onOpenModels: () => void }) {
       onClick={props.onOpenModels}
       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-bg-muted"
     >
-      <span
-        aria-hidden
-        className={
-          "h-2 w-2 shrink-0 rounded-full " +
-          (state === "ready"
-            ? "bg-success"
-            : state === "starting"
-              ? "pulse bg-warning"
-              : state === "failed"
-                ? "bg-danger"
-                : "bg-border-strong")
-        }
-      />
+      <StateWindow state={state === "ready" || state === "starting" || state === "failed" ? state : "off"} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-medium">
           {loaded ? (
@@ -237,6 +222,7 @@ export function Sidebar(props: {
   // falls to the page (the next Tab would start again from the top of the window).
   const navRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   /** The first match of `selector` among the chats: in the main list, else in a project. */
   function inChats(selector: string): HTMLElement | null {
     return listRef.current?.querySelector<HTMLElement>(selector) ?? navRef.current?.querySelector<HTMLElement>(selector) ?? null;
@@ -347,7 +333,7 @@ export function Sidebar(props: {
     const rowKey = `${keyPrefix}${c.id}`;
     const searchProjectName = searching && c.projectId != null ? projectNames.get(c.projectId) : undefined;
     return (
-      <li key={rowKey} className="group">
+      <li key={rowKey} data-item={rowKey} className="group">
         {editing === rowKey ? (
           <form
             onSubmit={(e) => {
@@ -380,7 +366,7 @@ export function Sidebar(props: {
               // [0.3.0 C4] The open chat is a card on the list (the surface, a soft
               // shadow and a hairline), with its accent bar.
               (current
-                ? `${CURRENT_ROW} before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent`
+                ? CURRENT_ROW
                 : "hover:bg-bg-muted/70")
             }
           >
@@ -405,7 +391,7 @@ export function Sidebar(props: {
                 {c.startedBy === "schedule" && (
                   <span
                     data-chat-origin="schedule"
-                    className="shrink-0 rounded-full bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted"
+                    className="shrink-0 rounded-full tint px-1.5 py-0.5 text-xs text-fg-muted"
                   >
                     Scheduled
                   </span>
@@ -413,7 +399,7 @@ export function Sidebar(props: {
                 {c.startedBy === "quickAsk" && (
                   <span
                     data-chat-origin="quickAsk"
-                    className="shrink-0 rounded-full bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted"
+                    className="shrink-0 rounded-full tint px-1.5 py-0.5 text-xs text-fg-muted"
                   >
                     Quick ask
                   </span>
@@ -436,7 +422,7 @@ export function Sidebar(props: {
                   turnChat === c.id && (
                     <span
                       data-chat-mark="running"
-                      className="pulse h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                      className="h-2 w-2 shrink-0 rounded-full bg-lamp"
                     >
                       <span className="sr-only">A reply is running</span>
                     </span>
@@ -497,12 +483,12 @@ export function Sidebar(props: {
 
   return (
     <aside
-      className="flex w-64 shrink-0 flex-col border-r border-border bg-bg-subtle"
+      className="flex w-64 shrink-0 flex-col side-wall relative z-10"
       aria-label="Chats"
     >
       <div className="flex items-center justify-between px-3 pt-3 pb-2.5">
         <span className="flex items-center gap-2 font-semibold tracking-tight">
-          <BrandMark size={22} />
+          <BrandMark size={24} />
           {APP_NAME}
         </span>
         <div className="flex gap-0.5">
@@ -527,7 +513,7 @@ export function Sidebar(props: {
               {activeDownloads > 0 && (
                 <span
                   aria-hidden
-                  className="pulse absolute top-1 right-1 size-2 rounded-full bg-accent ring-2 ring-bg-subtle"
+                  className="absolute top-1 right-1 size-2 rounded-full bg-accent ring-2 ring-bg-subtle"
                 />
               )}
             </button>
@@ -545,11 +531,13 @@ export function Sidebar(props: {
         </div>
       </div>
       <div
+        ref={tabsRef}
         role="tablist"
         aria-label={SECTION_TABS.label}
         onKeyDown={moveAmongSections}
-        className="mx-3 mb-2 flex gap-0.5 rounded-lg bg-bg-muted p-0.5"
+        className="niche relative isolate mx-3 mb-2.5 flex rounded-[0.625rem] p-[0.125rem]"
       >
+        <MovingLight within={tabsRef} watch={studioShown ? 1 : voiceShown ? 2 : 0} />
         <Tip content={SECTION_TABS.chatTitle}>
           <button
             type="button"
@@ -576,9 +564,9 @@ export function Sidebar(props: {
             {working > 0 && (
               <span
                 aria-hidden
-                className="ml-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/15 px-1 text-xs font-medium text-accent"
+                className="ml-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accent/8 px-1 text-xs font-semibold text-accent"
               >
-                {working}
+                <Changing value={working} />
               </span>
             )}
           </button>
@@ -606,11 +594,10 @@ export function Sidebar(props: {
                 showChat();
                 newChat().catch(fail);
               }}
-              // In Studio the gradient is Create's alone (design 10.4, critique §2.5): New chat is a
-              // quiet button there.
-              className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
-                studioShown || voiceShown ? "border border-border bg-surface text-fg shadow-soft hover:border-border-strong hover:bg-bg-muted" : "btn-primary"
-              }`}
+              // Quiet in every section: what a person came for is in the middle of the window, and
+              // that has the filled button. Only the press moves: its words would fade through its
+              // ground.
+              className={`raised flex h-9 min-w-0 flex-1 only-press items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium ${FOCUS_RING}`}
             >
               <Plus size={16} aria-hidden />
               New chat
@@ -621,13 +608,13 @@ export function Sidebar(props: {
               type="button"
               aria-label={PROJECT_WORDS.newProject}
               onClick={openNewProject}
-              className={`grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-surface text-fg-muted shadow-soft hover:border-border-strong hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}
+              className={`raised grid size-9 shrink-0 place-items-center rounded-lg text-fg-muted hover:text-fg ${FOCUS_RING}`}
             >
               <FolderPlus size={15} aria-hidden />
             </button>
           </Tip>
         </div>
-        <label className="flex items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-1.5 focus-within:border-border-strong focus-within:bg-surface focus-within:ring-2 focus-within:ring-focus-ring">
+        <label className="flex items-center gap-2 niche rounded-lg px-2.5 py-1.5 focus-within:bg-surface focus-within:ring-2 focus-within:ring-focus-ring">
           <Search size={14} className="shrink-0 text-fg-muted" aria-hidden />
           <span className="sr-only">Search chats</span>
           <input
@@ -661,7 +648,7 @@ export function Sidebar(props: {
       </div>
       <nav
         ref={navRef}
-        className="mt-2 flex-1 overflow-y-auto px-2"
+        className="mt-2 flex-1 overflow-y-auto fade-foot px-2"
         // Room at the end for the update box that floats over the foot of the list, so the
         // last chats can be scrolled above it (UpdateBox.tsx).
         style={{ paddingBottom: `calc(0.75rem + var(${UPDATE_BOX_SPACE}, 0px))` }}
@@ -671,11 +658,12 @@ export function Sidebar(props: {
           <ProjectList chats={chats} renderChatRow={(c) => renderChatRow(c, "proj-")} />
         )}
         {chats.length === 0 && (
-          <p className="px-2 py-4 text-xs text-fg-muted">
-            {search ? "No chats match." : "No chats yet."}
-          </p>
+          <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
+            <Scene name={search ? "search" : "chat"} size="sm" />
+            <p className="text-xs text-fg-muted">{search ? "No chats match." : "No chats yet."}</p>
+          </div>
         )}
-        <ul ref={listRef} className="space-y-0.5">
+        <ul ref={listRef} className="relative space-y-0.5">
           {listChats.map((c, index) => {
             // Headings by Pinned / day / month, except in search results, which are ordered by match.
             const group = searching ? null : chatGroup(c);
@@ -686,6 +674,7 @@ export function Sidebar(props: {
                 {heading && (
                   <li
                     aria-hidden
+                    data-item={`group-${group}`}
                     className="px-2.5 pt-3 pb-1 text-meta font-medium first:pt-1"
                   >
                     {group}
@@ -696,6 +685,9 @@ export function Sidebar(props: {
             );
           })}
         </ul>
+        {/* A chat that is new, goes, is pinned or comes to the top is seen to do so. Not while a
+            search is typed: that list is another one at every letter. */}
+        <ListMotion list={listRef} items={listChats.map((c) => c.id)} still={searching} />
         {offerOlder && (
           <button
             ref={olderRow}
@@ -711,7 +703,7 @@ export function Sidebar(props: {
           </button>
         )}
       </nav>
-      <div className="space-y-1 border-t border-border p-2">
+      <div className="groove space-y-1 p-2">
         <HandsFreeLaunchButton onError={fail} />
         <RuntimeChip onOpenModels={props.onOpenModels} />
       </div>

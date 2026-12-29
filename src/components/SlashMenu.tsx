@@ -1,6 +1,6 @@
 // [0.6.5 B14/C5] The "/" listbox shown above the message box.
 import { useEffect, useRef } from "react";
-import { Binary, FolderPlus, MessageSquareText, Paperclip, Plug, Sparkles, Terminal, Wrench } from "lucide-react";
+import { Binary, FolderPlus, GraduationCap, MessageSquareText, Paperclip, Plug, Terminal, Wrench } from "lucide-react";
 import type { ComposerActionRow } from "./composerActions";
 import { COMPOSER_ACTION_WORDS } from "../lib/words";
 
@@ -18,7 +18,7 @@ function iconFor(row: ComposerActionRow) {
     case "instructions":
       return <Terminal size={13} className="shrink-0 text-fg-muted" aria-hidden />;
     case "skill":
-      return <Sparkles size={13} className="shrink-0 text-accent" aria-hidden />;
+      return <GraduationCap size={13} className="shrink-0 text-accent" aria-hidden />;
     case "reverseWorkflow":
       return <Binary size={13} className="shrink-0 text-accent" aria-hidden />;
     case "prompt":

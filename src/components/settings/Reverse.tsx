@@ -520,7 +520,7 @@ export function Reverse() {
       !!ops[c] || s.kind === "downloading" || (c === "rea" && !onDisk(r) && DECOMPILERS.some((d) => ops[d]));
     const problem = problemLine(r);
     const button = "flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-bg-muted disabled:opacity-40";
-    const primary = "flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40";
+    const primary = "flex items-center gap-1 rounded-lg btn-primary px-3 py-1 text-xs font-medium";
     return (
       <li key={c} className="rounded-md border border-border px-3 py-2" aria-label={ROW_LABEL[c]}>
         <div className="flex items-start gap-2">
@@ -635,7 +635,7 @@ export function Reverse() {
               <button
                 type="button"
                 onClick={() => void installAppleTools()}
-                className="rounded-md bg-accent px-3 py-1 text-xs text-accent-fg"
+                className="rounded-lg btn-primary px-3 py-1 text-xs font-medium"
               >
                 Install
               </button>
@@ -678,7 +678,7 @@ export function Reverse() {
                   onClick={() => status.chosen !== d && void change({ kind: "switch", decompiler: d })}
                   className={
                     "rounded-md border px-3 py-1 text-xs " +
-                    (status.chosen === d ? "border-accent bg-accent text-accent-fg" : "border-border hover:bg-bg-muted")
+                    (status.chosen === d ? "border-accent bg-accent/10 font-medium text-accent" : "border-border hover:bg-bg-muted")
                   }
                 >
                   {label(d)}
@@ -765,7 +765,7 @@ export function Reverse() {
             <div className="mt-4 flex shrink-0 justify-end gap-2 text-sm">
               <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-accent px-3 py-1.5 text-accent-fg"
+                className="rounded-lg btn-primary px-3 py-1.5 font-medium"
                 onClick={() => asking && void download(asking.component)}
               >
                 Accept and download
@@ -805,7 +805,7 @@ export function Reverse() {
             <div className="mt-4 flex justify-end gap-2 text-sm">
               <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-accent px-3 py-1.5 text-accent-fg"
+                className="rounded-lg btn-primary px-3 py-1.5 font-medium"
                 onClick={() => busy && void change(busy, true)}
               >
                 Stop and continue

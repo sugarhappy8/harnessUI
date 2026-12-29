@@ -68,7 +68,7 @@ async function show(now: UsageNow, opts: { runtime?: RuntimeStatus | null; model
   });
 }
 
-function form(name: "wide" | "medium" | "small" | "icons"): HTMLElement {
+function form(name: "wide" | "one" | "medium" | "small" | "icons"): HTMLElement {
   return document.querySelector(`[data-usage="${name}"]`) as HTMLElement;
 }
 
@@ -99,10 +99,10 @@ describe("UsageLine: this computer's usage under the model name", () => {
     expect(form("small").textContent).toBe("Graphics card 63% · Processor 12% · Memory 53%");
     expect(form("icons").textContent).toBe("63%12%53%");
     // Only one form shows at a time, by the header's width (jsdom has no layout; e2e measures).
-    expect(form("wide").className).toContain("hidden @5xl:inline");
-    expect(form("medium").className).toContain("hidden @3xl:inline @5xl:hidden");
-    expect(form("small").className).toContain("hidden @xl:inline @3xl:hidden");
-    expect(form("icons").className).toContain("@xl:hidden");
+    expect(form("wide").className).toContain("hidden @min-[60rem]:flex");
+    expect(form("medium").className).toContain("hidden @3xl:flex @min-[60rem]:hidden");
+    expect(form("small").className).toContain("hidden @2xl:flex @3xl:hidden");
+    expect(form("icons").className).toContain("@2xl:hidden");
     // Each icon says what it is in words.
     for (const label of ["Graphics card 63% busy", "Processor 12% busy", "Memory 53% in use"]) {
       const icon = screen.getByRole("img", { name: label });
@@ -112,8 +112,8 @@ describe("UsageLine: this computer's usage under the model name", () => {
     expect(button.getAttribute("data-tip")).toBe("Graphics card 63% · 12.6 of 16 GB · Processor 12% · Memory 16.8 of 32 GB");
     expect(button.className).toContain("text-xs");
     expect(button.className).toContain("tabular-nums");
-    expect(button.className).toContain("truncate");
-    expect(button.className).toContain("px-2.5");
+    // What does not fit goes as a whole figure, never cut in the middle.
+    for (const f of ["wide", "medium", "small"] as const) expect(form(f).className).toContain("overflow-hidden");
   });
 
   it("says Apple graphics on a Mac, with graphics memory in the menu", async () => {
@@ -288,8 +288,6 @@ describe("UsageLine: this computer's usage under the model name", () => {
     const button = screen.getByRole("button", { name: "Computer usage" });
     const cls = button.className.split(" ");
     expect(cls).toContain("text-xs");
-    expect(cls).toContain("leading-4");
-    expect(cls).toContain("h-4");
     expect(button.className).not.toMatch(/text-\[11px\]|leading-\[15px\]|h-\[15px\]/);
     cleanup();
     ipcMock.usageNow.mockImplementationOnce(() => new Promise(() => undefined));
@@ -297,26 +295,20 @@ describe("UsageLine: this computer's usage under the model name", () => {
     await act(async () => {
       render(<UsageLine />);
     });
-    expect(document.querySelector('[data-usage="waiting"]')?.className).toBe("h-4");
+    expect(document.querySelector('[data-usage="waiting"]')?.className).toBe("h-5");
   });
 
-  it("B2: a crowded usage line shows the small form under 72rem, the medium to 80rem and the wide from 80rem", async () => {
+  it("B2: beside the chat's buttons it shows the graphics card alone, by its icon under 64rem, and all three from 96rem", async () => {
     ipcMock.usageNow.mockResolvedValue(usage());
     useApp.setState({ runtime: ready(), detail: chat("local:/models/a.gguf") });
     await act(async () => {
       render(<UsageLine crowded />);
     });
-    expect(form("wide").className).toBe("hidden @7xl:inline");
-    expect(form("medium").className).toBe("hidden @6xl:inline @7xl:hidden");
-    expect(form("small").className).toBe("hidden @xl:inline @6xl:hidden");
-    expect(form("icons").className).toContain("@xl:hidden");
-    cleanup();
-
-    await act(async () => {
-      render(<UsageLine />);
-    });
-    expect(form("wide").className).toBe("hidden @5xl:inline");
-    expect(form("medium").className).toBe("hidden @3xl:inline @5xl:hidden");
-    expect(form("small").className).toBe("hidden @xl:inline @3xl:hidden");
+    expect(form("one").textContent).toBe("Graphics card 63%");
+    expect(form("one").className).toContain("hidden @min-[64rem]:flex @min-[96rem]:hidden");
+    expect(form("small").className).toContain("hidden @min-[96rem]:flex");
+    // The button is never empty: its icons hand over to the words, one of them from 42rem.
+    expect(form("icons").className).toContain("@min-[64rem]:hidden");
+    expect([...form("icons").children].map((i) => i.className.includes("@2xl:hidden"))).toEqual([false, true, true]);
   });
 });

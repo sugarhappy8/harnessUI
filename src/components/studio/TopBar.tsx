@@ -4,7 +4,7 @@ import { Check, Download, Ellipsis, LayoutGrid, PanelLeft, RefreshCw, Search, St
 import { useWide } from "../../lib/useWide";
 import { listsUpdatedWords, STUDIO_BAR, STUDIO_NAV, STUDIO_TOPBAR } from "../../lib/words";
 import { useStudio } from "../../store/studio";
-import { FOCUS_RING } from "../ui/styles";
+import { FOCUS_RING, SECTION_BAR } from "../ui/styles";
 import { Tip } from "../ui/Tip";
 import { formatUsd } from "./cost";
 import { DownloadIndicator } from "./DownloadIndicator";
@@ -22,11 +22,15 @@ import { KindTabs } from "./KindTabs";
 // models* reads as pressed (Task U5; pressed again, it goes back). Beside *Get models*, while a
 // Studio download runs or has just finished, the download indicator (Task U7,
 // DownloadIndicator.tsx) lists them. [0.5.0 B1.3] Below 48rem, Starred and Grid move into the
-// menu as checkbox items (outside Get models only), so the bar stays on one row at 720 px.
+// menu as checkbox items (outside Get models only); below 64rem they show their icons alone. The
+// bar is one row at every width: the search box is what gives way.
 
 /** The bar is wide from this width (the `3xl` container size, 48rem): today's spend and the
  *  Starred / Grid buttons show on the bar; narrower, they move into the menu. */
 const WIDE_REM = 48;
+
+/** Under this width *Get models* is its icon alone, with its name in a tip. */
+const NAMED_REM = 40;
 
 /** How long the search box waits after the last key before it asks for the gallery. */
 const SEARCH_DELAY_MS = 250;
@@ -40,6 +44,7 @@ const TOGGLE =
  *  Grid (not while Get models is open; in the menu under 48rem), the download indicator,
  *  *Get models*, cloud spending today while a limit is on, and the menu. */
 export function TopBar(props: { onError: (e: unknown) => void }) {
+  const tab = useStudio((s) => s.tab);
   const setTab = useStudio((s) => s.setTab);
   const showRemix = useStudio((s) => s.showRemix);
   const remixView = useStudio((s) => s.remixView);
@@ -53,12 +58,14 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
   // unmeasured test renders keep the buttons (0.5.0 B1.3).
   const wide = useWide(barRef, WIDE_REM, false);
   const wideControls = useWide(barRef, WIDE_REM, true);
+  const named = useWide(barRef, NAMED_REM, true);
   const galleryControls = !localView && !remixView;
 
   return (
     <header
       ref={barRef}
-      className="glass @container z-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-2">
+      className={`${SECTION_BAR} gap-2`}
+    >
       {/* At the window's smallest the chat list leaves Studio's middle column little room. */}
       <Tip content={STUDIO_BAR.chatList} side="bottom">
         <button
@@ -70,10 +77,11 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
           <PanelLeft size={16} aria-hidden />
         </button>
       </Tip>
-      <h1 className="mr-1 text-title">{STUDIO_NAV.name}</h1>
+      <h1 className="mr-1 shrink-0 text-view-title @max-[30rem]:sr-only">{STUDIO_NAV.name}</h1>
       {/* The grid's own kind toggles, or Get models' own filter, stand in for these. */}
       {!grid && !localView && (
         <KindTabs
+          shown={remixView ? "remix" : tab}
           onSelect={(choice) => {
             if (choice === "remix") showRemix(true);
             else setTab(choice);
@@ -93,7 +101,7 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
                     onClick={() => void setFilter({ starred: !starred }).catch(props.onError)}
                     className={TOGGLE}
                   >
-                    <Star size={15} aria-hidden /> <span className="@max-3xl:sr-only">{STUDIO_BAR.starred}</span>
+                    <Star size={15} aria-hidden /> <span className="@max-5xl:sr-only">{STUDIO_BAR.starred}</span>
                   </button>
                 </Tip>
                 <Tip content={STUDIO_BAR.grid}>
@@ -103,7 +111,7 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
                     onClick={() => void setGrid(!grid).catch(props.onError)}
                     className={TOGGLE}
                   >
-                    <LayoutGrid size={15} aria-hidden /> <span className="@max-3xl:sr-only">{STUDIO_BAR.grid}</span>
+                    <LayoutGrid size={15} aria-hidden /> <span className="@max-5xl:sr-only">{STUDIO_BAR.grid}</span>
                   </button>
                 </Tip>
               </>
@@ -111,7 +119,7 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
           </>
         )}
         <DownloadIndicator />
-        <GetModels />
+        <GetModels named={named} />
         {wide && <Spending />}
         <StudioMenu onError={props.onError} wide={wide} narrowControls={!wideControls && galleryControls} />
       </div>
@@ -121,20 +129,22 @@ export function TopBar(props: { onError: (e: unknown) => void }) {
 
 /** *Get models*: the view to find, download and manage models on this computer; pressed while
  *  it is open, and pressed again it goes back to the results. */
-function GetModels() {
+function GetModels(props: { named: boolean }) {
   const showLocalModels = useStudio((s) => s.showLocalModels);
   const open = useStudio((s) => s.localView);
   return (
-    <button
-      type="button"
-      data-get-models-button
-      aria-pressed={open}
-      onClick={() => showLocalModels(!open)}
-      className={`ml-1 flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-sm font-medium whitespace-nowrap shadow-soft hover:border-border-strong hover:bg-bg-muted aria-pressed:border-accent/40 aria-pressed:bg-accent/10 aria-pressed:text-accent aria-pressed:shadow-none ${FOCUS_RING}`}
-    >
-      <Download size={15} aria-hidden className="text-accent" />
-      {STUDIO_TOPBAR.getModels}
-    </button>
+    <Tip content={props.named ? undefined : STUDIO_TOPBAR.getModels}>
+      <button
+        type="button"
+        data-get-models-button
+        aria-pressed={open}
+        onClick={() => showLocalModels(!open)}
+        className={`ml-1 flex raised h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap ${FOCUS_RING}`}
+      >
+        <Download size={15} aria-hidden className="text-accent" />
+        <span className={props.named ? undefined : "sr-only"}>{STUDIO_TOPBAR.getModels}</span>
+      </button>
+    </Tip>
   );
 }
 
@@ -160,7 +170,7 @@ function SearchBox(props: { onError: (e: unknown) => void }) {
   }, []);
 
   return (
-    <label className="mr-1 flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2 text-sm focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
+    <label className="mr-1 flex h-8 min-w-14 shrink items-center gap-1.5 rounded-lg border border-border bg-bg px-2 text-sm focus-within:border-border-strong focus-within:ring-2 focus-within:ring-focus-ring">
       <Search size={14} aria-hidden className="text-fg-muted" />
       <input
         type="search"
@@ -176,7 +186,7 @@ function SearchBox(props: { onError: (e: unknown) => void }) {
             void setFilter({ text: value }).catch(props.onError);
           }, SEARCH_DELAY_MS);
         }}
-        className="w-36 min-w-0 bg-transparent outline-none placeholder:text-fg-muted @max-3xl:w-20"
+        className="w-36 min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-muted"
       />
     </label>
   );

@@ -41,8 +41,26 @@ export const KEEP_ASKING_TEXT: Record<KeepAsking, string> = {
 /** [0.6.0 B9 / OD-9] Allow once is styled as the main accented button while keeping the input
  *  delay, no default focus, and Enter never approving; secondary answers use Studio's secondary
  *  button, and Deny uses the danger colour so the way out stays easy to find. */
-const PRIMARY_ANSWER = `${PRIMARY_BUTTON} aria-disabled:opacity-50`;
-const ANSWER = `${SECONDARY_BUTTON} aria-disabled:opacity-50`;
+const PRIMARY_ANSWER = `${PRIMARY_BUTTON} h-9 aria-disabled:opacity-50`;
+const ANSWER = `${SECONDARY_BUTTON} h-9 aria-disabled:opacity-50`;
+
+/** What the action will do, as plain text. Where every line is one of a change (added, taken away,
+ *  kept), its first character says which, and a ground says it at a glance; the text is the same. */
+function Preview(props: { text: string }) {
+  const lines = props.text.split("\n");
+  const change = lines.some((l) => /^[+-]/.test(l)) && lines.every((l) => l === "" || /^[+\- @]/.test(l));
+  if (!change) return props.text;
+  return lines.map((line, i) => (
+    <span
+      key={i}
+      className={`-mx-2.5 block border-l-2 px-2 ${
+        line.startsWith("+") ? "border-success bg-success/10" : line.startsWith("-") ? "border-danger bg-danger/10" : "border-transparent"
+      }`}
+    >
+      {i < lines.length - 1 ? `${line}\n` : line}
+    </span>
+  ));
+}
 
 /** Why a card shows although the chat is in Allow all and the action is not one that always asks. */
 export const ALLOW_ALL_AFTER_UNTRUSTED =
@@ -113,7 +131,7 @@ export function ApprovalCard(props: {
       role="alertdialog"
       aria-labelledby={`approval-${request.id}-title`}
       aria-describedby={`approval-${request.id}-preview`}
-      className="enter rounded-2xl border border-border border-l-4 border-l-warning bg-surface p-4 text-sm shadow-soft"
+      className="enter slab-lit rounded-2xl p-4 text-sm"
       onKeyDown={(e) => {
         // Enter must never approve.
         if (e.key === "Enter" && (e.target as HTMLElement).tagName !== "TEXTAREA") e.preventDefault();
@@ -121,7 +139,7 @@ export function ApprovalCard(props: {
     >
       <div className="flex items-start gap-3">
         {/* In the warning colour: the reply waits for this answer. */}
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-warning/10 text-warning">
+        <span className="ring-once relative grid size-9 shrink-0 place-items-center rounded-xl bg-warning/10 text-warning">
           {always ? <ShieldAlert size={18} aria-hidden /> : <ShieldQuestion size={18} aria-hidden />}
         </span>
         <div className="min-w-0 flex-1">
@@ -146,7 +164,7 @@ export function ApprovalCard(props: {
         tabIndex={0}
         className={`mt-3 max-h-64 overflow-auto rounded-lg border border-border bg-bg-subtle p-2.5 font-mono text-xs whitespace-pre-wrap break-all ${FOCUS_RING}`}
       >
-        {request.preview}
+        <Preview text={request.preview} />
       </pre>
       {showNote && (
         <label className="mt-3 block text-meta">
@@ -160,7 +178,7 @@ export function ApprovalCard(props: {
           />
         </label>
       )}
-      <div className="mt-3 flex flex-wrap items-start gap-2">
+      <div className="mt-4 flex flex-wrap items-start gap-x-1 gap-y-1.5">
         <button
           type="button"
           onClick={() => decide("allowOnce")}
@@ -182,7 +200,7 @@ export function ApprovalCard(props: {
         {/* [0.4.0 A2] Each answer that lasts for the chat says what it covers under its button (not
             inside it: the button's name stays its label). */}
         {!always && (
-          <div className="flex max-w-60 flex-col items-start gap-1">
+          <div className="flex flex-col items-start gap-1.5">
             <button
               type="button"
               onClick={() => decide("allowForChat")}
@@ -192,13 +210,13 @@ export function ApprovalCard(props: {
             >
               {APPROVAL_CHOICES.tool.label}
             </button>
-            <p id={`approval-${request.id}-tool-help`} className="text-meta">
+            <p id={`approval-${request.id}-tool-help`} className="w-0 min-w-full text-meta">
               {APPROVAL_CHOICES.tool.help}
             </p>
           </div>
         )}
         {!always && !allowAll && (
-          <div className="flex max-w-60 flex-col items-start gap-1">
+          <div className="flex flex-col items-start gap-1.5">
             <button
               type="button"
               onClick={() => armedRef.current && allowAllInChat()}
@@ -208,7 +226,7 @@ export function ApprovalCard(props: {
             >
               {APPROVAL_CHOICES.everything.label}
             </button>
-            <p id={`approval-${request.id}-everything-help`} className="text-meta">
+            <p id={`approval-${request.id}-everything-help`} className="w-0 min-w-full text-meta">
               {APPROVAL_CHOICES.everything.help}
             </p>
           </div>
@@ -218,12 +236,12 @@ export function ApprovalCard(props: {
           type="button"
           onClick={() => decide("deny")}
           aria-disabled={!armed}
-          className={`${ANSWER} font-medium text-danger hover:border-danger/50`}
+          className={`${ANSWER} font-medium text-danger hover:border-danger/60`}
         >
           {request.server === "media" ? "Don't" : "Deny"}
         </button>
         {!showNote && (
-          <button type="button" className={GHOST_BUTTON} onClick={() => setShowNote(true)}>
+          <button type="button" className={`${GHOST_BUTTON} -mr-1.5 ml-auto h-9 px-1.5`} onClick={() => setShowNote(true)}>
             Add a note
           </button>
         )}

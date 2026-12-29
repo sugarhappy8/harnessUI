@@ -92,7 +92,7 @@ function OfferCard(props: { offer: DictateOffer; installed: boolean; group: stri
       </div>
       <p className="text-sm text-fg-muted">{offer.why}</p>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted">
+        <span className="inline-flex max-w-full items-center gap-1 rounded-full tint px-2 py-0.5 text-xs text-fg-muted">
           <Languages size={12} aria-hidden className="shrink-0" />
           <span className="truncate">{offer.languagesNote}</span>
         </span>

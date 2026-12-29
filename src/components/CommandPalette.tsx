@@ -5,6 +5,7 @@ import {
   Boxes,
   Check,
   Cloud,
+  Download,
   Eye,
   Film,
   HardDrive,
@@ -14,12 +15,12 @@ import {
   Monitor,
   Moon,
   Network,
+  Palette,
   PanelsTopLeft,
   Plus,
   Scale,
   Search,
   Settings,
-  Sparkles,
   Sun,
   SunMoon,
   X,
@@ -177,7 +178,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
         label: "Find and download models",
         detail: "Browse models that fit this computer",
         keywords: "browse download hugging face recommended models",
-        icon: <Sparkles size={14} aria-hidden className="shrink-0 text-accent" />,
+        icon: <Download size={14} aria-hidden className="shrink-0 text-accent" />,
         onSelect: run(() => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))),
       },
       {
@@ -204,7 +205,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
         label: "Open Studio",
         detail: "Generate pictures and video locally or in the cloud",
         keywords: "studio image picture video generate create",
-        icon: <Sparkles size={14} aria-hidden className="shrink-0 text-fg-muted" />,
+        icon: <Palette size={14} aria-hidden className="shrink-0 text-fg-muted" />,
         onSelect: run(() => {
           showStudio("image");
           showRemix(false);
@@ -547,7 +548,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
                           )}
                         </span>
                         {item.badge && (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full tint px-2 py-0.5 text-xs text-fg-muted">
                             {item.active && <Check size={11} aria-hidden className="text-accent" />}
                             {item.badge}
                           </span>

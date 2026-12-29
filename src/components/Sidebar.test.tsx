@@ -263,7 +263,8 @@ describe("the Studio button", () => {
     });
     show();
     const studio = screen.getByRole("tab", { name: "Studio, 2 pictures or videos being made" });
-    const badge = within(studio).getByText("2");
+    // The number itself moves inside its badge.
+    const badge = within(studio).getByText("2").parentElement!;
     expect(badge.className).not.toContain("absolute");
     expect(badge.className).toContain("text-xs");
     await act(async () => {
@@ -293,24 +294,26 @@ describe("the Studio button", () => {
     const chat = screen.getByRole("button", { name: "Install the toolchain" });
     const row = chat.parentElement as HTMLElement;
     expect(chat.getAttribute("aria-current")).toBeNull();
-    expect(row.className).not.toContain("before:bg-accent");
+    expect(row.className).not.toContain("row-lit");
     expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("true");
     // Back in the chat, the open chat is current again, with its accent.
     act(() => useStudio.getState().showChat());
     expect(chat.getAttribute("aria-current")).toBe("page");
-    expect(row.className).toContain("before:bg-accent");
+    expect(row.className).toContain("row-lit");
     expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("false");
   });
 
   // [0.2.0 U9] Design 10.4: in Studio the gradient is Create's alone; New chat is not Studio's
   // primary action, so there it is a quiet button (critique §2.5).
-  it("in Studio, New chat gives the gradient up to Studio's Create", () => {
+  it("draws New chat as a raised button in every section: the section's own action is the filled one", () => {
     useStudio.setState({ view: "studio", live: {} });
     show();
-    const newChat = screen.getByRole("button", { name: "New chat" });
-    expect(newChat.className).not.toContain("btn-primary");
+    const look = () => screen.getByRole("button", { name: "New chat" }).className;
+    const inStudio = look();
+    expect(inStudio.split(" ")).toContain("raised");
+    expect(inStudio).not.toContain("btn-primary");
     act(() => useStudio.getState().showChat());
-    expect(screen.getByRole("button", { name: "New chat" }).className).toContain("btn-primary");
+    expect(look()).toBe(inStudio);
   });
 
   it("a chat click or New chat leaves Studio", () => {
@@ -664,7 +667,7 @@ describe("the Voice button", () => {
     expect(screen.getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "Studio" }).getAttribute("aria-selected")).toBe("false");
     expect(chat.getAttribute("aria-current")).toBeNull();
-    expect(row.className).not.toContain("before:bg-accent");
+    expect(row.className).not.toContain("row-lit");
     // In Studio, the Voice button is not current.
     act(() => useStudio.getState().showStudio());
     expect(screen.getByRole("tab", { name: "Voice" }).getAttribute("aria-selected")).toBe("false");
@@ -681,7 +684,7 @@ describe("the Voice button", () => {
     show();
     expect(screen.getByRole("button", { name: "New chat" }).className).not.toContain("btn-primary");
     act(() => useStudio.getState().showChat());
-    expect(screen.getByRole("button", { name: "New chat" }).className).toContain("btn-primary");
+    expect(screen.getByRole("button", { name: "New chat" }).className).not.toContain("btn-primary");
   });
 
   it("a chat click or New chat leaves Voice", () => {
@@ -749,22 +752,12 @@ describe("the sidebar's look, as Studio's (0.3.0)", () => {
     show();
     const open = screen.getByRole("button", { name: "Holiday plans" }).parentElement;
     const other = screen.getByRole("button", { name: "Install the toolchain" }).parentElement;
-    for (const c of ["bg-surface", "shadow-soft", "before:bg-accent"]) {
+    for (const c of ["row-lit"]) {
       expect(classes(open), c).toContain(c);
       expect(classes(other), c).not.toContain(c);
     }
     expect(classes(open)).not.toContain("bg-bg-muted");
-    // In a dark theme the surface is almost the list's own ground, and a chat under the pointer
-    // would be brighter than the open one: there the open chat keeps the muted ground it had.
-    // Dark is the theme chosen in Settings, or the system's unless light is chosen (the two
-    // rules of styles.css; jsdom has no stylesheet, the preview harness measures the colours).
-    for (const c of [
-      "[:root[data-theme=dark]_&]:bg-bg-muted",
-      "[@media(prefers-color-scheme:dark)]:[:root:not([data-theme=light])_&]:bg-bg-muted",
-    ]) {
-      expect(classes(open), c).toContain(c);
-      expect(classes(other), c).not.toContain(c);
-    }
+    // Dark has its own `--row-lit` (styles/light.css), so the row needs no class of its own there.
   });
 
   it("writes the day headings as meta text, not as small capitals", () => {

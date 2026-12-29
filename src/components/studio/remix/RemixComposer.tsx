@@ -1,19 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import {
-  ArrowLeftRight,
-  AudioLines,
-  Camera,
-  Clapperboard,
-  Download,
-  Film,
-  ImagePlus,
-  Layers,
-  Sparkles,
-  Volume2,
-  Wand2,
-  X,
-} from "lucide-react";
+import { ArrowLeftRight, AudioLines, Camera, Clapperboard, Download, Film, ImagePlus, Layers, PackagePlus, Volume2, X } from "lucide-react";
 import { STUDIO_REMIX } from "../../../lib/words";
 import { composeRemixPrompt, matchingRemixModels, useRemix } from "../../../store/remix";
 import { useStudio } from "../../../store/studio";
@@ -32,7 +19,7 @@ const MODES: readonly { id: RemixFlowMode; icon: typeof Layers }[] = [
   { id: "frames", icon: Clapperboard },
   { id: "motion", icon: Film },
   { id: "sound", icon: AudioLines },
-  { id: "image", icon: Wand2 },
+  { id: "image", icon: PackagePlus },
 ];
 
 const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
@@ -151,7 +138,7 @@ export function RemixComposer(props: {
     <section
       aria-label="Remix shot composer"
       data-remix-composer
-      className="flex shrink-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-3.5 shadow-soft"
+      className="flex shrink-0 flex-col gap-2.5 slab rounded-2xl p-4"
     >
       {/* Flow mode tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -166,10 +153,8 @@ export function RemixComposer(props: {
                   aria-pressed={active}
                   onClick={() => setMode(id)}
                   className={clsx(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                    active
-                      ? "border-accent bg-accent/10 text-accent"
-                      : "border-border bg-bg text-fg-muted hover:border-border-strong hover:text-fg",
+                    "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
+                    active ? "bg-accent/10 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
                     FOCUS_RING,
                   )}
                 >
@@ -186,17 +171,15 @@ export function RemixComposer(props: {
           aria-expanded={directorOpen}
           onClick={() => setDirectorOpen((v) => !v)}
           className={clsx(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-            hasDirectorCues
-              ? "border-accent/50 bg-accent/10 text-accent"
-              : "border-border bg-bg text-fg-muted hover:text-fg",
+            "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
+            hasDirectorCues ? "bg-accent/10 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
             FOCUS_RING,
           )}
         >
           <Camera size={12} aria-hidden />
           Director controls
           {hasDirectorCues && (
-            <span className="rounded-full bg-accent px-1.5 text-xs text-white">
+            <span className="rounded-full bg-accent px-1.5 text-xs text-accent-fg">
               {[camera, framing, effectiveSound].filter(Boolean).length}
             </span>
           )}
@@ -294,7 +277,7 @@ export function RemixComposer(props: {
       {directorOpen && (
         <div
           data-remix-director
-          className="flex flex-col gap-1.5 rounded-xl border border-border bg-bg-subtle/70 px-3 py-2"
+          className="flex flex-col gap-1.5 niche rounded-xl px-3 py-2.5"
         >
           <DirectorRow
             label={STUDIO_REMIX.director.camera}
@@ -399,7 +382,7 @@ export function RemixComposer(props: {
             onClick={() => void handleGenerate()}
             className={`btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-50 ${FOCUS_RING}`}
           >
-            <Sparkles size={15} aria-hidden />
+            <Clapperboard size={15} aria-hidden />
             {busy
               ? STUDIO_REMIX.composer.generating
               : mode === "image"
@@ -419,8 +402,8 @@ function DirectorRow(props: {
   onSelect(id: string): void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      <span className="mr-1 text-xs font-medium text-fg-muted">{props.label}</span>
+    <div className="flex flex-wrap items-center gap-0.5">
+      <span className="mr-1.5 text-xs font-medium text-fg">{props.label}</span>
       {props.items.map((item) => {
         const active = props.selected === item.id;
         return (
@@ -430,10 +413,8 @@ function DirectorRow(props: {
             aria-pressed={active}
             onClick={() => props.onSelect(item.id)}
             className={clsx(
-              "rounded-full border px-2 py-0.5 text-xs font-medium transition-colors",
-              active
-                ? "border-accent bg-accent/15 text-accent"
-                : "border-border bg-surface text-fg-muted hover:border-border-strong hover:text-fg",
+              "rounded-md px-2 py-0.5 text-xs transition-colors",
+              active ? "bg-surface font-medium text-accent shadow-soft" : "text-fg-muted hover:bg-surface/60 hover:text-fg",
               FOCUS_RING,
             )}
           >

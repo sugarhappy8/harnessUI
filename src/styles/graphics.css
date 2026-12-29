@@ -1,0 +1,269 @@
+/* The graphics kit (docs/architecture/DESIGN.md): icons in glass, light meters, a clip's waveform,
+   and the drawings of empty places. All of it is made of the mark's two panes and the light. */
+
+/* ---- Icons -------------------------------------------------------------------------------- */
+/* An icon that leads something: its shape is filled with a trace of its own colour, as glass. */
+.icon-glass {
+  fill: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+/* Its place: a small cut in the wall that holds the light of what it stands for (IconTile.tsx). */
+.icon-tile {
+  --tone: var(--accent);
+  display: grid;
+  flex: none;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--tone) 24%, var(--niche-edge));
+  color: var(--tone);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tone) 6%, var(--surface-lit)), color-mix(in srgb, var(--tone) 15%, var(--surface)));
+  box-shadow: inset 1px 1px 0 var(--edge-lit);
+}
+.icon-tile-sm {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+}
+.icon-tile-md {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5625rem;
+}
+.icon-tile-lg {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.75rem;
+}
+.icon-tile[data-tone="plain"] {
+  --tone: var(--fg-muted);
+}
+.icon-tile[data-tone="lamp"] {
+  --tone: var(--lit-ink);
+}
+.icon-tile[data-tone="success"] {
+  --tone: var(--success);
+}
+.icon-tile[data-tone="warning"] {
+  --tone: var(--warning);
+}
+.icon-tile[data-tone="danger"] {
+  --tone: var(--danger);
+}
+
+/* ---- Light meters (Meter.tsx) -------------------------------------------------------------- */
+.meter {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  overflow: hidden;
+  width: 1.75rem;
+  height: 0.3125rem;
+  border-radius: 999px;
+  background: var(--groove);
+  box-shadow: inset 0 0 0 1px var(--niche-edge);
+}
+.meter > i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform-origin: left;
+  transition: transform 500ms var(--ease-light);
+}
+.meter-all {
+  background: var(--wave);
+  transform: scaleX(var(--all, 0));
+}
+/* The model's own part, by the lamp. */
+.meter-model {
+  background: var(--lit-ink);
+  transform: scaleX(var(--model, 0));
+}
+.meter:not([data-known]) {
+  opacity: 0.5;
+}
+
+/* ---- A clip's waveform (components/voice/ClipWave.tsx) --------------------------------------- */
+.wave {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  animation: wave-in 240ms var(--ease-out);
+}
+.wave svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wave path {
+  fill: none;
+  stroke: var(--wave);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+@keyframes wave-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.4);
+  }
+}
+/* What has been played, lit: a second drawing under a cover that slides off it. The two moves
+   cancel, so the drawing itself stands still and only its lit edge goes on. */
+.wave-lit,
+.wave-lit > span {
+  position: absolute;
+  inset: 0;
+}
+.wave-lit {
+  overflow: hidden;
+  transform: translateX(calc((var(--at, 0) - 1) * 100%));
+}
+.wave-lit > span {
+  transform: translateX(calc((1 - var(--at, 0)) * 100%));
+}
+.wave-lit path {
+  stroke: var(--lit-ink);
+}
+/* The playhead, at the lit edge. */
+.wave-lit::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--lit-ink);
+}
+/* The sound tells where it is four times a second; between, the light goes on evenly. */
+.wave[data-playing] .wave-lit,
+.wave[data-playing] .wave-lit > span {
+  transition: transform 260ms linear;
+}
+
+/* ---- Drawings (Scene.tsx) ------------------------------------------------------------------- */
+.scene {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  height: auto;
+}
+.scene-near-hi {
+  stop-color: var(--pane-near-hi);
+}
+.scene-near-lo {
+  stop-color: var(--pane-near-lo);
+}
+.scene-far-hi {
+  stop-color: var(--pane-far-hi);
+}
+.scene-far-lo {
+  stop-color: var(--pane-far-lo);
+}
+.scene-cast-stop {
+  stop-color: var(--pane-cast);
+}
+.scene-edge-near {
+  stroke: var(--pane-near-edge);
+}
+.scene-edge-far {
+  stroke: var(--pane-far-edge);
+}
+.scene-dim {
+  fill: var(--pane-dim);
+  stroke: var(--border-strong);
+}
+.scene-floor {
+  stroke: var(--border-strong);
+}
+/* What is drawn on a pane: dark on the lit one, the sky's own edge on the far one. */
+.scene-ink {
+  fill: none;
+  stroke: var(--pane-ink);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.scene-ink-far {
+  fill: none;
+  stroke: var(--pane-far-edge);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.scene-ink-dim {
+  fill: none;
+  stroke: var(--fg-muted);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.scene-fill {
+  fill: var(--pane-ink);
+}
+.scene-fill-far {
+  fill: var(--pane-far-edge);
+}
+.scene-lamp {
+  fill: var(--pane-mark);
+}
+.scene-lens {
+  fill: color-mix(in srgb, var(--surface-lit) 45%, transparent);
+  stroke: var(--accent);
+  stroke-width: 4;
+}
+.scene-lens-arm {
+  stroke: var(--accent);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+/* It is put together once, in a quarter of a second: the panes from their two sides, then the
+   light they let through. */
+.scene-far {
+  animation: pane-in-far 220ms var(--ease-out) backwards;
+}
+.scene-near {
+  animation: pane-in-near 240ms var(--ease-out) backwards;
+}
+.scene-cast {
+  animation: fade-in 200ms ease-out 80ms backwards;
+}
+.scene[data-still] *,
+.scene-far[data-entered],
+.scene-near[data-entered] {
+  animation: none;
+}
+@keyframes pane-in-far {
+  from {
+    opacity: 0;
+    transform: translate(10px, -4px);
+  }
+}
+@keyframes pane-in-near {
+  from {
+    opacity: 0;
+    transform: translate(-10px, 4px);
+  }
+}
+
+/* ---- Facts in one line ----------------------------------------------------------------------
+   Small facts about one thing, a dot between two of them. The dot stands before each fact, in room
+   that lies outside the box at the start of a line: where the line wraps, none is left hanging. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  row-gap: 0.125rem;
+}
+.facts > * {
+  position: relative;
+  margin-inline: -1rem 1rem;
+  padding-inline-start: 1rem;
+}
+.facts > *::before {
+  content: "\b7";
+  content: "\b7" / "";
+  position: absolute;
+  inset-inline-start: 0;
+  width: 1rem;
+  text-align: center;
+}

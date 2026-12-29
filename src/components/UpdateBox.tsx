@@ -220,7 +220,7 @@ function ReadyBox(props: { update: UpdateInfo; placement: UpdatePlacement; onLat
       data-update-box
       // A column, so the release notes shrink first when room is short; past that the box
       // scrolls.
-      className={`enter fixed z-20 flex max-h-[calc(100vh-2rem)] flex-col overflow-y-auto rounded-xl border border-border bg-surface p-3 text-sm shadow-float ${PLACES[props.placement]}`}
+      className={`toast-in fixed z-20 flex max-h-[calc(100vh-2rem)] flex-col overflow-y-auto rounded-xl border border-border bg-surface p-3 text-sm shadow-float ${PLACES[props.placement]}`}
       style={{
         top: props.placement === "below-header" ? `${room.top ?? HEADER_FALLBACK + GAP}px` : undefined,
         maxHeight: room.maxHeight === null ? undefined : `${room.maxHeight}px`,
@@ -259,7 +259,7 @@ function ReadyBox(props: { update: UpdateInfo; placement: UpdatePlacement; onLat
           type="button"
           disabled={installing}
           onClick={() => void install()}
-          className="rounded-md bg-accent px-3 py-1 font-medium text-accent-fg hover:opacity-90 disabled:opacity-60"
+          className="rounded-lg btn-primary px-3 py-1 font-medium"
         >
           {installing ? "Updating…" : "Restart and update"}
         </button>

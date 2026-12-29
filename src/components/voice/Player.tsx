@@ -7,7 +7,9 @@ import { PANEL_BUTTON } from "../studio/styles";
 import { clock } from "../studio/Working";
 import { MenuButton, MenuRadio } from "../ui/MenuButton";
 import { FOCUS_RING } from "../ui/styles";
+import { ClipWave } from "./ClipWave";
 import type { VoiceClip } from "./types";
+import { useClipPeaks } from "./useClipPeaks";
 import { useClipUrl } from "./useClipUrl";
 
 // A clip's player (0.3.0 Task W2, design 6.1 and 6.5): a plain `<audio>` on a `blob:` URL read
@@ -27,6 +29,10 @@ import { useClipUrl } from "./useClipUrl";
 // browser loads a new address a moment after it is set, and refuses a play asked for before then).
 // Task WW5: so does any sound given to an element that held one before, also one read again after
 // a read that failed; and Try again always reads the sound again, also one let go meanwhile.
+//
+// Living Light: the seek bar of a short clip is its sound, drawn (ClipWave.tsx), the part that was
+// played lit; for that alone the sound of a clip on screen is looked through once (useClipPeaks.ts).
+// The slider is the same, and a clip whose shape is not known keeps the plain bar.
 
 /** How long a clip that stopped playing keeps its sound before it is let go. */
 const RELEASE_MS = 30_000;
@@ -187,6 +193,8 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
   const shownNow = time >= total ? Math.round(total) : Math.floor(time);
   const now = clock(shownNow * 1000);
   const whole = lengthWords(total);
+  const track = useRef<HTMLSpanElement>(null);
+  const peaks = useClipPeaks(track, clip.id, clip.seconds);
   const label = loading ? VOICE.player.loading : playing ? VOICE.player.pause : VOICE.player.play;
 
   return (
@@ -268,14 +276,14 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
             aria-busy={loading || undefined}
             aria-describedby={props.describedBy}
             onClick={toggle}
-            className={`grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg shadow-soft transition-transform hover:brightness-110 active:scale-95 ${FOCUS_RING}`}
+            className={`btn-primary grid size-9 shrink-0 place-items-center rounded-full ${FOCUS_RING}`}
           >
             {loading ? (
               <Loader2 size={16} aria-hidden className="animate-spin" />
             ) : playing ? (
-              <Pause size={16} aria-hidden fill="currentColor" />
+              <Pause key="pause" size={16} aria-hidden fill="currentColor" className="swap-in" />
             ) : (
-              <Play size={16} aria-hidden fill="currentColor" className="ml-0.5" />
+              <Play key="play" size={16} aria-hidden fill="currentColor" className="ml-0.5" />
             )}
           </button>
           <Slider.Root
@@ -284,15 +292,26 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
             step={stepOf(total)}
             value={[Math.min(time, total)]}
             onValueChange={(v) => seek(v[0] ?? 0)}
-            className="relative flex h-5 min-w-16 flex-1 touch-none items-center select-none"
+            className={`group/seek relative flex min-w-16 flex-1 touch-none items-center select-none ${peaks ? "h-8" : "h-5"}`}
           >
-            <Slider.Track className="relative h-1.5 grow rounded-full bg-border-strong/80">
-              <Slider.Range className="absolute h-full rounded-full bg-accent" />
+            <Slider.Track
+              ref={track}
+              className={peaks ? "relative h-full grow" : "relative h-1.5 grow rounded-full bg-border-strong/80"}
+            >
+              {peaks ? (
+                <ClipWave peaks={peaks} at={Math.min(1, time / total)} playing={playing} within={track} />
+              ) : (
+                <Slider.Range className="absolute h-full rounded-full bg-lit-ink" />
+              )}
             </Slider.Track>
+            {/* Over a drawn sound the lit edge says where it is, and moves evenly; the handle comes
+                for the pointer and the keyboard, and while it rests. */}
             <Slider.Thumb
               aria-label={VOICE.player.position}
               aria-valuetext={VOICE.player.at(now, whole)}
-              className={`block size-3.5 rounded-full border-2 border-accent bg-surface shadow-soft ${FOCUS_RING}`}
+              className={`block size-3.5 rounded-full border-2 border-lit-ink bg-surface shadow-soft transition-opacity ${
+                peaks && playing ? "opacity-0 group-hover/seek:opacity-100 focus-visible:opacity-100" : ""
+              } ${FOCUS_RING}`}
             />
           </Slider.Root>
           <span data-player-time className="shrink-0 text-sm text-fg-muted tabular-nums">
@@ -301,7 +320,7 @@ export function Player(props: { clip: VoiceClip; describedBy?: string }) {
           <MenuButton
             label={VOICE.player.speed(VOICE.player.times(speed))}
             align="end"
-            className={`inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full bg-bg-muted/70 pr-1.5 pl-2.5 text-xs font-medium text-fg tabular-nums hover:bg-bg-muted data-[state=open]:bg-bg-muted ${FOCUS_RING}`}
+            className={`inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full chip pr-1.5 pl-2.5 text-xs font-medium text-fg tabular-nums ${FOCUS_RING}`}
             contentClassName="min-w-24"
             trigger={
               <>

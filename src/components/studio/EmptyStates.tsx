@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Cloud, HardDriveDownload, ListRestart, Sparkles, type LucideIcon } from "lucide-react";
+import { ListRestart } from "lucide-react";
 import {
   fitsThisComputer,
   getListWords,
@@ -19,11 +19,13 @@ import {
 } from "../../store/studio";
 import { FOCUS_RING } from "../ui/styles";
 import { NOTICE_CARD, SECONDARY_BUTTON } from "./styles";
+import { IconTile } from "../light/IconTile";
+import { Scene, type SceneName } from "../light/Scene";
 import type { LocalEntry, SearchFilter, StudioEndpoint } from "./types";
 
 // What Studio shows above the card stream (0.1.0 Task B2): *Get the list* for an endpoint
 // whose lists are not saved yet, the tab's empty state, local first, and the one-time
-// suggestion of local models. Since 0.2.0 Task U9 (design 10.4) each is an icon, one line and
+// suggestion of local models. Since 0.2.0 Task U9 (design 10.4) each is a drawing, one line and
 // one primary action, with anything else as a quiet second line: with no model on this computer,
 // "No models on this computer yet" and *Get models* (with models here but none of the tab's kind,
 // "No video models on this computer yet" and *Get models* on that kind, fix round 1); on first
@@ -55,23 +57,23 @@ function openEntry(entry: LocalEntry, onError: (e: unknown) => void) {
   s.openDetail({ entryId: entry.id }).catch(onError);
 }
 
-/** A card above the stream: its icon in a soft tile, its line (`title`), what more it says
+/** The drawing of each tab's kind. */
+const SCENE_OF: Record<StudioTab, SceneName> = { image: "pictures", video: "video" };
+
+/** A card above the stream: its drawing, its line (`title`), what more it says
  *  (`children`), its actions, and a quiet second line under a hairline (`foot`). */
 function EmptyCard(props: {
-  icon: LucideIcon;
+  scene: SceneName;
   title?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
   foot?: ReactNode;
 }) {
-  const Icon = props.icon;
   return (
     <section className={`${NOTICE_CARD} flex flex-col gap-4`}>
-      <div className="flex items-start gap-3.5">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
-          <Icon size={20} aria-hidden />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <Scene name={props.scene} size="sm" />
+        <div className="flex min-w-56 flex-1 flex-col gap-1">
           {props.title && <p className="text-title">{props.title}</p>}
           {props.children}
           {props.actions && <div className="mt-2.5 flex flex-wrap items-center gap-2">{props.actions}</div>}
@@ -117,9 +119,7 @@ function GetTheList(props: { endpoint: StudioEndpoint; onError: (e: unknown) => 
   const { endpoint } = props;
   return (
     <section className={`${NOTICE_CARD} flex flex-wrap items-center gap-3`}>
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-bg-muted text-fg-muted">
-        <ListRestart size={16} aria-hidden />
-      </span>
+      <IconTile icon={ListRestart} size="sm" tone="plain" />
       <p className="min-w-0 flex-1 text-sm">{getListWords(endpoint.name, endpoint.company)}</p>
       <button
         type="button"
@@ -165,7 +165,7 @@ function EmptyStateCard(props: { tab: StudioTab; state: Exclude<EmptyState, null
     const second = unusable ?? (endpoints.some((e) => makesKind(e, tab)) ? null : STUDIO_EMPTY.backup[tab]);
     return (
       <EmptyCard
-        icon={Sparkles}
+        scene={SCENE_OF[tab]}
         title={fitsThisComputer(entry.name, entry.sizeBytes)}
         actions={
           <button type="button" className={PRIMARY} onClick={() => openEntry(entry, props.onError)}>
@@ -193,7 +193,7 @@ function EmptyStateCard(props: { tab: StudioTab; state: Exclude<EmptyState, null
     // U9-empty-local-first). The headline says nothing is here only while nothing at all is.
     return (
       <EmptyCard
-        icon={HardDriveDownload}
+        scene="downloads"
         title={installed.length === 0 ? STUDIO_RESULTS.noModels : STUDIO_RESULTS.noModelsOfKind[tab]}
         actions={
           <button type="button" className={PRIMARY} onClick={() => openGetModels(tab)}>
@@ -213,7 +213,7 @@ function EmptyStateCard(props: { tab: StudioTab; state: Exclude<EmptyState, null
   // cloud, as before.
   const text = unusable ?? STUDIO_EMPTY.cloud[tab];
   return (
-    <EmptyCard icon={Cloud} actions={<OpenEndpoints primary />}>
+    <EmptyCard scene={SCENE_OF[tab]} actions={<OpenEndpoints primary />}>
       <p className="text-sm">{text}</p>
     </EmptyCard>
   );
@@ -235,7 +235,7 @@ function Suggestion(props: { entry: LocalEntry; onError: (e: unknown) => void })
   const { entry } = props;
   return (
     <EmptyCard
-      icon={Sparkles}
+      scene="pictures"
       title={STUDIO_SUGGESTION.text(entry.name)}
       actions={
         <>

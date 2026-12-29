@@ -189,7 +189,7 @@ function StartButtons(props: { label: string; onStart: () => void }) {
         type="button"
         aria-disabled={!armed}
         onClick={() => armed && props.onStart()}
-        className="rounded-md bg-accent px-3 py-1.5 font-medium text-accent-fg aria-disabled:opacity-50"
+        className="rounded-lg btn-primary px-3 py-1.5 font-medium aria-disabled:opacity-50"
       >
         {props.label}
       </button>

@@ -183,11 +183,13 @@ function rowTitled(title: string): HTMLElement {
   return row;
 }
 
-/** What is drawn beside the size on a row, one entry for each badge. */
+/** What a row says about its model: its size, what it can do (chips beside its name), the rest. */
 function badgesOf(row: HTMLElement): (string | null)[] {
   const badges = row.querySelector("[data-model-badges]");
   if (!badges) throw new Error("the row has no badges");
-  return Array.from(badges.children).map((b) => b.textContent);
+  const skills = Array.from(row.querySelectorAll("[data-model-title] .chip")).map((b) => b.textContent);
+  const [size = null, ...rest] = Array.from(badges.children).map((b) => b.textContent);
+  return [size, ...skills, ...rest];
 }
 
 describe("Models → Installed", () => {

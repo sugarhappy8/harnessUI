@@ -162,7 +162,11 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     const opened = vi.fn();
     window.addEventListener("app:open-model-settings", opened);
     await show(status());
-    expect(text()).toContain("Remembers about 24,000 words (Automatic)");
+    expect(text()).toContain("Remembers about 24,000 words");
+    // The reason is in the menu's tooltip, first line whole.
+    expect(screen.getByRole("button", { name: "Model menu" }).getAttribute("data-tip")).toContain(
+      "Remembers about 24,000 words (Automatic)",
+    );
     expect(text()).not.toMatch(/vulkan|Vulkan0|context/);
     // A pointer shortcut (the keyboard and screen readers use the menu's Model settings…).
     const change = screen.getByRole("button", { name: "Change", hidden: true });
@@ -474,7 +478,8 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
   });
 
   it("shortens the ready line by whole phrases only, never inside a word (header-layout)", async () => {
-    await show(status());
+    // With a note under it the line says its words; alone it is the menu's button.
+    await show(status({ settingsChanged: true }));
     const button = screen.getByRole("button", { name: "Model menu" });
     const piece = (name: string) => button.querySelector(`[data-ready="${name}"]`) as HTMLElement;
     // Which form shows is up to the room the line gets (a container query on it), each with the
@@ -505,16 +510,19 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
   // [0.3.0 C4 fix 1] The model chip beside the line has the one green dot while its model is
   // ready (it says the model's state in every state), so the ready line has none of its own: two
   // green dots side by side said one thing twice. Its words are exactly as they were.
-  it("says the model is ready in words alone, beside the chip's own dot", async () => {
+  it("says the model is ready in words alone, beside the chip's own dot, and is one button where they do not fit", async () => {
     await show(status());
     const button = screen.getByRole("button", { name: "Model menu" });
     const line = button.closest("[data-ready-line]") as HTMLElement;
     expect(line.querySelector(".rounded-full")).toBeNull();
     expect(line.querySelector(".bg-success")).toBeNull();
-    // The menu's button starts with the words, as the line's first thing.
-    expect(button.firstElementChild?.querySelector("[data-ready='remembers']")).not.toBeNull();
-    expect(button.textContent).toBe("Remembers about 24,000 words (Automatic)About 24,000 words24,000 words");
-    expect(line.textContent).toBe("Remembers about 24,000 words (Automatic)About 24,000 words24,000 words·Change");
+    expect(line.textContent).toBe("Remembers about 24,000 words·Change");
+    // By the header's width alone: the words from 78rem, else the "more" mark, in a box a pointer
+    // can hit that nothing cuts off.
+    expect(button.querySelector("svg")?.getAttribute("class")).toContain("@min-[78rem]/header:hidden");
+    expect(button.querySelector("span")?.className).toBe("hidden @min-[78rem]/header:inline");
+    for (const c of ["h-6", "min-w-6"]) expect(button.className.split(" ")).toContain(c);
+    expect(line.className.split(" ")).toContain("h-6");
   });
 
   it("keeps 'Loading model' whole and drops the stage whole when the header is crowded (header-layout)", async () => {
@@ -570,7 +578,7 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
   // Model settings…" sits on the chip's centre line, level with the name and the buttons, and the
   // reason runs under it: a first line 16 pixels high, 8 pixels down. Under 22.25rem the lines go
   // under the chip and need no such room.
-  it("puts a failed load's first line on the chip's centre line and its reason under it", async () => {
+  it("centres a failed load's two lines in the bar", async () => {
     await show(
       status({
         state: "failed",
@@ -579,8 +587,8 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
     );
     const box = document.querySelector("[data-header-state='failed']") as HTMLElement;
     expect(box.hasAttribute("data-lines-below")).toBe(true);
-    expect(box.className.split(" ")).toContain("@min-[22.25rem]:pt-2");
-    expect(box.className.split(" ")).not.toContain("pt-2");
+    expect(box.className.split(" ")).toContain("justify-center");
+    expect(box.className).not.toMatch(/pt-/);
     const first = box.querySelector("[data-failed-line]") as HTMLElement;
     expect(first.className.split(" ")).toContain("min-h-4");
     expect(first.textContent).toBe("Didn't load·Model settings…");
@@ -590,12 +598,12 @@ describe("RuntimeIndicator: the local model's state in plain words", () => {
   // [0.3.0 C4 fix 1] The same for the ready line with a note under it: the ready line (16 pixels
   // high) sits 8 pixels down, on the chip's centre line, and the note runs under it. Without a
   // note the line is one line, centred beside the chip as before.
-  it("puts the ready line on the chip's centre line when a note runs under it", async () => {
+  it("centres the ready line and the note under it in the bar", async () => {
     await show(status({ settingsChanged: true }));
     const box = document.querySelector("[data-header-state='ready']") as HTMLElement;
     expect(screen.getByRole("status").textContent).toContain("Settings changed. Restart the model to use them.");
     expect(box.hasAttribute("data-lines-below")).toBe(true);
-    expect(box.className.split(" ")).toContain("@min-[22.25rem]:pt-2");
+    expect(box.className.split(" ")).toContain("justify-center");
     expect((box.querySelector("[data-ready-line]") as HTMLElement).className.split(" ")).toContain("h-4");
     cleanup();
     await show(status());
@@ -948,7 +956,7 @@ describe("RuntimeIndicator: a chat whose model is not the one loaded (0.3.0)", (
 
   it("still shows its own model's states", async () => {
     await show(status({ modelPath: "/models/b.gguf", modelName: "b.gguf" }), chat(B));
-    expect(text()).toContain("Remembers about 24,000 words (Automatic)");
+    expect(text()).toContain("Remembers about 24,000 words");
     cleanup();
     await show(status({ modelPath: "/models/b.gguf", modelName: "b.gguf", state: "starting", progress: null }), chat(B));
     expect(text()).toContain("Loading model…");
@@ -1015,7 +1023,7 @@ describe("RuntimeIndicator: a switch to this chat's model runs (0.3.0)", () => {
     // Nor a chat on the loaded model: its ready line stays.
     await show(status(), chat("local:/models/a.gguf"));
     expect(document.querySelector("[data-loading-line]")).toBeNull();
-    expect(text()).toContain("Remembers about 24,000 words (Automatic)");
+    expect(text()).toContain("Remembers about 24,000 words");
   });
 
   it("says the switch waits, with Cancel, while it waits for the reply to end", async () => {
@@ -1172,13 +1180,11 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
   });
   const classes = (el: Element | null) => (el as HTMLElement).className.split(" ");
 
-  it("sets the ready line level from 42rem with the waiting line under it, and within the chip's height below", async () => {
+  it("centres the ready line with the waiting line under it", async () => {
     await show(status({ reloadWaiting: true }));
     const box = document.querySelector("[data-header-state='ready']") as HTMLElement;
     expect(box.hasAttribute("data-lines-below")).toBe(true);
-    expect(classes(box)).toContain("@2xl:pt-2");
-    expect(classes(box)).not.toContain("@min-[22.25rem]:pt-2");
-    expect(classes(box)).not.toContain("pt-2");
+    expect(classes(box)).toContain("justify-center");
     // The words whole in a tooltip, where the line is cut.
     const words = screen.getByRole("status").querySelector("span") as HTMLElement;
     expect(words.textContent).toBe("Restarts when the reply ends");
@@ -1186,13 +1192,12 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
     expect(classes(words)).toContain("truncate");
   });
 
-  it("puts Studio's wait under the ready line in one line, with the same levelling", async () => {
+  it("puts Studio's wait under the ready line in one line", async () => {
     useStudio.setState({ live: { "local-run": { ...LOCAL_RUN, status: "running", outputs: [] } } });
     await show(status({ waitingForStudio: true }));
     const box = document.querySelector("[data-header-state='ready']") as HTMLElement;
     expect(box.hasAttribute("data-lines-below")).toBe(true);
-    expect(classes(box)).toContain("@2xl:pt-2");
-    expect(classes(box)).not.toContain("@min-[22.25rem]:pt-2");
+    expect(classes(box)).toContain("justify-center");
     const sentence = screen.getByText(WAITING);
     // [Task M1] Whole in its tooltip, on hover and on keyboard focus.
     expect(await tipOf(sentence)).toBe(WAITING);
@@ -1201,33 +1206,29 @@ describe("RuntimeIndicator: the waiting states' lines (0.3.0 P1)", () => {
     expect(screen.getByRole("button", { name: "Stop Studio job" })).toBeTruthy();
   });
 
-  it("puts a not-loaded state's first line on the chip's centre line with the waiting line under it", async () => {
+  it("puts the waiting line under a not-loaded state", async () => {
     useWaiting.setState({ change: "switch", kind: "switch" });
     await show(status({ reloadWaiting: true }), chat(B));
     const load = screen.getByRole("button", { name: "Load" });
     const box = load.closest("[data-lines-below]") as HTMLElement;
     expect(box).not.toBeNull();
     expect(box.contains(screen.getByRole("status"))).toBe(true);
-    // [0.5.0 B2.3] Non-quiet Load is a 32 px button (LOAD_BUTTON), so no 4 px top offset;
-    // the 24 px quiet line keeps @min-[22.25rem]:pt-1.
-    expect(classes(box)).not.toContain("@min-[22.25rem]:pt-1");
-    expect(classes(box)).not.toContain("pt-1");
+    expect(classes(box)).toContain("justify-center");
     expect(classes(load.parentElement)).toContain("min-h-6");
     cleanup();
     useApp.setState({ runtime: status({ reloadWaiting: true }), detail: chat(B), modelOptions: [] });
     render(<RuntimeIndicator quiet />);
     const quietBox = document.querySelector("[data-lines-below]") as HTMLElement;
-    expect(classes(quietBox)).toContain("@min-[22.25rem]:pt-1");
+    expect(quietBox.contains(screen.getByRole("status"))).toBe(true);
   });
 
-  it("puts Studio's wait beside a chat whose model is not loaded on the chip's centre line, Stop on its first line", async () => {
+  it("puts Studio's wait beside a chat whose model is not loaded, Stop on its first line", async () => {
     useStudio.setState({ live: { "local-run": { ...LOCAL_RUN, status: "running", outputs: [] } } });
     await show(status({ state: "stopped", unloadedPath: "/models/a.gguf", waitingForStudio: true }));
     const box = document.querySelector("[data-header-state='waiting-for-studio']") as HTMLElement;
     expect(box.hasAttribute("data-lines-below")).toBe(true);
-    expect(classes(box)).toContain("@min-[22.25rem]:pt-2");
+    expect(classes(box)).toContain("justify-center");
     const row = screen.getByRole("status");
-    // Lines 16 pixels high: the first one's centre is 8 + 8 pixels down, as the chip's.
     for (const c of ["items-start", "leading-4"]) expect(classes(row)).toContain(c);
     expect(classes(row)).not.toContain("items-center");
     const sentence = screen.getByText(WAITING);

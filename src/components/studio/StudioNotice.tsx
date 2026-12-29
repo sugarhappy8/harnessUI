@@ -21,7 +21,7 @@ export function StudioNotice() {
   return (
     <div
       role="status"
-      className="enter absolute top-16 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm shadow-float"
+      className="toast-in absolute top-16 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm shadow-float"
     >
       <Clapperboard size={15} className="shrink-0 text-accent" aria-hidden />
       <p className="min-w-0 font-medium">{STUDIO_NOTICE.ready}</p>

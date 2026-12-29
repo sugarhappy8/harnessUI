@@ -167,14 +167,14 @@ function MaskPainterBody(props: {
     if (typeof ctx.createImageData !== "function") return;
     const img = ctx.createImageData(pw, ph);
     const data = img.data;
-    // Accent blue/indigo tint at up to 50% opacity.
+    // The accent as light on the picture, at up to 55 %: seen on dark and on bright ones.
     for (let i = 0; i < mask.length; i++) {
       const m = mask[i] ?? 0;
       const o = i * 4;
-      data[o] = 59;
-      data[o + 1] = 130;
-      data[o + 2] = 246;
-      data[o + 3] = Math.round(m * 0.5);
+      data[o] = 38;
+      data[o + 1] = 168;
+      data[o + 2] = 200;
+      data[o + 3] = Math.round(m * 0.55);
     }
     ctx.putImageData(img, 0, 0);
   }, [dims.height, dims.width, history]);

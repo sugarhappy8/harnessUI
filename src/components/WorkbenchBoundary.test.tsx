@@ -72,19 +72,21 @@ it("draws the panel on the surface and its tabs as a segmented control, with Clo
   for (const c of ["border-l", "border-border", "bg-surface"]) expect(classes(aside), c).toContain(c);
   expect(classes(aside)).not.toContain("bg-bg-subtle");
   const list = within(aside).getByRole("tablist", { name: "Workbench tabs" });
-  for (const c of ["flex", "gap-0.5", "rounded-lg", "bg-bg-muted", "p-0.5", "text-fg-muted"]) expect(classes(list), c).toContain(c);
-  // The list holds the four tabs and nothing else; Close comes after it.
+  for (const c of ["flex", "gap-0.5", "rounded-lg", "niche", "p-0.5", "text-fg-muted"]) expect(classes(list), c).toContain(c);
+  // The list holds the four tabs and the light under the chosen one; Close comes after it.
   const tabs = within(list).getAllByRole("tab");
-  expect([...list.children]).toEqual(tabs);
+  expect([...list.children].filter((e) => !e.matches(".moving-light[aria-hidden]"))).toEqual(tabs);
   expect(tabs.map((t) => t.textContent)).toEqual(["Artifacts", "Task", "Sources", "Context"]);
   const close = within(aside).getByRole("button", { name: "Close the panel" });
   expect(list.contains(close)).toBe(false);
   expect(within(aside).getAllByRole("button").at(-1)).toBe(close);
   expect(within(aside).getAllByRole("tab").concat(close)).toEqual([...aside.querySelectorAll("button")].slice(0, 5));
-  // The tab shown is the raised one, by `aria-selected`; every tab takes the one focus ring.
+  // The light stands under the tab shown (`MovingLight`), found by `aria-selected`; every tab
+  // takes the one focus ring.
+  expect(list.querySelector(".moving-light")!.classList.contains("lit-slab")).toBe(true);
   expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "false"]);
   for (const t of tabs) {
-    for (const c of ["rounded-md", "aria-selected:bg-surface", "aria-selected:font-medium", "aria-selected:shadow-soft", "focus-visible:ring-2"]) {
+    for (const c of ["rounded-md", "aria-selected:font-medium", "focus-visible:ring-2"]) {
       expect(classes(t), c).toContain(c);
     }
   }

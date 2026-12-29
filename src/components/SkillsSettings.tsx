@@ -95,7 +95,7 @@ function SkillEditor(props: {
           type="button"
           disabled={!folder}
           onClick={() => void save()}
-          className="rounded-md bg-accent px-3 py-1 text-sm text-accent-fg disabled:opacity-40"
+          className="rounded-lg btn-primary px-3 py-1 text-sm font-medium"
         >
           Save
         </button>

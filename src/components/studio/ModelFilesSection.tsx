@@ -493,7 +493,7 @@ export function SlotRow(props: { slot: PlannedSlot; change: ChangeActions | null
             {SLOT_LABEL[slot.role]}
           </span>
           {slot.required && (
-            <span className="shrink-0 rounded-full bg-bg-muted px-1.5 py-px text-xs text-fg-muted">{STUDIO_COMPOSER.required}</span>
+            <span className="shrink-0 rounded-full tint px-1.5 py-px text-xs text-fg-muted">{STUDIO_COMPOSER.required}</span>
           )}
         </p>
         {part ? (

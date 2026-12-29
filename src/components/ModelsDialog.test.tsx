@@ -22,8 +22,8 @@ describe("Models: the dialog fits the window", () => {
     const dialog = screen.getByRole("dialog");
     // Full height (38rem) at the default window size; in a shorter window it shrinks, leaving
     // 4.5rem above and below, as Settings does (SettingsDialog.test.tsx).
-    expect(classes(dialog)).toContain("max-h-[calc(100vh-9rem)]");
-    expect(classes(dialog)).toContain("h-[38rem]");
+    expect(classes(dialog)).toContain("max-h-[86vh]");
+    expect(classes(dialog)).toContain("h-[44rem]");
   });
 
   // [0.5.0 E1.1] Zoomed to 150%, the smallest window (480 px high) is 320 px high in the page's own

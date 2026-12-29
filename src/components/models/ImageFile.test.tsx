@@ -101,11 +101,8 @@ const AVAILABLE: ImageFileOffer = { kind: "available", file: "mmproj-Model-F16.g
 
 // [0.5.0 B18.2] The one line under "Add picture reading" says what the button does.
 const LOOK_WHY = "Looks in the model's repository for the small file that lets it read pictures.";
-function expectLookWhyUnderButton() {
-  const button = screen.getByRole("button", { name: "Add picture reading" });
-  const why = screen.getByText(LOOK_WHY);
-  expect(button.contains(why)).toBe(false);
-  expect(button.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+function expectLookWhyWithButton() {
+  expect(screen.getByRole("button", { name: "Add picture reading" }).getAttribute("data-tip")).toBe(LOOK_WHY);
 }
 
 describe("Models → Installed: the image file", () => {
@@ -226,8 +223,8 @@ describe("Models → Installed: the image file", () => {
     await show(model());
     expect(ipcMock.imageFileOffer).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
-    // [0.5.0 B18.2] The button is "Add picture reading", and one line under it says what it does.
-    expectLookWhyUnderButton();
+    // [0.5.0 B18.2] The button is "Add picture reading", and its tooltip says what it does.
+    expectLookWhyWithButton();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
@@ -240,7 +237,7 @@ describe("Models → Installed: the image file", () => {
     // Its repository has none: said once, after the click.
     ipcMock.imageFileOffer.mockResolvedValueOnce({ kind: "none" });
     await show(model({ imageFileOffer: undefined }));
-    expectLookWhyUnderButton();
+    expectLookWhyWithButton();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });
@@ -250,7 +247,7 @@ describe("Models → Installed: the image file", () => {
     // Offline: said, and the link stays to try again.
     ipcMock.imageFileOffer.mockRejectedValueOnce({ code: "network", message: "Hugging Face could not be reached." });
     await show(model({ imageFileOffer: null }));
-    expectLookWhyUnderButton();
+    expectLookWhyWithButton();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add picture reading" }));
     });

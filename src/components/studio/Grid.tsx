@@ -1,5 +1,5 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { CheckSquare, Images, Trash2 } from "lucide-react";
+import { CheckSquare, Trash2 } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
 import { STUDIO_GRID, STUDIO_RESULTS, STUDIO_TABS } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -10,6 +10,7 @@ import { SelectField } from "../ui/SelectField";
 import { FOCUS_RING } from "../ui/styles";
 import { ConfirmDelete, localDayStart, ResultTile, resultsOf, SavedTo, type Result } from "./results";
 import { CARD_BUTTON, GHOST_BUTTON, PANEL_BUTTON } from "./styles";
+import { EmptyPanel } from "../light/Scene";
 import type { MediaKind, Run, RunsFilter } from "./types";
 
 // Studio's gallery grid (0.1.0 Task B9; studio-design 5): every result of every kind as a tile
@@ -218,12 +219,9 @@ export function Grid(props: { onOpen(outputId: string): void }) {
         </p>
       )}
       {results.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-16 text-center text-fg-muted">
-          <span className="grid size-12 place-items-center rounded-2xl bg-bg-muted">
-            <Images size={22} aria-hidden />
-          </span>
-          <p className="text-sm">{filtered ? STUDIO_GRID.nothingMatches : STUDIO_GRID.empty}</p>
-        </div>
+        <EmptyPanel scene={filtered ? "search" : "pictures"} className="py-16">
+          <p>{filtered ? STUDIO_GRID.nothingMatches : STUDIO_GRID.empty}</p>
+        </EmptyPanel>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3">
           {results.map((result) => {

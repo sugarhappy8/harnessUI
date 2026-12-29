@@ -181,7 +181,7 @@ describe("FirstRun rows", () => {
       "Next: chat in Chat, make pictures in Studio, make speech in Voice. Models are always under the Models button.",
     );
     const skip = screen.getByRole("button", { name: "Skip for now" });
-    expect(skip.className).toContain("border");
+    expect(skip.className).toContain("raised");
     expect(skip.className).not.toContain("underline");
   });
 

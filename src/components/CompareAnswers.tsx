@@ -1,7 +1,7 @@
 // [0.7.0 C10] Side-by-side answer comparison sheet for 2–3 models with blind mode and diff summary.
 import { useMemo } from "react";
 import { Dialog } from "radix-ui";
-import { Check, Eye, Scale, Sparkles, Square, X } from "lucide-react";
+import { Check, Diff, Eye, Scale, Square, X } from "lucide-react";
 import { COMPARE_ANSWERS } from "../lib/words";
 import { useApp } from "../store/app";
 import { useCompareAnswers } from "../store/compareAnswers";
@@ -187,7 +187,7 @@ export function CompareAnswers() {
               <section className="space-y-2 rounded-xl border border-border bg-bg p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                    <Sparkles size={14} className="text-accent" aria-hidden />
+                    <Diff size={14} className="text-accent" aria-hidden />
                     {COMPARE_ANSWERS.whatsDifferentTitle}
                   </h3>
                   <button

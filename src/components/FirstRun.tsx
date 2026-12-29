@@ -15,6 +15,7 @@ import { QuestionHost } from "./ModelSettings";
 import { Outside } from "./models/Compare";
 import { SECONDARY_BUTTON } from "./studio/styles";
 import { RadioField } from "./ui/RadioField";
+import { Scene } from "./light/Scene";
 import { UPDATE_BOX_SPACE } from "./UpdateBox";
 
 function hardwareLine(info: FirstRunInfo): string {
@@ -112,7 +113,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
 
   return (
     <div
-      className="app-backdrop flex h-full overflow-y-auto p-6"
+      className="flex h-full overflow-y-auto p-6"
       // Room at the end for the update box in the bottom left corner, so the buttons can be
       // scrolled above it (UpdateBox.tsx).
       style={{ paddingBottom: `calc(1.5rem + var(${UPDATE_BOX_SPACE}, 0px))` }}
@@ -120,12 +121,17 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
       {/* [0.5.0 E1.1] Centred by its auto margins, not by the scroller's `items-center`: a card
           taller than the window (the smallest one, or a zoomed one) starts at the top and scrolls,
           where the centring left its top above the start of the scroll, out of reach. */}
-      <div className="enter m-auto w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-surface p-7 shadow-float">
+      <div className="slab enter m-auto w-full max-w-2xl space-y-5 rounded-2xl p-8">
         <div>
-          <BrandMark size={44} glow />
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight">
-            Welcome to <span className="brand-text">{APP_NAME}</span>
-          </h1>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <BrandMark size={44} />
+              <h1 className="mt-4 text-hero">
+                Welcome to <span className="brand-text">{APP_NAME}</span>
+              </h1>
+            </div>
+            <Scene name="welcome" className="-mt-3 -mr-2 max-sm:hidden" />
+          </div>
           <p className="mt-1 text-sm text-fg-muted">
             Everything runs on this computer. Pick a model to download, or use one you already have.
           </p>
@@ -140,7 +146,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
         )}
         {info && (
           <p className="flex items-center gap-2 text-sm">
-            <Cpu size={16} aria-hidden className="text-fg-muted" /> {hardwareLine(info)}
+            <Cpu size={16} aria-hidden className="icon-glass shrink-0 text-accent" /> {hardwareLine(info)}
           </p>
         )}
         {info && (
@@ -219,7 +225,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             type="button"
             disabled={busy}
             onClick={() => void importFile()}
-            className="flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm hover:bg-bg-muted"
+            className={`${SECONDARY_BUTTON} flex items-center gap-1.5 px-4 py-2`}
           >
             <FileUp size={14} aria-hidden /> {FIRST_RUN.fileButton}
           </button>
@@ -227,7 +233,7 @@ export function FirstRun(props: { onDone: () => void; onOpenEndpoints: () => voi
             type="button"
             disabled={busy}
             onClick={() => void finish(async () => props.onOpenEndpoints())}
-            className="flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm hover:bg-bg-muted"
+            className={`${SECONDARY_BUTTON} flex items-center gap-1.5 px-4 py-2`}
           >
             <Globe size={14} aria-hidden /> Use Ollama, LM Studio or another server
           </button>

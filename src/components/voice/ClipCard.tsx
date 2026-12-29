@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Loader2, Play, RotateCcw, Square, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronDown, CircleAlert, Copy, Hourglass, Info, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { confirmBox } from "../../lib/confirm";
 import * as ipc from "../../lib/ipc";
@@ -11,8 +11,10 @@ import { toErrorInfo } from "../../store/app";
 import { noModelLeft, playbackEnded, playbackStarted, useVoice, waitsItsTurn } from "../../store/voice";
 import { units } from "../studio/middleCut";
 import { SavedTo } from "../studio/results";
-import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD } from "../studio/styles";
+import { CARD_BUTTON, GHOST_BUTTON, RUN_CARD, TRACK } from "../studio/styles";
 import { clock } from "../studio/Working";
+import { SoundBars } from "../light/Marks";
+import { Progress } from "../light/Progress";
 import { lengthWords, Player } from "./Player";
 import type { VoiceClip } from "./types";
 import { chosenModel, voiceName, voiceWords } from "./VoicePicker";
@@ -358,7 +360,7 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
       : null;
 
   return (
-    <article ref={cardRef} data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={RUN_CARD}>
+    <article ref={cardRef} data-voice-clip={clip.id} data-state={clip.state} aria-labelledby={headingId} className={working || error ? RUN_CARD : TRACK}>
       <div className="flex min-w-0 flex-col gap-0.5">
         {/* The first line, and at its right the clip's length. */}
         <div className="flex items-baseline gap-3">
@@ -377,7 +379,7 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
           </span>
           {/* A clip stopped before any piece was made has no card (Clips.tsx `forgotten`). */}
           {clip.state === "stopped" && (
-            <span className="rounded-full bg-bg-muted px-2 py-px text-xs font-medium text-fg-muted">
+            <span className="tint rounded-full px-2 py-px text-xs font-medium text-fg-muted">
               {VOICE.clip.stopped(clip.piecesDone, clip.piecesTotal)}
             </span>
           )}
@@ -397,21 +399,12 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
 
       {working && (
         <>
-          <div
-            role="progressbar"
-            aria-label={VOICE.clip.progress}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={pct ?? undefined}
-            className="h-1 w-full overflow-hidden rounded-full bg-bg-muted"
-          >
-            <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct ?? 0}%` }} />
-          </div>
+          <Progress value={pct === null ? 0 : pct / 100} label={VOICE.clip.progress} />
           <div data-clip-working className="flex flex-wrap items-center gap-2 text-sm">
             {waiting ? (
               <Hourglass size={14} aria-hidden className="shrink-0 text-fg-muted" />
             ) : (
-              <Loader2 size={14} aria-hidden className="shrink-0 animate-spin text-fg-muted" />
+              <SoundBars />
             )}
             <p className="min-w-0 flex-1 tabular-nums">
               <span>{status}</span>
@@ -477,7 +470,7 @@ export const ClipCard = memo(function ClipCard(props: { clip: VoiceClip }) {
             </button>
           )}
           <button type="button" className={CARD_ACTION} aria-describedby={headingId} onClick={copy}>
-            {copied ? <Check size={14} aria-hidden className="text-success" /> : <Copy size={14} aria-hidden />}
+            {copied ? <Check size={14} aria-hidden className="swap-in text-success" /> : <Copy size={14} aria-hidden />}
             {copied ? VOICE.clip.copied : VOICE.clip.copyText}
           </button>
           {composing && (

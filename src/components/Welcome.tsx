@@ -1,5 +1,5 @@
 // [0.7.0 B10] Compatibility wrappers delegating to the unified EmptyState + Starters components.
-import { EmptyState } from "./EmptyState";
+import { EmptyFoot, EmptyState } from "./EmptyState";
 import { Starters } from "./Starters";
 
 /** The first thing on screen when no chat is open. */
@@ -8,6 +8,7 @@ export function Welcome() {
     <div className="flex min-h-full flex-col justify-center">
       <EmptyState />
       <Starters />
+      <EmptyFoot />
     </div>
   );
 }
@@ -18,6 +19,7 @@ export function EmptyChat() {
     <div className="flex min-h-full flex-col justify-center">
       <EmptyState />
       <Starters />
+      <EmptyFoot />
     </div>
   );
 }

@@ -453,11 +453,13 @@ describe("ChatView header (0.5.0 B1.1)", () => {
   it("B2: a wide header's usage line is crowded only while the chat's buttons are there", async () => {
     measure.setWidth(1000);
     await renderChat();
-    expect(document.querySelector('[data-usage="medium"]')?.className).toBe("hidden @6xl:inline @7xl:hidden");
+    expect(document.querySelector('[data-usage="one"]')).toBeTruthy();
+    expect(document.querySelector('[data-usage="medium"]')).toBeNull();
     cleanup();
     useApp.setState({ detail: null });
     await renderChat();
-    expect(document.querySelector('[data-usage="medium"]')?.className).toBe("hidden @3xl:inline @5xl:hidden");
+    expect(document.querySelector('[data-usage="one"]')).toBeNull();
+    expect(document.querySelector('[data-usage="medium"]')).toBeTruthy();
   });
 
   it("B1: with no chat open the compact header is Show chats, the model chip and the usage line, with no More and no status chip", async () => {

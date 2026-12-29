@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import { AlertDialog, DropdownMenu } from "radix-ui";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -22,6 +22,7 @@ import { ARTIFACT_EDIT, RUN_SCRIPTS } from "../../lib/words";
 import * as ipc from "../../lib/ipc";
 import { toErrorInfo, turnChatId, useApp } from "../../store/app";
 import { isLoadedNow } from "../../store/modelChange";
+import { MovingLight } from "../light/MovingLight";
 import { Markdown } from "../Markdown";
 import * as api from "../artifacts/api";
 import { ArtifactFrame, type Settled } from "../artifacts/ArtifactFrame";
@@ -201,6 +202,7 @@ export function ArtifactsTab(props: { chatId: number }) {
   const [list, setList] = useState<ArtifactDto[] | null>(null);
   const [detail, setDetail] = useState<ArtifactDetail | null>(null);
   const [mode, setMode] = useState<Mode>("preview");
+  const views = useRef<HTMLDivElement>(null);
   const [problems, setProblems] = useState<{ key: string; list: Problem[] }>({ key: "", list: [] });
   /** Counts the user's own changes here, so the list and the artifact are read again. */
   const [edits, setEdits] = useState(0);
@@ -461,7 +463,8 @@ export function ArtifactsTab(props: { chatId: number }) {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-xs">
-            <div role="tablist" aria-label="Artifact view" className="flex rounded-lg bg-bg-muted p-0.5">
+            <div ref={views} role="tablist" aria-label="Artifact view" className="niche relative isolate flex rounded-lg p-0.5">
+              <MovingLight within={views} watch={mode} />
               {(["preview", "source"] as const).map((m) => (
                 <button
                   key={m}
@@ -471,7 +474,7 @@ export function ArtifactsTab(props: { chatId: number }) {
                   onClick={() => setMode(m)}
                   className={
                     "rounded-md px-2.5 py-1 font-medium " +
-                    (mode === m ? "bg-surface text-fg shadow-soft" : "text-fg-muted hover:text-fg")
+                    (mode === m ? "text-fg" : "text-fg-muted hover:text-fg")
                   }
                 >
                   {m === "preview" ? "Preview" : "Source"}

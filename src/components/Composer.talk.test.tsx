@@ -67,6 +67,7 @@ describe("Composer and Talk", () => {
   it("B4.2: with the tip open, Talk is still the mic's next sibling", () => {
     window.localStorage.removeItem("harnessui.composerTipSeen");
     render(box());
+    fireEvent.click(message());
     const tip = screen.getByRole("dialog", { name: "What Dictate and Talk do" });
     expect(tip.closest("[data-composer]")).toBeNull();
     const mic = screen.getByRole("button", { name: DICTATE.button.name });

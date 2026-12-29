@@ -90,7 +90,7 @@ function SourceCard(props: { chatId: number; source: Source; check: QuoteCheck; 
       }
     >
       <header className="flex items-start gap-2">
-        <span className="mt-0.5 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-bg-muted px-1.5 text-xs font-medium text-accent tabular-nums">
+        <span className="mt-0.5 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md tint px-1.5 text-xs font-medium text-accent tabular-nums">
           {s.n}
         </span>
         <div className="min-w-0 flex-1">
@@ -107,13 +107,13 @@ function SourceCard(props: { chatId: number; source: Source; check: QuoteCheck; 
       {!isLibrary && (s.official || s.versionNote) && (
         <p className="mt-2 flex flex-wrap gap-1.5">
           {s.official && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-bg-muted px-1.5 py-0.5 text-xs text-success">
+            <span className="inline-flex items-center gap-1 rounded-md tint px-1.5 py-0.5 text-xs text-success">
               <BadgeCheck size={12} aria-hidden />
               official documentation
             </span>
           )}
           {s.versionNote && (
-            <span className="rounded-md bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted">{s.versionNote}</span>
+            <span className="rounded-md tint px-1.5 py-0.5 text-xs text-fg-muted">{s.versionNote}</span>
           )}
         </p>
       )}

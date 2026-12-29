@@ -120,7 +120,7 @@ export function ModelCheck() {
             type="button"
             disabled={!value || current?.available === false}
             onClick={() => setConfirm(true)}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg disabled:opacity-50"
+            className="rounded-lg btn-primary px-3 py-1.5 text-sm font-medium"
           >
             Check this model
           </button>

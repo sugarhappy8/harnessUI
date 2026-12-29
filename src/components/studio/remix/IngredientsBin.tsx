@@ -167,9 +167,9 @@ export function IngredientsBin(props: {
     <aside
       aria-label={STUDIO_REMIX.ingredients.title}
       data-remix-ingredients
-      className="flex min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r border-border bg-surface/60 max-lg:max-h-56 max-lg:w-full max-lg:border-r-0 max-lg:border-b"
+      className="flex min-h-0 w-64 shrink-0 flex-col side-wall overflow-hidden max-lg:max-h-56 max-lg:w-full"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-fg">{STUDIO_REMIX.ingredients.title}</h3>
           <p className="text-xs text-fg-muted">
@@ -185,7 +185,7 @@ export function IngredientsBin(props: {
               disabled={uploading}
               aria-label={STUDIO_REMIX.ingredients.upload}
               onClick={() => fileInput.current?.click()}
-              className={`rounded-lg border border-border bg-bg p-1.5 text-fg-muted hover:border-border-strong hover:text-fg disabled:opacity-50 ${FOCUS_RING}`}
+              className={`raised rounded-lg p-1.5 text-fg-muted hover:text-fg disabled:opacity-50 ${FOCUS_RING}`}
             >
               <Upload size={14} aria-hidden />
             </button>
@@ -195,7 +195,7 @@ export function IngredientsBin(props: {
               type="button"
               aria-label={STUDIO_REMIX.ingredients.fromGallery}
               onClick={() => setGalleryOpen(true)}
-              className={`rounded-lg border border-border bg-bg p-1.5 text-fg-muted hover:border-border-strong hover:text-fg ${FOCUS_RING}`}
+              className={`raised rounded-lg p-1.5 text-fg-muted hover:text-fg ${FOCUS_RING}`}
             >
               <FolderOpen size={14} aria-hidden />
             </button>
@@ -214,14 +214,14 @@ export function IngredientsBin(props: {
         />
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b border-border px-2.5 py-2">
+      <div className="flex flex-wrap gap-0.5 px-2 pb-2">
         <button
           type="button"
           aria-pressed={roleFilter === "all"}
           onClick={() => setRoleFilter("all")}
           className={clsx(
             "rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
-            roleFilter === "all" ? "bg-accent/15 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
+            roleFilter === "all" ? "bg-accent/10 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
             FOCUS_RING,
           )}
         >
@@ -235,7 +235,7 @@ export function IngredientsBin(props: {
             onClick={() => setRoleFilter(r)}
             className={clsx(
               "rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
-              roleFilter === r ? "bg-accent/15 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
+              roleFilter === r ? "bg-accent/10 text-accent" : "text-fg-muted hover:bg-bg-muted hover:text-fg",
               FOCUS_RING,
             )}
           >
@@ -246,13 +246,13 @@ export function IngredientsBin(props: {
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         {visible.length === 0 ? (
-          <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-border p-4 text-center">
+          <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-border-strong p-4 text-center">
             <p className="text-xs leading-relaxed text-fg-muted">{STUDIO_REMIX.ingredients.empty}</p>
             <div className="flex flex-wrap justify-center gap-1.5">
               <button
                 type="button"
                 onClick={() => fileInput.current?.click()}
-                className={`inline-flex items-center gap-1 rounded-lg border border-border bg-bg px-2.5 py-1 text-xs font-medium hover:border-border-strong ${FOCUS_RING}`}
+                className={`inline-flex items-center gap-1 raised rounded-lg px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
               >
                 <Upload size={12} aria-hidden />
                 {STUDIO_REMIX.ingredients.upload}
@@ -260,7 +260,7 @@ export function IngredientsBin(props: {
               <button
                 type="button"
                 onClick={() => setGalleryOpen(true)}
-                className={`inline-flex items-center gap-1 rounded-lg border border-border bg-bg px-2.5 py-1 text-xs font-medium hover:border-border-strong ${FOCUS_RING}`}
+                className={`inline-flex items-center gap-1 raised rounded-lg px-2.5 py-1 text-xs font-medium ${FOCUS_RING}`}
               >
                 <FolderOpen size={12} aria-hidden />
                 {STUDIO_REMIX.ingredients.fromGallery}
@@ -277,8 +277,8 @@ export function IngredientsBin(props: {
                   key={item.id}
                   data-remix-ingredient={item.id}
                   className={clsx(
-                    "group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all",
-                    active ? "border-accent ring-2 ring-accent/25" : "border-border hover:border-border-strong",
+                    "group relative flex flex-col overflow-hidden rounded-xl border transition-colors",
+                    active ? "choice-lit" : "slab hover:border-border-strong",
                   )}
                 >
                   <button
@@ -290,11 +290,11 @@ export function IngredientsBin(props: {
                     <div className="relative aspect-square w-full overflow-hidden bg-bg-muted">
                       <RefThumb sha256={item.refSha256} mime={item.mime} alt={item.name} className="h-full w-full" />
                       {active && (
-                        <span className="absolute top-1.5 left-1.5 grid size-5 place-items-center rounded-full bg-accent text-white shadow-soft">
+                        <span className="absolute top-1.5 left-1.5 grid size-5 place-items-center rounded-full bg-accent text-accent-fg shadow-soft">
                           <Check size={12} aria-hidden />
                         </span>
                       )}
-                      <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-full bg-surface/90 px-1.5 py-0.5 text-xs font-medium text-fg backdrop-blur-xs">
+                      <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-full bg-surface/95 px-1.5 py-0.5 text-xs font-medium text-fg">
                         <RoleIcon size={10} aria-hidden className="text-accent" />
                         {STUDIO_REMIX.ingredients.roles[item.role]}
                       </span>
@@ -305,7 +305,7 @@ export function IngredientsBin(props: {
                     type="button"
                     aria-label={`${STUDIO_REMIX.ingredients.remove} ${item.name}`}
                     onClick={() => void deleteIngredient(item.id).catch(props.onError)}
-                    className={`absolute top-1.5 right-1.5 rounded-full bg-surface/85 p-1 text-fg-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger hover:text-white ${FOCUS_RING}`}
+                    className={`absolute top-1.5 right-1.5 rounded-full bg-surface/85 p-1 text-fg-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger hover:text-danger-fg ${FOCUS_RING}`}
                   >
                     <Trash2 size={11} aria-hidden />
                   </button>

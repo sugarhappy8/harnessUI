@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { COMPOSER_TIP } from "../lib/words";
@@ -41,19 +41,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Drawn, and the person presses in the box: that is when the tip may come. */
+function go(ui: ReactElement) {
+  const drawn = render(ui);
+  fireEvent.click(screen.getByRole("textbox", { name: "Message" }));
+  return drawn;
+}
+
 describe("ComposerTip (0.5.0 B4.2)", () => {
-  it("B4.2: opens once above the Dictate button, and not on the next mount", () => {
+  it("B4.2: opens once by the Dictate button as the person goes to the box, and not on the next mount", () => {
     const first = render(<Harness />);
+    // Drawn, with the keyboard in the box: nobody has seen the page yet.
+    expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
+    fireEvent.click(screen.getByRole("textbox", { name: "Message" }));
     expect(screen.getByRole("dialog", { name: COMPOSER_TIP.label })).toBeTruthy();
     expect(window.localStorage.getItem(COMPOSER_TIP_KEY)).toBe("1");
     first.unmount();
 
-    render(<Harness />);
+    go(<Harness />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
   });
 
   it("B4.2: says what Dictate and Talk do, and offers Got it", () => {
-    render(<Harness />);
+    go(<Harness />);
     const dialog = screen.getByRole("dialog", { name: COMPOSER_TIP.label });
     expect(dialog.textContent).toContain(COMPOSER_TIP.dictate);
     expect(dialog.textContent).toContain(COMPOSER_TIP.talk);
@@ -61,7 +71,7 @@ describe("ComposerTip (0.5.0 B4.2)", () => {
   });
 
   it("B4.2: Got it closes it and gives the keyboard back to the box", () => {
-    render(<Harness />);
+    go(<Harness />);
     const box = screen.getByRole("textbox", { name: "Message" });
     const gotIt = screen.getByRole("button", { name: COMPOSER_TIP.ok });
     gotIt.focus();
@@ -72,7 +82,7 @@ describe("ComposerTip (0.5.0 B4.2)", () => {
   });
 
   it("B4.2: Esc closes it, and the box has the keyboard", () => {
-    const first = render(<Harness />);
+    const first = go(<Harness />);
     const box = screen.getByRole("textbox", { name: "Message" });
     expect(document.activeElement).toBe(box);
     fireEvent.keyDown(box, { key: "Escape" });
@@ -81,7 +91,7 @@ describe("ComposerTip (0.5.0 B4.2)", () => {
     first.unmount();
 
     window.localStorage.removeItem(COMPOSER_TIP_KEY);
-    render(<Harness />);
+    go(<Harness />);
     const box2 = screen.getByRole("textbox", { name: "Message" });
     const gotIt = screen.getByRole("button", { name: COMPOSER_TIP.ok });
     gotIt.focus();
@@ -91,7 +101,7 @@ describe("ComposerTip (0.5.0 B4.2)", () => {
   });
 
   it("B4.2: a press elsewhere closes it and leaves the keyboard where it went", async () => {
-    render(<Harness />);
+    go(<Harness />);
     expect(screen.getByRole("dialog", { name: COMPOSER_TIP.label })).toBeTruthy();
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
@@ -110,7 +120,7 @@ describe("ComposerTip (0.5.0 B4.2)", () => {
     vi.spyOn(proto, "getItem").mockImplementation(() => {
       throw new Error("denied");
     });
-    const r1 = render(<Harness />);
+    const r1 = go(<Harness />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
     r1.unmount();
     vi.restoreAllMocks();
@@ -118,33 +128,33 @@ describe("ComposerTip (0.5.0 B4.2)", () => {
     vi.spyOn(proto, "setItem").mockImplementation(() => {
       throw new Error("quota");
     });
-    const r2 = render(<Harness />);
+    const r2 = go(<Harness />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
     r2.unmount();
     vi.restoreAllMocks();
 
     vi.spyOn(proto, "setItem").mockImplementation(() => {});
-    const r3 = render(<Harness />);
+    const r3 = go(<Harness />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
     r3.unmount();
   });
 
   it("B4.2: is not shown while Talk is on or a recording runs, and closes for good if one starts", () => {
     useTalk.setState({ phase: "listening" });
-    const r1 = render(<Harness />);
+    const r1 = go(<Harness />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
     expect(window.localStorage.getItem(COMPOSER_TIP_KEY)).toBeNull();
     r1.unmount();
 
     useTalk.setState({ phase: "off" });
     useDictate.setState({ phase: "recording", where: "chat" });
-    const r2 = render(<Harness />);
+    const r2 = go(<Harness />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
     expect(window.localStorage.getItem(COMPOSER_TIP_KEY)).toBeNull();
     r2.unmount();
 
     useDictate.setState({ phase: "idle", where: null });
-    render(<Harness />);
+    go(<Harness />);
     expect(screen.getByRole("dialog", { name: COMPOSER_TIP.label })).toBeTruthy();
 
     act(() => {
@@ -159,12 +169,12 @@ describe("ComposerTip (0.5.0 B4.2)", () => {
   });
 
   it("B4.2: is not shown over a box with text in it, and closes for good when text is typed", () => {
-    const r1 = render(<Harness quiet />);
+    const r1 = go(<Harness quiet />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();
     expect(window.localStorage.getItem(COMPOSER_TIP_KEY)).toBeNull();
     r1.unmount();
 
-    const r2 = render(<Harness quiet={false} />);
+    const r2 = go(<Harness quiet={false} />);
     expect(screen.getByRole("dialog", { name: COMPOSER_TIP.label })).toBeTruthy();
     r2.rerender(<Harness quiet />);
     expect(screen.queryByRole("dialog", { name: COMPOSER_TIP.label })).toBeNull();

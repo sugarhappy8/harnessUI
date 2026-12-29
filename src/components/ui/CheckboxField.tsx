@@ -6,7 +6,7 @@ import { FOCUS_RING } from "./styles";
 /** The box as it is drawn: in a form, or over a picture (round, on a dark veil, so it shows on
  *  any picture: a grid tile in Select mode, Task U9). */
 const BOX = {
-  form: "size-4 rounded border border-border-strong bg-surface",
+  form: "size-4 rounded border border-switch-off bg-surface",
   overlay: "size-6 rounded-full border-2 border-white/90 bg-black/35 shadow-soft backdrop-blur-sm",
 } as const;
 
@@ -32,7 +32,7 @@ export function CheckboxField(props: {
         onCheckedChange={(v) => props.onChange(v === true)}
         className={`flex shrink-0 items-center justify-center ${props.alignTop ? "mt-0.5" : ""} ${BOX[props.tone ?? "form"]} data-[state=checked]:border-accent data-[state=checked]:bg-accent ${FOCUS_RING}`}
       >
-        <Checkbox.Indicator>
+        <Checkbox.Indicator className="pop-on">
           <Check className={`${overlay ? "size-4" : "size-3"} text-accent-fg`} strokeWidth={3} aria-hidden />
         </Checkbox.Indicator>
       </Checkbox.Root>

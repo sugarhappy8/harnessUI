@@ -9,18 +9,19 @@ import {
   FilePlus2,
   Film,
   Flame,
+  Gem,
   HardDrive,
   Laptop,
   Layers,
   Server,
-  Sparkles,
+  ThumbsUp,
   Trash2,
   TrendingUp,
   Type,
-  Volume2,
-  Wand2,
-  Zap,
   type LucideIcon,
+  Volume2,
+  Paintbrush,
+  Zap,
 } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import type { ErrorInfo } from "../../lib/types";
@@ -68,7 +69,7 @@ const POWER_ICON: Record<PowerTier, LucideIcon> = {
 
 const QUALITY_ICON: Record<QualityTier, LucideIcon> = {
   flagship: Crown,
-  high: Sparkles,
+  high: Gem,
   fast: Zap,
 };
 
@@ -83,7 +84,7 @@ const CAPABILITY_FILTERS: Record<MediaKind, readonly { id: keyof typeof MODEL_TI
     { id: "fast", icon: Zap },
   ],
   image: [
-    { id: "imageEdit", icon: Wand2 },
+    { id: "imageEdit", icon: Paintbrush },
     { id: "typography", icon: Type },
     { id: "fast", icon: Zap },
   ],
@@ -128,7 +129,7 @@ export function groupCatalogEntries(entries: LocalEntry[], mode: CatalogGroupBy)
     }
     const rest = entries.filter((e) => !e.powerTier);
     if (rest.length > 0 && groups.length > 0) {
-      groups.push({ id: "power-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Sparkles, entries: rest });
+      groups.push({ id: "power-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Gem, entries: rest });
     }
     return groups;
   }
@@ -146,7 +147,7 @@ export function groupCatalogEntries(entries: LocalEntry[], mode: CatalogGroupBy)
   }
   const rest = entries.filter((e) => !e.qualityTier);
   if (rest.length > 0 && groups.length > 0) {
-    groups.push({ id: "quality-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Sparkles, entries: rest });
+    groups.push({ id: "quality-other", title: MODEL_TIERS.groupBy.all, subtitle: "", icon: Gem, entries: rest });
   }
   return groups;
 }
@@ -361,7 +362,7 @@ export function GetModelsView() {
           {local && kind && (
             <Section
               title={GET_MODELS.recommended}
-              icon={Sparkles}
+              icon={ThumbsUp}
               note={kind === "video" ? GET_MODELS.videoNote : undefined}
               action={hasTiers ? <GroupByToggle value={groupBy} onChange={setGroupBy} /> : undefined}
             >
@@ -632,7 +633,7 @@ function Catalog(props: {
                     <Icon size={14} aria-hidden className="text-accent" />
                     {group.title}
                   </h4>
-                  <span className="rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted tabular-nums">
+                  <span className="rounded-full tint px-2 py-0.5 text-xs text-fg-muted tabular-nums">
                     {group.entries.length}
                   </span>
                   {group.subtitle && <p className="text-xs text-fg-muted">{group.subtitle}</p>}

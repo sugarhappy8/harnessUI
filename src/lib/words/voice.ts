@@ -782,6 +782,8 @@ export const TRANSCRIBE_WORDS = {
   title: "Transcribe a recording",
   subtitle: "Turns a recording up to 3 hours (2 GB) into text or subtitles on this computer. Nothing is written to disk until you save.",
   chooseFile: "Choose a recording",
+  /** While a file is held over the window. */
+  dropHere: "Drop the recording to transcribe it",
   dropHint: "Drop an MP3, WAV, FLAC or OGG recording here, or choose a file.",
   cancel: "Stop",
   clear: "Start over",

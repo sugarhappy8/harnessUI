@@ -9,6 +9,7 @@ import { toErrorInfo } from "../../store/app";
 import { useDownloads } from "../../store/downloads";
 import { useStudio } from "../../store/studio";
 import { Tip } from "../ui/Tip";
+import { Progress } from "../light/Progress";
 import { FOCUS_RING } from "../ui/styles";
 
 // A Studio download as every place that shows one draws it (0.2.0 Task U7, design 10.3): a
@@ -174,19 +175,7 @@ export function DownloadState(props: { group: DownloadGroup; name: string; onUse
           )}
         </div>
       </div>
-      <div
-        className="h-1.5 overflow-hidden rounded-full bg-bg-muted"
-        role="progressbar"
-        aria-label={LOCAL_MODELS.downloading(name)}
-        aria-valuenow={Math.round(pct)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div
-          className={clsx("h-full rounded-full transition-[width] duration-300 ease-out", stalled ? "bg-fg-muted/40" : "bg-accent")}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+      <Progress value={pct / 100} label={LOCAL_MODELS.downloading(name)} state={stalled ? "paused" : "going"} />
       {g.error && (
         <p className="text-sm text-danger">
           {g.error.message} {g.error.nextStep}

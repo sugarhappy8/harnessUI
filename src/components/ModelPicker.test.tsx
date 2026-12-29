@@ -98,7 +98,7 @@ describe("ModelPicker: a gear on each local model", () => {
   });
 
   // B3.2: retargeted to middle-cut CutName (room 40 in jsdom).
-  it("keeps room for about 12 characters of the model's name, with the whole name as its tooltip (header-layout)", async () => {
+  it("is as wide as the model's name up to 18rem, with the whole name as its tooltip (header-layout)", async () => {
     const name = "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf";
     useApp.setState({
       detail: {
@@ -122,7 +122,7 @@ describe("ModelPicker: a gear on each local model", () => {
     });
     const button = screen.getByRole("button", { name: "Model for this chat" });
     expect(button.getAttribute("data-tip")).toBe(name);
-    expect(button.className.split(" ")).toContain("min-w-[9.75rem]");
+    expect(button.className.split(" ")).toContain("min-w-[7rem]");
     const shown = button.querySelector("[data-model-name]") as HTMLElement;
     expect(shown.getAttribute("data-cut")).toBe("chip");
     expect(shown.getAttribute("title")).toBe(name);
@@ -242,7 +242,7 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
 
   it("is a soft pill as high as the header's buttons, with the one focus ring", () => {
     const { button } = show(`local:${A}`, { state: "ready", modelPath: A });
-    for (const c of ["h-8", "rounded-full", "bg-bg-muted/70", "hover:bg-bg-muted", "min-w-[9.75rem]", "focus-visible:ring-2"]) {
+    for (const c of ["chip", "h-8", "rounded-full", "min-w-[7rem]", "max-w-[18rem]", "focus-visible:ring-2"]) {
       expect(button.className.split(" "), c).toContain(c);
     }
     // The pill is the chip, not a box: no corner radius of a box, no surface, no shadow.
@@ -258,7 +258,7 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
     expect(button.textContent).toBe("a.gguf");
   });
 
-  it("has a green dot while the chat's model is loaded and ready, a grey one while it is not", () => {
+  it("has a green dot while the chat's model is loaded and ready, a red one when it did not load, a grey one otherwise", () => {
     const sized = (dot: HTMLElement | null) => {
       expect(dot?.getAttribute("aria-hidden")).toBe("true");
       for (const c of ["size-2", "shrink-0", "rounded-full"]) expect(dot?.className.split(" "), c).toContain(c);
@@ -266,13 +266,14 @@ describe("ModelPicker: the trigger looks like Studio's model chip (0.3.0)", () =
     };
     expect(sized(show(`local:${A}`, { state: "ready", modelPath: A }).dot)).toEqual(["bg-success"]);
     cleanup();
-    // Loading is not loaded yet; another chat's model, a failed load and no model are not either.
+    expect(sized(show(`local:${A}`, { state: "failed", modelPath: A }).dot)).toEqual(["bg-danger"]);
+    cleanup();
+    // Loading is not loaded yet; another chat's model and no model are not either.
     // The grey is the muted colour at three quarters: at least 3 to 1 against the chip in both
     // themes (measured in the preview harness: 3.2 in light, 3.9 in dark), so the dot is in sight
     // while it says "not loaded". At 40% it was 1.8 and 2.1.
     for (const runtime of [
       { state: "starting", modelPath: A },
-      { state: "failed", modelPath: A },
       { state: "ready", modelPath: "/models/b.gguf" },
       { state: "stopped", modelPath: null },
       null,

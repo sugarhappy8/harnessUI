@@ -1,7 +1,7 @@
 import { DropdownMenu } from "radix-ui";
 import { Cpu, Gpu, MemoryStick, Settings2 } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import type { Reading, UsageNow } from "../lib/types";
+import type { Placement, Reading, UsageNow } from "../lib/types";
 import { usePageVisible, usePoll } from "../lib/usePoll";
 import {
   amountGb,
@@ -15,10 +15,13 @@ import {
   usageGapWords,
   usageIcons,
   usageLine,
+  usageParts,
 } from "../lib/words";
 import { useApp } from "../store/app";
 import { visiblePath } from "./FolderChip";
+import { Meter } from "./light/Meter";
 import { openModelSettings } from "./ModelSettings";
+import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
 /** The usage line asks every 1.5 seconds while the window is visible (I6-9). */
@@ -29,10 +32,11 @@ const readUsage = () => ipc.usageNow();
 const ICON = { graphics: Gpu, processor: Cpu, memory: MemoryStick } as const;
 
 /** One row of the menu: its words, and why a figure is missing on a line of its own. */
-function Row(props: { text: string; why?: string | null; indent?: boolean }) {
+function Row(props: { text: string; why?: string | null; indent?: boolean; share?: number | null; model?: number | null }) {
   return (
     <div className={`px-2.5 py-0.5 text-xs ${props.indent ? "pl-5" : ""}`}>
       <p>{props.text}</p>
+      {props.share != null && <Meter value={props.share} model={props.model} className="my-1 block! w-full!" />}
       {props.why && <p className="text-fg-muted">{props.why}</p>}
     </div>
   );
@@ -43,6 +47,47 @@ function whyOf<T>(r: Reading<T>, what: Parameters<typeof usageGapWords>[1], appl
   return r.kind === "notAvailable" ? usageGapWords(r.why, what, apple) : null;
 }
 
+/** What part of the graphics card's and of the computer's memory the model in memory takes, 0 to 1,
+ *  where it is known. */
+function modelShares(now: UsageNow, placement: Placement | null): { graphicsMemory: number | null; memory: number | null } {
+  const g = now.graphics;
+  const card = g.kind === "value" ? g.value.memoryTotalBytes : null;
+  const m = now.memory.kind === "value" ? now.memory.value.totalBytes : null;
+  const share = (used: number, total: number | null) => (total !== null && total > 0 ? used / total : null);
+  return {
+    graphicsMemory: placement?.graphics && !now.unified ? share(partsTotal(placement.graphics.use), card) : null,
+    memory: placement ? share(partsTotal(placement.computer), m) : null,
+  };
+}
+
+/** One form of the line: whole figures, one after another. What has no room goes onto a second row
+ *  that is not seen, so a figure shows whole or not at all, and never its meter without its words.
+ *  The dots between them are kept in the text and only not drawn: the gaps part them. `meters`: a
+ *  small meter beside each draws that same figure. */
+function Figures(props: {
+  parts: ReturnType<typeof usageParts>;
+  meters?: boolean;
+  model: { graphicsMemory: number | null; memory: number | null };
+}) {
+  return props.parts.map((p, i) => (
+    <span
+      key={p.kind}
+      data-usage-part={p.kind}
+      className={`inline-flex shrink-0 items-center gap-1.5 ${i === 0 ? "" : p.kind === "graphicsMemory" ? "ml-2.5" : "ml-4"}`}
+    >
+      {i > 0 && <span className="sr-only"> · </span>}
+      {p.name && <span>{`${p.name} `}</span>}
+      {props.meters && (
+        <Meter value={p.share} model={p.kind === "graphicsMemory" || p.kind === "memory" ? props.model[p.kind] : null} />
+      )}
+      <span className="text-fg">{p.value}</span>
+    </span>
+  ));
+}
+
+/** The box a form of the line stands in: one row high. */
+const FORM = "h-5 flex-wrap items-center overflow-hidden leading-5";
+
 /** The menu's rows for this computer (6.1). Rows about the model show only while a local model is loaded. */
 function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
   const { now, localPath } = props;
@@ -51,6 +96,8 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
   // A backend without item 6 sends no `placement`.
   const placement = localPath !== null && runtime?.state === "ready" ? (runtime.placement ?? null) : null;
   const g = now.graphics;
+  const model = modelShares(now, placement);
+  const share = Object.fromEntries(usageParts(now, "wide").map((p) => [p.kind, p.share]));
   const graphicsName = apple ? "Apple graphics" : "Graphics card";
 
   const graphics =
@@ -61,6 +108,7 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
           indent
           text={`Busy: ${percentWords(g.value.busyPercent)}`}
           why={whyOf(g.value.busyPercent, "graphicsBusy", apple)}
+          share={share.graphics}
         />
         {(() => {
           const used = g.value.memoryUsedBytes;
@@ -77,7 +125,7 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
             );
           }
           const of = total !== null && total > 0 ? `${shown} of ${capacityGb(total)}` : used.kind === "value" ? amountGb(used.value) : shown;
-          return <Row indent text={`Memory: ${of} in use by all programs`} why={why} />;
+          return <Row indent text={`Memory: ${of} in use by all programs`} why={why} share={share.graphicsMemory} model={model.graphicsMemory} />;
         })()}
         {placement?.graphics && <Row indent text={modelUsesWords(placement.graphics.use)} />}
       </>
@@ -107,8 +155,8 @@ function UsageMenu(props: { now: UsageNow; localPath: string | null }) {
       <DropdownMenu.Label className="px-2.5 pt-1 pb-1.5 text-xs font-medium">{USAGE_MENU.title}</DropdownMenu.Label>
       <div className="space-y-0.5 pb-1">
         {graphics}
-        <Row text={cpuText} why={whyOf(cpu, "processor", apple)} />
-        <Row text={memText} why={whyOf(m, "memory", apple)} />
+        <Row text={cpuText} why={whyOf(cpu, "processor", apple)} share={share.processor} />
+        <Row text={memText} why={whyOf(m, "memory", apple)} share={share.memory} model={model.memory} />
         {placement && <Row text={`Where the model went: ${placementWords(placement, apple)}`} />}
       </div>
       <p className="px-2.5 py-1 text-xs text-fg-muted">{USAGE_MENU.privacy}</p>
@@ -146,7 +194,7 @@ export function UsageText() {
 }
 
 /**
- * This computer's usage under the model name in the chat header (item 6, 6.1): how busy the
+ * This computer's usage beside the model name in the chat header (item 6, 6.1): how busy the
  * graphics card and the processor are and how much memory is in use, read on this computer
  * only, every 1.5 seconds while the window is visible. Always shown, whatever model the chat
  * uses (also none, and on the welcome screen): it is the computer's usage. Its form follows
@@ -154,22 +202,25 @@ export function UsageText() {
  * figure, why one is missing, and where the loaded local model went.
  */
 export function UsageLine(props: {
-  /** [0.5.0 B2] In a wide header beside the chat's buttons: shorter forms for each width
-   *  (small under 72rem, medium to 80rem, wide from 80rem), so 12 px text is never cut. */
+  /** [0.5.0 B2] In a wide header beside the chat's buttons: one figure (its icon under 64rem),
+   *  three from 96rem. */
   crowded?: boolean;
 } = {}) {
   const visible = usePageVisible();
   const now = usePoll<UsageNow>(visible, readUsage, usageDelay);
   const modelRef = useApp((s) => s.detail?.chat.modelRef ?? null);
   const localPath = modelRef?.startsWith("local:") ? modelRef.slice(6) : null;
+  // The model in memory, whichever chat is open: it is the computer's usage.
+  const placement = useApp((s) => (s.runtime?.state === "ready" ? (s.runtime.placement ?? null) : null));
 
   if (!now) {
-    // Keeps the header's height while the first reading is on its way (or not answered).
-    return <div className="h-4" aria-hidden data-usage="waiting" />;
+    // Its place, while the first reading is on its way (or not answered).
+    return <div className="h-5" aria-hidden data-usage="waiting" />;
   }
   // The narrowest form; the header keeps room for its icons by their number (`data-icons`).
   const icons = usageIcons(now);
   const crowded = props.crowded === true;
+  const model = modelShares(now, placement);
   return (
     <DropdownMenu.Root>
       <Tip content={usageLine(now, "wide")}>
@@ -177,22 +228,42 @@ export function UsageLine(props: {
           <button
             type="button"
             aria-label="Computer usage"
-            className="block h-4 w-full min-w-0 truncate px-2.5 text-left text-xs leading-4 text-fg-muted tabular-nums hover:text-fg focus-visible:underline @max-xl:pr-0"
+            className={`block max-w-full min-w-0 rounded-md px-1.5 text-left text-xs whitespace-nowrap text-fg-muted tabular-nums hover:text-fg ${FOCUS_RING}`}
           >
-            <span className={crowded ? "hidden @7xl:inline" : "hidden @5xl:inline"} data-usage="wide">
-              {usageLine(now, "wide")}
-            </span>
-            <span className={crowded ? "hidden @6xl:inline @7xl:hidden" : "hidden @3xl:inline @5xl:hidden"} data-usage="medium">
-              {usageLine(now, "medium")}
-            </span>
-            <span className={crowded ? "hidden @xl:inline @6xl:hidden" : "hidden @xl:inline @3xl:hidden"} data-usage="small">
-              {usageLine(now, "small")}
-            </span>
-            <span className="inline-flex items-center gap-1.5 @xl:hidden" data-usage="icons" data-icons={icons.length}>
-              {icons.map((i) => {
+            {crowded ? (
+              // Beside a chat's buttons: the graphics card alone (the processor, on a computer
+              // without one), then all three. Every figure is in the menu it opens.
+              <>
+                <span className={`hidden @min-[64rem]:flex @min-[96rem]:hidden ${FORM}`} data-usage="one">
+                  <Figures parts={usageParts(now, "small").slice(0, 1)} meters model={model} />
+                </span>
+                <span className={`hidden @min-[96rem]:flex ${FORM}`} data-usage="small">
+                  <Figures parts={usageParts(now, "small")} meters model={model} />
+                </span>
+              </>
+            ) : (
+              <>
+                <span className={`hidden @min-[60rem]:flex ${FORM}`} data-usage="wide">
+                  <Figures parts={usageParts(now, "wide")} meters model={model} />
+                </span>
+                <span className={`hidden @3xl:flex @min-[60rem]:hidden ${FORM}`} data-usage="medium">
+                  <Figures parts={usageParts(now, "medium")} model={model} />
+                </span>
+                <span className={`hidden @2xl:flex @3xl:hidden ${FORM}`} data-usage="small">
+                  <Figures parts={usageParts(now, "small")} model={model} />
+                </span>
+              </>
+            )}
+            <span className={`inline-flex items-center gap-2 ${crowded ? "@min-[64rem]:hidden" : "@2xl:hidden"}`} data-usage="icons" data-icons={icons.length}>
+              {icons.map((i, at) => {
                 const Icon = ICON[i.kind];
                 return (
-                  <span key={i.kind} className="inline-flex items-center gap-0.5" data-usage-icon={i.kind}>
+                  <span
+                    key={i.kind}
+                    // Beside the chat's buttons there is room for the first alone.
+                    className={`inline-flex items-center gap-0.5 ${crowded && at > 0 ? "@2xl:hidden" : ""}`}
+                    data-usage-icon={i.kind}
+                  >
                     <span role="img" aria-label={i.label} className="inline-flex">
                       <Icon size={12} aria-hidden />
                     </span>

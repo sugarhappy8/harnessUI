@@ -276,7 +276,7 @@ export function Benchmarks() {
             type="button"
             disabled={!value}
             onClick={() => setConfirm(true)}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg disabled:opacity-50"
+            className="rounded-lg btn-primary px-3 py-1.5 text-sm font-medium"
           >
             Run the benchmark
           </button>

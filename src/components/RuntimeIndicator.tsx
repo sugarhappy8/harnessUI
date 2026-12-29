@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { DropdownMenu, Popover } from "radix-ui";
 import { Ellipsis, Gauge, Loader2, RotateCcw, Settings2, PowerOff } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import type { LoadStage, ModelBusy, RuntimeStatus, ShareStatus } from "../lib/types";
+import type { LoadStage, ModelBusy, ModelOption, RuntimeStatus, ShareStatus } from "../lib/types";
 import {
   adjustmentWords,
   backendWords,
@@ -40,6 +40,7 @@ import { openVoiceModels } from "../lib/openVoice";
 import { visiblePath } from "./FolderChip";
 import { ModelSettingsHost, openModelSettings, QuestionHost } from "./ModelSettings";
 import { FOCUS_RING, HEADER_CONTROL } from "./ui/styles";
+import { Progress } from "./light/Progress";
 import { Tip } from "./ui/Tip";
 
 /** What a note's one button does ([0.0.7 P2] "installed": Models → Installed, for the image file). */
@@ -102,8 +103,33 @@ export function openInstalledModels() {
 
 /** [0.3.0 F7] Opens the chat's model list (ModelPicker listens): the way out after a load that
  *  no second try can pass. */
-function chooseAnotherModel() {
+export function chooseAnotherModel() {
   window.dispatchEvent(new Event("app:choose-model"));
+}
+
+/** Why a model did not load, as visible text, and whether a second try can pass. [0.3.0 F7] A file
+ *  this version cannot open, or one the runner could not read, fails the same way every time
+ *  (`dead`): no Try again. The reason is the sentence of the model's own page when the file's kind
+ *  is the cause, else the error, else what the load had to change before it gave up. */
+export function loadFailureOf(
+  runtime: RuntimeStatus,
+  cantOpen: Pick<ModelOption, "cantOpenWhy"> | null,
+): { dead: boolean; unreadable: boolean; why: string | null } {
+  const dead = cantOpen !== null || !retryCanWork(runtime.loadFailure);
+  const unreadable = !cantOpen && runtime.loadFailure?.code === "model_file_invalid";
+  const pageWords = cantOpen
+    ? cantOpenReason(cantOpen.cantOpenWhy)
+    : runtime.loadFailure?.code === "unknown_architecture"
+      ? CANT_OPEN.title
+      : unreadable
+        ? CANT_OPEN.unreadable
+        : null;
+  const why =
+    pageWords ||
+    runtime.error?.message ||
+    runtime.adjustments.map(adjustmentWords).find((t): t is string => t !== null) ||
+    null;
+  return { dead, unreadable, why };
 }
 
 /**
@@ -165,6 +191,9 @@ const MORE_BUTTON =
   "flex h-6 max-w-full min-w-6 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-bg-muted hover:text-fg " +
   "@max-xl:size-6 @max-xl:justify-center @max-xl:px-0 " +
   FOCUS_RING;
+/** The mark alone, in a box a pointer can hit. */
+const QUIET_MORE_BUTTON =
+  "flex h-6 min-w-6 shrink-0 items-center justify-center gap-1 overflow-hidden rounded-md hover:bg-bg-muted hover:text-fg " + FOCUS_RING;
 /** [0.5.0 B2] The not-loaded line's one step, Load (or Choose another model): a real button
  *  in the header's control height, with a border and the surface, as Thinking's box. */
 const LOAD_BUTTON = `${HEADER_CONTROL} border border-border bg-surface px-2.5`;
@@ -306,7 +335,7 @@ export function RuntimeIndicator(props: {
           meterTitle={props.meterTitle ?? null}
         />
       ) : (
-        <Status quiet={props.quiet} />
+        <Status quiet={props.quiet} inBar />
       )}
       <ModelSettingsHost />
       <QuestionHost />
@@ -462,7 +491,10 @@ function WaitingLine(props: { words: string; onError: (err: unknown) => void }) 
   );
 }
 
-function Status(props: { quiet?: boolean } = {}) {
+/** `inBar`: in the wide header itself, whose one row it may not make higher or push over: words
+ *  over their one line are cut there (their tooltip has them whole), and the ready line is a menu
+ *  button until the header has room for its words. Otherwise it stands in a popover of its own. */
+function Status(props: { quiet?: boolean; inBar?: boolean } = {}) {
   const runtime = useApp((s) => s.runtime);
   const modelOptions = useApp((s) => s.modelOptions);
   const detail = useApp((s) => s.detail);
@@ -508,7 +540,7 @@ function Status(props: { quiet?: boolean } = {}) {
       <div
         data-header-state="waiting-for-studio"
         data-lines-below
-        className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs @min-[22.25rem]:pt-2"
+        className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs"
       >
         <StudioWait onError={fail} under={false} />
       </div>
@@ -562,16 +594,9 @@ function Status(props: { quiet?: boolean } = {}) {
           className={`@container/loading enter-fade flex min-w-[10rem] flex-1 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted ${FOCUS_RING}`}
           aria-live="polite"
         >
-          {pct !== null ? (
-            <div className="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-              <div
-                className="brand-gradient h-full rounded-full transition-[width] duration-300 ease-out"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-          ) : (
-            <div className="progress-indeterminate h-1.5 w-12 shrink-0 rounded-full bg-bg-muted" aria-hidden />
-          )}
+          <span className="w-12 shrink-0">
+            <Progress value={pct === null ? null : pct / 100} />
+          </span>
           <span className="flex h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4">
             <span data-loading="start" className="shrink-0">
               Loading model
@@ -636,6 +661,8 @@ function Status(props: { quiet?: boolean } = {}) {
     // [0.3.0 P1] The waiting line and Studio's wait are one line each.
     const waitLine = waitingLine || studioWait;
     const hasSplitRow = !studioWait && !waitingLine && !top && (splitActiveChip !== null || splitFallbackLine !== null);
+    // Alone in the header it is its menu's button; in the widest ones with what it remembers.
+    const menuOnly = props.inBar === true && !waitLine && !top && !hasSplitRow;
     const menuTip = [
       full,
       splitActiveDetail,
@@ -651,34 +678,31 @@ function Status(props: { quiet?: boolean } = {}) {
     return (
       <div
         data-header-state="ready"
-        // [0.3.0 C4 fix 1] With a line under it (a note, the waiting line, Studio's wait), the
-        // ready line goes on the chip's centre line as a failed load's first line does (below).
-        // [0.3.0 P1] For the waiting line and Studio's wait only from 42rem, where the header
-        // keeps every control on the name's row. Below it Thinking and the buttons have rows of
-        // their own and the header is 109 pixels high, against the e2e limit of 112: a line 8
-        // pixels down would make it 117. There the two lines take the chip's 32 pixels, centred
-        // on it as a pair. (A note may make the header taller; the e2e allows it.)
+        // Two lines of small words at most: the name, the figures and the buttons beside it are
+        // centred against them, and the header is as high with them as without.
         data-lines-below={top || waitLine || hasSplitRow ? true : undefined}
         className={
-          "@container/ready enter-fade flex flex-1 flex-col justify-center gap-0.5 text-xs leading-tight " +
-          (waitLine
-            ? "min-w-[12rem] @2xl:pt-2"
-            : top || hasSplitRow
-              ? "min-w-[12rem] @min-[22.25rem]:pt-2"
-              : "min-w-[6.25rem] @md:min-w-[9.5rem]")
+          "@container/ready enter-fade flex flex-col justify-center gap-0.5 text-xs leading-tight " +
+          (waitLine || top || hasSplitRow
+            ? "min-w-[12rem] flex-1 basis-[19rem]"
+            : props.inBar
+              ? "w-6 shrink-0 @min-[78rem]/header:w-[13.75rem] @min-[104rem]/header:w-[19rem]"
+              : "min-w-[6.25rem] flex-1 @md:min-w-[9.5rem]")
         }
       >
         <div
           data-ready-line
-          className="flex h-4 min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden leading-4 whitespace-nowrap text-fg-muted"
+          className={`flex ${menuOnly ? "h-6" : "h-4"} min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden leading-4 whitespace-nowrap text-fg-muted`}
         >
           <DropdownMenu.Root>
             <Tip content={menuTip}>
               <DropdownMenu.Trigger asChild>
-                <button type="button" aria-label="Model menu" className={MENU_BUTTON}>
+                <button type="button" aria-label="Model menu" className={menuOnly ? QUIET_MORE_BUTTON : MENU_BUTTON}>
+                {menuOnly && <Ellipsis size={14} className="shrink-0 @min-[78rem]/header:hidden" aria-hidden />}
                 {/* [0.3.0 C4] No dot of its own: the model chip beside the line has the green dot
                     while its model is ready, and two side by side said one thing twice. */}
-                {parts ? (
+                {menuOnly && <span className="hidden @min-[78rem]/header:inline">{parts?.remembers ?? full}</span>}
+                {menuOnly ? null : parts ? (
                   <>
                     <span className="hidden h-4 min-w-0 flex-wrap items-center overflow-hidden leading-4 @min-[13.5rem]/ready:flex">
                       <span className="shrink-0" data-ready="remembers">
@@ -754,7 +778,7 @@ function Status(props: { quiet?: boolean } = {}) {
           ))}
           {/* A pointer shortcut for the menu's Model settings…, which the keyboard and
               screen readers use (this one may sit on the clipped row). */}
-          <span className="flex items-center gap-1.5" aria-hidden>
+          <span className={`items-center gap-1.5 ${menuOnly ? "hidden @min-[104rem]/header:flex" : "flex"}`} aria-hidden>
             <span>·</span>
             <button type="button" tabIndex={-1} onClick={settings} className="underline hover:text-fg">
               Change
@@ -768,7 +792,7 @@ function Status(props: { quiet?: boolean } = {}) {
         ) : top ? (
           <div className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-warning" role="status">
             <span
-              className="line-clamp-2 min-w-0"
+              className={`${props.inBar ? "line-clamp-1" : "line-clamp-2"} min-w-0`}
               title={top.text} // title: shows the whole cut-off name
             >
               {top.text}
@@ -812,37 +836,25 @@ function Status(props: { quiet?: boolean } = {}) {
   }
 
   if (mine && runtime.state === "failed") {
-    // [0.3.0 F7] A file this version cannot open, or one the runner could not read, fails the
-    // same way every time: no Try again. The reason is the sentence of the model's own page
-    // when the file's kind is the cause, and the way out is another model.
-    const dead = cantOpen !== null || !retryCanWork(runtime.loadFailure);
-    const unreadable = !cantOpen && runtime.loadFailure?.code === "model_file_invalid";
-    const pageWords = cantOpen
-      ? cantOpenReason(cantOpen.cantOpenWhy)
-      : runtime.loadFailure?.code === "unknown_architecture"
-        ? CANT_OPEN.title
-        : unreadable
-          ? CANT_OPEN.unreadable
-          : null;
-    // Why, as visible text: the error, else what the load had to change before it gave up.
-    const why =
-      pageWords ||
-      runtime.error?.message ||
-      runtime.adjustments.map(adjustmentWords).find((t): t is string => t !== null) ||
-      null;
+    if (props.quiet) {
+      // The card above the message box says why and what to do (ModelGate.tsx).
+      return (
+        <span data-header-state="failed" className="shrink-0 text-xs whitespace-nowrap text-danger">
+          Didn't load
+        </span>
+      );
+    }
+    const { dead, unreadable, why } = loadFailureOf(runtime, cantOpen);
     // [0.0.6 header-layout r2] Both actions always show, so the keyboard never lands on one that
     // cannot be seen: "Didn't load · Model settings…" on the first line (the line asks the header
     // for that much, `min-w`), and "Try again" after the reason on the second, the way a note's
     // action follows its words. The reason shows in two lines at most; its tooltip has it whole.
-    // [0.3.0 C4 fix 1] Lines under the first line (`data-lines-below`): the chip keeps to the top
-    // of the header's row (ChatView), and the first line is 16 pixels high and 8 pixels down, on
-    // the chip's centre line, level with the name and the buttons, with the reason under it.
-    // Under 22.25rem these lines go under the chip and need no such room.
+    // Two lines of small words at most (`data-lines-below`), centred in the bar beside the name.
     return (
       <div
         data-header-state="failed"
         data-lines-below
-        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight @min-[22.25rem]:pt-2"
+        className="flex min-w-[10.5rem] flex-1 flex-col justify-center gap-0.5 text-xs leading-tight"
       >
         <span data-failed-line className="flex min-h-4 min-w-0 items-center gap-x-1.5 whitespace-nowrap">
           <span className="shrink-0 text-danger">Didn't load</span>
@@ -857,7 +869,7 @@ function Status(props: { quiet?: boolean } = {}) {
           <span className="flex max-w-[34rem] min-w-0 items-start gap-1.5 text-xs text-fg-muted">
             {why && (
               <span
-                className="line-clamp-2 min-w-0 wrap-anywhere"
+                className={`${props.inBar ? "line-clamp-1" : "line-clamp-2"} min-w-0 wrap-anywhere`}
                 role="status"
                 // The short words stand for the failure's own long sentence: that is the tooltip.
                 title={(unreadable && runtime.error?.message) || why} // title: shows the whole cut-off name
@@ -921,7 +933,6 @@ function Status(props: { quiet?: boolean } = {}) {
       <span className="truncate @max-xl:hidden">{stateWords}</span>
     );
   const quiet = props.quiet === true && !cantOpen;
-  const quietMoreButton = `flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`;
   const modelState = cantOpen ? "cant-open" : "unloaded";
   const notLoaded = quiet ? (
     // [0.5.0 B3.1] While the not-loaded card shows above the box, the header goes quiet: keep
@@ -936,7 +947,7 @@ function Status(props: { quiet?: boolean } = {}) {
       {runtime.state === "ready" && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button type="button" aria-label="Model menu" className={quietMoreButton}>
+            <button type="button" aria-label="Model menu" className={QUIET_MORE_BUTTON}>
               <Ellipsis size={14} className="shrink-0" aria-hidden />
             </button>
           </DropdownMenu.Trigger>
@@ -1013,12 +1024,10 @@ function Status(props: { quiet?: boolean } = {}) {
   if (!waitingLine) return notLoaded;
   // A change still waits for the model that is loaded (this chat picked its own while a reply
   // was being written): the waiting line and its Cancel stay in sight under the state.
-  // [0.5.0 B2.3] With LOAD_BUTTON (32 px), only the 24 px quiet line needs the 4 px offset
-  // (`@min-[22.25rem]:pt-1`) to centre its first line on the model chip.
   return (
     <div
       data-lines-below
-      className={`flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight${quiet ? " @min-[22.25rem]:pt-1" : ""}`}
+      className="flex min-w-[12rem] flex-1 flex-col justify-center text-xs leading-tight"
     >
       {notLoaded}
       <WaitingLine words={waitingWords(waiting ?? running ?? "reload", busy)} onError={fail} />

@@ -39,7 +39,7 @@ export function SettingsCard(props: {
     <section
       aria-labelledby={labelledBy}
       aria-label={labelledBy ? undefined : (props.ariaLabel ?? props.title)}
-      className="space-y-3 rounded-xl border border-border/80 bg-bg-muted/20 p-4"
+      className="groove space-y-3 pt-5"
     >
       {(props.title || props.description || props.badge || props.action) && (
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -77,9 +77,9 @@ export function SettingsPage(props: {
   const title = info?.label ?? props.section;
   const lead = SETTINGS_PLAIN_WORDS.leads[props.section];
   return (
-    <div data-settings-page={props.section} className="space-y-5">
+    <div data-settings-page={props.section} className="space-y-6">
       <header className="space-y-1">
-        <h2 className="text-base font-semibold">{title}</h2>
+        <h2 className="text-view-title">{title}</h2>
         <p className="text-sm text-fg-muted">{lead}</p>
       </header>
       {props.children}

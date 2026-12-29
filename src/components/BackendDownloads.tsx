@@ -153,7 +153,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
                     type="button"
                     disabled={!p.available}
                     onClick={() => setConfirm(p)}
-                    className="flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-xs text-accent-fg disabled:opacity-40"
+                    className="flex items-center gap-1 rounded-lg btn-primary px-3 py-1 text-xs font-medium"
                   >
                     <Download size={12} aria-hidden /> {p.state === "partial" ? "Resume" : "Download"}
                   </button>
@@ -200,7 +200,7 @@ export function BackendDownloads(props: { onChanged: () => void }) {
             <div className="mt-4 flex justify-end gap-2 text-sm">
               <AlertDialog.Cancel className="rounded-md px-3 py-1.5 hover:bg-bg-muted">Cancel</AlertDialog.Cancel>
               <AlertDialog.Action
-                className="rounded-md bg-accent px-3 py-1.5 text-accent-fg"
+                className="rounded-lg btn-primary px-3 py-1.5 font-medium"
                 onClick={() => confirm && void start(confirm)}
               >
                 Accept and download

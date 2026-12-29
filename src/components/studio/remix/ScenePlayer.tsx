@@ -248,7 +248,7 @@ export function ScenePlayer(props: {
     return (
       <div
         data-remix-player-empty
-        className="flex min-h-56 shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-surface/60 p-8 text-center"
+        className="flex min-h-56 shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border-strong p-8 text-center"
       >
         <span className="grid size-12 place-items-center rounded-2xl bg-accent/10 text-accent">
           <Clapperboard size={24} aria-hidden />
@@ -274,9 +274,9 @@ export function ScenePlayer(props: {
   return (
     <div
       data-remix-player
-      className="flex shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-soft"
+      className="flex shrink-0 flex-col slab overflow-hidden rounded-2xl"
     >
-      <div className="relative flex h-56 items-center justify-center bg-bg-subtle sm:h-64">
+      <div className="relative flex h-56 items-center justify-center bg-black/90 sm:h-64 dark:bg-black/60">
         {url ? (
           <video
             ref={videoRef}
@@ -290,24 +290,24 @@ export function ScenePlayer(props: {
             className="max-h-full w-full object-contain"
           />
         ) : readError ? (
-          <div role="alert" className="flex max-w-md flex-col items-center gap-1 px-4 text-center text-xs text-fg-muted">
+          <div role="alert" className="flex max-w-md flex-col items-center gap-1 px-4 text-center text-xs text-white/80">
             <Clapperboard size={24} aria-hidden />
-            <span className="font-medium text-fg">{readError.message}</span>
+            <span className="font-medium text-white">{readError.message}</span>
             <span>{STUDIO_REMIX.player.cannotShow}</span>
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-2 text-fg-muted">
+          <div className="flex flex-col items-center gap-2 text-white/80">
             <Clapperboard size={24} aria-hidden />
             <span className="text-xs">Loading shot…</span>
           </div>
         )}
         <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
-          <span className="rounded-full bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg shadow-soft backdrop-blur-xs">
+          <span className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-medium text-white">
             {STUDIO_REMIX.player.shotCounter(safeIndex + 1, props.clips.length)}
             {clip.label ? ` · ${clip.label}` : ""}
           </span>
           {clip.muted && (
-            <span className="rounded-full bg-surface/90 px-2 py-0.5 text-xs text-fg-muted backdrop-blur-xs">
+            <span className="rounded-full bg-black/70 px-2 py-0.5 text-xs text-white/85">
               Muted
             </span>
           )}
@@ -315,7 +315,7 @@ export function ScenePlayer(props: {
       </div>
 
       {/* Continuous sequence bar with shot dividers */}
-      <div className="flex items-center gap-1 bg-bg px-3 pt-2">
+      <div className="flex items-center gap-1 px-3 pt-3">
         {props.clips.map((c, idx) => {
           const fill = idx < safeIndex ? 100 : idx === safeIndex ? Math.round(progress * 100) : 0;
           return (
@@ -324,11 +324,11 @@ export function ScenePlayer(props: {
               type="button"
               aria-label={`Jump to shot ${idx + 1}`}
               onClick={() => setActiveIndex(idx)}
-              className={`group relative h-2 flex-1 overflow-hidden rounded-full bg-bg-muted ${FOCUS_RING}`}
+              className={`group relative niche h-2 flex-1 overflow-hidden rounded-full ${FOCUS_RING}`}
             >
               <span
-                className="block h-full rounded-full bg-accent transition-[width] duration-100"
-                style={{ width: `${fill}%` }}
+                className="block h-full origin-left rounded-full bg-linear-to-r from-(--lit-from) to-(--lit-to) transition-transform duration-100"
+                style={{ transform: `scaleX(${fill / 100})` }}
               />
             </button>
           );
@@ -398,7 +398,7 @@ export function ScenePlayer(props: {
             className={`${CARD_BUTTON} inline-flex items-center gap-1.5 text-xs`}
           >
             <Camera size={13} aria-hidden />
-            Use as Start Frame
+            {STUDIO_REMIX.player.useAsStart}
           </button>
         </div>
       </div>

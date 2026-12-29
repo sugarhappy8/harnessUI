@@ -3,6 +3,7 @@ import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { isMac, shortcutKeys } from "../lib/shortcut";
+import { FOCUS_RING } from "./ui/styles";
 import { DICTATE, SHORTCUT_WORDS, STUDIO_NAV, STUDIO_VIEWER_KEYS, TEXT_SIZE, VOICE_NAV } from "../lib/words";
 
 /** [0.5.0 B20.3] One group of the sheet: a heading and the table under it. A row is its keys,
@@ -102,8 +103,8 @@ export function ShortcutsDialog(props: { open: boolean; onOpenChange: (open: boo
             scrolls inside the dialog, so its title, Close and last rows can always be reached. */}
         <Dialog.Content className="fixed top-1/2 left-1/2 max-h-[92vh] w-[34rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-pop">
           <div className="mb-3 flex items-center justify-between">
-            <Dialog.Title className="font-semibold">Keyboard shortcuts</Dialog.Title>
-            <Dialog.Close aria-label="Close" className="text-fg-muted hover:text-fg">
+            <Dialog.Title className="text-title">Keyboard shortcuts</Dialog.Title>
+            <Dialog.Close aria-label="Close" className={`-mr-1.5 rounded-lg p-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg ${FOCUS_RING}`}>
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>

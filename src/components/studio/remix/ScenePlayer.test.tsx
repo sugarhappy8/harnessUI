@@ -113,13 +113,13 @@ describe("ScenePlayer's shots", () => {
     const video = document.querySelector("video")!;
     video.currentTime = 1.6;
     fireEvent.timeUpdate(video);
-    const width = (n: number) =>
-      screen.getByRole("button", { name: `Jump to shot ${n}` }).querySelector("span")!.style.width;
-    expect(width(1)).toBe("80%");
+    const filled = (n: number) =>
+      screen.getByRole("button", { name: `Jump to shot ${n}` }).querySelector("span")!.style.transform;
+    expect(filled(1)).toBe("scaleX(0.8)");
     fireEvent.click(screen.getByRole("button", { name: "Next shot" }));
-    expect(width(2)).toBe("0%");
+    expect(filled(2)).toBe("scaleX(0)");
     fireEvent.click(screen.getByRole("button", { name: "Previous shot" }));
-    expect(width(1)).toBe("0%");
+    expect(filled(1)).toBe("scaleX(0)");
   });
 });
 

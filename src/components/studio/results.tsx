@@ -19,7 +19,7 @@ import { clock } from "./Working";
 // worker could not shrink), always through an `img` element, where an SVG's scripts never run;
 // else, for a video, its length and its start frame. It reads its picture only once it comes
 // within a screen of what is shown. Since 0.2.0 Task U9 (design 10.4) a card's tile is the
-// picture's own shape, up to 256 px (`cardTileStyle`); a tile's actions (its star, the grid's
+// picture's own shape, up to 320 px (`cardTileStyle`); a tile's actions (its star, the grid's
 // Delete) show on hover and while focus is in it, each named for its result; and the grid's
 // Select mode puts a box on each tile in their place.
 
@@ -201,7 +201,7 @@ export function resultsOf(run: Run): Output[] {
 }
 
 /** The longest side of a card's tile (design 10.4). */
-const CARD_TILE_PX = 256;
+const CARD_TILE_PX = 320;
 
 /** `text` as two sides, "16:9" or "832x480"; `null` when it is not that. */
 function sidesOf(text: unknown): [number, number] | null {
@@ -210,13 +210,23 @@ function sidesOf(text: unknown): [number, number] | null {
   return w !== undefined && h !== undefined && w > 0 && h > 0 ? [w, h] : null;
 }
 
-/** A card's tile at its picture's own shape, its longer side 256 px: the result's size, else the
+/** The sides a run asked for, as a ratio; square when it does not say. */
+export function sidesOfRun(run: Run): [number, number] {
+  return sidesOf(run.params.size) ?? sidesOf(run.params.aspect_ratio) ?? [1, 1];
+}
+
+/** A card's tile at its picture's own shape, its longer side 320 px: the result's size, else the
  *  run's exact size or shape, else square. Never wider than the card (`max-w-full` on the tile). */
 export function cardTileStyle(run: Run, output: Output): CSSProperties {
   const [w, h] =
     output.width && output.height && output.width > 0 && output.height > 0
       ? [output.width, output.height]
-      : (sidesOf(run.params.size) ?? sidesOf(run.params.aspect_ratio) ?? [1, 1]);
+      : sidesOfRun(run);
+  return frameStyle([w, h]);
+}
+
+/** A picture's place on a card: its own shape, the longer side 320 px. */
+export function frameStyle([w, h]: readonly [number, number]): CSSProperties {
   return w >= h
     ? { width: CARD_TILE_PX, aspectRatio: `${w} / ${h}` }
     : { height: CARD_TILE_PX, aspectRatio: `${w} / ${h}` };
@@ -271,7 +281,7 @@ export function ResultTile(props: {
       data-selected={selected || undefined}
       style={props.style}
       className={clsx(
-        "group relative shrink-0 overflow-hidden rounded-xl bg-bg-muted ring-accent transition-shadow",
+        "print group relative shrink-0 overflow-hidden rounded-[0.3rem] bg-bg-muted ring-accent",
         selected && "ring-[3px]",
         props.className,
       )}

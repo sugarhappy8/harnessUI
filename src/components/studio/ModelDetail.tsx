@@ -1,15 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
-import {
-  AlertTriangle,
-  ArrowRight,
-  CircleCheck,
-  CircleSlash,
-  Download,
-  ExternalLink,
-  Layers,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleCheck, CircleSlash, Download, ExternalLink, Layers, ThumbsUp } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import {
@@ -686,7 +677,7 @@ function EntryReview(props: { entry: LocalEntry; local: LocalModels }) {
         badge={
           entry.recommended ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2.5 py-0.5 text-sm font-medium text-accent">
-              <Sparkles size={14} aria-hidden />
+              <ThumbsUp size={14} aria-hidden />
               {GET_MODELS.topPick}
             </span>
           ) : null
@@ -944,7 +935,7 @@ export function ChoiceBody(props: { choice: MainChoice; name: string; under: str
       )}
       {c.best && (
         <span className="absolute -top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-px text-xs font-medium text-accent-fg shadow-soft">
-          <Sparkles size={11} aria-hidden />
+          <ThumbsUp size={11} aria-hidden />
           {MODEL_DETAIL.best}
         </span>
       )}

@@ -4,13 +4,15 @@ import { Pause, Play, X } from "lucide-react";
 import * as ipc from "../../lib/ipc";
 import type { DownloadGroup, ErrorInfo } from "../../lib/types";
 import { formatBytes } from "../../lib/format";
-import { DOWNLOAD_KIND_WORDS, DOWNLOAD_VOICE_KIND, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
+import { BROWSE, DOWNLOAD_KIND_WORDS, DOWNLOAD_VOICE_KIND, LOCAL_MODELS, downloadProgressWords } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
 import { useStudio } from "../../store/studio";
 import { ErrorBanner } from "../ErrorBanner";
+import { Scene } from "../light/Scene";
 import { visiblePath } from "../FolderChip";
 import { ApartWords } from "../studio/ApartWords";
 import { CutName, useCutNames } from "../studio/CutName";
+import { PRIMARY_BUTTON } from "../studio/styles";
 import { apartWords, downloadsApart, installedApart } from "../studio/sameName";
 import { Badge } from "./Badge";
 import { tokenAction } from "./gated";
@@ -32,18 +34,21 @@ function apartId(g: DownloadGroup, groups: readonly DownloadGroup[]): string | n
 
 /** Models → Downloads: progress, pause, resume and cancel; a picture or video model's
  *  download (0.1.0 Studio) says which it is, and so does a voice model's (0.3.0). */
-export function Downloads() {
+export function Downloads(props: { onBrowse?: () => void } = {}) {
   const [groups, setGroups] = useState<DownloadGroup[]>([]);
+  // The list was read: before that, that there are none is not known.
+  const [read, setRead] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
 
   useEffect(() => {
     let alive = true;
     let unlisten: (() => void) | undefined;
-    const read = () =>
+    const readList = () =>
       ipc
         .listDownloads()
         .then((listed) => {
           if (!alive) return;
+          setRead(true);
           // A group heard of while the list was on its way keeps what was heard: it is newer.
           setGroups((heard) => [
             ...heard.filter((h) => !listed.some((g) => g.id === h.id)),
@@ -68,7 +73,7 @@ export function Downloads() {
       .catch(() => undefined)
       // Asked once listening has started, so a download that ends in between is not missed.
       .then(() => {
-        if (alive) void read();
+        if (alive) void readList();
       });
     return () => {
       alive = false;
@@ -113,7 +118,17 @@ export function Downloads() {
   return (
     <div className="space-y-2">
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
-      {groups.length === 0 && <p className="text-sm text-fg-muted">No downloads.</p>}
+      {read && groups.length === 0 && (
+        <div className="enter flex flex-col items-center gap-3 px-5 py-14 text-center">
+          <Scene name="downloads" />
+          <p className="text-sm text-fg-muted">No downloads.</p>
+          {props.onBrowse && (
+            <button type="button" onClick={props.onBrowse} className={PRIMARY_BUTTON}>
+              {BROWSE.browseCta}
+            </button>
+          )}
+        </div>
+      )}
       <ul ref={list} className="space-y-2">
         {groups.map((g, i) => {
           const savedPath = g.savedFile?.path;

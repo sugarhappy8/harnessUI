@@ -1,16 +1,5 @@
 // [0.8.7] Compact expandable models, voice/speech readiness, mode & speed tray for Hands Free.
-import {
-  CheckCircle2,
-  Download,
-  Eye,
-  Hand,
-  Loader2,
-  Mic,
-  Play,
-  Sparkles,
-  Volume2,
-  Zap,
-} from "lucide-react";
+import { CheckCircle2, Download, Eye, Hand, Loader2, Mic, Play, Volume2, Zap } from "lucide-react";
 import { sortMicrophones, type MicrophoneDevice } from "../lib/dictate/devices";
 import type {
   HandsFreeMode,
@@ -205,7 +194,7 @@ export function HandsFreeModelsTray(props: {
               onClick={onBrowseModels}
               className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-bg-muted px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface ${FOCUS_RING}`}
             >
-              <Sparkles size={11} aria-hidden />
+              <Download size={11} aria-hidden />
               <span>{HANDS_FREE.noVisionBrowse}</span>
             </button>
           </div>

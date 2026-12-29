@@ -384,7 +384,7 @@ export function ProjectDialog() {
                       className={
                         "rounded-md border px-3 py-1.5 text-xs " +
                         (project.libraryId == null
-                          ? "border-accent bg-accent text-accent-fg"
+                          ? "border-accent bg-accent/10 font-medium text-accent"
                           : "border-border hover:bg-bg-muted")
                       }
                     >
@@ -399,7 +399,7 @@ export function ProjectDialog() {
                       className={
                         "rounded-md border px-3 py-1.5 text-xs " +
                         (project.libraryId != null
-                          ? "border-accent bg-accent text-accent-fg"
+                          ? "border-accent bg-accent/10 font-medium text-accent"
                           : "border-border hover:bg-bg-muted")
                       }
                     >

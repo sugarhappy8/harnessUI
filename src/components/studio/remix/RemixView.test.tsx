@@ -195,7 +195,7 @@ describe("RemixView workbench", () => {
     expect(screen.getByRole("button", { name: "End frame" })).toBeTruthy();
 
     // Selecting a Camera pill updates store state.
-    fireEvent.click(screen.getByRole("button", { name: "Dolly In" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dolly in" }));
     expect(useRemix.getState().camera).toBe("dolly-in");
 
     // Clicking "Plan in Chat" fills the Chat draft and navigates to Chat view.

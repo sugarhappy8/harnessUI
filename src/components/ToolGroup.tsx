@@ -1,8 +1,9 @@
 // [0.6.5 B7.1] Collapsible group row for 2+ consecutive tool calls in a reply.
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Wrench } from "lucide-react";
+import { ChevronRight, Wrench } from "lucide-react";
 import { TOOL_GROUP } from "../lib/words";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
+import { Reveal } from "./light/Reveal";
 import { FOCUS_RING } from "./ui/styles";
 
 /**
@@ -36,6 +37,8 @@ export function ToolGroup(props: {
   const { calls, running, waitingIds } = props;
   const firstId = calls[0]?.callId ?? "";
   const [, bump] = useState(0);
+  // Only a run of calls that begins while it is watched comes in (ToolCallCard).
+  const [begins] = useState(running);
 
   const chosen = userOpenChoice.has(firstId) ? userOpenChoice.get(firstId)! : null;
   const open = chosen !== null ? chosen : running;
@@ -54,7 +57,7 @@ export function ToolGroup(props: {
   }
 
   return (
-    <div data-tool-group className="enter space-y-1.5">
+    <div data-tool-group className={begins ? "enter" : undefined}>
       <button
         type="button"
         aria-expanded={open}
@@ -62,11 +65,7 @@ export function ToolGroup(props: {
         onClick={toggle}
         className={`flex w-full items-center gap-2 rounded-xl border border-border/70 bg-surface px-3 py-2 text-left text-sm hover:bg-bg-muted/60 ${FOCUS_RING}`}
       >
-        {open ? (
-          <ChevronDown size={14} className="shrink-0 text-fg-muted" aria-hidden />
-        ) : (
-          <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
-        )}
+        <ChevronRight size={14} className={`shrink-0 text-fg-muted transition-transform duration-200 ${open ? "rotate-90" : ""}`} aria-hidden />
         <Wrench size={14} className="shrink-0 text-fg-muted" aria-hidden />
         <span className="min-w-0 truncate font-medium">{head}</span>
         {failedCount > 0 && (
@@ -80,8 +79,8 @@ export function ToolGroup(props: {
           </span>
         )}
       </button>
-      {open && (
-        <div className="space-y-1.5 pl-4">
+      <Reveal open={open}>
+        <div className="space-y-1.5 pt-1.5 pl-4">
           {calls.map((c) => {
             const waiting = waitingIds.has(c.callId);
             if (waiting && c.status === "running") {
@@ -91,7 +90,7 @@ export function ToolGroup(props: {
             return <ToolCallCard key={c.callId} call={c} />;
           })}
         </div>
-      )}
+      </Reveal>
     </div>
   );
 }

@@ -16,7 +16,8 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../lib/ipc", () => ipcMock);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
-vi.mock("./RuntimeIndicator", () => ({
+vi.mock("./RuntimeIndicator", async (original) => ({
+  ...(await original<typeof import("./RuntimeIndicator")>()),
   RuntimeIndicator: (p: { quiet?: boolean }) => <span data-testid="runtime" data-quiet={p.quiet ? "1" : "0"} />,
 }));
 // The Tools panel says what the chat tells it about the model.
@@ -267,12 +268,12 @@ describe("the message box after the chat's own model failed to load", () => {
     expect(show(failed("out_of_memory", memory))).toBe(`The model didn't load. ${memory}`);
   });
 
-  it("without the failure's words, points at what the header offers: another model, or Try again", () => {
+  it("without the failure's words, points at another model in the header, or at Try again on the card above the box", () => {
     expect(show(failed("unknown_architecture", null))).toBe("The model didn't load. Choose another model at the top.");
     cleanup();
     expect(show(failed("model_file_invalid", null))).toBe("The model didn't load. Choose another model at the top.");
     cleanup();
-    expect(show(failed("out_of_memory", null))).toBe("The model didn't load. Choose Try again at the top.");
+    expect(show(failed("out_of_memory", null))).toBe("The model didn't load. Choose Try again above.");
   });
 });
 

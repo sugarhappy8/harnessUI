@@ -321,7 +321,7 @@ export function BrowserSettings() {
                   <button
                     type="button"
                     disabled
-                    className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-accent-fg disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1 font-medium"
                   >
                     <Download size={13} aria-hidden /> {OLD_BROWSER.downloading}
                   </button>
@@ -331,7 +331,7 @@ export function BrowserSettings() {
                 <button
                   type="button"
                   onClick={() => void updateOwn()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-accent-fg"
+                  className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1 font-medium"
                 >
                   <Download size={13} aria-hidden /> {OLD_BROWSER.download}
                 </button>
@@ -361,7 +361,7 @@ export function BrowserSettings() {
                 <button
                   type="button"
                   onClick={() => void downloadOwn()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-accent-fg"
+                  className="inline-flex items-center gap-1.5 rounded-lg btn-primary px-3 py-1 font-medium"
                 >
                   <Download size={13} aria-hidden />
                   {own.state === "partial"

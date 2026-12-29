@@ -81,7 +81,54 @@ describe("the theme's colours (0.3.0 P1)", () => {
     }
   });
 
+  it("sets every coloured word at 4.5:1 or more on the shaded walls too: the sidebar, a cut, a chosen row", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      for (const ground of ["side", "side-near", "wall", "bg-muted", "row-lit", "niche", "pop"]) {
+        for (const name of ["fg-muted", "accent", "warning", "danger", "success"]) {
+          const words = rgb(token(decls, name));
+          const on = rgb(token(decls, ground));
+          expect(ratio(words, on), `${theme} --${name} on --${ground}`).toBeGreaterThanOrEqual(4.5);
+          expect(ratio(words, over(words, 0.1, on)), `${theme} --${name} on its 10 % ground on --${ground}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
+  it("draws a pill on a slab so that it is seen, and its words at 4.5:1 or more, also under the pointer", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      const slab = rgb(token(decls, "surface"));
+      const chip = rgb(token(decls, "chip"));
+      expect(ratio(chip, slab), `${theme} --chip on --surface`).toBeGreaterThanOrEqual(1.2);
+      for (const ground of ["chip", "chip-hover"]) {
+        for (const name of ["fg", "fg-muted"]) {
+          expect(ratio(rgb(token(decls, name)), rgb(token(decls, ground))), `${theme} --${name} on --${ground}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
+  it("sets the primary button's words at 4.5:1 or more from its bright end to its dark one", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      for (const end of ["action-hi", "action-lo"]) {
+        expect(ratio(rgb(token(decls, "action-fg")), rgb(token(decls, end))), `${theme} --${end}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("draws a clip's sound and an unlit part at 3:1 or more on the wall", () => {
+    for (const [theme, decls] of [["light", LIGHT], ["dark", DARK]] as const) {
+      for (const ground of ["bg", "wall", "surface", "pop"]) {
+        for (const name of ["wave", "lit-ink"]) {
+          expect(ratio(rgb(token(decls, name)), rgb(token(decls, ground))), `${theme} --${name} on --${ground}`).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
+  });
+
   it("keeps the dark theme the same whether the system or the person picked it", () => {
+    // Every colour of it, not only those named below: a token changed in one of the two shows here.
+    const all = (decls: string) => Object.fromEntries([...decls.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]!.replace(/\s+/g, " ")]));
+    expect(all(DARK_BY_SYSTEM)).toEqual(all(DARK));
     for (const name of ["warning", "danger", "focus", "bg", "bg-subtle", "surface", "border", "border-strong"]) {
       expect(token(DARK_BY_SYSTEM, name), name).toBe(token(DARK, name));
     }

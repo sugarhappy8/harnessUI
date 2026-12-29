@@ -24,7 +24,8 @@ import { COST_TONE_CLASS, costTone, formatUsd } from "./cost";
 import { etaText, timeWords } from "./eta";
 import { cardTileStyle, ResultTile, resultsOf } from "./results";
 import { settingsParts } from "./settingsLine";
-import { CARD_BUTTON, GHOST_BUTTON, PANEL_BUTTON, RUN_CARD } from "./styles";
+import { CARD_BUTTON, GHOST_BUTTON, PANEL_BUTTON, HUNG_CARD, RUN_CARD } from "./styles";
+import { Developing } from "./Developing";
 import type { Run, RunError } from "./types";
 import { Working } from "./Working";
 
@@ -45,7 +46,7 @@ export { localLine } from "./Working";
 // video is never sent). Esc never cancels a card. The card follows the run's newest state in
 // the store. The settings line is built in settingsLine.ts, the status line of a run still
 // working in Working.tsx. Since 0.2.0 Task U9 (design 10.4) the card leads with its pictures,
-// each at its own shape up to 256 px; the prompt is its heading, with the cost or time at its
+// each at its own shape up to 320 px; the prompt is its heading, with the cost or time at its
 // right, and the model and settings one quiet line under it; progress is a thin bar over one
 // status line; and a run that failed says so in an inline alert holding its message, next step
 // and actions (a run stopped on purpose, quietly, in the same place).
@@ -318,12 +319,7 @@ function FormingPreview(props: { runId: string; version: number }) {
 
   if (!url) return null;
   return (
-    <div data-forming-preview className="relative inline-flex max-w-64 overflow-hidden rounded-xl border border-border bg-bg-subtle">
-      <img src={url} alt={STUDIO_FORMING.alt} className="max-h-64 w-auto object-contain" />
-      <span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-0.5 text-xs font-medium text-white">
-        {STUDIO_FORMING.alt}
-      </span>
-    </div>
+    <img data-forming-preview src={url} alt={STUDIO_FORMING.alt} className="absolute inset-0 size-full object-cover" />
   );
 }
 
@@ -352,6 +348,7 @@ export function RunCard(props: { run: Run }) {
       (s.runtime.state === "ready" || s.runtime.state === "starting"),
   );
   const working = isWorking(run);
+  const [sawWork] = useState(working);
   const now = useNow(working && run.status !== "queued");
   // An action on its way (its buttons wait), and why the last one failed: every action on the
   // card, the status line's (Working's answer to "Unload the chat model?") too, runs through
@@ -430,6 +427,9 @@ export function RunCard(props: { run: Run }) {
   const forChat = run.kind === "image" && run.status === "done" && run.outputs.length === 1 ? run.outputs[0] : null;
   const forRemix = run.status === "done" && run.outputs.length === 1 ? run.outputs[0] : null;
   const previewVersion = run.status === "running" ? (run.local?.previewVersion ?? 0) : 0;
+
+  // Being made: its frames hang where the pictures will.
+  const making = working && run.status !== "queued" && run.outputs.length === 0;
 
   const failed = run.status === "failed" || run.status === "blocked";
   // The card's actions once it is done or has ended: in the alert that says why it ended, else
@@ -523,7 +523,7 @@ export function RunCard(props: { run: Run }) {
   );
 
   return (
-    <article data-run-card={run.id} aria-labelledby={run.prompt ? headingId : undefined} className={RUN_CARD}>
+    <article data-run-card={run.id} aria-labelledby={run.prompt ? headingId : undefined} className={(run.outputs.length > 0 || making) && !inNote ? HUNG_CARD : RUN_CARD}>
       {run.outputs.length > 0 ? (
         <div data-run-pictures className="flex flex-wrap gap-2">
           {resultsOf(run).map((output) => (
@@ -534,12 +534,17 @@ export function RunCard(props: { run: Run }) {
               onOpen={(id) => store().openViewer(id)}
               onStar={() => perform(() => store().star(output.id, !output.starred))}
               style={cardTileStyle(run, output)}
-              className="max-w-full"
+              // Made while the card was watched: it arrives out of the light.
+              className={sawWork ? "exposed max-w-full" : "max-w-full"}
             />
           ))}
         </div>
-      ) : previewVersion > 0 ? (
-        <FormingPreview runId={run.id} version={previewVersion} />
+      ) : making ? (
+        <Developing
+          run={run}
+          pct={pct}
+          forming={previewVersion > 0 && <FormingPreview runId={run.id} version={previewVersion} />}
+        />
       ) : null}
       <div className="flex min-w-0 flex-col gap-0.5">
         {/* The prompt, and at its right what the run cost or how long it took. */}
@@ -572,19 +577,6 @@ export function RunCard(props: { run: Run }) {
         </p>
       </div>
 
-      {working && pct !== null && run.status !== "queued" && (
-        <div
-          role="progressbar"
-          aria-label={STUDIO_CARD.progress}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          className="h-1 w-full overflow-hidden rounded-full bg-bg-muted"
-        >
-          {/* The accent alone: the gradient is Create's and the primary buttons' (design 10.4). */}
-          <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
-        </div>
-      )}
       {working && <Working run={run} now={now} usual={usual} busy={busy} perform={perform} onCancel={cancel} />}
       {run.status === "waiting" &&
         !run.watching &&

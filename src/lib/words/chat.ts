@@ -54,6 +54,8 @@ export const AUDIT_REDACTED = {
  *  (the backend's `MAX_IMAGES`, for pictures and for other files). */
 export const COMPOSER_WORDS = {
   attachments: "Attachments",
+  /** While files are held over the window. */
+  dropHere: "Drop files to attach them",
   /** A drop, a paste or *Send to chat* that went past the limit. */
   tooManyPictures: (max: number) => `${max} pictures at most in one message. The rest were not added.`,
   /** [0.3.0 F3] The same for files that are not pictures (PDFs, text files). */
@@ -99,7 +101,7 @@ export const CHAT_WORDS = {
    *  step (`nextStep`), else what the header offers for it. */
   loadFailed: (nextStep: string) => `The model didn't load. ${nextStep}`,
   /** The header offers Try again: a new load may work (out of memory, a port in use). */
-  loadAgain: "Choose Try again at the top.",
+  loadAgain: "Choose Try again above.",
   /** The header offers another model: a new load fails the same way (an unreadable file, a kind
    *  of model this runner has not learned). */
   loadAnother: "Choose another model at the top.",
@@ -157,6 +159,10 @@ export const CHAT_WORDS = {
     /** [0.6.0 B6] Shown in the card after Load it is pressed while the model loads. */
     loadingTitle: (name: string) => `Loading ${name}`,
     loadingPct: (pct: number) => `${pct}%`,
+    /** The card's heading after the chat's own model failed to load; the reason goes under it. */
+    failed: (name: string) => `${name} did not load`,
+    tryAgain: "Try again",
+    settings: "Model settings…",
   },
   /** [0.6.0 B6] One short line beside the dots saying what the model is doing, and time left under the box. */
   wait: {
@@ -912,24 +918,28 @@ export const STARTERS = [
     id: "understand-project",
     title: "Understand a project",
     text: "Look through my project folder and explain what it does and how it is organised.",
+    caption: EMPTY.needsFolder,
     needsFolder: true,
   },
   {
     id: "run-and-fix",
     title: "Run and fix",
     text: "Run the tests in my project folder and fix whatever fails.",
+    caption: EMPTY.needsFolder,
     needsFolder: true,
   },
   {
     id: "research-web",
     title: "Research on the web",
     text: "Search the web for the latest on this topic and summarise it with sources: ",
+    caption: "You add the topic",
     needsFolder: false,
   },
   {
     id: "summarise-doc",
     title: "Summarise a document",
     text: "Summarise the document I attach in ten short points.",
+    caption: "You attach the file",
     needsFolder: false,
   },
 ] as const;

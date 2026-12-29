@@ -13,20 +13,26 @@ export const SMALL_BUTTON = `rounded-md px-1.5 py-0.5 text-xs text-fg-muted hove
 
 /** A run card's button: Cancel, Stop, *Check again*; the viewer's and the grid's buttons. With
  *  the one focus ring (Task U9), not the browser's outline. */
-export const CARD_BUTTON = `rounded-lg border border-border bg-bg px-2.5 py-1 text-sm hover:border-border-strong hover:bg-bg-muted disabled:opacity-60 ${FOCUS_RING}`;
+export const CARD_BUTTON = `raised rounded-lg px-2.5 py-1 text-sm disabled:opacity-60 ${FOCUS_RING}`;
 
 /** The main action of a card: *Download* in Get models' cards and an opened result. */
 export const PRIMARY_BUTTON = "btn-primary rounded-lg px-3 py-1 text-sm font-medium";
 
 /** A secondary button: *Get the list*, *Open Settings*, the model notices' actions. */
-export const SECONDARY_BUTTON = `rounded-lg border border-border bg-bg px-2.5 py-1.5 text-sm hover:border-border-strong hover:bg-bg-muted disabled:opacity-60 ${FOCUS_RING}`;
+export const SECONDARY_BUTTON = `raised rounded-lg px-2.5 py-1.5 text-sm disabled:opacity-60 ${FOCUS_RING}`;
 
 /** A run's card: a flex column, its pictures first (Task U9). */
-export const RUN_CARD = "enter flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-soft";
+export const RUN_CARD = "slab enter flex flex-col gap-3 rounded-xl p-4";
+
+/** A finished run: its pictures hang on the wall itself, with their label under them, not in a card. */
+export const HUNG_CARD = "enter flex flex-col gap-3 px-1 py-4";
+
+/** A finished clip in Voice's list: a track on the wall, not a card. */
+export const TRACK = "track enter flex flex-col gap-3 px-1 pt-4 pb-3";
 
 /** A notice's card above the card stream, and an empty state's (Task U9: an icon, one line and
  *  one primary action). */
-export const NOTICE_CARD = "enter rounded-2xl border border-border bg-surface p-4 shadow-soft";
+export const NOTICE_CARD = "slab enter rounded-xl p-4";
 
 /** A row of a menu. */
 export const MENU_ITEM =
@@ -34,7 +40,7 @@ export const MENU_ITEM =
 
 /** A card of Get models (Task U5): a catalog model, a Hugging Face result, a model or LoRA on
  *  this computer. */
-export const MODEL_CARD = "flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface p-4 shadow-soft";
+export const MODEL_CARD = "slab flex min-w-0 flex-col gap-2.5 rounded-xl p-4";
 
 /** A Hugging Face result's card in Get models: a card that a pointer lifts, whose heading
  *  button (`CARD_OPEN_BUTTON`) covers it, so the whole card opens the result. Voice's results
@@ -44,7 +50,7 @@ export const RESULT_CARD = `${MODEL_CARD} relative transition-[border-color,box-
 /** The heading button of a result's card: its area covers the card (`RESULT_CARD`), and its
  *  focus ring is drawn round the card. */
 export const CARD_OPEN_BUTTON =
-  "max-w-full truncate text-left underline-offset-2 outline-none before:absolute before:inset-0 before:rounded-2xl hover:underline focus-visible:before:ring-2 focus-visible:before:ring-focus-ring";
+  "max-w-full truncate text-left underline-offset-2 outline-none before:absolute before:inset-0 before:rounded-xl hover:underline focus-visible:before:ring-2 focus-visible:before:ring-focus-ring";
 
 /** A small dialog in the middle of the window: *Add a model file* in Studio and in Voice. */
 export const DIALOG_PANEL =
@@ -65,8 +71,7 @@ export const MODEL_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,17re
 /** A control in the composer's toolbar (Task U3): the model chip, Shape, How many and
  *  Settings, as soft pills on the composer's card. */
 export const COMPOSER_CHIP =
-  "inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full bg-bg-muted/70 px-2.5 text-sm text-fg " +
-  "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted disabled:opacity-60 " +
+  "chip inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-fg disabled:opacity-60 " +
   FOCUS_RING;
 
 /** A tile in the composer's picture strip (Task U3): an added picture, *Add picture*, or an

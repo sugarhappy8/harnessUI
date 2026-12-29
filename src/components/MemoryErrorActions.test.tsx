@@ -94,7 +94,7 @@ describe("MemoryErrorActions", () => {
     actions("context_full", { main: false });
     const summarise = screen.getByRole("button", { name: "Summarise and continue in a new chat" });
     expect(summarise.classList.contains("btn-primary")).toBe(false);
-    expect(summarise.classList.contains("border")).toBe(true);
+    expect(summarise.classList.contains("raised")).toBe(true);
     expect(summarise.classList.contains("underline")).toBe(false);
     expect(document.querySelectorAll(".btn-primary")).toHaveLength(0);
     // Same place in the row, same words and same click.

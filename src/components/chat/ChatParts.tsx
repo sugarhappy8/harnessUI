@@ -27,14 +27,14 @@ export function replyModelName(modelRef: string | null, options: ModelOption[]):
 
 /** [0.3.0 C2] The small line above a reply: the app's mark (and its name, out of sight, for a
  *  screen reader) and, when the stored reply says which model wrote it, that model's name. */
-export const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null }) {
+export const ReplyAuthor = memo(function ReplyAuthor(props: { modelRef: string | null; live?: boolean }) {
   const options = useApp((s) => s.modelOptions);
   const name = replyModelName(props.modelRef, options);
   // The file name, as the tooltip, when a catalog name is shown instead.
   const fileTitle = modelRefName(props.modelRef, options)?.title ?? null;
   return (
-    <div data-reply-author role="heading" aria-level={2} className="enter flex min-w-0 items-center gap-2">
-      <BrandMark size={18} />
+    <div data-reply-author role="heading" aria-level={2} className="flex min-w-0 items-center gap-2">
+      <BrandMark size={20} live={props.live} />
       {/* [WW2 R2-23] Who wrote it, for a screen reader: the mark above is not read. */}
       <span className="sr-only">{name !== null ? `${CHAT_WORDS.app}, ` : CHAT_WORDS.app}</span>
       {name !== null && (
@@ -75,11 +75,10 @@ export function ReplyChangesUnder(props: { chatId: number; steps: MessageDto[]; 
 export function LiveReply(props: { text: string }) {
   const text = useDeferredValue(props.text);
   return (
-    <div className="chat-text">
+    // The caret stands after the last word (`.chat-live` in styles.css): it takes no line and no
+    // width of its own, so nothing moves when it goes.
+    <div data-live-caret={text ? "" : undefined} className={text ? "chat-text chat-live" : "chat-text"}>
       <Markdown text={text} />
-      {text && (
-        <span data-live-caret aria-hidden="true" className="live-caret mt-1.5 block" />
-      )}
     </div>
   );
 }
@@ -116,7 +115,7 @@ export function ContextMeter(props: { used: number; nCtx: number | null }) {
     );
   }
   const pct = Math.min(100, Math.round((props.used / props.nCtx) * 100));
-  const tone = pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent";
+  const tone = pct >= 90 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-(--wave)";
   const tip = contextMeterTitle(props.used, props.nCtx);
   return (
     <Tip content={tip}>
@@ -126,16 +125,19 @@ export function ContextMeter(props: { used: number; nCtx: number | null }) {
         aria-label={tip}
         className={`flex shrink-0 items-center gap-2 rounded-sm text-xs whitespace-nowrap text-fg-muted tabular-nums ${FOCUS_RING}`}
       >
-        <span className="h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
-          <span className={"block h-full rounded-full transition-[width] duration-500 " + tone} style={{ width: `${pct}%` }} />
+        <span className="block h-1.5 w-12 overflow-hidden rounded-full bg-bg-muted" aria-hidden>
+          <span
+            className={"block h-full origin-left rounded-full transition-transform duration-500 " + tone}
+            style={{ transform: `scaleX(${pct / 100})` }}
+          />
         </span>
-        {/* [0.0.6 header-layout] By the header's width: every number from @6xl (a window from
-            about 1,430 pixels), the share in a middle header, the bar alone in the narrowest. The
+        {/* [0.0.6 header-layout] By the header's width: every number from 92rem (a window from
+            about 1,730 pixels), the share in a middle header, the bar alone in the narrowest. The
             tooltip always has them all, in tokens and words. */}
-        <span className="hidden @6xl:inline" data-meter="full">
+        <span className="hidden @min-[92rem]:inline" data-meter="full">
           {formatCount(props.used)} / {formatCount(props.nCtx)} tokens ({pct}%)
         </span>
-        <span className="hidden @md:inline @6xl:hidden" data-meter="short">
+        <span className="hidden @md:inline @min-[92rem]:hidden" data-meter="short">
           {pct}%
         </span>
       </span>

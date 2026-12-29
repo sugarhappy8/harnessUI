@@ -19,7 +19,7 @@ import {
   TriangleAlert,
   Type,
   Volume2,
-  Wand2,
+  Paintbrush,
   Wrench,
   Zap,
 } from "lucide-react";
@@ -57,7 +57,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { DownloadState, pickNewModelAndFocus, useModelDownload, useShownDownload } from "./DownloadState";
 import { etaText } from "./eta";
 import { sizeWords, typeLabel } from "./sheetModels";
-import { CARD_BUTTON, CARD_OPEN_BUTTON, MODEL_CARD, PRIMARY_BUTTON, RESULT_CARD } from "./styles";
+import { CARD_BUTTON, CARD_OPEN_BUTTON, MODEL_CARD, PRIMARY_BUTTON, RESULT_CARD, SECONDARY_BUTTON } from "./styles";
 import type {
   InstalledLocal,
   Licence,
@@ -387,7 +387,10 @@ function Pill(props: { children: ReactNode; tone?: "plain" | "warning" | "accent
 }
 
 const ACTION = `${CARD_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`;
+/** The one filled button of the list is the first suggestion's Download: a column of filled buttons
+ *  says that everything is the next step. */
 const PRIMARY = `${PRIMARY_BUTTON} inline-flex items-center gap-1.5 ${FOCUS_RING}`;
+const QUIET = `${SECONDARY_BUTTON} inline-flex h-[1.875rem] items-center gap-1.5 px-3 font-medium`;
 
 /** "Installed", with a check: a catalog model already on this computer. */
 function InstalledMark() {
@@ -405,7 +408,7 @@ function UseItButton(props: { genModelId: string; nameId: string }) {
     <button
       type="button"
       aria-describedby={props.nameId}
-      className={PRIMARY}
+      className={QUIET}
       onClick={() => pickNewModelAndFocus(props.genModelId)}
     >
       {STUDIO_DOWNLOADS.useIt}
@@ -421,7 +424,7 @@ const CAPABILITY_ICON: Record<string, { icon: typeof Layers; highlight?: boolean
   omniRef: { icon: Layers },
   startEndFrames: { icon: Clapperboard },
   audioDriven: { icon: AudioLines, highlight: true },
-  imageEdit: { icon: Wand2 },
+  imageEdit: { icon: Paintbrush },
   typography: { icon: Type },
   fast: { icon: Zap },
 };
@@ -521,7 +524,7 @@ export function CatalogCard(props: { entry: LocalEntry; tokenSaved: boolean | nu
               <button
                 type="button"
                 aria-haspopup="dialog"
-                className={PRIMARY}
+                className={entry.recommended ? PRIMARY : QUIET}
                 onClick={(e) => {
                   // Focused first (WebKit does not focus a pressed button), so focus returns
                   // here as the detail panel closes.

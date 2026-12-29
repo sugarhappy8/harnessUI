@@ -7,8 +7,8 @@
     "tauriCommandCount": 462,
     "registeredTauriCommandCount": 462,
     "storeCount": 22,
-    "componentFileCount": 221,
-    "frontendTestFiles": 282,
+    "componentFileCount": 235,
+    "frontendTestFiles": 288,
     "oversizedOver1000": 88,
     "oversizedOver2000": 17
   },
@@ -5995,7 +5995,7 @@
       {
         "path": "src/App.tsx",
         "domain": "App.tsx",
-        "lines": 637,
+        "lines": 662,
         "components": [
           "App"
         ]
@@ -6023,7 +6023,7 @@
       {
         "path": "src/components/ApprovalCard.tsx",
         "domain": "components",
-        "lines": 234,
+        "lines": 252,
         "components": [
           "ALLOW_ALL_AFTER_UNTRUSTED",
           "ApprovalCard",
@@ -6061,9 +6061,10 @@
       {
         "path": "src/components/Brand.tsx",
         "domain": "components",
-        "lines": 16,
+        "lines": 24,
         "components": [
-          "BrandMark"
+          "BrandMark",
+          "StateWindow"
         ]
       },
       {
@@ -6083,7 +6084,7 @@
       {
         "path": "src/components/ChatView.tsx",
         "domain": "components",
-        "lines": 1436,
+        "lines": 1433,
         "components": [
           "ChatView"
         ]
@@ -6099,7 +6100,7 @@
       {
         "path": "src/components/CommandPalette.tsx",
         "domain": "components",
-        "lines": 570,
+        "lines": 571,
         "components": [
           "CommandPalette"
         ]
@@ -6115,7 +6116,7 @@
       {
         "path": "src/components/Composer.tsx",
         "domain": "components",
-        "lines": 1581,
+        "lines": 1598,
         "components": [
           "Composer"
         ]
@@ -6123,7 +6124,7 @@
       {
         "path": "src/components/ComposerTip.tsx",
         "domain": "components",
-        "lines": 86,
+        "lines": 104,
         "components": [
           "COMPOSER_TIP_KEY",
           "ComposerTip"
@@ -6151,15 +6152,16 @@
       {
         "path": "src/components/EmptyState.tsx",
         "domain": "components",
-        "lines": 136,
+        "lines": 108,
         "components": [
+          "EmptyFoot",
           "EmptyState"
         ]
       },
       {
         "path": "src/components/ErrorBanner.tsx",
         "domain": "components",
-        "lines": 118,
+        "lines": 112,
         "components": [
           "ErrorBanner"
         ]
@@ -6200,7 +6202,7 @@
       {
         "path": "src/components/FirstRun.tsx",
         "domain": "components",
-        "lines": 248,
+        "lines": 254,
         "components": [
           "FirstRun"
         ]
@@ -6303,7 +6305,7 @@
       {
         "path": "src/components/MessageItem.tsx",
         "domain": "components",
-        "lines": 596,
+        "lines": 599,
         "components": [
           "MessageItem"
         ]
@@ -6320,7 +6322,7 @@
       {
         "path": "src/components/ModelGate.tsx",
         "domain": "components",
-        "lines": 226,
+        "lines": 275,
         "components": [
           "ModelGate"
         ]
@@ -6328,7 +6330,7 @@
       {
         "path": "src/components/ModelPicker.tsx",
         "domain": "components",
-        "lines": 769,
+        "lines": 784,
         "components": [
           "ModelPicker"
         ]
@@ -6347,7 +6349,7 @@
       {
         "path": "src/components/ModelsDialog.tsx",
         "domain": "components",
-        "lines": 161,
+        "lines": 165,
         "components": [
           "ModelsDialog"
         ]
@@ -6443,7 +6445,7 @@
       {
         "path": "src/components/RuntimeIndicator.tsx",
         "domain": "components",
-        "lines": 1027,
+        "lines": 1036,
         "components": [
           "RuntimeIndicator"
         ]
@@ -6459,7 +6461,7 @@
       {
         "path": "src/components/SettingsDialog.tsx",
         "domain": "components",
-        "lines": 1161,
+        "lines": 1172,
         "components": [
           "Diagnostics",
           "SettingsDialog",
@@ -6470,7 +6472,7 @@
       {
         "path": "src/components/ShortcutsDialog.tsx",
         "domain": "components",
-        "lines": 143,
+        "lines": 144,
         "components": [
           "ShortcutsDialog"
         ]
@@ -6478,7 +6480,7 @@
       {
         "path": "src/components/Sidebar.tsx",
         "domain": "components",
-        "lines": 780,
+        "lines": 772,
         "components": [
           "SECTION_BUTTON",
           "Sidebar"
@@ -6503,7 +6505,7 @@
       {
         "path": "src/components/Starters.tsx",
         "domain": "components",
-        "lines": 79,
+        "lines": 78,
         "components": [
           "Starters"
         ]
@@ -6525,7 +6527,7 @@
       {
         "path": "src/components/ToolCallCard.tsx",
         "domain": "components",
-        "lines": 357,
+        "lines": 366,
         "components": [
           "ToolCallCard"
         ]
@@ -6533,7 +6535,7 @@
       {
         "path": "src/components/ToolGroup.tsx",
         "domain": "components",
-        "lines": 97,
+        "lines": 96,
         "components": [
           "ToolGroup"
         ]
@@ -6541,7 +6543,7 @@
       {
         "path": "src/components/ToolsPanel.tsx",
         "domain": "components",
-        "lines": 917,
+        "lines": 923,
         "components": [
           "ProjectToolsList",
           "ToolsPanel"
@@ -6567,7 +6569,7 @@
       {
         "path": "src/components/UsageLine.tsx",
         "domain": "components",
-        "lines": 218,
+        "lines": 289,
         "components": [
           "UsageLine",
           "UsageText"
@@ -6576,7 +6578,7 @@
       {
         "path": "src/components/Welcome.tsx",
         "domain": "components",
-        "lines": 23,
+        "lines": 25,
         "components": [
           "EmptyChat",
           "Welcome"
@@ -6585,7 +6587,7 @@
       {
         "path": "src/components/Workbench.tsx",
         "domain": "components",
-        "lines": 150,
+        "lines": 154,
         "components": [
           "Workbench"
         ]
@@ -6639,7 +6641,7 @@
       {
         "path": "src/components/chat/ChatParts.tsx",
         "domain": "chat",
-        "lines": 187,
+        "lines": 189,
         "components": [
           "ContextMeter",
           "LiveReply",
@@ -6754,6 +6756,105 @@
         ]
       },
       {
+        "path": "src/components/light/Changing.tsx",
+        "domain": "light",
+        "lines": 32,
+        "components": [
+          "Changing"
+        ]
+      },
+      {
+        "path": "src/components/light/DropVeil.tsx",
+        "domain": "light",
+        "lines": 60,
+        "components": [
+          "DropVeil"
+        ]
+      },
+      {
+        "path": "src/components/light/IconTile.tsx",
+        "domain": "light",
+        "lines": 17,
+        "components": [
+          "IconTile"
+        ]
+      },
+      {
+        "path": "src/components/light/ListMotion.tsx",
+        "domain": "light",
+        "lines": 120,
+        "components": []
+      },
+      {
+        "path": "src/components/light/Marks.tsx",
+        "domain": "light",
+        "lines": 71,
+        "components": [
+          "DoneMark",
+          "FailedMark",
+          "SoundBars",
+          "WorkingRing"
+        ]
+      },
+      {
+        "path": "src/components/light/Meter.tsx",
+        "domain": "light",
+        "lines": 27,
+        "components": [
+          "Meter"
+        ]
+      },
+      {
+        "path": "src/components/light/MovingLight.tsx",
+        "domain": "light",
+        "lines": 85,
+        "components": [
+          "MovingLight"
+        ]
+      },
+      {
+        "path": "src/components/light/Progress.tsx",
+        "domain": "light",
+        "lines": 52,
+        "components": [
+          "Progress"
+        ]
+      },
+      {
+        "path": "src/components/light/Reveal.tsx",
+        "domain": "light",
+        "lines": 45,
+        "components": [
+          "Reveal"
+        ]
+      },
+      {
+        "path": "src/components/light/RoomLight.tsx",
+        "domain": "light",
+        "lines": 18,
+        "components": [
+          "RoomLight"
+        ]
+      },
+      {
+        "path": "src/components/light/Scene.tsx",
+        "domain": "light",
+        "lines": 289,
+        "components": [
+          "EmptyPanel",
+          "Scene"
+        ]
+      },
+      {
+        "path": "src/components/light/Skeleton.tsx",
+        "domain": "light",
+        "lines": 20,
+        "components": [
+          "Skeleton",
+          "SkeletonLines"
+        ]
+      },
+      {
         "path": "src/components/models/Badge.tsx",
         "domain": "models",
         "lines": 23,
@@ -6803,7 +6904,7 @@
       {
         "path": "src/components/models/Downloads.tsx",
         "domain": "models",
-        "lines": 197,
+        "lines": 212,
         "components": [
           "Downloads"
         ]
@@ -6827,7 +6928,7 @@
       {
         "path": "src/components/models/Installed.tsx",
         "domain": "models",
-        "lines": 558,
+        "lines": 572,
         "components": [
           "Installed"
         ]
@@ -7077,6 +7178,14 @@
         ]
       },
       {
+        "path": "src/components/studio/Developing.tsx",
+        "domain": "studio",
+        "lines": 40,
+        "components": [
+          "Developing"
+        ]
+      },
+      {
         "path": "src/components/studio/DownloadIndicator.tsx",
         "domain": "studio",
         "lines": 201,
@@ -7087,7 +7196,7 @@
       {
         "path": "src/components/studio/DownloadState.tsx",
         "domain": "studio",
-        "lines": 202,
+        "lines": 191,
         "components": [
           "DownloadState"
         ]
@@ -7111,7 +7220,7 @@
       {
         "path": "src/components/studio/GetModels.tsx",
         "domain": "studio",
-        "lines": 737,
+        "lines": 738,
         "components": [
           "GetModelsHeader",
           "GetModelsView",
@@ -7123,7 +7232,7 @@
       {
         "path": "src/components/studio/Grid.tsx",
         "domain": "studio",
-        "lines": 268,
+        "lines": 266,
         "components": [
           "Grid"
         ]
@@ -7152,7 +7261,7 @@
       {
         "path": "src/components/studio/KindTabs.tsx",
         "domain": "studio",
-        "lines": 34,
+        "lines": 38,
         "components": [
           "KindTabs"
         ]
@@ -7194,7 +7303,7 @@
       {
         "path": "src/components/studio/ModelCard.tsx",
         "domain": "studio",
-        "lines": 781,
+        "lines": 784,
         "components": [
           "CatalogCard",
           "FIT_DOT",
@@ -7223,7 +7332,7 @@
       {
         "path": "src/components/studio/ModelDetail.tsx",
         "domain": "studio",
-        "lines": 1334,
+        "lines": 1325,
         "components": [
           "ActionBar",
           "ChoiceBody",
@@ -7314,7 +7423,7 @@
       {
         "path": "src/components/studio/RunCard.tsx",
         "domain": "studio",
-        "lines": 650,
+        "lines": 642,
         "components": [
           "RunCard"
         ]
@@ -7354,7 +7463,7 @@
       {
         "path": "src/components/studio/StudioView.tsx",
         "domain": "studio",
-        "lines": 372,
+        "lines": 374,
         "components": [
           "StudioView"
         ]
@@ -7362,7 +7471,7 @@
       {
         "path": "src/components/studio/TopBar.tsx",
         "domain": "studio",
-        "lines": 313,
+        "lines": 323,
         "components": [
           "TopBar"
         ]
@@ -7403,7 +7512,7 @@
       {
         "path": "src/components/studio/remix/RemixComposer.tsx",
         "domain": "studio",
-        "lines": 507,
+        "lines": 488,
         "components": [
           "RemixComposer"
         ]
@@ -7427,7 +7536,7 @@
       {
         "path": "src/components/studio/remix/SceneTimeline.tsx",
         "domain": "studio",
-        "lines": 371,
+        "lines": 344,
         "components": [
           "SceneTimeline"
         ]
@@ -7435,7 +7544,7 @@
       {
         "path": "src/components/studio/results.tsx",
         "domain": "studio",
-        "lines": 414,
+        "lines": 424,
         "components": [
           "ConfirmDelete",
           "ResultTile",
@@ -7528,7 +7637,7 @@
       {
         "path": "src/components/ui/ChipGroup.tsx",
         "domain": "ui",
-        "lines": 43,
+        "lines": 53,
         "components": [
           "ChipGroup"
         ]
@@ -7612,9 +7721,17 @@
       {
         "path": "src/components/voice/ClipCard.tsx",
         "domain": "voice",
-        "lines": 514,
+        "lines": 507,
         "components": [
           "ClipCard"
+        ]
+      },
+      {
+        "path": "src/components/voice/ClipWave.tsx",
+        "domain": "voice",
+        "lines": 50,
+        "components": [
+          "ClipWave"
         ]
       },
       {
@@ -7644,7 +7761,7 @@
       {
         "path": "src/components/voice/EmptyStates.tsx",
         "domain": "voice",
-        "lines": 107,
+        "lines": 100,
         "components": [
           "FirstRun",
           "GetModelsWhy",
@@ -7706,7 +7823,7 @@
       {
         "path": "src/components/voice/Player.tsx",
         "domain": "voice",
-        "lines": 323,
+        "lines": 342,
         "components": [
           "Player"
         ]
@@ -7748,7 +7865,7 @@
       {
         "path": "src/components/voice/TopBar.tsx",
         "domain": "voice",
-        "lines": 90,
+        "lines": 102,
         "components": [
           "ProcessorNote",
           "TopBar"
@@ -7757,7 +7874,7 @@
       {
         "path": "src/components/voice/Transcribe.tsx",
         "domain": "voice",
-        "lines": 202,
+        "lines": 207,
         "components": [
           "TranscribeView"
         ]
@@ -7815,7 +7932,7 @@
       {
         "path": "src/components/workbench/ArtifactsTab.tsx",
         "domain": "workbench",
-        "lines": 762,
+        "lines": 765,
         "components": [
           "ArtifactsTab"
         ]
@@ -7848,7 +7965,7 @@
       {
         "path": "src/handsfree/HandsFreeModelsTray.tsx",
         "domain": "handsfree",
-        "lines": 367,
+        "lines": 356,
         "components": [
           "HandsFreeModelsTray"
         ]
@@ -7972,7 +8089,7 @@
       },
       {
         "path": "src/lib/ipc.ts",
-        "lines": 1038
+        "lines": 1050
       },
       {
         "path": "src/lib/layout.ts",
@@ -7985,6 +8102,10 @@
       {
         "path": "src/lib/modelName.ts",
         "lines": 51
+      },
+      {
+        "path": "src/lib/motion.ts",
+        "lines": 79
       },
       {
         "path": "src/lib/openVoice.ts",
@@ -8033,6 +8154,10 @@
       {
         "path": "src/lib/theme.ts",
         "lines": 24
+      },
+      {
+        "path": "src/lib/themeSwitch.ts",
+        "lines": 32
       },
       {
         "path": "src/lib/toolGroups.ts",
@@ -8115,12 +8240,16 @@
         "lines": 98
       },
       {
+        "path": "src/lib/wavPeaks.ts",
+        "lines": 89
+      },
+      {
         "path": "src/lib/windowShown.ts",
         "lines": 20
       },
       {
         "path": "src/lib/words/chat.ts",
-        "lines": 1103
+        "lines": 1113
       },
       {
         "path": "src/lib/words/connect.ts",
@@ -8132,7 +8261,7 @@
       },
       {
         "path": "src/lib/words/hardware.ts",
-        "lines": 645
+        "lines": 678
       },
       {
         "path": "src/lib/words/models.ts",
@@ -8148,11 +8277,11 @@
       },
       {
         "path": "src/lib/words/studio.ts",
-        "lines": 1292
+        "lines": 1293
       },
       {
         "path": "src/lib/words/voice.ts",
-        "lines": 829
+        "lines": 831
       },
       {
         "path": "src/lib/words.ts",
@@ -8161,7 +8290,7 @@
     ]
   },
   "tests": {
-    "frontendUnitCount": 282,
+    "frontendUnitCount": 288,
     "rustIntegrationTests": [
       "crates/agent/tests/client_mock.rs",
       "crates/agent/tests/cloud_endpoints.rs",
@@ -8475,17 +8604,17 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/Composer.tsx",
+      "language": "typescript",
+      "prodLines": 1598,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/mcp-host/src/host.rs",
       "language": "rust",
       "prodLines": 1584,
       "testLines": 708,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/Composer.tsx",
-      "language": "typescript",
-      "prodLines": 1581,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8540,7 +8669,7 @@
     {
       "path": "src/components/ChatView.tsx",
       "language": "typescript",
-      "prodLines": 1436,
+      "prodLines": 1433,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8573,17 +8702,17 @@
       "tier": "over_1000"
     },
     {
-      "path": "src/components/studio/ModelDetail.tsx",
-      "language": "typescript",
-      "prodLines": 1334,
-      "testLines": 0,
-      "tier": "over_1000"
-    },
-    {
       "path": "src-tauri/src/studio/local_cmd.rs",
       "language": "rust",
       "prodLines": 1325,
       "testLines": 2820,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/studio/ModelDetail.tsx",
+      "language": "typescript",
+      "prodLines": 1325,
+      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8617,7 +8746,7 @@
     {
       "path": "src/lib/words/studio.ts",
       "language": "typescript",
-      "prodLines": 1292,
+      "prodLines": 1293,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8713,6 +8842,13 @@
       "tier": "over_1000"
     },
     {
+      "path": "src/components/SettingsDialog.tsx",
+      "language": "typescript",
+      "prodLines": 1172,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
       "path": "crates/models/src/sd/lora.rs",
       "language": "rust",
       "prodLines": 1171,
@@ -8724,13 +8860,6 @@
       "language": "rust",
       "prodLines": 1164,
       "testLines": 524,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/SettingsDialog.tsx",
-      "language": "typescript",
-      "prodLines": 1161,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {
@@ -8785,7 +8914,7 @@
     {
       "path": "src/lib/words/chat.ts",
       "language": "typescript",
-      "prodLines": 1103,
+      "prodLines": 1113,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8827,7 +8956,14 @@
     {
       "path": "src/lib/ipc.ts",
       "language": "typescript",
-      "prodLines": 1038,
+      "prodLines": 1050,
+      "testLines": 0,
+      "tier": "over_1000"
+    },
+    {
+      "path": "src/components/RuntimeIndicator.tsx",
+      "language": "typescript",
+      "prodLines": 1036,
       "testLines": 0,
       "tier": "over_1000"
     },
@@ -8843,13 +8979,6 @@
       "language": "rust",
       "prodLines": 1029,
       "testLines": 666,
-      "tier": "over_1000"
-    },
-    {
-      "path": "src/components/RuntimeIndicator.tsx",
-      "language": "typescript",
-      "prodLines": 1027,
-      "testLines": 0,
       "tier": "over_1000"
     },
     {

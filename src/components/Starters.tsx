@@ -1,10 +1,10 @@
 // [0.7.0 B10] Starter chips shown under the message box on the welcome / empty-chat page.
 import { FileText, FolderSearch, Globe, TerminalSquare, type LucideIcon } from "lucide-react";
 import * as ipc from "../lib/ipc";
-import { EMPTY, STARTERS } from "../lib/words";
+import { STARTERS } from "../lib/words";
 import { toErrorInfo, useApp } from "../store/app";
 import { useChatFolders } from "./FolderChip";
-import { COMPOSER_CHIP } from "./studio/styles";
+import { FOCUS_RING } from "./ui/styles";
 import { Tip } from "./ui/Tip";
 
 type Starter = (typeof STARTERS)[number];
@@ -53,27 +53,26 @@ export function Starters() {
   }
 
   return (
-    <div data-starters className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
-      {STARTERS.map((idea) => {
-        const Icon = ICONS[idea.id];
-        return (
-          <Tip key={idea.id} content={idea.text}>
-            <button
-              type="button"
-              onClick={() => void start(idea)}
-              className={`${COMPOSER_CHIP} shadow-soft transition-all duration-150 hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface-hover hover:shadow-float`}
-            >
-              <Icon size={14} className="shrink-0 text-accent" aria-hidden />
-              <span>{idea.title}</span>
-              {idea.needsFolder && (
-                <span className="rounded-full bg-bg-muted px-1.5 py-0.5 text-meta text-fg-muted">
-                  {EMPTY.needsFolder}
-                </span>
-              )}
-            </button>
-          </Tip>
-        );
-      })}
+    <div data-starters className="@container/starters mt-5">
+      {/* Four across or two by two, never three and one. */}
+      <div className="grid grid-cols-2 gap-2.5 @min-[40rem]/starters:grid-cols-4">
+        {STARTERS.map((idea) => {
+          const Icon = ICONS[idea.id];
+          return (
+            <Tip key={idea.id} content={idea.text}>
+              <button
+                type="button"
+                onClick={() => void start(idea)}
+                className={`slab lift flex min-w-0 flex-col items-start rounded-xl p-3 text-left text-sm ${FOCUS_RING}`}
+              >
+                <Icon size={18} className="icon-glass mb-2.5 shrink-0 text-accent" aria-hidden />
+                <span className="font-medium">{idea.title}</span>
+                <span className="mt-0.5 text-meta">{idea.caption}</span>
+              </button>
+            </Tip>
+          );
+        })}
+      </div>
     </div>
   );
 }

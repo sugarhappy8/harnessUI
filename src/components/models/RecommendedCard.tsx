@@ -100,7 +100,7 @@ export function RecommendedCard(props: {
             type="button"
             disabled={starting}
             onClick={() => void download()}
-            className={`${PRIMARY_BUTTON} inline-flex items-center gap-1 text-xs disabled:opacity-40`}
+            className={`${entry.topPick ? PRIMARY_BUTTON : `${SECONDARY_BUTTON} py-1 font-medium`} inline-flex items-center gap-1 text-xs disabled:opacity-40`}
           >
             <Download size={12} aria-hidden /> {BROWSE.download}
           </button>

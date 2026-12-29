@@ -2114,13 +2114,16 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
               title: created.title,
               modelRef: created.modelRef,
               systemPrompt: null,
-              leafMessageId: null,
+              leafMessageId: chatFor(id).chat.leafMessageId,
               createdAt: created.updatedAt,
               updatedAt: created.updatedAt,
               thinking: true,
               thinkingLevel: null,
             },
-            messages: [],
+            // Only what was written in it here (such ids start above 1000): a new chat is empty.
+            messages: chatFor(id)
+              .messages.filter((m) => m.id > 1000)
+              .map((m, i) => (i === 0 ? { ...m, parentId: null } : m)),
           }
         : chatFor(id);
       const modelRef = id in state.chatModel ? state.chatModel[id] : detail.chat.modelRef;

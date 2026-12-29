@@ -348,7 +348,7 @@ describe("StudioView", () => {
   it("the top bar shows the title, Pictures and Video, the gallery's controls and the menu", async () => {
     await show();
     const bar = screen.getByRole("banner");
-    expect(within(bar).getByRole("heading", { name: "Studio" }).className).toContain("text-title");
+    expect(within(bar).getByRole("heading", { name: "Studio" }).className).toContain("text-view-title");
     within(bar).getByRole("tab", { name: "Pictures" });
     within(bar).getByRole("tab", { name: "Video" });
     within(bar).getByRole("searchbox", { name: "Search" });
@@ -388,7 +388,8 @@ describe("StudioView", () => {
     await click(getModels);
     expect(useStudio.getState().localView).toBe(true);
     expect(getModels.getAttribute("aria-pressed")).toBe("true");
-    expect(getModels.className).toContain("aria-pressed:bg-accent/10");
+    // Its pressed look is the raised button's own (`.raised[aria-pressed="true"]` in light.css).
+    expect(getModels.className.split(" ")).toContain("raised");
     // The view's own filter stands in for the tabs, and the gallery's controls go.
     expect(within(screen.getByRole("banner")).queryByRole("tab", { name: "Pictures" })).toBeNull();
     expect(within(screen.getByRole("banner")).queryByRole("button", { name: "Grid" })).toBeNull();

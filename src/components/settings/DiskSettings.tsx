@@ -185,7 +185,7 @@ export function DiskSettings() {
                   key={group.kind}
                   title={DISK_WORDS.groups[group.kind]}
                   action={
-                    <span className="rounded-full bg-bg-muted px-2.5 py-0.5 text-xs text-fg-muted tabular-nums">
+                    <span className="rounded-full tint px-2.5 py-0.5 text-xs text-fg-muted tabular-nums">
                       {formatBytes(group.bytes)}
                     </span>
                   }

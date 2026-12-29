@@ -464,7 +464,7 @@ export function ToolsPanel(props: {
                   </span>
                 </>
               ) : (
-                HEADER.tools(enabled.length)
+                <span className="@max-[62rem]:sr-only">{HEADER.tools(enabled.length)}</span>
               )}
             </button>
           </Popover.Trigger>
@@ -474,6 +474,12 @@ export function ToolsPanel(props: {
         <Popover.Content
           align="end"
           sideOffset={6}
+          // The keyboard goes to the panel itself: on its first part it would open that part's tip,
+          // right over the panel's title.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).focus({ preventScroll: true });
+          }}
           onCloseAutoFocus={
             props.compact
               ? (e) => {
@@ -484,7 +490,7 @@ export function ToolsPanel(props: {
                 }
               : undefined
           }
-          className="enter z-50 max-h-[70vh] w-96 overflow-y-auto rounded-xl border border-border bg-surface p-3 text-sm shadow-pop"
+          className="enter z-50 max-h-[70vh] w-96 overflow-y-auto rounded-xl border outline-none border-border bg-surface p-3 text-sm shadow-pop"
         >
           <div className="mb-2 flex items-baseline justify-between">
             <h2 className="font-medium">Tools for this chat</h2>

@@ -536,7 +536,7 @@ export function LocalModels() {
                   className={
                     b.available
                       ? "rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success"
-                      : "rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted"
+                      : "rounded-full tint px-2 py-0.5 text-xs text-fg-muted"
                   }
                 >
                   {b.available ? "Can be used" : "Not available"}

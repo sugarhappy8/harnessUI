@@ -5,6 +5,7 @@ import type { ErrorInfo } from "../lib/types";
 import { isTauri } from "../lib/ipc";
 import { useInputDelay } from "../lib/useInputDelay";
 import { COPY_DETAILS } from "../lib/words";
+import { IconTile } from "./light/IconTile";
 import { CARD_BUTTON, ICON_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./studio/styles";
 
 /** A plain-language error with a next step and the technical details behind
@@ -45,16 +46,9 @@ export function ErrorBanner(props: {
   return (
     <div
       role={notice ? "status" : "alert"}
-      className="enter flex items-start gap-3 rounded-2xl border border-border bg-surface p-4 text-sm shadow-soft"
+      className="slab enter flex items-start gap-3 rounded-2xl p-4 text-sm"
     >
-      <span
-        className={
-          "grid size-8 shrink-0 place-items-center rounded-lg " +
-          (notice ? "bg-warning/10 text-warning" : "bg-danger/10 text-danger")
-        }
-      >
-        <Icon size={16} aria-hidden />
-      </span>
+      <IconTile icon={Icon} size="sm" tone={notice ? "warning" : "danger"} />
       <div className="min-w-0 flex-1 pt-1.5">
         <p className="font-medium break-words">{props.error.message}</p>
         {props.error.nextStep && <p className="break-words text-fg-muted">{props.error.nextStep}</p>}

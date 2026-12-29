@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Boxes, Check, ChevronDown, ChevronRight, Cloud, FolderOpen, HardDrive, Monitor, Network, Search, Settings2, Sparkles, X } from "lucide-react";
+import {
+  Boxes,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  Download,
+  FolderOpen,
+  HardDrive,
+  Monitor,
+  Network,
+  Search,
+  Settings2,
+  X,
+} from "lucide-react";
 import * as ipc from "../lib/ipc";
 import { refreshModelsAfterDownloads, toErrorInfo, useApp } from "../store/app";
 import { useConnect } from "../store/connect";
@@ -313,7 +327,9 @@ export function ModelPicker() {
         ? "bg-accent"
         : holdsModel(runtime, localPath) && runtime?.state === "ready"
           ? "bg-success"
-          : "bg-fg-muted/75";
+          : holdsModel(runtime, localPath) && runtime?.state === "failed"
+            ? "bg-danger"
+            : "bg-fg-muted/75";
 
   return (
     <DropdownMenu.Root
@@ -343,8 +359,7 @@ export function ModelPicker() {
               // [0.3.0 C4 fix 1] A hairline in the border colour for its edge: its ground alone stood
               // about 1.06 to 1 on Studio's grey; the surface with the soft shadow would have added
               // nothing in the dark theme.
-              "group flex h-8 max-w-xs min-w-[9.75rem] items-center gap-1.5 rounded-full border border-border bg-bg-muted/70 pr-1.5 text-left text-sm font-medium " +
-              "hover:bg-bg-muted aria-expanded:bg-bg-muted data-[state=open]:bg-bg-muted " +
+              "chip group flex h-8 max-w-[18rem] min-w-[7rem] items-center gap-1.5 rounded-full border border-border pr-2 text-left text-sm font-medium " +
               (dot ? "pl-2 " : "pl-3 ") +
               FOCUS_RING
             }
@@ -444,7 +459,7 @@ export function ModelPicker() {
                 onSelect={() => window.dispatchEvent(new CustomEvent("app:open-models", { detail: "browse" }))}
                 className="mt-2 flex cursor-default items-center gap-2 rounded-lg bg-accent/10 px-2.5 py-1.5 text-sm font-medium text-accent outline-none data-[highlighted]:bg-accent/15"
               >
-                <Sparkles size={14} aria-hidden />
+                <Download size={14} aria-hidden />
                 <span>{MODEL_MENU.browseModels}</span>
               </DropdownMenu.Item>
             </div>

@@ -7,6 +7,7 @@ import { TaskTab } from "./workbench/TaskTab";
 import { SourcesTab } from "./workbench/SourcesTab";
 import { ContextTab } from "./workbench/ContextTab";
 import { PanelBoundary } from "./CrashNotice";
+import { MovingLight } from "./light/MovingLight";
 import { ICON_BUTTON } from "./studio/styles";
 import { FOCUS_RING } from "./ui/styles";
 import { usePanelCovers } from "../lib/usePanelCovers";
@@ -31,7 +32,7 @@ const TABS: {
  *  four names and Close still fit on the row. */
 const TAB =
   "flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1 text-sm whitespace-nowrap hover:text-fg " +
-  "aria-selected:bg-surface aria-selected:font-medium aria-selected:text-fg aria-selected:shadow-soft " +
+  "aria-selected:font-medium aria-selected:text-fg " +
   "@max-md:px-2 " +
   FOCUS_RING;
 
@@ -63,6 +64,7 @@ export function Workbench() {
   // App.tsx), what had the focus is covered and the focus would fall to the page: it goes to the
   // selected tab. Beside the chat it stays where it was.
   const covers = usePanelCovers();
+  const tabs = useRef<HTMLDivElement>(null);
   const selectedTab = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (!workbench.open) return;
@@ -104,11 +106,13 @@ export function Workbench() {
             this row and the page never scrolls sideways; a focused tab's ring fits in the 2 px
             padding, so the row does not cut it. */}
         <div
-          className="flex min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-bg-muted p-0.5 text-fg-muted"
+          ref={tabs}
+          className="niche relative isolate flex min-w-0 gap-0.5 overflow-x-auto rounded-lg p-0.5 text-fg-muted"
           role="tablist"
           aria-label="Workbench tabs"
           onKeyDown={moveAmongTabs}
         >
+          <MovingLight within={tabs} watch={current.id} />
           {TABS.map((t) => (
             <button
               key={t.id}

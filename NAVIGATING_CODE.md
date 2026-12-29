@@ -148,6 +148,7 @@ For machine-readable module/command/store lookup, see [docs/architecture/codebas
   - [TESTING.md](docs/architecture/TESTING.md) — Test pyramid, harnesses, CI jobs, and verification commands
   - [CONVENTIONS.md](docs/architecture/CONVENTIONS.md) — Module layout, facade/submodule patterns, naming, error handling, and copy rules
   - [UI_MAP.md](docs/architecture/UI_MAP.md) — Screens, dialogs, shared primitives, animations, and state ownership
+  - [DESIGN.md](docs/architecture/DESIGN.md) — The look: tokens, surfaces, motion rules, the motion and drawing kit in `src/components/light/`
   - [IPC_MAP.md](docs/architecture/IPC_MAP.md) — Tauri command groups, event channels, and DTO serialization contracts
   - [DATABASE_SCHEMA.md](docs/architecture/DATABASE_SCHEMA.md) — SQLite WAL actor, tables, FTS5 indexes, and migration rules
   - [EXTENSION_GUIDE.md](docs/architecture/EXTENSION_GUIDE.md) — Step-by-step checklists for extending HarnessUI safely

@@ -202,7 +202,7 @@ export function ScheduleSettings() {
                       <CalendarClock size={14} className="shrink-0 text-accent" aria-hidden />
                       <span className="truncate font-medium">{s.name}</span>
                       {s.paused && (
-                        <span className="rounded-full bg-bg-muted px-2 py-0.5 text-xs text-fg-muted">
+                        <span className="rounded-full tint px-2 py-0.5 text-xs text-fg-muted">
                           {SCHEDULES.paused}
                         </span>
                       )}

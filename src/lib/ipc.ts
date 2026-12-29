@@ -644,6 +644,18 @@ export async function onDroppedPaths(handler: (paths: string[]) => void): Promis
   });
 }
 
+/** Where files held over the window are (CSS pixels), and null once they are let go or taken away.
+ *  Only the place: whoever takes them listens for the drop itself. */
+export async function onFilesOver(handler: (at: { x: number; y: number } | null) => void): Promise<UnlistenFn> {
+  const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+  return getCurrentWebview().onDragDropEvent((e) => {
+    if (e.payload.type === "leave" || e.payload.type === "drop") return handler(null);
+    // Windows gives screen pixels, the others the page's own.
+    const scale = /Windows/.test(navigator.userAgent) ? window.devicePixelRatio || 1 : 1;
+    handler({ x: e.payload.position.x / scale, y: e.payload.position.y / scale });
+  });
+}
+
 // 0.0.6 item 6 (WP10e; commands are WP10d's): llama.cpp's own measurement of where the
 // model would go with the unsaved choices `overrides` (nothing is saved, nothing loads;
 // values outside the lists are refused), and this computer's usage now (read on this

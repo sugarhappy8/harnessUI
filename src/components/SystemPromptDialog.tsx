@@ -54,7 +54,7 @@ function PromptForm(props: {
         <Dialog.Close className="rounded-md border border-border px-3 py-1.5 text-sm">Cancel</Dialog.Close>
         <button
           type="button"
-          className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-fg"
+          className="rounded-lg btn-primary px-3 py-1.5 text-sm font-medium"
           onClick={() => {
             props.onSave(text.trim() ? text : null);
             props.onOpenChange(false);

@@ -514,7 +514,7 @@ describe("RunCard", () => {
 
     const tile = (id: string) => document.querySelector<HTMLElement>(`[data-output-tile="${id}"]`)!;
 
-    it("a finished card leads with its pictures at their own shape, up to 256 px", async () => {
+    it("a finished card leads with its pictures at their own shape, up to 320 px", async () => {
       const wide = { ...RUN.outputs[0]!, id: "wide", width: 1536, height: 1024 };
       const tall = { ...RUN.outputs[1]!, id: "tall", width: 768, height: 1344 };
       // A result whose size is not known takes the run's shape.
@@ -528,13 +528,13 @@ describe("RunCard", () => {
       expect(
         pictures.compareDocumentPosition(within(card).getByRole("heading", { level: 3 })) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      expect(tile("wide").style.width).toBe("256px");
+      expect(tile("wide").style.width).toBe("320px");
       expect(tile("wide").style.height).toBe("");
       expect(tile("wide").style.aspectRatio).toBe("1536 / 1024");
-      expect(tile("tall").style.height).toBe("256px");
+      expect(tile("tall").style.height).toBe("320px");
       expect(tile("tall").style.width).toBe("");
       expect(tile("tall").style.aspectRatio).toBe("768 / 1344");
-      expect(tile("unknown").style.width).toBe("256px");
+      expect(tile("unknown").style.width).toBe("320px");
       expect(tile("unknown").style.aspectRatio).toBe("16 / 9");
       // Never wider than the card.
       for (const id of ["wide", "tall", "unknown"]) expect(tile(id).className).toContain("max-w-full");

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { ArrowLeft, CircleAlert, CloudOff, FilePlus2, Hourglass, RotateCw, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowLeft, CircleAlert, CloudOff, FilePlus2, Hourglass, RotateCw, ThumbsUp, TrendingUp } from "lucide-react";
 import type { ErrorInfo } from "../../lib/types";
 import { VOICE } from "../../lib/words";
 import { toErrorInfo } from "../../store/app";
@@ -132,7 +132,7 @@ export function GetModelsView() {
           {/* [0.4.0 B2] The speech model, for speaking instead of typing: first, so the person
               who wants to speak finds it before the voices. */}
           <DictateSection />
-          <Section title={VOICE.getModels.suggested} icon={Sparkles} note={hasSpeech ? VOICE.getModels.suggestedHint : undefined}>
+          <Section title={VOICE.getModels.suggested} icon={ThumbsUp} note={hasSpeech ? VOICE.getModels.suggestedHint : undefined}>
             <SuggestedModels />
           </Section>
         </>

@@ -1,4 +1,5 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { useRef } from "react";
 import { ArrowDownToLine, FileAudio, Loader2, MessageSquare, RotateCcw, Square } from "lucide-react";
 import type { TranscriptFormat } from "../../lib/dictate/types";
 import { confirmBox } from "../../lib/confirm";
@@ -10,6 +11,8 @@ import { useTranscribe } from "../../store/transcribe";
 import { ErrorBanner } from "../ErrorBanner";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "../studio/styles";
 import { isAudio, KINDS, notReadWhy } from "./MakeVoice";
+import { DropVeil, useFilesOver } from "../light/DropVeil";
+import { EmptyPanel } from "../light/Scene";
 import { useDroppedFiles } from "./useDroppedFiles";
 
 function formatStamp(seconds: number): string {
@@ -98,10 +101,13 @@ export function TranscribeView() {
     requestAnimationFrame(() => window.dispatchEvent(new Event("app:focus-input")));
   }
 
+  const view = useRef<HTMLDivElement>(null);
+  const filesOver = useFilesOver(view, working);
   const hasTranscript = segments.length > 0;
 
   return (
-    <div data-transcribe-view className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-4 pb-8">
+    <div ref={view} data-transcribe-view className="relative mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-4 pb-8">
+      <DropVeil over={filesOver} label={TRANSCRIBE_WORDS.dropHere} className="rounded-2xl" />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold">{TRANSCRIBE_WORDS.title}</h2>
@@ -147,10 +153,9 @@ export function TranscribeView() {
       )}
 
       {!working && !hasTranscript && (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-surface/50 px-6 py-12 text-center">
-          <FileAudio size={28} aria-hidden className="text-fg-muted" />
-          <p className="text-sm text-fg-muted">{TRANSCRIBE_WORDS.dropHint}</p>
-        </div>
+        <EmptyPanel scene="voice" className="niche rounded-2xl py-12!">
+          <p>{TRANSCRIBE_WORDS.dropHint}</p>
+        </EmptyPanel>
       )}
 
       {hasTranscript && (

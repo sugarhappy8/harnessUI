@@ -15,7 +15,7 @@ const ipcMock = vi.hoisted(() => ({
 vi.mock("../lib/ipc", () => ipcMock);
 
 const { useApp } = await import("../store/app");
-const { ModelGate, gateShows } = await import("./ModelGate");
+const { ModelGate, gateFailed, gateShows } = await import("./ModelGate");
 
 const A = "/models/a.gguf";
 const B = "/models/b.gguf";
@@ -23,7 +23,7 @@ const LONG_A = "/models/Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q4_
 const LONG_B = "/models/Qwen3-Coder-Next-32B-Instruct-abliterated-uncensored-Q5_K_M.gguf";
 
 function runtime(state: RuntimeStatus["state"], modelPath: string | null): RuntimeStatus {
-  return { state, modelPath } as RuntimeStatus;
+  return { state, modelPath, adjustments: [] as unknown[] } as RuntimeStatus;
 }
 
 const buttons = () => screen.queryAllByRole("button").map((b) => b.textContent);
@@ -44,7 +44,7 @@ describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
     useApp.setState({ runtime: runtime("stopped", null) });
     gate();
     const group = screen.getByRole("group", { name: "Model for this chat" });
-    expect(group.className).toContain("rounded-2xl");
+    expect(group.className).toContain("slab");
     expect(group.querySelector("[aria-hidden='true']")).toBeTruthy();
     expect(group.textContent).toContain("This chat uses b.gguf.");
     expect(buttons()).toEqual(["Load it"]);
@@ -108,6 +108,9 @@ describe("ModelGate (0.5.0 B3.1, B3.2)", () => {
       useApp.setState({ runtime: c.rt });
       gate({ modelRef: c.modelRef, cantOpen: c.cantOpen, switching: c.switching });
       expect(document.querySelector("[data-model-gate]") !== null, c.name).toBe(c.expected);
+      // The chat's own model that did not load has its own card in the same place.
+      expect(document.querySelector("[data-gate-failed]") !== null, c.name).toBe(gateFailed(c.modelRef, c.rt));
+      expect(gateFailed(c.modelRef, c.rt), c.name).toBe(c.name === "own failed");
       cleanup();
     }
   });

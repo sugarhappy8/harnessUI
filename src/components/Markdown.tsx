@@ -141,8 +141,8 @@ function CodeBlock(props: { children?: ReactNode }) {
     }
   }
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-border bg-bg-subtle">
-      <div className="flex min-h-8 flex-wrap items-center gap-1.5 border-b border-border py-1 pr-1.5 pl-3 text-meta">
+    <div className="niche my-3 overflow-hidden rounded-lg">
+      <div className="flex min-h-8 flex-wrap items-center gap-1.5 border-b border-[var(--niche-edge)] py-1 pr-1.5 pl-3 text-meta">
         {language !== null && (
           <span data-code-language className="truncate font-mono">
             {language}
@@ -151,7 +151,7 @@ function CodeBlock(props: { children?: ReactNode }) {
         {lines > 1 && (
           <span
             data-code-lines
-            className="rounded-full bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted tabular-nums"
+            className="tint rounded-full px-1.5 py-0.5 text-xs text-fg-muted tabular-nums"
           >
             {lines} lines
           </span>
@@ -201,7 +201,7 @@ function CodeBlock(props: { children?: ReactNode }) {
         <button
           type="button"
           onClick={() => setCollapsed(false)}
-          className={`flex w-full items-center justify-center gap-1.5 bg-surface px-3 py-2.5 text-xs text-fg-muted hover:bg-bg-muted/60 hover:text-fg ${FOCUS_RING}`}
+          className={`flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-xs text-fg-muted hover:bg-bg-muted/60 hover:text-fg ${FOCUS_RING}`}
         >
           <ChevronDown size={13} aria-hidden />
           Show all {lines} lines
@@ -212,7 +212,7 @@ function CodeBlock(props: { children?: ReactNode }) {
           role="region"
           aria-label={CHAT_WORDS.codeIn(language)}
           tabIndex={0}
-          className={`bg-surface p-3 font-mono text-[0.84375rem] leading-[1.7] focus-visible:ring-inset ${
+          className={`p-3 font-mono text-[0.84375rem] leading-[1.7] focus-visible:ring-inset ${
             wrap ? "whitespace-pre-wrap break-words" : "overflow-x-auto"
           } ${FOCUS_RING}`}
         >
@@ -367,7 +367,7 @@ const components: Components = {
   // Code reads left to right, also inside a sentence in Arabic or Hebrew; its own `dir` also
   // leaves it out when a paragraph or a list finds its direction from its words.
   code: ({ children, className }) => (
-    <code dir="ltr" className={(className ?? "") + " rounded-md bg-bg-muted px-1 py-0.5 font-mono text-[0.84375rem]"}>
+    <code dir="ltr" className={(className ?? "") + " tint rounded-md px-1 py-0.5 font-mono text-[0.84375rem]"}>
       {children}
     </code>
   ),
@@ -442,7 +442,7 @@ const components: Components = {
   ),
   hr: () => <hr className="my-4 border-border" />,
   blockquote: ({ children }) => (
-    <blockquote className="my-3 rounded-r-lg border-l-2 border-accent/40 bg-surface/60 px-3 py-1 text-fg-muted">
+    <blockquote className="my-3 rounded-r-lg border-l-2 border-[var(--lamp)] px-3 py-1 text-fg-muted">
       {children}
     </blockquote>
   ),

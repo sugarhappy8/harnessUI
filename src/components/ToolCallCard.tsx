@@ -4,6 +4,8 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useApp } from "../store/app";
 import { TOOL_CARD_EXTRAS } from "./toolcards";
 import { calledTool } from "./CalledTool";
+import { DoneMark, FailedMark, useJustHappened } from "./light/Marks";
+import { Reveal } from "./light/Reveal";
 import { TOOL_ICONS } from "./toolIcons";
 import { useToolTitles } from "../lib/toolTitles";
 import { COMMAND_WORDS, TOOL_CARD, toolLook } from "../lib/words";
@@ -12,13 +14,10 @@ import { stoppedByUser } from "./TerminalCard";
 import { FOCUS_RING } from "./ui/styles";
 import {
   Ban,
-  CheckCircle2,
-  ChevronDown,
   ChevronRight,
   FileText,
   Hand,
   Loader2,
-  XCircle,
 } from "lucide-react";
 
 /** How much of a result is shown before "Show all". */
@@ -57,21 +56,32 @@ function argSummary(args: Record<string, unknown>): string {
   return s.length > 80 ? `${s.slice(0, 80)}…` : s;
 }
 
+/** What happens while the card is on screen draws itself once; an old card's mark is just there. */
 function StatusIcon(props: { status: string }) {
+  const done = useJustHappened(props.status === "ok");
+  const failed = useJustHappened(props.status === "error");
   switch (props.status) {
     case "running":
       return <Loader2 size={14} className="shrink-0 animate-spin text-fg-muted" aria-label="Running" />;
     case "waiting":
       return <Hand size={14} className="shrink-0 text-warning" aria-label="Waiting for your answer" />;
     case "ok":
-      return <CheckCircle2 size={14} className="shrink-0 text-success" aria-label="Done" />;
+      return (
+        <span role="img" aria-label="Done" className="inline-flex shrink-0">
+          <DoneMark draw={done} />
+        </span>
+      );
     case "denied":
     case "cancelled":
     case "refused":
     case "stopped":
       return <Ban size={14} className="shrink-0 text-fg-muted" aria-label={props.status} />;
     default:
-      return <XCircle size={14} className="shrink-0 text-danger" aria-label="Failed" />;
+      return (
+        <span role="img" aria-label="Failed" className="inline-flex shrink-0">
+          <FailedMark draw={failed} />
+        </span>
+      );
   }
 }
 
@@ -233,6 +243,9 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const chatId = useApp((s) => s.activeChatId);
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
+  // Only a call that begins while it is watched comes in; the same card, drawn again as the reply
+  // is stored, or an old one, is just there.
+  const [begins] = useState(c.status === "running" || c.status === "waiting");
   // The labels above the opened card's blocks name them (WW2 R2-21).
   const ids = useId();
   const result = c.text || c.progress || "";
@@ -257,18 +270,14 @@ export function ToolCallCard(props: { call: ToolCallView }) {
   const below = (helperNow !== "" && !open) || why !== null || extra !== null || savedId !== null || open;
   return (
     // [0.6.5 B7.2] Lighter card: hairline border, no shadow, bare icon.
-    <div className="enter overflow-hidden rounded-xl border border-border/70 bg-surface text-sm">
+    <div className={`${begins ? "enter " : ""}overflow-hidden rounded-xl border border-border/70 bg-surface text-sm`}>
       <button
         type="button"
         className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left hover:bg-bg-muted/60 focus-visible:ring-inset ${below ? "rounded-t-xl" : "rounded-xl"} ${FOCUS_RING}`}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {open ? (
-          <ChevronDown size={14} className="shrink-0 text-fg-muted" aria-hidden />
-        ) : (
-          <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
-        )}
+        <ChevronRight size={14} className={`shrink-0 text-fg-muted transition-transform duration-200 ${open ? "rotate-90" : ""}`} aria-hidden />
         <Icon size={15} className="shrink-0 text-fg-muted" aria-hidden />
         {/* WW2 R2-25: a name of one long word is cut short, so the status always shows. */}
         <span
@@ -302,8 +311,8 @@ export function ToolCallCard(props: { call: ToolCallView }) {
           <FullOutput key={savedId} id={savedId} />
         </div>
       )}
-      {open && (
-        <div className="enter-fade space-y-3 border-t border-border px-4 py-3">
+      <Reveal open={open}>
+        <div className="space-y-3 border-t border-border px-4 py-3">
           {c.recovered && (
             <p className="text-xs text-warning">This call was recovered from the model&apos;s text.</p>
           )}
@@ -351,7 +360,7 @@ export function ToolCallCard(props: { call: ToolCallView }) {
             {c.durationMs != null && <span>{(c.durationMs / 1000).toFixed(1)} s</span>}
           </div>
         </div>
-      )}
+      </Reveal>
     </div>
   );
 }

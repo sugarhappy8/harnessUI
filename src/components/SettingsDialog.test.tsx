@@ -103,8 +103,8 @@ describe("Settings: the section list stays inside the dialog and scrolls", () =>
     // window it shrinks, leaving 4.5rem above and below: nothing is drawn past its bottom
     // edge. (The chat's header bar is drawn under every dialog: `#root` is its own stacking
     // layer in styles.css, checked by the settings-pages end-to-end scenario.)
-    expect(classes(dialog)).toContain("max-h-[calc(100vh-9rem)]");
-    expect(classes(dialog)).toContain("h-[41rem]");
+    expect(classes(dialog)).toContain("max-h-[86vh]");
+    expect(classes(dialog)).toContain("h-[48rem]");
     expect(classes(dialog)).not.toContain("h-[40rem]");
     expect(classes(dialog)).not.toContain("h-[34rem]");
   });

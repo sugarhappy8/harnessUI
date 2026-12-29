@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { Workbench } from "./components/Workbench";
@@ -14,6 +14,8 @@ import { StudioView } from "./components/studio/StudioView";
 import { StudioNotice } from "./components/studio/StudioNotice";
 import { QuitWhileMaking } from "./components/studio/QuitWhileMaking";
 import { PanelBoundary } from "./components/CrashNotice";
+import { RoomLight } from "./components/light/RoomLight";
+import { useLight, useRoom, useShare } from "./components/light/useLight";
 import { StudioBoundary } from "./components/studio/StudioBoundary";
 import { VoiceView } from "./components/voice/VoiceView";
 import { VoiceBoundary } from "./components/voice/VoiceBoundary";
@@ -32,6 +34,9 @@ import * as ipc from "./lib/ipc";
 import { listFitsBesidePanel, listFitsWindow, pageWidth, RESIZE_SETTLE_MS, tooNarrowForList } from "./lib/layout";
 import { usePanelCovers } from "./lib/usePanelCovers";
 import { listenInEffect } from "./lib/listen";
+import { useSectionArrival } from "./components/light/useSectionArrival";
+import { sideWidth, useSideMove } from "./components/light/useSideMove";
+import { installMotion } from "./lib/motion";
 import { isMacNow } from "./lib/shortcut";
 
 /** Puts the cursor in Studio's prompt once Studio is shown (the next frame): the chat's message
@@ -98,6 +103,10 @@ export default function App() {
   // Whether the chat is the section shown. Any other section has its place (Studio, Voice), and
   // the chat is hidden then.
   const chatShown = useStudio((s) => s.view === "chat");
+  // The light in the room (styles/light.css) says what the model is doing.
+  const light = useLight();
+  const share = useShare(light);
+  const room = useRoom();
   // Another chat opened draws the chat again after an error drawing it.
   const activeChatId = useApp((s) => s.activeChatId);
   const [studioMounted, setStudioMounted] = useState(studioShown);
@@ -105,6 +114,13 @@ export default function App() {
   // 0.3.0 Voice: the third section, shown in place of the chat as Studio is, mounted when first
   // opened, then kept.
   const voiceShown = useStudio((s) => s.view === "voice");
+  // The section shown comes in from its side: Chat, Studio and Voice stand in a row.
+  const stageRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const sideAskedRef = useRef<number | null>(null);
+  useSideMove(rowRef, stageRef, sidebarOpen, sideAskedRef);
+  useSectionArrival(stageRef, studioShown ? 1 : voiceShown ? 2 : 0);
+  useEffect(() => installMotion(), []);
   const [voiceMounted, setVoiceMounted] = useState(voiceShown);
   if (voiceShown && !voiceMounted) setVoiceMounted(true);
 
@@ -253,6 +269,7 @@ export default function App() {
   /** The person shows or folds the chat list (Ctrl/⌘ B, Studio's and Voice's top bars). */
   const toggleList = () => {
     const shown = listShownRef.current;
+    sideAskedRef.current = sideWidth(rowRef.current);
     setSidebarOpen(!shown);
     setFoldedForPanel(false);
     setFoldedForWidth(false);
@@ -274,6 +291,7 @@ export default function App() {
    *  the list's search takes the keyboard's place (the button goes away with the fold). */
   const showList = () => {
     if (!listShownRef.current) {
+      sideAskedRef.current = sideWidth(rowRef.current);
       setSidebarOpen(true);
       setFoldedForPanel(false);
       setFoldedForWidth(false);
@@ -542,9 +560,10 @@ export default function App() {
   if (firstRunDone === null) return null;
   if (!firstRunDone) {
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col" data-light={light}>
         {notices("corner")}
-        <div className="min-h-0 flex-1">
+        <div className="stage min-h-0 flex-1">
+          <RoomLight room="home" />
           <FirstRun
             onDone={() => {
               setFirstRunDone(true);
@@ -563,10 +582,15 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div
+      className="flex h-full flex-col overflow-hidden"
+      data-light={light}
+      data-share={share === null ? undefined : ""}
+      style={{ "--loaded": share ?? 0 } as CSSProperties}
+    >
       <UsingBar />
       {notices(sidebarOpen ? "sidebar" : "below-header")}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div ref={rowRef} className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
           <Sidebar
             onOpenSettings={() => {
@@ -576,7 +600,8 @@ export default function App() {
             onOpenModels={() => setModelsOpen(true)}
           />
         )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="stage flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <RoomLight room={room} />
           {/* The app's error notice (a chat that could not be renamed, a model that did not
               load). The chat view draws it itself, so while the chat is hidden it is drawn
               here, above the section shown in its place: never out of sight, never twice. */}
@@ -585,7 +610,7 @@ export default function App() {
               <ErrorBanner error={error} onDismiss={() => showError(null)} />
             </div>
           )}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div ref={stageRef} className="flex min-h-0 flex-1 overflow-hidden">
             <div className="relative flex min-w-0 flex-1" hidden={!chatShown}>
               {/* Each pane has its own error boundary: one that fails to draw shows a notice with
                   Try again in its place, and the sidebar and the other panes keep working.

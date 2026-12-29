@@ -87,10 +87,10 @@ function DownloadSlot(props: { variant: VariantView; checking: boolean; starting
         disabled={props.starting}
         aria-describedby={read ? undefined : labelId}
         className={
-          "flex items-center gap-1 rounded-md px-3 py-1 text-xs disabled:opacity-40 " +
+          "flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium " +
           // Filled only once the file was read and opens: no promise before the check. The same
           // box either way, so the row keeps its height when the check answers.
-          (read ? "border border-transparent bg-accent text-accent-fg" : "border border-border hover:bg-bg-muted")
+          (read ? "btn-primary border border-transparent" : "border border-border hover:bg-bg-muted disabled:opacity-60")
         }
       >
         <Download size={12} aria-hidden /> Download

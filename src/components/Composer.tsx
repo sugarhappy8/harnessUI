@@ -16,11 +16,11 @@ import {
   Binary,
   FileText,
   FolderPlus,
+  GraduationCap,
   Loader2,
   Paperclip,
   Plug,
   Plus,
-  Sparkles,
   Square,
   Terminal,
   Wrench,
@@ -97,6 +97,10 @@ import { COMPOSER_CHIP } from "./studio/styles";
 import { TalkButton } from "./talk/TalkButton";
 import { TalkPanel, talkHint, type ChatFix } from "./talk/TalkPanel";
 import { MenuButton, MenuItem, MenuSub } from "./ui/MenuButton";
+import { runGlint } from "./light/glint";
+import { DropVeil, useFilesOver } from "./light/DropVeil";
+import { WorkingRing } from "./light/Marks";
+import { useGlide } from "./light/useGlide";
 import { FOCUS_RING } from "./ui/styles";
 
 /** Reads an optional IPC function without tripping Vitest's strict partial-mock proxy. */
@@ -870,6 +874,14 @@ export function Composer(props: {
     };
   }, [setDraft, setText]);
 
+  // The box glides here from the middle of the home page, and a glint runs along it as a message
+  // leaves it (styles/light.css).
+  const boxRef = useRef<HTMLDivElement>(null);
+  const glintRef = useRef<HTMLSpanElement>(null);
+  useGlide(boxRef, "message-box");
+  const cardRef = useRef<HTMLDivElement>(null);
+  const filesOver = useFilesOver(cardRef, talking);
+
   async function submit() {
     // Whatever stopped this message from going, the box is not left waiting for it.
     setQueued(null);
@@ -907,6 +919,7 @@ export function Composer(props: {
     // opened, or after this chat (the first screen's) got its id.
     const id = draft.id;
     setSending(true);
+    runGlint(glintRef.current);
     setPicking(null);
     setSlash(null);
     try {
@@ -987,6 +1000,7 @@ export function Composer(props: {
   return (
     <div
       // The update box under the header ends above this (UpdateBox.tsx).
+      ref={boxRef}
       data-composer
       className="px-4 pt-1 pb-3"
       onDragOver={(e) => {
@@ -1049,7 +1063,9 @@ export function Composer(props: {
         )}
         {/* [0.3.0 C3] One card in two rows, as Studio's composer: what is attached and the text,
             then the buttons. It reads (and tabs) in the order it is seen. */}
-        <div className="composer flex flex-col gap-2 rounded-2xl p-2.5 hover:border-border-strong">
+        <div ref={cardRef} className="composer flex flex-col gap-2 rounded-2xl p-2.5">
+          <span ref={glintRef} aria-hidden className="glint" />
+          <DropVeil over={filesOver} label={COMPOSER_WORDS.dropHere} />
           {talking && <TalkPanel chatFix={props.talkChatFix} />}
           {/* `contents`: the box's parts are the card's own rows, as if this were not here. */}
           <div data-composer-box hidden={talking} className={talking ? "hidden" : "contents"}>
@@ -1060,7 +1076,7 @@ export function Composer(props: {
                 className="flex flex-wrap items-center gap-2 px-1 pt-1.5"
               >
                 {images.map((img, i) => (
-                  <div key={`${img.fileName}-${i}`} className="relative">
+                  <div key={`${img.fileName}-${i}`} className="enter-fade relative">
                     <img
                       src={`data:${img.mime};base64,${img.data}`}
                       alt={img.fileName}
@@ -1357,7 +1373,7 @@ export function Composer(props: {
                   contentClassName="max-h-64 overflow-y-auto"
                   trigger={
                     <>
-                      <Sparkles size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                      <GraduationCap size={14} className="shrink-0 text-fg-muted" aria-hidden />
                       <span>{COMPOSER_ACTION_WORDS.skill}</span>
                     </>
                   }
@@ -1448,10 +1464,11 @@ export function Composer(props: {
                       ref.current?.focus();
                       props.onStop();
                     }}
-                    className={`enter-fade ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
+                    className={`relative ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-danger text-danger-fg shadow-soft hover:bg-danger-hover ${FOCUS_RING}`}
                     aria-label="Stop"
                   >
-                    <Square size={13} fill="currentColor" aria-hidden />
+                    <WorkingRing />
+                    <Square size={13} fill="currentColor" className="swap-in" aria-hidden />
                   </button>
                 </Tip>
               ) : queued !== null ? (
@@ -1487,7 +1504,7 @@ export function Composer(props: {
                     {sending ? (
                       <Loader2 size={16} className="animate-spin" aria-hidden />
                     ) : (
-                      <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
+                      <ArrowUp size={16} strokeWidth={2.5} className="swap-in" aria-hidden />
                     )}
                   </button>
                 </Tip>

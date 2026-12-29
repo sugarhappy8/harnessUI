@@ -30,7 +30,7 @@ export function ModelChip(props: { tab: StudioTab }) {
       <div
         ref={chip}
         data-model-chip
-        className="inline-flex h-8 min-w-0 items-center rounded-full bg-bg-muted/70 hover:bg-bg-muted"
+        className="inline-flex h-8 min-w-0 items-center rounded-full chip"
       >
         {target !== null && (
           <Tip content={placeLine(target, endpoint?.host ?? "", known)}>

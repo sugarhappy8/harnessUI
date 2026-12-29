@@ -207,7 +207,7 @@ export function ComputerSettings() {
               {(!status.screenRecording || !status.accessibility) && (
                 <button
                   type="button"
-                  className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90"
+                  className="rounded-lg btn-primary px-2.5 py-1 text-xs font-medium"
                   onClick={() =>
                     void ipc
                       .handsfreeRequestPermissions("all", false)
