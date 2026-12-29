@@ -271,6 +271,12 @@ def stop_process_tree(proc: subprocess.Popen | None) -> None:
             pass
 
 
+def reply_line(text: str) -> str:
+    """The reply for the log, in ASCII: a console on Windows may be cp1252, and printing an
+    emoji there raises."""
+    return f"    reply: {text[:80]!a}"
+
+
 def run_smoke(allow_existing: bool = False) -> int:
     refusal = check_existing_data_guard(allow_existing=allow_existing)
     if refusal is not None:
@@ -386,7 +392,7 @@ def run_smoke(allow_existing: bool = False) -> int:
             return ""
 
         reply_text = session.wait_for(completed_reply, timeout=180, what="non-empty model reply")
-        print(f"    reply: {reply_text[:80]!r}", flush=True)
+        print(reply_line(reply_text), flush=True)
         session.screenshot(str(out / "chat.png"))
 
         step("open and close Settings")

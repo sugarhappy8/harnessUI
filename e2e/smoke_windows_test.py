@@ -109,6 +109,11 @@ class SmokeWindowsTests(unittest.TestCase):
             "--disable-gpu --remote-debugging-port=9222",
         )
 
+    def test_a_reply_with_an_emoji_prints_on_a_windows_console(self):
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        print(sw.reply_line("Hi there! How can I help you? \U0001f60a"), file=console, flush=True)
+        self.assertIn(rb"How can I help you? \U0001f60a", console.buffer.getvalue())
+
     def test_refuses_existing_data_without_the_flag(self):
         with tempfile.TemporaryDirectory() as td:
             data = pathlib.Path(td) / sw.APP_DATA_FOLDER_NAME
